@@ -62,6 +62,8 @@ func normalizeWatchDeliveryJSON(raw string) (string, watchDeliveryConfig, bool, 
 		}
 	case "workflow":
 		value["name"] = cfg.Workflow.Name
+	case "document":
+		value["report"] = cfg.Agent.Report
 	case "agent":
 		value["prompt"] = cfg.Agent.Prompt
 		if cfg.Agent.ThreadID != "" {
@@ -89,9 +91,9 @@ func (s *graphjinService) watchActionProposal(
 	if err != nil {
 		return watchActionProposal{}, err
 	}
-	// An agent routine runs read-only: it investigates and writes its answer
-	// to a thread, so like the inbox it takes no action that needs review.
-	if !enabled || deliveryCfg.Kind == "inbox" || deliveryCfg.Kind == "agent" {
+	// Private thread deliveries have no external destination. Agent proposals
+	// and sharing a saved report retain their separate authorization checks.
+	if !enabled || deliveryCfg.Kind == "inbox" || deliveryCfg.threadDelivery() {
 		return watchActionProposal{}, nil
 	}
 

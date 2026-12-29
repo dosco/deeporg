@@ -26,6 +26,7 @@ const (
 )
 
 type watchAgentConfig struct {
+	Report   *scheduledDocumentReport
 	Prompt   string
 	ThreadID string
 	// Profile names an agent_profile: the routine answers in the owner's home
@@ -124,7 +125,9 @@ func tableCardIDs(cards []core.CatalogCard, tables [][3]string) []string {
 // role is never borrowed by someone who could not have granted it.
 func (s *graphjinService) routineServiceIdentity(ownerCtx context.Context, def watchRuntimeDefinition, cfg watchAgentConfig) func(context.Context) context.Context {
 	identity := s.conf().Agent.ServiceIdentity
-	if !identity.Configured() || cfg.Profile == "" {
+	// A check-back carries the bot that was mentioned for instructions and
+	// memory. A mention never delegates the service identity.
+	if !identity.Configured() || cfg.Profile == "" || cfg.Once && cfg.ThreadID != "" {
 		return nil
 	}
 	profile, err := s.visibleProfileRow(ownerCtx, cfg.Profile)
@@ -224,7 +227,7 @@ func (s *graphjinService) watchRoutineThread(ownerCtx context.Context, def watch
 }
 
 func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntimeDefinition, event watchDeliveryEvent, cfg watchAgentConfig) (map[string]any, error) {
-	receipt := map[string]any{"kind": "agent", "status": "failed"}
+	receipt := map[string]any{"kind": cfg.deliveryKind(), "status": "failed"}
 	if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 		return receipt, errors.New("the routine owner is no longer an account member")
 	}
@@ -268,6 +271,9 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		// A follow-up the agent scheduled: the note is the whole story.
 		req.Instruction = cfg.Prompt
 		opts.Display = "Follow-up: " + cfg.Prompt
+		if cfg.ThreadID != "" && cfg.Profile != "" {
+			opts.FollowUp, opts.BotID = true, cfg.Profile
+		}
 	}
 	if s.queuedBackground() {
 		opts.Background = &backgroundTurn{Routine: true}
@@ -283,7 +289,7 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 	var err error
 	data := parseJSONValue(event.DataJSON)
 	threadID := run.threadID
-	receipt := map[string]any{"kind": "agent", "status": "failed", "thread_id": threadID, "run_id": run.runID}
+	receipt := map[string]any{"kind": cfg.deliveryKind(), "status": "failed", "thread_id": threadID, "run_id": run.runID}
 	if !cfg.Once {
 		// The watch already knows what it is about: its query's tables. The
 		// lead's data agents start with that detail (leadRunner.Run).
@@ -297,7 +303,9 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 
 	var review *humanReview
 	var runner graphjinAgentRunner
-	if metric := mapFromAny(mapFromAny(data)["metric"]); stringMapValue(metric, "op") == watchMetricReport {
+	if cfg.Report != nil {
+		runner = documentReportRunner{s, def, event, *cfg.Report}
+	} else if metric := mapFromAny(mapFromAny(data)["metric"]); stringMapValue(metric, "op") == watchMetricReport {
 		runner = watchReportRunner{value: mapFromAny(data)["value"]}
 	} else if review, err = s.routineReview(ownerCtx, run, def, cfg, &req); err == nil {
 		if review != nil && review.ID != "" {
@@ -320,6 +328,9 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 		return receipt, err
 	}
 	resp, err := run.execute(ownerCtx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
+		if cfg.Report != nil {
+			return resp, err
+		}
 		return s.settleRoutineReview(ctx, req, review, resp, err)
 	}, nil)
 	if run.journal != nil && !run.committed {
@@ -352,6 +363,15 @@ func (r watchReportRunner) Run(context.Context, gjagent.Request) (gjagent.Respon
 	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer}, nil
 }
 
+// Previews outlive changes to a member's data label. The thread is the
+// place to authorize a later read, including after an approval decision.
+func routineAnswerPreview(ctx context.Context, answer string) string {
+	if workspaceScope(ctx).label != "" {
+		return "Open the routine thread to read the answer."
+	}
+	return truncateUTF8(strings.TrimSpace(answer), 600)
+}
+
 // notifyRoutineAnswer tells the owner a routine answered, and marks the watch
 // event seen: the notification and the thread now carry it, so it no longer
 // waits in the watch inbox. A held write already posted its own notification,
@@ -368,6 +388,8 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 	severity := notificationSeverityInfo
 	title := name + " fired: no change proposed"
 	switch {
+	case resp.Document != nil && resp.Status == gjagent.StatusAnswered:
+		title = "Your scheduled report is ready"
 	case resp.Review != nil:
 		severity, title = notificationSeverityAction, name+" prepared a private question for you to review"
 	case resp.Status == gjagent.StatusNeedsApproval:
@@ -377,15 +399,10 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 	case strings.HasPrefix(resp.Answer, "Made "):
 		title = name + " fired: the agent made a change on its own"
 	}
-	body := truncateUTF8(strings.TrimSpace(resp.Answer), 600)
-	if workspaceScope(ctx).label != "" {
-		// Notification previews outlive access edits. Check the label in the thread.
-		body = "Open the routine thread to read the answer."
-	}
 	s.notify(ctx, notification{
 		OwnerID: def.OwnerID, AccountID: def.AccountID,
 		Kind: notificationRoutineAnswer, Severity: severity,
-		Title: title, Body: body,
+		Title: title, Body: routineAnswerPreview(ctx, resp.Answer),
 		RefKind: "thread", RefID: threadID, Link: "/user/agent?thread=" + threadID,
 		DedupeKey: "routine:" + event.ID,
 	})
@@ -631,7 +648,7 @@ func watchRoutineDisplay(def watchRuntimeDefinition, data map[string]any) string
 // answers in, so clients can link to it before the first firing.
 func watchRoutineThreadProjection(row map[string]any) string {
 	cfg, _, err := parseWatchDeliveryConfig(jsonMapString(row, "delivery_json"))
-	if err != nil || cfg.Kind != "agent" {
+	if err != nil || !cfg.threadDelivery() {
 		return ""
 	}
 	if cfg.Agent.ThreadID != "" {

@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -65,5 +66,48 @@ func TestFollowUpRunsOnceInItsThread(t *testing.T) {
 	}
 	if _, err := scheduler.ScheduleFollowUp(runCtx, time.Now().Add(6*time.Hour), "A fourth."); err != nil {
 		t.Fatalf("a delivered follow-up should free its slot: %v", err)
+	}
+}
+
+func TestFollowUpRetainsMentionedBotWithoutChangingThread(t *testing.T) {
+	s := newSQLiteThreadService(t)
+	s.conf().Memory.Enabled = true
+	ctx := profileUserCtx("alice", "acct_1")
+	cp := newArtifactControlPlane(s)
+	home := stringMapValue(addProfile(t, cp, ctx, "Home", "Home desk"), "id")
+	mentioned := stringMapValue(addProfile(t, cp, ctx, "Ops", "Check orders"), "id")
+	for id, note := range map[string]string{home: "Home only", mentioned: "Ops only"} {
+		if _, err := s.saveBotMemory(ctx, id, note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	thread, err := s.createThread(ctx, threadSpec{Title: "billing", Profile: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := stringMapValue(thread, "id")
+	turn := withRunThreadProfile(withRunThread(ctx, tid, "run_1"), mentioned)
+	follow, err := (followUpScheduler{service: s}).ScheduleFollowUp(turn, time.Now().Add(time.Hour), "Check order 42.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Checked."}}
+	withScriptedAgentRunner(t, runner)
+	due := time.Now().UTC().Truncate(time.Minute)
+	if _, err := s.dbs()["app"].Exec(`UPDATE "_graphjin_watches" SET next_fire_at = ? WHERE id = ?`, formatWatchFireTime(due), follow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sweep, err := s.sweepWatchSchedules(ctx, due.Add(time.Second)); err != nil || sweep.Fired != 1 {
+		t.Fatal(sweep, err)
+	}
+	if err := s.processPendingWatchDeliveries(ctx); err != nil || runner.req.Profile == nil || runner.req.Profile.Name != "Ops" {
+		t.Fatal(err, runner.req.Profile)
+	}
+	notes, err := (graphLeadStore{s: s}).RecallMemories(context.WithoutCancel(runner.ctx), "", 5)
+	if err != nil || len(notes) != 1 || notes[0].Content != "Ops only" {
+		t.Fatal(notes, err)
+	}
+	if row, err := s.ownedThreadStoreRow(ctx, tid); err != nil || stringMapValue(row, "profile") != home {
+		t.Fatal(row, err)
 	}
 }

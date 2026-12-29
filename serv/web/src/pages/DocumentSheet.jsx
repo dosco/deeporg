@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { MarkdownContent } from "@/components/ui/markdown-content";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
+import { scheduleDocumentReport, weekDays } from "../services/mission";
 import { requestDocument, watchDocument } from "../services/agent";
 import { LiveStatus, LiveNote, useLiveDocument } from "./DocumentLive";
 import { DocumentSharing, accessLabel } from "./DocumentSharing";
@@ -216,7 +217,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
           const history = await requestDocument({ action: "history", id: response.document.id, revision: response.document.revision }, signal);
           if (signal.aborted) return;
           setReports(history.captures || []);
-          setView(prev => ({ ...response, head: history.head, following: keepFollowing(prev) }));
+          setView(prev => ({ ...response, head: history.head, canSchedule: history.can_schedule, following: keepFollowing(prev) }));
         } else {
           setView(prev => ({ ...response, following: keepFollowing(prev) }));
         }
@@ -242,12 +243,12 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   React.useEffect(() => {
     setPatches({});
     setEditing(null);
-    void load(target.id ? { action: "live", id: target.id, revision: target.revision, inputs:target.inputs, period:target.period } : null);
+    void load(target.id ? { action: target.capture ? "frozen" : "live", id: target.id, revision: target.revision, capture: target.capture, inputs:target.inputs, period:target.period } : null);
     return () => {
       clearTimeout(debounce.current);
       active.current?.abort();
     };
-  }, [load, target.id, target.revision, target.inputs, target.period]);
+  }, [load, target.id, target.revision, target.capture, target.inputs, target.period]);
 
   // Refresh shared titles when returning to the list. A list holds no
   // grant of its own and a single row can be revoked independently.
@@ -434,6 +435,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
                 {owner && writable && <Button size="sm" disabled={dirty || busy || Boolean(invalid || error)} onClick={() => load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest })}>Save report</Button>}
               </>}
             </fieldset>
+            {owner && writable && frozen && view.canSchedule && doc.revision === view.head &&
+              <ReportSchedule key={view.capture} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
             </div>}
@@ -466,4 +469,51 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
       </SheetContent>
     </Sheet>
   );
+}
+
+function ReportSchedule({ report, disabled, onFailure }) {
+  const [day, setDay] = React.useState("*");
+  const [time, setTime] = React.useState("09:00");
+  const [zone, setZone] = React.useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [saving, setSaving] = React.useState(false);
+  const [message, setMessage] = React.useState("");
+  const [error, setError] = React.useState("");
+  async function schedule() {
+    const [hour, minute] = time.split(":").map(Number);
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const watch = await scheduleDocumentReport(report, { cron: `${minute} ${hour} * * ${day}`, timezone: zone.trim() });
+      if (!watch?.id) throw new Error("Could not save this schedule.");
+      if (watch.enabled === false || watch.status === "paused") {
+        setMessage("Schedule saved. It’s still paused. Resume it in Watches.");
+      } else {
+        setMessage(watch.next_fire_at ? `Next report on ${stamp(watch.next_fire_at)}. Manage it in Watches.` : "Schedule saved. Check its status in Watches.");
+      }
+    } catch (e) {
+      onFailure(e);
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <details className="rounded-lg border border-border p-3 text-sm">
+    <summary className="cursor-pointer font-medium">Schedule this report</summary>
+    <p className="my-2">Each run saves a new private report using these dates and filters. If the document changes, the next run pauses the schedule. Saving again replaces this report’s schedule.</p>
+    <fieldset disabled={disabled || saving} className="flex flex-wrap items-end gap-2">
+      <label className="grid gap-1">Repeat
+        <select className={fieldStyle} value={day} onChange={e => setDay(e.target.value)}>
+          <option value="*">Every day</option>
+          <option value="1-5">Weekdays</option>
+          {weekDays.map((name, i) => <option key={name} value={i}>Every {name}</option>)}
+        </select>
+      </label>
+      <label className="grid gap-1">Time<input type="time" className={fieldStyle} value={time} onChange={e => setTime(e.target.value)} /></label>
+      <label className="grid gap-1">Time zone<input className={fieldStyle} value={zone} onChange={e => setZone(e.target.value)} /></label>
+      <Button type="button" size="sm" disabled={!time || !zone.trim()} onClick={schedule}>{saving ? "Saving…" : "Save schedule"}</Button>
+    </fieldset>
+    {message && <p role="status" className="mt-2">{message}</p>}
+    {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
+  </details>;
 }

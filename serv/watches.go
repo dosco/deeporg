@@ -298,6 +298,8 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			return nil, fmt.Errorf("gj_watch %s is server-managed; use flow_review_json or action_review_json", field)
 		}
 	}
+	_, explicitStatus := root.Input["status"]
+	resumeByID := root.Operation == "update" && !explicitStatus && boolInput(root.Input, "enabled", false)
 	if root.Operation == "update" && strings.TrimSpace(stringInput(root.Input, "name", "")) == "" {
 		input, err := h.completeWatchUpdateInput(ctx, root, ownerID)
 		if err != nil {
@@ -408,7 +410,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	if deliveryJSON, err = s.resolveWatchRoutineProfile(ctx, deliveryJSON); err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
 	}
-	deliveryJSON, _, _, err = normalizeWatchDeliveryJSON(deliveryJSON)
+	deliveryJSON, delivery, _, err := normalizeWatchDeliveryJSON(deliveryJSON)
 	if err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
 	}
@@ -490,6 +492,16 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	status := watchStatus(stringInput(root.Input, "status", statusDefault))
 	enabled := boolInput(root.Input, "enabled", enabledDefault)
+	if report := delivery.Agent.Report; report != nil {
+		if !scheduled || metered || enrichEnabled || conditionJS != "" || taskID != "" || !s.threadsEnabled() {
+			return nil, fmt.Errorf("document reports require a standalone schedule and threads")
+		}
+		// An automatic pause sets both fields. The console resumes by ID
+		// with just enabled=true. Recheck the report before activating it.
+		if resumeByID && status == "paused" {
+			status = "active"
+		}
+	}
 	resumeIntent := status == "active" && enabled
 	_, statusSpecified := root.Input["status"]
 	_, enabledSpecified := root.Input["enabled"]
@@ -565,6 +577,13 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			enabled = true
 		}
 		delete(evidenceMap, watchReviewResumeKey)
+	}
+	// Check the final state, including any resume after review. The owner
+	// can still disable an unchanged schedule after losing document access.
+	if report := delivery.Agent.Report; report != nil && (enabled || existing == nil || deliveryJSON != jsonMapString(existing, "delivery_json")) {
+		if _, err := s.scheduledDocument(ctx, *report); err != nil {
+			return nil, err
+		}
 	}
 	if err := h.validateWatchCycle(ctx, id, lifecycle, status, enabled,
 		watchedWatchIDsFromEvidence(evidenceMap)); err != nil {

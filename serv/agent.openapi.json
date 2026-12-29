@@ -3772,6 +3772,10 @@
                     },
                     {
                       "properties": {
+                        "can_schedule": {
+                          "description": "The owner can schedule a report from the current revision",
+                          "type": "boolean"
+                        },
                         "captures": {
                           "items": {
                             "description": "Frozen report reference",

@@ -1,0 +1,128 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+)
+
+// Only references leave the document store. The reviewed capture supplies
+// the dates and control inputs, never the results for a subsequent run.
+type scheduledDocumentReport struct {
+	gjagent.DocumentRef
+	Capture string `json:"capture"`
+}
+
+func parseScheduledDocumentReport(raw string) (*scheduledDocumentReport, error) {
+	var d struct {
+		Kind   string                  `json:"kind"`
+		Report scheduledDocumentReport `json:"report"`
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&d) != nil || d.Report.ID == "" || d.Report.Revision < 1 || d.Report.Capture == "" {
+		return nil, errors.New("document delivery requires a saved report with id, revision and capture")
+	}
+	return &d.Report, nil
+}
+
+func (cfg watchDeliveryConfig) threadDelivery() bool {
+	return cfg.Kind == "agent" || cfg.Kind == "document"
+}
+
+func (cfg watchAgentConfig) deliveryKind() string {
+	if cfg.Report != nil {
+		return "document"
+	}
+	return "agent"
+}
+
+func (s *graphjinService) scheduledDocument(ctx context.Context, report scheduledDocumentReport) (documentView, error) {
+	if !s.documentAllowed(ctx, systemActionInsert) || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) || isAgentCaller(ctx) || runOriginFrom(ctx).RunAsID != "" {
+		return documentView{}, errDocumentAccess
+	}
+	v, err := s.loadDocument(ctx, s.reviewNamespace(ctx), report.DocumentRef)
+	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision {
+		return documentView{}, errDocumentAccess
+	}
+	return s.openCapture(ctx, v, report.Capture)
+}
+
+type documentReportRunner struct {
+	s      *graphjinService
+	def    watchRuntimeDefinition
+	event  watchDeliveryEvent
+	report scheduledDocumentReport
+}
+
+// Check the live schedule as well as the event. A queued delivery can
+// outlive an edit, pause, or replacement of its original watch.
+func (r documentReportRunner) current(ctx context.Context) (map[string]any, bool) {
+	owner, ok := artifactUserID(ctx)
+	if !ok || owner != r.event.OwnerID || workAccountID(ctx) != r.event.AccountID || r.event.WatchID != r.def.ID {
+		return nil, false
+	}
+	row, err := r.s.internalWatchStoreRow(ctx, r.def.ID)
+	schedule := mapFromAny(mapFromAny(parseJSONValue(r.event.EvidenceJSON))["schedule"])
+	return row, err == nil && row != nil && watchRowRunnable(row) &&
+		matchesThreadOwner(row, r.event.OwnerID, r.event.AccountID) &&
+		stringMapValue(row, "schedule_cron") != "" &&
+		stringMapValue(row, "schedule_cron") == stringMapValue(schedule, "cron") &&
+		stringMapValue(row, "schedule_tz") == stringMapValue(schedule, "timezone") &&
+		jsonMapString(row, "delivery_json") == r.event.DeliveryJSON &&
+		core.SourceAccessStillCurrent(ctx)
+}
+
+func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjagent.Response, error) {
+	var empty gjagent.Response
+	row, ok := r.current(ctx)
+	if !ok {
+		return empty, errDocumentAccess
+	}
+	v, err := r.s.scheduledDocument(ctx, r.report)
+	if err != nil {
+		if pauseErr := r.s.pauseWatchForReview(ctx, row, watchReviewPending); pauseErr != nil {
+			return empty, pauseErr
+		}
+		return gjagent.Response{Status: gjagent.StatusBlocked, Answer: "This schedule is paused. Check access and schedule a saved report from the current revision."}, nil
+	}
+	// A replica can take over after the report committed but before the
+	// thread checkpoint. The same event always points to the same capture.
+	id := documentHash("scheduled", r.event.ID, r.report)[:32]
+	done := gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Your scheduled report is ready.", Document: &r.report.DocumentRef,
+		Evidence: map[string]any{"document_capture": id}}
+	target := v
+	target.Snapshot = documentSnapshot{}
+	if _, err := r.s.openCapture(ctx, target, id); err == nil {
+		return done, nil
+	} else if !errors.Is(err, errDocumentAccess) {
+		return empty, err
+	}
+	ns := r.s.reviewNamespace(ctx)
+	live, err := r.s.executeDocument(ctx, ns, v.Document, documentCommand{Action: "capture", Period: v.Snapshot.Period, Inputs: v.Snapshot.Inputs}, v.Access.Grant)
+	if err != nil {
+		return empty, errDocumentRead
+	}
+	// The document journal commits the capture and checkpoint in one
+	// transaction under the run lease. Only the reference enters the journal.
+	_, err = gjagent.CheckpointContext(ctx, documentCheckpoint, id, true, func(ctx context.Context) (string, error) {
+		if _, ok := r.current(ctx); !ok {
+			return "", errDocumentAccess
+		}
+		access, head, err := r.s.documentAccessFor(ctx, ns, v.Document.ID)
+		if err != nil || head != v.Head || access.Role != docOwner {
+			return "", errDocumentAccess
+		}
+		live.Access = access
+		_, err = r.s.storeDocumentCapture(ctx, live, id)
+		return id, err
+	})
+	if err != nil {
+		return empty, errDocumentRead
+	}
+	return done, nil
+}

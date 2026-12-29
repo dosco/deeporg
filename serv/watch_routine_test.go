@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
 )
@@ -152,6 +153,14 @@ func TestWatchRoutineAnswersInItsAgentsHomeThread(t *testing.T) {
 	bob := profileUserCtx("bob", "acct_1")
 	cp := newArtifactControlPlane(svc)
 	ops := addProfile(t, cp, alice, "Ops", "Focus on late shipments.")["id"].(string)
+	svc.conf().Memory.Enabled = true
+	if _, err := svc.saveBotMemory(alice, ops, "Check the Seattle queue."); err != nil {
+		t.Fatal(err)
+	}
+	store := graphLeadStore{s: svc}
+	if _, err := store.Remember(alice, "Personal note outside Ops."); err != nil {
+		t.Fatal(err)
+	}
 	bobs := addProfile(t, cp, bob, "Bob's", "")["id"].(string)
 	setOpenOrders(t, db, 1)
 
@@ -206,6 +215,10 @@ func TestWatchRoutineAnswersInItsAgentsHomeThread(t *testing.T) {
 	if got := runThreadProfile(runner.ctx); got != ops {
 		t.Fatalf("run context profile = %q, want %s", got, ops)
 	}
+	notes, err := store.RecallMemories(context.WithoutCancel(runner.ctx), "", 5)
+	if err != nil || len(notes) != 1 || notes[0].Content != "Check the Seattle queue." {
+		t.Fatalf("routine bot memory = %+v, %v", notes, err)
+	}
 	messages, err := svc.threadMessages(alice, home)
 	if err != nil || len(messages) != 2 || messages[1]["content"] != "No change was proposed.\n\n"+runner.resp.Answer {
 		t.Fatalf("home thread messages = %+v err %v", messages, err)
@@ -238,6 +251,9 @@ func TestWatchRoutineAnswersInItsAgentsHomeThread(t *testing.T) {
 	}
 	if messages, err := svc.threadMessages(alice, watchRoutineThreadID("alice", id)); err != nil || len(messages) != 2 {
 		t.Fatalf("fallback thread messages = %+v err %v", messages, err)
+	}
+	if notes, err := store.RecallMemories(context.WithoutCancel(runner.ctx), "", 5); err != nil || len(notes) != 0 {
+		t.Fatalf("removed bot fell back to personal memory: %+v, %v", notes, err)
 	}
 }
 
@@ -412,5 +428,31 @@ func TestWatchQueryNamesItsCatalogTables(t *testing.T) {
 	}
 	if ids := svc.catalogTableIDs(ctx, [][3]string{{"", "", "USERS"}, {"", "", "users"}}); len(ids) != 1 {
 		t.Fatalf("one table named twice = %v", ids)
+	}
+}
+
+func TestRoutineLeadRecallsOnlyTheSelectedBotsNotes(t *testing.T) {
+	s := newSQLiteThreadService(t)
+	s.conf().Memory.Enabled = true
+	s.conf().Agent.WriteApproval = gjagent.WriteApprovalOff
+	ctx := profileUserCtx("alice", "acct_1")
+	cp := newArtifactControlPlane(s)
+	bot := stringMapValue(addProfile(t, cp, ctx, "Ops", "Investigate order delays."), "id")
+	other := stringMapValue(addProfile(t, cp, ctx, "Billing", "Check payments."), "id")
+	for id, note := range map[string]string{bot: "The dispatch cutoff is noon.", other: "The billing mailbox is private."} {
+		if _, err := s.saveBotMemory(ctx, id, note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (graphLeadStore{s: s}).Remember(ctx, "My personal travel plans."); err != nil {
+		t.Fatal(err)
+	}
+	model := &leadModelClient{responses: []ax.Value{leadCode(`final("Checked orders.")`), leadAnswers("Checked orders.")}}
+	s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
+	fireRoutine(t, s, ctx, map[string]any{"kind": "agent", "profile": bot, "prompt": "Check the dispatch queue."})
+	prompt := strings.Join(model.requests, " ")
+	if !strings.Contains(prompt, "The dispatch cutoff is noon.") || !strings.Contains(prompt, "Investigate order delays.") ||
+		strings.Contains(prompt, "billing mailbox") || strings.Contains(prompt, "personal travel") {
+		t.Fatalf("incorrect routine memory in %d lead requests", len(model.requests))
 	}
 }

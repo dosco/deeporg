@@ -289,10 +289,14 @@ func (s *graphjinService) captureDocument(ctx context.Context, v documentView, d
 	if digest == "" || digest != v.Snapshot.Digest {
 		return documentView{}, errDocumentConflict
 	}
-	if !s.documentAllowed(ctx, systemActionInsert) || !s.checkDocumentEvidence(ctx, v.Document, v.evidence) {
+	return s.storeDocumentCapture(ctx, v, taskRandomHex())
+}
+
+func (s *graphjinService) storeDocumentCapture(ctx context.Context, v documentView, id string) (documentView, error) {
+	if v.Access.Role != docOwner || !s.documentAllowed(ctx, systemActionInsert) || !s.checkDocumentEvidence(ctx, v.Document, v.evidence) {
 		return documentView{}, errDocumentAccess
 	}
-	v.Capture = taskRandomHex()
+	v.Capture = id
 	v.Snapshot.Mode = "frozen"
 	body, err := json.Marshal(v.Snapshot)
 	if err != nil {

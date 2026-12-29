@@ -430,6 +430,7 @@ var mutationSyntaxReference = MutationSyntaxReference{
 	},
 	Examples: []QueryExample{
 		{Description: "Simple insert", Query: "mutation { users(insert: { email: $email }) { id } }"},
+		{Description: "An owner schedules a private copy of a saved report with fixed dates and inputs. Only available outside agent runs.", Query: `mutation Schedule($input: gj_watchInput!) { gj_watch(insert: $input) { id next_fire_at routine_thread_id } }`, Variables: `{"input":{"name":"weekly_orders","schedule":{"cron":"0 9 * * 1","timezone":"UTC"},"delivery_json":{"kind":"document","report":{"id":"DOCUMENT_ID","revision":1,"capture":"CAPTURE_ID"}}}}`},
 		{Description: "Insert or return the existing row unchanged", Query: "mutation { users(insert: { email: $email, name: $name }, on_conflict: get) { id email name } }"},
 		{Description: "Bulk insert", Query: "mutation { products(insert: $items) { id name } }", Variables: `{"items": [{"name": "A", "price": 10}, {"name": "B", "price": 20}]}`},
 		{Description: "Insert with nested create", Query: "mutation { purchases(insert: { quantity: 1, product: { name: $name, price: $price } }) { id } }"},

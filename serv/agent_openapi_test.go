@@ -218,7 +218,7 @@ const agentSSEDescription = "With `Accept: text/event-stream` the turn streams a
 // switch a path needs; the served spec keeps only the paths that are on.
 func agentOpenAPIPaths() map[string]any {
 	agentTag := []string{"agent"}
-	documentContent := jsonContent(map[string]any{"oneOf": []any{ref("AgentDocumentView"), ref("AgentDocumentActionReceipt"), ref("AgentDocumentPage"), ref("AgentDocumentAudience"), ref("AgentDocumentStatus"), objectOf(map[string]any{"head": prop("integer", "Latest revision"), "captures": arrayOf(prop("object", "Frozen report reference"))}, "head", "captures")}})
+	documentContent := jsonContent(map[string]any{"oneOf": []any{ref("AgentDocumentView"), ref("AgentDocumentActionReceipt"), ref("AgentDocumentPage"), ref("AgentDocumentAudience"), ref("AgentDocumentStatus"), objectOf(map[string]any{"head": prop("integer", "Latest revision"), "captures": arrayOf(prop("object", "Frozen report reference")), "can_schedule": prop("boolean", "The owner can schedule a report from the current revision")}, "head", "captures")}})
 	documentContent["text/event-stream"] = map[string]any{"schema": prop("string", "Subscribe for query invalidations or collaborate for presence frames containing session, head and active cursors. Read content through live.")}
 	body := func(schema any) map[string]any {
 		return map[string]any{"required": true, "content": jsonContent(schema)}

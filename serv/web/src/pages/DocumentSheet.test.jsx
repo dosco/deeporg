@@ -204,3 +204,29 @@ it("opens the original passage using Unicode offsets even after a line break",as
   expect(screen.getByText("Ask about text")).toBeEnabled();
   expect(screen.queryByText("Edit selection")).toBeNull();
 });
+
+it("schedules the reviewed capture without copying its private results into the watch", async () => {
+  const user = userEvent.setup();
+  let input, enabled = true;
+  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+    const cmd = JSON.parse(options.body);
+    if (cmd.action === "history") return Response.json({ head: 2, can_schedule: true, captures: [{ id: "report", revision: 2 }] });
+    if (cmd.action === "frozen") return Response.json(view(499, true));
+    expect(url).toBe("/api/v1/graphql");
+    input = cmd.variables.input;
+    return Response.json({data:{gj_watch:{id:"w1",enabled,next_fire_at:"2026-06-01T12:00:00Z"}}});
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} writable />);
+  await user.click(await screen.findByText("Schedule this report"));
+  await user.selectOptions(screen.getByLabelText("Repeat"), "Weekdays");
+  fireEvent.change(screen.getByLabelText("Time"), {target:{value:"08:15"}});
+  fireEvent.change(screen.getByLabelText("Time zone"), {target:{value:"America/Vancouver"}});
+  await user.click(screen.getByText("Save schedule"));
+  expect(await screen.findByText(/Next report on/)).toBeInTheDocument();
+  expect(input).toEqual({name:"Report report",schedule:{cron:"15 8 * * 1-5",timezone:"America/Vancouver"},
+    delivery_json:{kind:"document", report:{...target,capture:"report"}}});
+  enabled = false;
+  await user.click(screen.getByText("Save schedule"));
+  expect(await screen.findByText(/still paused/)).toBeInTheDocument();
+  expect(screen.queryByText(/Next report on/)).toBeNull();
+});

@@ -1449,7 +1449,11 @@ function ChatMessage({ message, onDocument, onSelection, onSaveDocument, reviewQ
         </Bubble>
         {!isUser && response?.display?.length > 0 && <AnswerDisplays hints={response.display} />}
         {!isUser && onDocument && response?.document && (
-          <Button type="button" variant="outline" size="sm" onClick={() => onDocument(response.document)}>Open document · Revision {response.document.revision}</Button>
+          <Button type="button" variant="outline" onClick={() => onDocument(response.evidence?.document_capture
+            ? { ...response.document, capture: response.evidence.document_capture }
+            : response.document)}>
+            {response.evidence?.document_capture ? "Open saved report" : "Open document"} · Revision {response.document.revision}
+          </Button>
         )}
         {!isUser && onSelection && response?.document_selection && (
           <div className="flex flex-wrap items-center gap-2 text-xs">

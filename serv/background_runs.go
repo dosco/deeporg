@@ -92,7 +92,7 @@ func (s *graphjinService) backgroundOwner(in chatInput) (context.Context, string
 			a.event = watchDeliveryEventFromRow(event)
 			a.event.claim = stringMapValue(event, "delivery_status")
 			delivery, ok, err := parseWatchDeliveryConfig(a.event.DeliveryJSON)
-			if err != nil || !ok || delivery.Kind != "agent" || delivery.Agent.Profile != origin.Profile || !strings.HasPrefix(a.event.claim, "sending:") {
+			if err != nil || !ok || !delivery.threadDelivery() || delivery.Agent.Profile != origin.Profile || !strings.HasPrefix(a.event.claim, "sending:") {
 				return nil, "", errChatAccess
 			}
 			a.cfg = delivery.Agent
