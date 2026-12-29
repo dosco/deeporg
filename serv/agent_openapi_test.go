@@ -48,12 +48,19 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
-	reflect.TypeOf(effectiveAccess{}):    "AgentEffectiveAccess",
-	reflect.TypeOf(accessItem{}):         "AgentAccessItem",
-	reflect.TypeOf(extensionCommand{}):   "AgentExtensionCommand",
-	reflect.TypeOf(extensionDirectory{}): "AgentExtensionDirectory",
-	reflect.TypeOf(extensionView{}):      "AgentExtensionView",
-	reflect.TypeOf(connectorSignIn{}):    "AgentConnectorSignIn",
+	reflect.TypeOf(capabilityKind{}):        "AgentCapabilityKind",
+	reflect.TypeOf(capabilityRule{}):        "AgentCapabilityRule",
+	reflect.TypeOf(connectorHealth{}):       "AgentConnectorHealth",
+	reflect.TypeOf(capabilityActivity{}):    "AgentCapabilityActivity",
+	reflect.TypeOf(capabilityEvent{}):       "AgentCapabilityEvent",
+	reflect.TypeOf(capabilityConnection{}):  "AgentCapabilityConnection",
+	reflect.TypeOf(capabilityConnections{}): "AgentCapabilityConnections",
+	reflect.TypeOf(effectiveAccess{}):       "AgentEffectiveAccess",
+	reflect.TypeOf(accessItem{}):            "AgentAccessItem",
+	reflect.TypeOf(extensionCommand{}):      "AgentExtensionCommand",
+	reflect.TypeOf(extensionDirectory{}):    "AgentExtensionDirectory",
+	reflect.TypeOf(extensionView{}):         "AgentExtensionView",
+	reflect.TypeOf(connectorSignIn{}):       "AgentConnectorSignIn",
 
 	reflect.TypeOf(legacyView{}):                "AgentLegacyView",
 	reflect.TypeOf(legacyEdit{}):                "AgentLegacyEdit",
@@ -248,8 +255,15 @@ func agentOpenAPIPaths() map[string]any {
 	extensions := func(name string) map[string]any {
 		return map[string]any{
 			"x-graphjin-feature": "profiles",
-			"get":                map[string]any{"operationId": "get" + name, "tags": agentTag, "summary": "List skills and MCP connectors by scope and target", "responses": map[string]any{"200": jsonResponse("Effective definitions and recommendations", ref("AgentExtensionDirectory"))}},
-			"post":               map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect", ref("AgentConnectorSignIn")), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
+			"get": map[string]any{"operationId": "get" + name, "tags": agentTag, "summary": "Read capabilities, activity or managed connections",
+				"parameters": []any{
+					map[string]any{"name": "view", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"activity", "connections"}}, "description": "Omit for the capability directory."},
+					map[string]any{"name": "id", "in": "query", "schema": text("Connector ID for managed connections")},
+					map[string]any{"name": "after", "in": "query", "schema": text("Next connection cursor")},
+					map[string]any{"name": "before", "in": "query", "schema": text("Next activity cursor")},
+				},
+				"responses": map[string]any{"200": jsonResponse("Current directory or requested page", map[string]any{"oneOf": []any{ref("AgentExtensionDirectory"), ref("AgentCapabilityActivity"), ref("AgentCapabilityConnections")}})}},
+			"post": map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect or check result", map[string]any{"oneOf": []any{ref("AgentConnectorSignIn"), objectOf(map[string]any{"status": text("Connection health")}, "status")}}), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
 		}
 	}
 	operating := func(name, scope string) map[string]any {

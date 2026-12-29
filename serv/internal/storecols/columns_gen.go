@@ -212,6 +212,40 @@ var BotMemories = struct {
 	UpdatedAt:  "updated_at",
 }
 
+var CapabilityActivity = struct {
+	gql.Table
+	ID           gql.Column[string]
+	AccountID    gql.Column[string]
+	Actor        gql.Column[string]
+	CapabilityID gql.Column[string]
+	Scope        gql.Column[string]
+	Connection   gql.Column[string]
+	Event        gql.Column[string]
+}{
+	Table:        gql.Table{Name: "capability_activity"},
+	ID:           "id",
+	AccountID:    "account_id",
+	Actor:        "actor",
+	CapabilityID: "capability_id",
+	Scope:        "scope",
+	Connection:   "connection",
+	Event:        "event",
+}
+
+var CapabilityRules = struct {
+	gql.Table
+	Scope        gql.Column[string]
+	CapabilityID gql.Column[string]
+	Version      gql.Column[string]
+	Settings     gql.Column[string]
+}{
+	Table:        gql.Table{Name: "capability_rules"},
+	Scope:        "scope",
+	CapabilityID: "capability_id",
+	Version:      "version",
+	Settings:     "settings",
+}
+
 var ChatReceiptCleanup = struct {
 	gql.Table
 	ID           gql.Column[string]
@@ -746,12 +780,16 @@ var McpConnectorGrants = struct {
 	Owner       gql.Column[string]
 	Revision    gql.Column[string]
 	Sealed      gql.Column[string]
+	AccountID   gql.Column[string]
+	MemberID    gql.Column[string]
 }{
 	Table:       gql.Table{Name: "mcp_connector_grants"},
 	ConnectorID: "connector_id",
 	Owner:       "owner",
 	Revision:    "revision",
 	Sealed:      "sealed",
+	AccountID:   "account_id",
+	MemberID:    "member_id",
 }
 
 var Messages = struct {

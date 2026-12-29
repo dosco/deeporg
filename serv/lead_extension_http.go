@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,10 +15,15 @@ import (
 )
 
 type extensionCommand struct {
+	RuleVersion    string   `json:"rule_version,omitempty"`
+	PersonalMode   string   `json:"personal_mode,omitempty"`
+	Limited        bool     `json:"limited,omitempty"`
+	Owner          string   `json:"owner,omitempty"`
+	Stamp          string   `json:"stamp,omitempty"`
 	LabelIDs       []string `json:"label_ids,omitempty"`
 	AccessRevision string   `json:"access_revision,omitempty"`
 	extensionDefinition
-	Action       string   `json:"action" jsonschema:"enum=create,enum=retarget,enum=recommend,enum=withdraw,enum=publish,enum=decline,enum=delete,enum=connect,enum=authorize,enum=exchange,enum=select,enum=disconnect"`
+	Action       string   `json:"action" jsonschema:"enum=create,enum=retarget,enum=recommend,enum=withdraw,enum=publish,enum=decline,enum=delete,enum=connect,enum=authorize,enum=exchange,enum=select,enum=disconnect,enum=check,enum=suspend,enum=resume,enum=personal_policy,enum=tool_policy,enum=revoke,enum=revoke_all"`
 	Scope        string   `json:"scope,omitempty"`
 	ID           string   `json:"id,omitempty"`
 	Revision     string   `json:"revision,omitempty"`
@@ -32,6 +36,8 @@ type extensionCommand struct {
 	Version      string   `json:"version,omitempty"`
 }
 type extensionDirectory struct {
+	Kinds        []capabilityKind    `json:"kinds,omitempty"`
+	Defaults     capabilityRule      `json:"defaults"`
 	LabelOptions *skillTargetAccount `json:"label_options,omitempty"`
 	Editable     []string            `json:"editable"`
 	Extensions   []extensionView     `json:"extensions"`
@@ -44,9 +50,7 @@ func (s *graphjinService) extensionScopes(ctx context.Context) []string {
 	if m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok && (admin || m.Role == "admin") {
 		out = append(out, "account")
 	}
-	if admin {
-		out = append(out, "installation")
-	}
+
 	return out
 }
 
@@ -86,21 +90,52 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 	st, err := s.extensionStore(ctx)
 	st.setup = r.URL.Path == setupExtensions
 	if err != nil || st.setup && !s.installationAdmin(ctx) || isAgentCaller(ctx) || !consoleSameOrigin(r) {
-		workspaceError(w, 403, "Extensions are unavailable.")
+		workspaceError(w, 403, "Capabilities are unavailable.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	var defaults capabilityRule
+	st.defaults = &defaults
 	defs, err := st.definitions(ctx)
 	if err != nil {
-		workspaceError(w, 503, "Could not load extensions.")
+		workspaceError(w, 503, "Could not load capabilities.")
 		return
 	}
 	editable := s.extensionScopes(ctx)
 	if st.setup {
 		editable = []string{"installation"}
 	}
-	dir := extensionDirectory{Editable: editable, Extensions: defs}
+	dir := extensionDirectory{Editable: editable, Extensions: defs, Defaults: defaults, Kinds: capabilityKinds}
+	if r.Method == "GET" && r.URL.Query().Get("view") != "" {
+		query := r.URL.Query()
+		switch query.Get("view") {
+		case "activity":
+			out, err := st.activity(ctx, defs, slices.Contains(editable, "account"), query.Get("before"))
+			if err != nil {
+				workspaceError(w, 503, "Could not load activity.")
+				return
+			}
+			writeJSONStatus(w, 200, out)
+		case "connections":
+			idx := slices.IndexFunc(defs, func(v extensionView) bool {
+				return v.ID == query.Get("id") && v.Kind == "mcp" && st.governable(v, editable) && (st.setup || v.CredentialScope != "installation")
+			})
+			if idx < 0 {
+				workspaceError(w, 404, "Connector unavailable.")
+				return
+			}
+			out, err := st.connections(ctx, defs[idx], query.Get("after"))
+			if err != nil {
+				workspaceError(w, 503, "Could not load connections.")
+				return
+			}
+			writeJSONStatus(w, 200, out)
+		default:
+			workspaceError(w, 400, "Unknown view.")
+		}
+		return
+	}
 	if r.Method == "GET" && slices.Contains(editable, "account") && s.workspaceDirectory != nil {
 		m := ctx.Value(workspaceContextKey{}).(workspaceMembership)
 		targets, e := st.directory.skillTargets(ctx, m.ID, false)
@@ -120,23 +155,41 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		for _, v := range defs {
 			v.Restricted = !v.allows(workspaceScope(ctx).label)
 			manager := slices.Contains(editable, v.Scope)
+			v.CanGovern = st.governable(v, editable)
 			if v.Restricted && !manager {
 				continue
 			}
 			if v.Kind == "mcp" {
 				v.ConnectionLocked = !v.canConnect(ctx, st, editable)
 				if !v.ConnectionLocked || !st.setup && !v.Restricted {
-					if _, err := st.grant(ctx, &v); err != nil {
+					g, err := st.grant(ctx, &v)
+					if err != nil {
 						workspaceError(w, 503, "Could not load connector access.")
 						return
 					}
 					v.Connected = v.Revision != "" && len(v.Tools) > 0
+					if !v.ConnectionLocked || v.CredentialScope == "account" {
+						v.Health, err = st.health(ctx, v, g)
+						if err != nil {
+							workspaceError(w, 503, "Could not load connection status.")
+							return
+						}
+					}
 					if v.ConnectionLocked {
 						v.Revision = ""
 						v.Available = nil
+						v.BlockedTools = nil
+						if v.Health != nil {
+							v.Health.LastSuccess = ""
+							v.Health.Checked = ""
+						}
 						v.Tools = nil
 					}
 				}
+			}
+			if !v.CanGovern {
+				v.Rule = nil
+				v.Inherited = nil
 			}
 			if !manager {
 				v.LabelIDs = nil
@@ -165,12 +218,33 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 	switch in.Action {
 	case "create", "authorize", "connect", "exchange":
 		action = systemActionInsert
-	case "delete", "disconnect":
+	case "delete", "disconnect", "revoke", "revoke_all":
 		action = systemActionDelete
 	}
 	if !s.nativeSystemRootAccess(ctx, artifactsRootTable, action) {
-		workspaceError(w, 403, "Extension changes are unavailable.")
+		workspaceError(w, 403, "Capability changes are unavailable.")
 		return
+	}
+	st.audit = &capabilityEvent{ID: in.ID, Action: in.Action}
+	if in.Action == "personal_policy" {
+		if !st.setup {
+			workspaceError(w, 403, "Only setup admins can change installation policy.")
+			return
+		}
+		st.audit.ID, st.audit.Scope = personalRuleID, "installation"
+		if st.govern(ctx, extensionView{}, in) != nil {
+			workspaceError(w, 409, "Refresh and check the current policy.")
+			return
+		}
+		s.extensionsChanged(ctx, "installation")
+		w.WriteHeader(204)
+		return
+	}
+	if in.Action == "publish" || in.Action == "create" {
+		if err := (&capabilityRule{}).setTools(in, nil); err != nil {
+			workspaceError(w, 400, "Check the allowed tool names.")
+			return
+		}
 	}
 	switch in.Action {
 	case "recommend", "withdraw", "publish", "decline":
@@ -182,31 +256,22 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		return
 	}
 	if in.Action == "create" {
-		if !slices.Contains(editable, in.Scope) || !s.extensionWritable(in.Kind) {
-			workspaceError(w, 403, "Cannot add an extension in this scope.")
+		if !slices.Contains(editable, in.Scope) || !s.extensionWritable(in.Kind) || in.Limited && (in.Kind != "mcp" || in.Scope == "personal") {
+			workspaceError(w, 403, "Cannot add a capability in this scope.")
 			return
 		}
 		in.Name = strings.Join(strings.Fields(in.Name), " ")
 		if !slices.Contains(extensionTargets, in.Target) {
-			workspaceError(w, 409, "Choose where this extension is available.")
+			workspaceError(w, 409, "Choose where this capability is available.")
 			return
 		}
-		switch in.Kind {
-		case "skill":
-			in.Description = strings.TrimSpace(in.Description)
-			in.Content = strings.TrimSpace(in.Content)
-			if validateSkillText(in.Name, in.Description, in.Content) != nil || in.URL+in.Auth+in.ClientID+in.Scopes != "" {
-				workspaceError(w, 400, "Enter a skill name, description and instructions.")
-				return
-			}
-		case "mcp":
-			u, e := url.Parse(in.URL)
-			if st.key == "" || in.Name == "" || len(in.Name) > 80 || in.Content+in.Description != "" || e != nil || !connectorURL(in.URL) || u.RawQuery != "" || len(in.ClientID) > 512 || len(in.Scopes) > 512 || !slices.Contains([]string{"none", "bearer", "oauth"}, in.Auth) || in.Auth != "oauth" && (in.ClientID != "" || in.Scopes != "") {
-				workspaceError(w, 400, "Use a name, a public HTTPS endpoint without credentials or query parameters, a supported sign-in method and a configured store key.")
-				return
-			}
-		default:
-			workspaceError(w, 400, "Unknown extension kind.")
+		kind := capabilityType(in.Kind)
+		if kind == nil || !kind.validate(&in, st) {
+			workspaceError(w, 400, "Check the capability name, content and connection settings.")
+			return
+		}
+		if in.Kind == "mcp" && defaults.PersonalMode == "shared" && (in.Scope == "personal" || in.CredentialScope == "" || in.CredentialScope == "personal") {
+			workspaceError(w, 403, "Setup requires a shared connection.")
 			return
 		}
 		id, err := st.create(ctx, in)
@@ -215,11 +280,11 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 			return
 		}
 		if err == errSkillChanged {
-			workspaceError(w, 409, "Check your access and choose a unique name and endpoint. Each level can have up to 64 extensions.")
+			workspaceError(w, 409, "Check your access and choose a unique name and endpoint. Each level can have up to 64 capabilities.")
 			return
 		}
 		if err != nil {
-			workspaceError(w, 503, "Could not save the extension.")
+			workspaceError(w, 503, "Could not save the capability.")
 			return
 		}
 		s.extensionsChanged(ctx, in.Scope)
@@ -228,12 +293,45 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 	}
 	i := slices.IndexFunc(defs, func(v extensionView) bool { return v.ID == in.ID })
 	if i < 0 || !defs[i].allows(workspaceScope(ctx).label) && !slices.Contains(editable, defs[i].Scope) {
-		workspaceError(w, 404, "Extension unavailable.")
+		workspaceError(w, 404, "Capability unavailable.")
 		return
 	}
 	v := defs[i]
 	if !s.extensionWritable(v.Kind) {
-		workspaceError(w, 403, "This extension type is locked.")
+		workspaceError(w, 403, "This capability type is locked.")
+		return
+	}
+	st.audit.Scope = v.Scope
+	switch in.Action {
+	case "suspend", "resume", "tool_policy", "revoke", "revoke_all":
+		if !st.governable(v, editable) {
+			workspaceError(w, 403, "Only the responsible admin can change this policy.")
+			return
+		}
+		if in.Version != v.Version {
+			workspaceError(w, 409, "Capability changed. Refresh first.")
+			return
+		}
+		var err error
+		if in.Action == "revoke" || in.Action == "revoke_all" {
+			if v.Kind != "mcp" || !st.setup && v.CredentialScope == "installation" {
+				workspaceError(w, 403, "Only the responsible admin can revoke this connection.")
+				return
+			}
+			err = st.revoke(ctx, v, in)
+		} else {
+			err = st.govern(ctx, v, in)
+		}
+		if err != nil {
+			workspaceError(w, 409, "Check the current policy and permitted tools. Refresh before retrying.")
+			return
+		}
+		scope := "account"
+		if st.setup {
+			scope = "installation"
+		}
+		s.extensionsChanged(ctx, scope)
+		w.WriteHeader(204)
 		return
 	}
 	if in.Action == "retarget" {
@@ -241,8 +339,12 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 			workspaceError(w, 403, "Cannot change this scope.")
 			return
 		}
+		if v.Kind == "mcp" && defaults.PersonalMode == "shared" && in.CredentialScope == "personal" {
+			workspaceError(w, 403, "Setup requires a shared connection.")
+			return
+		}
 		if v.Version != in.Version || v.Status == skillRecommended || v.Inactive != "" || !slices.Contains(extensionTargets, in.Target) || st.retarget(ctx, v, in) != nil {
-			workspaceError(w, 409, "Refresh and check the latest extension settings.")
+			workspaceError(w, 409, "Refresh and check the latest capability settings.")
 			return
 		}
 		s.extensionsChanged(ctx, v.Scope)
@@ -251,11 +353,11 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 	}
 	if in.Action == "delete" {
 		if !slices.Contains(editable, v.Scope) || in.Version != v.Version {
-			workspaceError(w, 403, "Cannot remove this extension.")
+			workspaceError(w, 403, "Cannot remove this capability.")
 			return
 		}
 		if err := st.remove(ctx, v); err != nil {
-			workspaceError(w, 409, "Could not remove extension.")
+			workspaceError(w, 409, "Could not remove capability.")
 			return
 		}
 		s.extensionsChanged(ctx, v.Scope)
@@ -273,7 +375,7 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 }
 
 func (s *graphjinService) serveConnection(ctx context.Context, st extensionStore, w http.ResponseWriter, r *http.Request, c *http.Client, v extensionView, in extensionCommand) {
-	if v.Kind != "mcp" || st.key == "" || (v.Inactive != "" && in.Action != "disconnect") {
+	if v.Kind != "mcp" || st.key == "" || ((v.Blocked != "" || v.Inactive != "") && in.Action != "disconnect") {
 		workspaceError(w, 403, "Connector unavailable.")
 		return
 	}
@@ -283,6 +385,21 @@ func (s *graphjinService) serveConnection(ctx context.Context, st extensionStore
 		return
 	}
 	switch in.Action {
+	case "check":
+		if v.Revision == "" {
+			workspaceError(w, 409, "Connect first.")
+			return
+		}
+		started := time.Now()
+		st.audit = nil
+		probeErr := st.probe(ctx, c, &v, g)
+		if st.observe(ctx, v, "check", "", started, probeErr) != nil {
+			workspaceError(w, 503, "Could not record connection status.")
+			return
+		}
+		s.extensionsChanged(ctx, v.CredentialScope)
+		writeJSONStatus(w, 200, map[string]string{"status": healthOutcome(probeErr)})
+		return
 	case "authorize":
 		if v.Auth != "oauth" {
 			workspaceError(w, 400, "Choose an OAuth connector.")
@@ -322,13 +439,14 @@ func (s *graphjinService) serveConnection(ctx context.Context, st extensionStore
 			return
 		}
 		g.Catalog = tools
+		g.Instance = taskRandomHex()
 	case "select":
 		if v.Revision == "" || len(in.Tools) > 8 {
 			workspaceError(w, 400, "Connect first and choose up to eight tools.")
 			return
 		}
 		for i, name := range in.Tools {
-			if !slices.Contains(v.Available, name) || slices.Contains(in.Tools[:i], name) {
+			if !v.permitsTool(name) || !slices.Contains(v.Available, name) || slices.Contains(in.Tools[:i], name) {
 				workspaceError(w, 400, "Choose available tools.")
 				return
 			}

@@ -516,11 +516,38 @@ it("names the affected audience before disconnecting installation access", async
     }] } };
   });
   renderPage(admin);
-  fireEvent.click(await screen.findByText("Manage extensions"));
+  fireEvent.click(await screen.findByText("Manage capabilities"));
   fireEvent.click(await screen.findByText("Tools and settings"));
   fireEvent.click(screen.getByText("Disconnect"));
   expect(screen.getByText("Disconnect Handbook for all accounts?")).toBeInTheDocument();
   expect(changes).toEqual([]);
   fireEvent.click(screen.getByText("Confirm disconnect"));
   await waitFor(() => expect(changes).toEqual([{ action: "disconnect", id: "company", version: "9", revision: "r5" }]));
+});
+
+it("makes the installation impact clear before changing server policy or suspending a capability", async () => {
+  const changes = [];
+  stubFetch((method, url, options) => {
+    if (!url.endsWith("/extensions")) return { status: 200, body: details };
+    if (method === "POST") changes.push(JSON.parse(options.body));
+    return { status: 200, body: { defaults: { version: "p1", personal_mode: "open" }, editable: ["installation"], extensions: [{
+      id: "docs", name: "Docs", scope: "installation", kind: "mcp", auth: "oauth", target: "all", version: "7",
+      can_govern: true, connection_locked: true, rule: { version: "r2" },
+    }] } };
+  });
+  renderPage(admin);
+  fireEvent.click(await screen.findByText("Manage capabilities"));
+  fireEvent.click(await screen.findByText("Connections"));
+  fireEvent.click(screen.getByText(/Server policy ·/));
+  fireEvent.click(screen.getByLabelText(/Approved servers only/));
+  expect(screen.getByText(/changes access across all accounts/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Save server policy"));
+  await screen.findByText("Server policy saved.");
+  expect(changes[0]).toEqual({ action: "personal_policy", personal_mode: "managed", rule_version: "p1" });
+  fireEvent.click(screen.getByText("Manage"));
+  fireEvent.click(screen.getByText("Suspend"));
+  expect(screen.getByText(/Pause Docs for all accounts/)).toBeInTheDocument();
+  expect(changes).toHaveLength(1);
+  fireEvent.click(screen.getByText("Confirm suspend"));
+  await waitFor(() => expect(changes[1]).toMatchObject({ action: "suspend", id: "docs", rule_version: "r2" }));
 });

@@ -116,8 +116,11 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 	v := list(member).Extensions[0]
 	send(member, extensionCommand{Action: "recommend", ID: v.ID, Version: v.Version}, 204)
 	proposal := list(admin).Reviews[0]
-	send(admin, extensionCommand{Action: "publish", ID: proposal.ID, Version: proposal.Version, LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Audience: "labels", CredentialScope: "account"}}, 204)
+	send(admin, extensionCommand{Action: "publish", ID: proposal.ID, Version: proposal.Version, Limited: true, Tools: []string{"count_cases"}, LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Audience: "labels", CredentialScope: "account"}}, 204)
 	v = list(admin).Extensions[0]
+	if v.Rule == nil || !v.Rule.Limited || !slices.Equal(v.Rule.Allowed, []string{"count_cases"}) {
+		t.Fatal("approval lost the tool limit")
+	}
 	if !v.Restricted || v.ConnectionLocked || len(list("member").Extensions) != 0 {
 		t.Fatal("wrong management or label boundary")
 	}
@@ -162,6 +165,10 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 	}
 	send(member, extensionCommand{Action: "authorize", ID: v.ID, Version: v.Version}, 403)
 	v = connect(admin, v)
+	var probe map[string]string
+	if json.Unmarshal(send(admin, extensionCommand{Action: "check", ID: v.ID, Version: v.Version, Revision: v.Revision}, 200).Body.Bytes(), &probe) != nil || probe["status"] != "healthy" {
+		t.Fatal("manage-only admin could not check the connection", probe)
+	}
 	send(admin, extensionCommand{Action: "create", Scope: "account", LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Kind: "skill", Name: "Incident handoff", Description: "For the support shift", Content: instruction, Target: "selected", Audience: "labels"}}, 201)
 	defs := list(member).Extensions
 	i := slices.IndexFunc(defs, func(x extensionView) bool { return x.Kind == "skill" })
@@ -249,6 +256,26 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 	access(account, bot.ID, org, "")
 	access(other, "default", org, "connect")
 	turn(org, true)
+	// An upgraded installation has existing grants without account metadata.
+	// The account admin can still identify and revoke this membership's grant.
+	st, err := s.extensionStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rev, sealed string
+	if err := st.stmt(readConnectorGrant).Row(ctx, st.db, org.ID, st.owner).Scan(&rev, &sealed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.stmt(updateConnectorGrant).Exec(ctx, st.db, org.ID, st.owner, rev, rev, sealed, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var page capabilityConnections
+	resp := post(admin, account, path+"?view=connections&id="+org.ID, "GET", nil, 200)
+	if json.Unmarshal(resp.Body.Bytes(), &page) != nil || len(page.Connections) != 1 || page.Connections[0].Account != account || page.Connections[0].Member == "" {
+		t.Fatal("missing older grant", page)
+	}
+	send(admin, extensionCommand{Action: "revoke_all", ID: org.ID, Version: org.Version}, 204)
+	access(account, bot.ID, org, "connect")
 	send(installer, extensionCommand{Action: "delete", ID: org.ID, Version: org.Version}, 204)
 	access(account, bot.ID, v, "waiting_admin")
 	for _, item := range []extensionView{v, skill} {

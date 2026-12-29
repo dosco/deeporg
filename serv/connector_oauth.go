@@ -109,13 +109,13 @@ func (st extensionStore) signIn(ctx context.Context, c *http.Client, v extension
 	if err != nil {
 		return result, err
 	}
-	result.Continuation, err = sealStoredConfig(st.keyFor(v.ID, "oauth/"+v.Version), string(raw))
+	result.Continuation, err = sealStoredConfig(st.keyFor(v.ID, "oauth/"+v.Version+"/"+v.policyVersion), string(raw))
 	return result, err
 }
 
 func (st extensionStore) exchange(ctx context.Context, c *http.Client, v extensionView, in extensionCommand) (connectorGrant, error) {
 	var flow connectorFlow
-	raw, err := openStoredConfig(st.keyFor(v.ID, "oauth/"+v.Version), in.Continuation)
+	raw, err := openStoredConfig(st.keyFor(v.ID, "oauth/"+v.Version+"/"+v.policyVersion), in.Continuation)
 	if err != nil || json.Unmarshal([]byte(raw), &flow) != nil || !time.Now().Before(flow.Expires) || flow.Revision != v.Revision || in.State != flow.State || in.Code == "" ||
 		(flow.RequireIssuer || in.Issuer != "") && in.Issuer != flow.Issuer {
 		return connectorGrant{}, errConnector
@@ -132,13 +132,13 @@ func (st extensionStore) refresh(ctx context.Context, c *http.Client, v *extensi
 	if g.OAuth == nil || g.Token.Valid() {
 		return nil
 	}
-	if !st.current(ctx, *v) {
+	if !st.connectionCurrent(ctx, *v, false) {
 		return errConnector
 	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, c)
 	token, err := g.OAuth.TokenSource(ctx, g.Token).Token()
 	if err != nil || !token.Valid() || token.Type() != "Bearer" {
-		return errConnector
+		return errSignInRequired
 	}
 	g.Token = token
 	return st.save(ctx, v, *g)

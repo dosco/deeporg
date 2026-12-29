@@ -13,6 +13,9 @@
           "credential_scope": {
             "type": "string"
           },
+          "health": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
           },
@@ -361,6 +364,144 @@
             "type": "string"
           },
           "zone": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCapabilityEvent"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "member": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "stamp": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityConnections": {
+        "additionalProperties": false,
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCapabilityConnection"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "bot": {
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityKind": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityRule": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limited": {
+            "type": "boolean"
+          },
+          "personal_mode": {
+            "type": "string"
+          },
+          "suspended": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConnectorHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "type": "string"
+          },
+          "last_success": {
+            "type": "string"
+          },
+          "status": {
             "type": "string"
           }
         },
@@ -1298,7 +1439,14 @@
               "authorize",
               "exchange",
               "select",
-              "disconnect"
+              "disconnect",
+              "check",
+              "suspend",
+              "resume",
+              "personal_policy",
+              "tool_policy",
+              "revoke",
+              "revoke_all"
             ],
             "type": "string"
           },
@@ -1350,16 +1498,31 @@
             },
             "type": "array"
           },
+          "limited": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
+          "owner": {
+            "type": "string"
+          },
+          "personal_mode": {
+            "type": "string"
+          },
           "revision": {
+            "type": "string"
+          },
+          "rule_version": {
             "type": "string"
           },
           "scope": {
             "type": "string"
           },
           "scopes": {
+            "type": "string"
+          },
+          "stamp": {
             "type": "string"
           },
           "state": {
@@ -1389,6 +1552,9 @@
       "AgentExtensionDirectory": {
         "additionalProperties": false,
         "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/AgentCapabilityRule"
+          },
           "editable": {
             "items": {
               "type": "string"
@@ -1398,6 +1564,12 @@
           "extensions": {
             "items": {
               "$ref": "#/components/schemas/AgentExtensionView"
+            },
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCapabilityKind"
             },
             "type": "array"
           },
@@ -1435,6 +1607,18 @@
             },
             "type": "array"
           },
+          "blocked": {
+            "type": "string"
+          },
+          "blocked_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "can_govern": {
+            "type": "boolean"
+          },
           "client_id": {
             "type": "string"
           },
@@ -1458,11 +1642,17 @@
           "description": {
             "type": "string"
           },
+          "health": {
+            "$ref": "#/components/schemas/AgentConnectorHealth"
+          },
           "id": {
             "type": "string"
           },
           "inactive": {
             "type": "string"
+          },
+          "inherited": {
+            "$ref": "#/components/schemas/AgentCapabilityRule"
           },
           "kind": {
             "type": "string"
@@ -1482,6 +1672,9 @@
           "revision": {
             "type": "string"
           },
+          "rule": {
+            "$ref": "#/components/schemas/AgentCapabilityRule"
+          },
           "scope": {
             "type": "string"
           },
@@ -1494,11 +1687,17 @@
           "target": {
             "type": "string"
           },
+          "tool_count": {
+            "type": "integer"
+          },
           "tools": {
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "tools_blocked": {
+            "type": "boolean"
           },
           "url": {
             "type": "string"
@@ -5173,19 +5372,67 @@
     "/api/v1/agent/profiles/extensions": {
       "get": {
         "operationId": "getLeadExtensions",
+        "parameters": [
+          {
+            "description": "Omit for the capability directory.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "enum": [
+                "activity",
+                "connections"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "description": "Connector ID for managed connections",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Next connection cursor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "Next activity cursor",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentExtensionDirectory"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentExtensionDirectory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentCapabilityActivity"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentCapabilityConnections"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Effective definitions and recommendations"
+            "description": "Current directory or requested page"
           }
         },
-        "summary": "List skills and MCP connectors by scope and target",
+        "summary": "Read capabilities, activity or managed connections",
         "tags": [
           "agent"
         ]
@@ -5207,11 +5454,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentConnectorSignIn"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentConnectorSignIn"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "description": "Connection health",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "OAuth redirect"
+            "description": "OAuth redirect or check result"
           },
           "201": {
             "content": {
@@ -6880,19 +7143,67 @@
     "/api/v1/setup/extensions": {
       "get": {
         "operationId": "getSetupExtensions",
+        "parameters": [
+          {
+            "description": "Omit for the capability directory.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "enum": [
+                "activity",
+                "connections"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "description": "Connector ID for managed connections",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Next connection cursor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "Next activity cursor",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentExtensionDirectory"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentExtensionDirectory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentCapabilityActivity"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentCapabilityConnections"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Effective definitions and recommendations"
+            "description": "Current directory or requested page"
           }
         },
-        "summary": "List skills and MCP connectors by scope and target",
+        "summary": "Read capabilities, activity or managed connections",
         "tags": [
           "agent"
         ]
@@ -6914,11 +7225,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentConnectorSignIn"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentConnectorSignIn"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "description": "Connection health",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "OAuth redirect"
+            "description": "OAuth redirect or check result"
           },
           "201": {
             "content": {

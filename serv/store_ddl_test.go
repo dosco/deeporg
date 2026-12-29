@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/ddl"
 	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/serv/v4/internal/storeschema"
 )
@@ -115,6 +116,22 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 	threads := artifactTableName(kind, schema, "threads")
 	mysql := kind == "mysql" || kind == "mariadb"
 	contributions := artifactTableName(kind, schema, "metric_contributions")
+	// Start with a real pre-capabilities grant. Upgrading must preserve the
+	// ciphertext and keep unknown account and membership values empty.
+	priorGrant := ddl.Table("mcp_connector_grants").
+		Column("connector_id", ddl.Varchar(64).NotNull()).
+		Column("owner", ddl.Varchar(64).NotNull()).
+		Column("revision", ddl.Varchar(64).NotNull()).
+		Column("sealed", ddl.Text().NotNull().MySQLLongText()).
+		PrimaryKey("connector_id", "owner")
+	if err := ddl.Migrate(db, kind).Schema(schema).Tables(priorGrant).AdditiveOnly().Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := extensionStore{db: db, kind: kind, schema: schema}
+	insertPrior := testRows(t, insertColumns(cg.Table, cg.ConnectorID, cg.Owner, cg.Revision, cg.Sealed))
+	if _, err := st.stmt(insertPrior).Exec(ctx, db, "legacy", "owner", "revision", "ciphertext"); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		if err := migrateStore(ctx, db, kind, schema, "auth", "config", "workspace", "artifacts", "documents", "watches", "tasks", "approvals", "notifications", "usage", "receipt"); err != nil {
 			t.Fatal(err)
@@ -133,6 +150,11 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 				exec("INSERT INTO " + threads + " (id) VALUES ('defaults')")
 			}
 		}
+	}
+	var rev, sealed, account, member string
+	readPrior := testRows(t, ownerGrant.Select(cg.Revision, cg.Sealed, cg.AccountID, cg.MemberID))
+	if err := st.stmt(readPrior).Row(ctx, db, "legacy", "owner").Scan(&rev, &sealed, &account, &member); err != nil || rev != "revision" || sealed != "ciphertext" || account != "" || member != "" {
+		t.Fatalf("grant upgrade failed: %v", err)
 	}
 	var id int
 	if err := db.QueryRow("SELECT id FROM customer_data").Scan(&id); err != nil || id != 42 {

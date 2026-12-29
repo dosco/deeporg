@@ -42,18 +42,26 @@ type connectorTool struct {
 }
 
 type connectorGrant struct {
-	Token   *oauth2.Token
-	OAuth   *oauth2.Config
-	Catalog []connectorTool
-	Tools   []string
+	// Stable through token refresh and tool selection, new on every sign-in.
+	Instance string
+	Token    *oauth2.Token
+	OAuth    *oauth2.Config
+	Catalog  []connectorTool
+	Tools    []string
 }
 
 type extensionView struct {
-	LabelIDs         []string `json:"label_ids,omitempty"`
-	ConnectionLocked bool     `json:"connection_locked,omitempty"`
-	Connected        bool     `json:"connected,omitempty"`
-	Restricted       bool     `json:"restricted,omitempty"`
-	Author           string   `json:"author,omitempty"`
+	instance string
+	capabilityRestrictions
+	Health           *connectorHealth `json:"health,omitempty"`
+	ToolsBlocked     bool             `json:"tools_blocked,omitempty"`
+	BlockedTools     []string         `json:"blocked_tools,omitempty"`
+	ToolCount        int              `json:"tool_count,omitempty"`
+	LabelIDs         []string         `json:"label_ids,omitempty"`
+	ConnectionLocked bool             `json:"connection_locked,omitempty"`
+	Connected        bool             `json:"connected,omitempty"`
+	Restricted       bool             `json:"restricted,omitempty"`
+	Author           string           `json:"author,omitempty"`
 	extensionDefinition
 	ID        string   `json:"id"`
 	Scope     string   `json:"scope"`
@@ -127,15 +135,18 @@ var (
 	ownerGrant            = connectorGrants.Where(gql.Match(cg.Owner, "eq", gql.Param("v2")))
 	currentGrantRevision  = mustStoreRows(ownerGrant.Select(cg.Revision))
 	readConnectorGrant    = mustStoreRows(ownerGrant.Select(cg.Revision, cg.Sealed))
-	insertConnectorGrant  = mustStoreRows(insertColumns(cg.Table, cg.ConnectorID, cg.Owner, cg.Revision, cg.Sealed))
+	insertConnectorGrant  = mustStoreRows(insertColumns(cg.Table, cg.ConnectorID, cg.Owner, cg.Revision, cg.Sealed, cg.AccountID, cg.MemberID))
 	grantAtRevision       = ownerGrant.Where(gql.Match(cg.Revision, "eq", gql.Param("v3")))
-	updateConnectorGrant  = mustStoreRows(grantAtRevision.Update(gql.Set(cg.Revision, gql.Param("v4")), gql.Set(cg.Sealed, gql.Param("v5"))))
+	updateConnectorGrant  = mustStoreRows(grantAtRevision.Update(gql.Set(cg.Revision, gql.Param("v4")), gql.Set(cg.Sealed, gql.Param("v5")), gql.Set(cg.AccountID, gql.Param("v6")), gql.Set(cg.MemberID, gql.Param("v7"))))
 	removeConnectorGrant  = mustStoreRows(grantAtRevision.Delete())
 	clearConnectorGrants  = mustStoreRows(connectorGrants.Delete())
 	errConnector          = errors.New("MCP connector unavailable")
 )
 
 type extensionStore struct {
+	defaults                 *capabilityRule
+	audit                    *capabilityEvent
+	botID                    string
 	db                       *sql.DB
 	directory                *workspaceDirectory
 	setup                    bool
@@ -237,7 +248,11 @@ func (st extensionStore) readDefinitions(ctx context.Context, db accessQueryer, 
 			return nil, err
 		}
 	}
-	return out, nil
+	defaults, err := st.applyRules(ctx, db, account, out)
+	if st.defaults != nil {
+		*st.defaults = defaults
+	}
+	return out, err
 }
 
 func (st extensionStore) grant(ctx context.Context, v *extensionView) (connectorGrant, error) {
@@ -259,15 +274,30 @@ func (st extensionStore) grant(ctx context.Context, v *extensionView) (connector
 	if err != nil || json.Unmarshal([]byte(raw), &g) != nil {
 		return g, errConnector
 	}
+	v.instance = g.Instance
 	v.Available = nil
 	for _, t := range g.Catalog {
 		v.Available = append(v.Available, t.Name)
 	}
-	v.Tools = g.Tools
+	v.Tools = v.selectedTools(g)
+	v.ToolCount = len(v.Tools)
+	v.ToolsBlocked = v.Blocked == "" && len(g.Tools) > 0 && len(v.Tools) == 0
+	v.BlockedTools = nil
+	for _, name := range v.Available {
+		if !v.permitsTool(name) {
+			v.BlockedTools = append(v.BlockedTools, name)
+		}
+	}
 	return g, nil
 }
 
 func (st extensionStore) current(ctx context.Context, v extensionView) bool {
+	return st.connectionCurrent(ctx, v, true)
+}
+
+// An authorized shared grant owner can check or refresh the connection even
+// when their label prevents using tools. Tool calls always require the label.
+func (st extensionStore) connectionCurrent(ctx context.Context, v extensionView, requireLabel bool) bool {
 	if ctx.Err() != nil || !core.SourceAccessStillCurrent(ctx) || st.owner != profileDefaultKey(ctx) {
 		return false
 	}
@@ -281,7 +311,7 @@ func (st extensionStore) current(ctx context.Context, v extensionView) bool {
 	}
 	defs, err := st.definitions(ctx)
 	return err == nil && slices.ContainsFunc(defs, func(d extensionView) bool {
-		return d.ID == v.ID && d.Inactive == "" && d.Version == v.Version && d.CredentialScope == v.CredentialScope && d.allows(workspaceScope(ctx).label)
+		return d.ID == v.ID && d.Inactive == "" && d.Blocked == "" && d.policyVersion == v.policyVersion && d.Version == v.Version && d.CredentialScope == v.CredentialScope && (!requireLabel || d.allows(workspaceScope(ctx).label))
 	})
 }
 
@@ -302,19 +332,29 @@ func (st extensionStore) save(ctx context.Context, v *extensionView, g connector
 		return err
 	}
 	err = st.change(ctx, func(tx *sql.Tx) error {
-		var scope string
-		query := lockExtensionScope
-		if st.kind == "sqlite" {
-			query = currentExtensionScope
-		}
-		if st.stmt(query).Row(ctx, tx, v.ID, v.Version).Scan(&scope) != nil || scope != extensionStorageScope(ctx, v.Scope) {
-			return errConnector
-		}
-		if v.Revision == "" {
-			_, err := st.stmt(insertConnectorGrant).Exec(ctx, tx, v.ID, owner, rev, sealed)
+		if err := st.lockDefinition(ctx, tx, *v); err != nil {
 			return err
 		}
-		res, err := st.stmt(updateConnectorGrant).Exec(ctx, tx, v.ID, owner, v.Revision, rev, sealed)
+		defs, err := st.definitionsAt(ctx, tx)
+		if err != nil || !slices.ContainsFunc(defs, func(d extensionView) bool {
+			return d.ID == v.ID && d.Blocked == "" && d.Inactive == "" && d.policyVersion == v.policyVersion
+		}) {
+			return errConnector
+		}
+		account, member := workAccountID(ctx), ""
+		if v.CredentialScope == "installation" {
+			account = ""
+		} else if v.CredentialScope == "" {
+			member, _ = artifactUserID(ctx)
+		}
+		if st.audit != nil {
+			st.audit.connection = connectionKey(v.ID, owner, g.Instance)
+		}
+		if v.Revision == "" {
+			_, err := st.stmt(insertConnectorGrant).Exec(ctx, tx, v.ID, owner, rev, sealed, account, member)
+			return err
+		}
+		res, err := st.stmt(updateConnectorGrant).Exec(ctx, tx, v.ID, owner, v.Revision, rev, sealed, account, member)
 		if err != nil {
 			return err
 		}
@@ -327,6 +367,18 @@ func (st extensionStore) save(ctx context.Context, v *extensionView, g connector
 		v.Revision = rev
 	}
 	return err
+}
+
+func (st extensionStore) lockDefinition(ctx context.Context, tx *sql.Tx, v extensionView) error {
+	var scope string
+	query := lockExtensionScope
+	if st.kind == "sqlite" {
+		query = currentExtensionScope
+	}
+	if st.stmt(query).Row(ctx, tx, v.ID, v.Version).Scan(&scope) != nil || scope != extensionStorageScope(ctx, v.Scope) {
+		return errConnector
+	}
+	return nil
 }
 
 // A cached admin flag is not sufficient to commit a change. Serialize
@@ -346,7 +398,13 @@ func (st extensionStore) change(ctx context.Context, fn func(*sql.Tx) error) err
 				return errSkillChanged
 			}
 		}
-		return fn(tx)
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if st.audit != nil {
+			return st.recordActivity(ctx, tx, *st.audit)
+		}
+		return nil
 	})
 }
 
@@ -378,6 +436,10 @@ func (st extensionStore) create(ctx context.Context, in extensionCommand) (strin
 	}
 	scope := extensionStorageScope(ctx, v.Scope)
 	actor, _ := artifactUserID(ctx)
+	if st.audit != nil {
+		st.audit.ID = v.ID
+		st.audit.Scope = v.Scope
+	}
 	err = st.change(ctx, func(tx *sql.Tx) error {
 		defs, err := st.definitionsAt(ctx, tx)
 		if err != nil {
@@ -387,6 +449,9 @@ func (st extensionStore) create(ctx context.Context, in extensionCommand) (strin
 			return errSkillChanged
 		}
 		if _, err = st.stmt(insertExtension).Exec(ctx, tx, v.ID, scope, string(raw), hashString(scope+v.key()), actor, v.Version, "approved"); err != nil {
+			return err
+		}
+		if err := st.initialLimit(ctx, tx, v, in); err != nil {
 			return err
 		}
 		return st.writeAudience(ctx, tx, v, in.AccessRevision)
@@ -436,6 +501,9 @@ func (st extensionStore) remove(ctx context.Context, v extensionView) error {
 		if n, e := res.RowsAffected(); e != nil || n != 1 {
 			return errConnector
 		}
+		if _, err = st.stmt(removeCapabilityRules).Exec(ctx, tx, v.ID); err != nil {
+			return err
+		}
 		if v.Scope == "account" && st.directory != nil {
 			if _, err = st.stmt(privateRemoveAudience).Exec(ctx, tx, v.ID); err != nil {
 				return err
@@ -467,7 +535,7 @@ func (s *graphjinService) validateExtensionPins(ctx context.Context, ids []strin
 func checkExtensionPins(defs []extensionView, ids []string, label string) error {
 	for i, id := range ids {
 		if slices.Contains(ids[:i], id) || !slices.ContainsFunc(defs, func(v extensionView) bool {
-			return v.ID == id && v.allows(label) && v.Inactive == "" && v.Target == "selected"
+			return v.ID == id && v.Blocked == "" && v.allows(label) && v.Inactive == "" && v.Target == "selected"
 		}) {
 			return errConnector
 		}
