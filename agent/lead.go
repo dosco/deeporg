@@ -493,6 +493,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 	if p := req.DocumentSelection; p != nil {
 		instructions = documentSelectionInstructions
+		if p.Whole {
+			instructions += " The reference covers the whole document. Sections may be partial or omitted when partial is true. Never infer totals from samples. Images and attachments are described by metadata only."
+		}
 		if p.Compare != nil {
 			instructions += " The attachment compares two verified frozen reports. State the baseline, comparison and signed difference from change. Distinguish differences in dates, units and filters. For different documents the arithmetic does not imply matching business definitions. Do not claim causation without independent evidence. Label any additional lookup as current data. Never extrapolate from partial rows or treat an error as a zero."
 		}

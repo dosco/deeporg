@@ -12,6 +12,19 @@ Open a live document to follow the latest revision. Owners can see when the agen
 
 In private chat, try “Save a checkpoint called Dispatch review on Orders using its saved dates,” then “Compare the original Orders report with Dispatch review.” An explicit named save always records a point, even for unchanged results. The lead can compare revisions or compare two frozen reports. The service checks the document, sources, filters and data blocks before comparing saved figures. Different date windows are shown explicitly. A change in wording alone does not prevent a comparison.
 
+## Add images and editable tables
+
+Choose **New document** and start with a note or a table. On an existing page, choose **Add table** or **Add image** at the bottom or in **Document tools**. For an image, describe it in the alt text and add a caption if useful. Click the image for a larger preview or download. Use the section menu to replace or remove it.
+
+An editable table stores its rows in the document. Click a value to edit it. Press Enter or click away to save text, numbers and dates. Press Escape to cancel. Changes create revisions, so you can revisit earlier values and files in version history. Query tables keep reading from connected sources. Editing a document table never updates those sources.
+
+- Use **New row** to add an item. The **+** at the right of the column headings adds a field. Use the menu beside a field name to change its settings. Clear existing values before changing a field’s type.
+- Choose a tag to apply it, or enter a new tag and choose a color. A person field accepts a display name or an exact teammate email. An email links to that account membership. Adding a name or email gives the person no access to the document.
+- In an attachments cell, use **+** to add or remove files. Images open in a preview. PDF, CSV and plain text files are available to download. Images can be PNG, JPEG, GIF or WebP. Each save accepts up to 4 MiB of new files, with up to 12 files per cell. Older revisions retain their files.
+- Choose a tab to switch views. Use the **+** beside the tabs to create a table or gallery with its own filter, sort order and visible fields. The filter icon edits that view. A column heading sorts temporarily. Search checks the visible fields. All views share the same rows. Hiding a field or filtering a view does not restrict access to the underlying records.
+
+A table can have up to 24 fields, 500 rows and 16 views. The document’s 64 KiB limit includes rows, views and file descriptions. Uploaded bytes are stored separately. For a large dataset, use a query table with [cursor scrolling](#scrolling-and-live-updates).
+
 ## Keep one weekly report
 
 Create a dated document once. Then ask in a private chat, “Update my weekly Orders report for the last completed week.” The lead finds the existing report and uses its saved queries and default filters. A follow-up like “Refresh that same report for the latest completed week” can use the previous reply’s document reference. The service checks ownership and the current revision on every refresh. Use the document panel to save or schedule a specific set of filter overrides.
@@ -44,7 +57,7 @@ The check includes the revision, dates, filter inputs, saved results, calculated
 | Action | Effect | Model calls |
 | --- | --- | --- |
 | Create or edit in chat | The document agent proposes one patch. The service checks the result and applies the document policy. A held edit waits for approval. | Lead and author, plus the data agent for new reads and optional prefetch for untargeted edits |
-| Ask or edit from a selection | Attaches a block, cell or text range to the current chat. An edit applies to one message. | None until you send |
+| Ask or edit from a selection | Attaches a whole document, block, cell or text range to the current chat. An edit applies to one message. | None until you send |
 | Refresh a saved report in chat | Saves or reuses a private snapshot on the current revision. It also moves the document back into the recent list. | Lead only |
 | Open or refresh in the panel | Runs each bound definition once in the same read transaction. The displayed end date is exclusive. | None |
 | Change dates or filters | Reuses eligible results and reads the rest. The revision stays unchanged. | None |
@@ -191,11 +204,14 @@ The [managed SQLite store](../serv/managed_artifacts.go) uses WAL, one connectio
 
 Open **Documents** in a personal web chat and choose a live document. Finish any pending edits before attaching a selection.
 
-- On a block, choose **Ask in chat** or **Edit in chat**.
+- Choose **Attach whole document** to discuss the page in read-only mode. From the document workspace, **Document tools** → **Ask about document** opens a new personal chat.
+- Choose **Attach section** to reference an individual table, chart, image or note. In the document workspace, use **Ask in chat** in the section menu. To request a scoped change, choose **Edit in chat**.
 - Click a spreadsheet cell such as A3, then choose **Ask about A3** or **Edit A3 in chat**. Try “How did we get this number?” followed by “What if the second input doubled?”
 - On a note, choose **Select text**, highlight part of the Markdown source, then choose **Ask about text** or **Edit selection**. The source lets you distinguish repeated phrases and select across lines.
 
 **Ask** keeps the selection attached for read-only follow-ups until you remove it, change selections or switch chats. **Edit once** permits one message to change the selection. The console offers edits to owners and editors on the current revision. A cell edit can change just that cell and its format. For a text edit the service inserts the proposed replacement between the original prefix and suffix. Editing a form changes its design. Submitting it still requires the normal action and approval flow.
+
+The composer shows a short preview. A reply can show the opening sections of a document, a few rows, an image, or just the text or cell you selected. Opening a preview checks your current access again. The agent receives image descriptions and file metadata only.
 
 From a reply, **Open selection** returns to the original revision and location with the same dates and filters. **Ask again** attaches it in read-only mode. **Open document** opens the resulting revision after a successful edit. The revision fixes the document layout and formulas. Each turn reads current data, so figures can change. To discuss two frozen reports, use [a report comparison](#compare-reports-and-investigate-changes). Single frozen reports, bot chats, tasks and Inbox conversations do not accept these attachments.
 
@@ -216,9 +232,9 @@ Send a location with the instruction to `POST /api/v1/agent` in an existing priv
 }
 ```
 
-Omit `cell` to select a whole block. For text, supply `start` (inclusive) and `end` (exclusive) instead of `cell`. Count Unicode code points in the Markdown source after normalizing CRLF and CR to LF. Set `edit` to true to permit an edit. Pass the view's `inputs` and `period` to reproduce its filters. A recipient includes `grant` from `access.grant` when attaching a share. Follow-ups can reuse the returned `document_selection` with its opaque `binding`. Clear `edit` for questions.
+Set `whole` to true and omit `block`, `cell`, text offsets and `edit` for a whole live document. Otherwise, omit `cell` to select a whole block. For text, supply `start` (inclusive) and `end` (exclusive) instead of `cell`. Count Unicode code points in the Markdown source after normalizing CRLF and CR to LF. Set `edit` to true to permit an edit. Pass the view's `inputs` and `period` to reproduce its filters. A recipient includes `grant` from `access.grant` when attaching a share. Follow-ups can reuse the returned `document_selection` with its opaque `binding`. Clear `edit` for questions.
 
-The service resolves the selection against the saved revision and checks the caller's current permissions. It runs only the selected block's data definition. Cell context includes the raw input or formula, computed value, format, any error and up to 32 directly referenced cell values from the formula engine. Chart and table context includes up to ten rows of displayed fields. A partial sample cannot establish totals. Selection context is limited to 48 KiB. Only replies for the same authorized location and filters can supply earlier selection answers to the lead. See [identity checks](IDENTITY.md) and the [service tests](../serv/document_chat_test.go).
+The service resolves the selection against the saved revision and checks the caller's current permissions. A whole-document question runs the document under the reader’s permissions. A question about a section runs only that section’s data definition. Cell context includes the raw input or formula, computed value, format, any error and up to 32 directly referenced cell values from the formula engine. Chart and query table context includes up to ten rows of displayed fields. Editable table context includes up to 30 rows. Large sections may be shortened or omitted from whole-document answers. A partial sample cannot establish totals. Selection context is limited to 48 KiB. Only replies for the same authorized location and filters can supply earlier selection answers to the lead. See [identity checks](IDENTITY.md) and the [service tests](../serv/document_chat_test.go).
 
 ## Interactive controls
 

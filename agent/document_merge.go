@@ -167,6 +167,13 @@ func mergeDocumentBlock(base, draft, head DocumentBlock) (DocumentBlock, bool) {
 		}
 		out.Text = text
 		base.Text, draft.Text, head.Text = "", "", ""
+	case "records":
+		table, ok := mergeRecords(base.Records, draft.Records, head.Records)
+		if !ok {
+			return empty, false
+		}
+		out.Records = table
+		base.Records, draft.Records, head.Records = nil, nil, nil
 	case "spreadsheet":
 		a, b, c := base.Sheet, draft.Sheet, head.Sheet
 		if a == nil || b == nil || c == nil || !maps.Equal(a.Ranges, b.Ranges) || !maps.Equal(a.Ranges, c.Ranges) {

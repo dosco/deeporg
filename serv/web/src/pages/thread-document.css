@@ -1,0 +1,26 @@
+.thread-doc {width:min(100%,550px);min-width:0;color:var(--foreground);padding:10px 14px;border-left:2px solid color-mix(in srgb,var(--brand) 65%,transparent);background:color-mix(in srgb,var(--muted) 52%,transparent);border-radius:0 9px 9px 0;font-size:13px}
+.thread-doc>button {cursor:pointer;width:100%;display:flex;gap:9px;text-align:left;align-items:center;line-height:1.5;color:var(--muted-foreground)}
+.thread-doc>button>svg {flex:none}
+.thread-doc>button>span {flex:1;min-width:0}
+.thread-doc :is(strong,small,td,th,.thread-bar span) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread-doc strong,.thread-doc small {display:block}
+.thread-doc strong {color:var(--foreground);font-weight:580}
+.thread-doc small {font-size:12px}
+.thread-doc>button:hover :is(strong,svg) {color:var(--brand)}
+.thread-preview {display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:8px}
+.thread-preview :is(p,blockquote) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+.thread-preview blockquote {font-style:italic}
+.thread-excerpt table {font-size:12px;width:100%;table-layout:fixed;text-align:left}
+.thread-excerpt th {font-weight:480;color:var(--muted-foreground)}
+.thread-excerpt :is(th,td) {padding:6px 6px 6px 0}
+.thread-excerpt :is(td,th):first-child {width:54%}
+.thread-excerpt .record-tag {display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.thread-excerpt tbody tr:not(:last-child),.thread-excerpt thead {border-bottom:1px solid var(--border)}
+.thread-preview .record-asset {justify-self:start}
+.thread-preview .record-asset img {max-height:155px}
+.thread-bar {display:grid;grid-template-columns:minmax(60px,30%) 1fr auto;gap:8px;font-size:12px;align-items:center}
+.thread-bar i {background:var(--brand);height:6px;border-radius:4px}
+.thread-doc[data-compact=true] {flex:1;width:auto;padding:2px 0;background:none;border:0}
+.thread-doc[data-compact=true] strong {display:none}
+.thread-doc[data-compact=true] .thread-preview {margin:1px 20px 0 26px;font-size:12px}
+.thread-doc[data-compact=true] .thread-preview :is(p,blockquote) {-webkit-line-clamp:1}

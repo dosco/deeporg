@@ -78,6 +78,7 @@ func (s *graphjinService) saveDocumentEdit(ctx context.Context, ns string, base 
 		if err != nil {
 			return documentView{}, err
 		}
+		v.uploads = base.uploads
 		if err = s.commitDocument(ctx, ns, v); !errors.Is(err, errDocumentConflict) {
 			return v, err
 		}
@@ -115,6 +116,7 @@ func (s *graphjinService) restoreDocument(ctx context.Context, ns string, head d
 	if err != nil {
 		return empty, err
 	}
+	restored.restored = true
 	restored.Access, restored.dependencies = head.Access, head.dependencies
 	restored.maintenance = head.maintenance
 	restored.checkpoint = definitionCheckpoint(head.Document, restored.Document, "restore")

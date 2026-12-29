@@ -4,7 +4,7 @@ import { offsetAt, pointAt } from "../lib/document-text";
 
 export function selectionLabel(p, title) {
   const part = p.compare ? " · Report comparison" : p.cell ? " · " + p.cell : p.end ? " · Text " + (p.start || 0) + "–" + p.end : "";
-  return (title || p.block) + part + " · Revision " + p.revision;
+  return (title || p.block || "Document") + part + " · Revision " + p.revision;
 }
 
 // Render the actual Markdown source when selecting. A browser selection

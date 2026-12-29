@@ -58,6 +58,8 @@ type DocumentDefinition struct {
 }
 
 type DocumentBlock struct {
+	Image     *DocumentFile    `json:"image,omitempty"`
+	Records   *DocumentRecords `json:"records,omitempty"`
 	Subscribe bool             `json:"subscribe,omitempty"`
 	PageSize  int              `json:"page_size,omitempty"`
 	Form      *DocumentForm    `json:"form,omitempty"`
@@ -141,6 +143,18 @@ func (b DocumentBlock) validate(root queryshape.Root) error {
 	}
 	if b.Kind != "spreadsheet" && b.Sheet != nil {
 		return errors.New("only spreadsheets can have cells")
+	}
+	if b.Image != nil || b.Records != nil {
+		if b.Source != "" || b.Field != "" || !noChart || len(b.Fields) > 0 || strings.TrimSpace(b.Title) == "" {
+			return errors.New("invalid document media or table")
+		}
+		if b.Kind == "image" && b.Records == nil && b.Image.Valid() && strings.HasPrefix(b.Image.Type, "image/") && len(b.Text) <= 1024 {
+			return nil
+		}
+		if b.Kind == "records" && b.Image == nil && b.Text == "" {
+			return b.Records.validate()
+		}
+		return errors.New("unexpected image or record data")
 	}
 	switch b.Kind {
 	case "form":
@@ -317,6 +331,9 @@ func (d WorkDocument) Apply(p DocumentPatch, available []DocumentDefinition) (Wo
 			return bad(err.Error())
 		}
 		out.Blocks = append(out.Blocks, b)
+	}
+	if _, ok := out.documentFiles(); !ok {
+		return bad("duplicate document file")
 	}
 	if _, err := out.Inputs(nil); err != nil {
 		return bad(err.Error())

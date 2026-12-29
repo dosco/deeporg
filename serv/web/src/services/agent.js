@@ -430,7 +430,7 @@ export function requestDocument(command, signal, account) {
   return fetchJSON("/api/v1/agent/documents", command ? {
     account,
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": command.uploads ? "application/vnd.deeporg.document-upload+json" : "application/json" },
     body: JSON.stringify(command),
     signal,
   } : { signal });

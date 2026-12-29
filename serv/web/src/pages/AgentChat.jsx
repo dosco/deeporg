@@ -53,7 +53,7 @@ import { InRail, useRailSlot } from "@/components/Layout/rail-slot";
 import { returnToModelStep, setupState } from "@/services/session";
 import { ChatMetricSuggestions } from "./MetricSuggestions";
 import { ChatTeamChoices } from "./TeamMetrics";
-import { selectionLabel } from "./DocumentSelection";
+import { ThreadDocument } from "./ThreadDocument";
 import { DocumentSheet } from "./DocumentSheet";
 import { AnswerDisplays } from "./AnswerDisplay";
 import { ContextInspector } from "./ContextTools";
@@ -690,8 +690,7 @@ const OperatorChat = ({ identityKey }) => {
           <div className="compose-box min-w-0">
             {attached && <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs" aria-label="Document selection">
               <span className="font-medium text-brand">{attached.selection.edit ? "Edit once" : "Ask"}</span>
-              <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline"
-                onClick={()=>setDocumentRef(attached.selection)}>{selectionLabel(attached.selection, attached.title)}</button>
+              <ThreadDocument compact target={attached.selection} title={attached.title} onOpen={setDocumentRef}/>
               <Button type="button" size="sm" variant="ghost" onClick={()=>setAttachment(null)}>Remove</Button>
             </div>}
             {suggestions.length > 0 && (
@@ -1513,18 +1512,14 @@ function ChatMessage({ message, connectionCard, onDocument, onSelection, onSaveD
           })}>Review schedule</Button>
         )}
         {!isUser && onDocument && response?.document && (
-          <Button type="button" variant="outline" onClick={() => onDocument(response.evidence?.document_capture
+          <ThreadDocument target={response.evidence?.document_capture
             ? { ...response.document, capture: response.evidence.document_capture }
-            : response.document)}>
-            {response.evidence?.document_capture ? "Open saved report" : "Open document"} · Revision {response.document.revision}
-          </Button>
+            : response.document} onOpen={onDocument}/>
         )}
-        {!isUser && onSelection && response?.document_selection && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Button type="button" variant="outline" size="sm" onClick={()=>onDocument(response.document_selection)}>
-              Open selection · {selectionLabel(response.document_selection)}
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={()=>onSelection({...response.document_selection,edit:false})}>Ask again</Button>
+        {!isUser && onDocument && response?.document_selection && (
+          <div className="grid w-full min-w-0 gap-1">
+            <ThreadDocument target={response.document_selection} onOpen={onDocument}/>
+            {onSelection && <Button className="justify-self-start" type="button" variant="ghost" size="sm" onClick={()=>onSelection({...response.document_selection,edit:false})}>Ask again</Button>}
           </div>
         )}
         {!isUser && onSaveDocument && !response?.document_selection && !response?.document && response?.status === "answered" && (

@@ -37,7 +37,7 @@ func (s *graphjinService) chatDocument(ctx context.Context, ns string, p *docume
 
 func (s *graphjinService) chatDocumentLocation(ctx context.Context, ns string, p *documentChatRequest) (documentView, error) {
 	var empty documentView
-	if p == nil || p.Revision <= 0 || p.Block == "" || len(p.ID) > 64 || len(p.Block) > 48 || len(p.Cell) > 4 {
+	if p == nil || p.Revision <= 0 || p.Whole != (p.Block == "") || len(p.ID) > 64 || len(p.Block) > 48 || len(p.Cell) > 4 {
 		return empty, errDocumentAccess
 	}
 	v, err := s.loadDocument(ctx, ns, p.DocumentRef)
@@ -50,7 +50,11 @@ func (s *graphjinService) chatDocumentLocation(ctx context.Context, ns string, p
 			return empty, errDocumentAccess
 		}
 	}
-	if _, _, err = p.Resolve(v.Document); err != nil {
+	if p.Whole {
+		if p.Edit || p.Start != 0 || p.End != 0 || p.Cell != "" || p.Compare != nil || p.Capture != "" {
+			return empty, errDocumentAccess
+		}
+	} else if _, _, err = p.Resolve(v.Document); err != nil {
 		return empty, errDocumentAccess
 	}
 	binding := s.documentChatBinding(ctx, ns, p.DocumentSelection, v.Access.Grant)
@@ -80,6 +84,9 @@ func (s *graphjinService) attachDocumentChat(ctx context.Context, req *gjagent.R
 	v, err := s.chatDocumentLocation(ctx, req.Namespace, p)
 	if err != nil || p.Binding == "" {
 		return errDocumentAccess
+	}
+	if p.Whole {
+		return s.attachWholeDocument(ctx, req, p, v)
 	}
 	b, text, err := p.Resolve(v.Document)
 	if err != nil {
@@ -151,42 +158,88 @@ func (s *graphjinService) attachDocumentChat(ctx context.Context, req *gjagent.R
 			data["ranges"] = b.Sheet.Ranges
 		}
 	default:
-		source := b.Source
-		b.Source = ""
-		data["block"] = b
-		if b.Sheet != nil {
-			data["calculated"] = snap.Sheets[b.ID]
-		}
-		var fields []string
-		switch b.Kind {
-		case "metric":
-			fields = []string{b.Field}
-		case "chart":
-			fields = []string{b.X, b.Y}
-		case "table":
-			fields = b.Fields
-		}
-		if len(fields) > 0 {
-			result := snap.Results[source]
-			sample := []map[string]json.RawMessage{}
-			for _, row := range result.Rows[:min(10, len(result.Rows))] {
-				values := map[string]json.RawMessage{}
-				for _, key := range fields {
-					values[key] = row[key]
-				}
-				if len(jsonText(values)) > 4096 {
-					break
-				}
-				sample = append(sample, values)
-			}
-			data["rows"] = sample
-			data["partial"] = result.AtLimit || len(sample) < len(result.Rows)
-		}
+		addSelectionBlock(data, b, snap)
 	}
+	return s.finishDocumentAttachment(ctx, req, p, data)
+}
+
+// The request carries coordinates only. Project visible fields using the
+// current reader's rights, and keep queries and file bodies out of the turn.
+func (s *graphjinService) attachWholeDocument(ctx context.Context, req *gjagent.Request, p *documentChatRequest, v documentView) error {
+	live, err := s.executeDocument(ctx, req.Namespace, v.Document, documentCommand{Action: "selection", Period: p.Period, Inputs: p.Inputs}, v.Access.Grant)
+	if err != nil {
+		return errDocumentRead
+	}
+	data := map[string]any{"document": v.Document.Title, "revision": p.Revision, "kind": "document", "period": live.Snapshot.Period}
+	blocks := make([]map[string]any, 0, len(v.Document.Blocks))
+	remaining := 44 << 10
+	for _, block := range v.Document.Blocks {
+		part := map[string]any{}
+		addSelectionBlock(part, block, live.Snapshot)
+		size := len(jsonText(part))
+		if size > remaining {
+			data["partial"] = true
+			continue
+		}
+		remaining -= size
+		blocks = append(blocks, part)
+	}
+	data["sections"] = blocks
+	return s.finishDocumentAttachment(ctx, req, p, data)
+}
+
+func addSelectionBlock(data map[string]any, b gjagent.DocumentBlock, snap documentSnapshot) {
+	if b.Records != nil {
+		table := *b.Records
+		table.Rows = table.Rows[:min(len(table.Rows), 30)]
+		for len(table.Rows) > 0 && len(jsonText(table)) > 32<<10 {
+			table.Rows = table.Rows[:len(table.Rows)/2]
+		}
+		data["row_count"] = len(b.Records.Rows)
+		data["partial"] = len(table.Rows) < len(b.Records.Rows)
+		b.Records = &table
+	}
+	if b.Control != nil {
+		data["current_value"] = snap.Inputs[b.Control.Variable]
+	}
+	source := b.Source
+	b.Source = ""
+	data["block"] = b
+	if b.Sheet != nil {
+		data["calculated"] = snap.Sheets[b.ID]
+	}
+	var fields []string
+	switch b.Kind {
+	case "metric":
+		fields = []string{b.Field}
+	case "chart":
+		fields = []string{b.X, b.Y}
+	case "table":
+		fields = b.Fields
+	}
+	if len(fields) > 0 {
+		result := snap.Results[source]
+		sample := []map[string]json.RawMessage{}
+		for _, row := range result.Rows[:min(10, len(result.Rows))] {
+			values := map[string]json.RawMessage{}
+			for _, key := range fields {
+				values[key] = row[key]
+			}
+			if len(jsonText(values)) > 4096 {
+				break
+			}
+			sample = append(sample, values)
+		}
+		data["rows"] = sample
+		data["partial"] = result.AtLimit || len(sample) < len(result.Rows)
+	}
+}
+
+func (s *graphjinService) finishDocumentAttachment(ctx context.Context, req *gjagent.Request, p *documentChatRequest, data map[string]any) error {
 	if len(jsonText(data)) > 48<<10 {
 		return errDocumentRead
 	}
-	if _, err = s.chatDocument(ctx, req.Namespace, p); err != nil {
+	if _, err := s.chatDocument(ctx, req.Namespace, p); err != nil {
 		return err
 	}
 	req.DocumentSelection = &p.DocumentSelection

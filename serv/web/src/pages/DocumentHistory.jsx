@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
 import { ArrowRightLeft, BookOpenText, ChevronRight, Undo2, X } from "@/components/icons";
+import { DocumentRecords } from "./DocumentRecords";
+import { ImageBlock } from "./DocumentMedia";
 import { Block, chartView } from "./DocumentBlock";
 import { HistoryTrack, historyTime, Jump } from "./DocumentHistoryTrack";
 import { pointOf, version } from "./documentTimeline";
@@ -104,7 +106,9 @@ function SectionContent({point,id,cell,onCell,showName,side,chart,barMax}) {
   return <div className="doc-section-body" data-kind={block.kind}>
     {side && <span className="doc-mobile-side">{side}</span>}
     {showName && <h4>{name(block)}</h4>}
-    {block.sheet ? <CellTrace point={point} block={block} cell={cell} onCell={onCell} /> :
+    {block.image ? <ImageBlock block={block} view={point}/> :
+      block.records ? <DocumentRecords block={block} view={point}/> :
+      block.sheet ? <CellTrace point={point} block={block} cell={cell} onCell={onCell} /> :
       block.control ? <p>{point.capture ? value(point.snapshot.inputs?.[block.control.variable]) : "Default · "+value(block.control.default)}</p> :
       block.form ? <p className="doc-muted">Form · {block.form.title || block.id}</p> :
       block.kind==="markdown" || data ? <Block block={block} result={data} chart={chart} barMax={barMax} workspace/> :

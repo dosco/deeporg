@@ -41,6 +41,15 @@ var documents = []ddl.TableBuilder{
 		Column("created_at", timestampNow).
 		Index("idx_doc_member", "account_id", "member_id", "created_at").
 		Index("idx_doc_audience", "document_id", "owner_id"),
+	// Uploaded bytes stay out of the revision, directory and agent projections.
+	ddl.Table("document_files").
+		Column("id", textID).
+		Column("account_id", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("document_id", emptyText191).
+		Column("payload", emptyLongText).
+		Column("created_at", timestampNow).
+		Index("idx_document_files", "document_id"),
 	ddl.Table("document_captures").
 		Column("id", textID).
 		Column("document_id", emptyText191).

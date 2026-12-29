@@ -320,6 +320,24 @@ var DocumentCaptures = struct {
 	CreatedAt:  "created_at",
 }
 
+var DocumentFiles = struct {
+	gql.Table
+	ID         gql.Column[string]
+	AccountID  gql.Column[string]
+	OwnerID    gql.Column[string]
+	DocumentID gql.Column[string]
+	Payload    gql.Column[string]
+	CreatedAt  gql.Column[string]
+}{
+	Table:      gql.Table{Name: "document_files"},
+	ID:         "id",
+	AccountID:  "account_id",
+	OwnerID:    "owner_id",
+	DocumentID: "document_id",
+	Payload:    "payload",
+	CreatedAt:  "created_at",
+}
+
 var DocumentRevisions = struct {
 	gql.Table
 	ID           gql.Column[string]

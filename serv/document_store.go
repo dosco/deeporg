@@ -34,7 +34,7 @@ func summarizeDocument(v documentView, role string) documentSummary {
 	item := documentSummary{DocumentRef: v.Document.DocumentRef, Title: v.Document.Title, Role: role, Capture: v.Access.capture, Kind: "document", Blocks: len(v.Document.Blocks), Maintained: role == docOwner && v.maintenance != nil}
 	for _, b := range v.Document.Blocks {
 		switch b.Kind {
-		case "form", "spreadsheet":
+		case "form", "spreadsheet", "records":
 			item.Kind = b.Kind
 			return item
 		case "metric", "chart", "table":
@@ -257,6 +257,9 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 		}
 		owner, scope = v.Access.owner, v.Access.scope
 	}
+	if err := s.checkDocumentFiles(ctx, v); err != nil {
+		return err
+	}
 	deps, err := documentDependenciesForSave(v.dependencies, v.evidence)
 	if err != nil {
 		return errDocumentAccess
@@ -296,6 +299,13 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 			}
 			if n != 1 {
 				return errDocumentConflict
+			}
+		}
+		for id, data := range v.uploads {
+			if err := s.insertStoreRow(ctx, "document_files", map[string]any{
+				"id": d.ID + "-" + id, "document_id": d.ID, "owner_id": owner, "account_id": account, "payload": data,
+			}); err != nil {
+				return err
 			}
 		}
 		return s.insertStoreRow(ctx, "document_revisions", map[string]any{"id": documentRevisionKey(d.ID, d.Revision), "document_id": d.ID, "revision": d.Revision, "author_id": author, "dependencies": encodedDeps, "thread_id": run.threadID, "run_id": run.runID, "body": string(body), "evidence": string(proof)})

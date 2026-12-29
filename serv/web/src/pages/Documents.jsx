@@ -3,15 +3,17 @@ import { Select } from "@/components/ui/select";
 import { Link, useNavigate, useSearchParams } from "@/app/router";
 import { BookOpenText, Bot, ChevronRight, FileCheck2, Gauge, Plus, RefreshCw, Search, Sparkles, Table2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useQuery } from "@/lib/query";
 import { agentStatus, requestDocument } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+import { newRecords } from "./RecordSettings";
 import { DocumentSheet } from "./DocumentSheet";
 import { accessLabel } from "./DocumentSharing";
 
 const kinds = {
   report: ["Report", Gauge], spreadsheet: ["Spreadsheet", Table2],
-  form: ["Form", FileCheck2], document: ["Document", BookOpenText],
+  form: ["Form", FileCheck2], records: ["Table", Table2], document: ["Document", BookOpenText],
 };
 
 export default function Documents() {
@@ -25,7 +27,7 @@ export default function Documents() {
   if (!id) return <DocumentDirectory key={identity} writable={status.documents_writable} onOpen={doc=>setParams({id:doc.id})} />;
   return <DocumentSheet workspace key={JSON.stringify([identity,id,capture])} writable={status.documents_writable}
     target={capture ? {id, capture, revision:Number(params.get("revision"))} : {id}} onClose={()=>setParams({})}
-    onSelect={status.threads_enabled ? (selection,title)=>navigate("/user/agent?bot=", {
+    onSelect={status.threads_enabled && status.ready ? (selection,title)=>navigate("/user/agent?bot=", {
       state:{documentAttachment:{selection,title,thread:"",identity}},
     }) : undefined} />;
 }
@@ -37,6 +39,7 @@ export function DocumentDirectory({writable,onOpen}) {
   const [sort,setSort]=useState("Recent");
   const [refresh,setRefresh]=useState(0);
   const [error,setError]=useState("");
+  const [table,setTable]=useState(false);
   const [creating,setCreating]=useState(false);
   const [saving,setSaving]=useState(false);
   const save=React.useRef(null);
@@ -55,14 +58,14 @@ export function DocumentDirectory({writable,onOpen}) {
   async function create(e) {
     e.preventDefault();
     const form=new FormData(e.currentTarget);
-    const title=form.get("title").trim(), text=form.get("note").trim();
-    if (!title || !text || saving) return;
+    const title=form.get("title").trim(), text=form.get("note")?.trim();
+    if (!title || (!table && !text) || saving) return;
     setSaving(true);
     setError("");
     const ac=new AbortController();
     save.current=ac;
     try {
-      const view=await requestDocument({action:"create",patch:{title,put:[{id:"intro",kind:"markdown",text}]}},ac.signal);
+      const view=await requestDocument({action:"create",patch:{title,put:[table ? newRecords(text || "Records") : {id:"intro",kind:"markdown",text}]}},ac.signal);
       if (!ac.signal.aborted) onOpen(view.document);
     } catch(e) {if (!ac.signal.aborted) setError(e.message);}
     finally {if (!ac.signal.aborted) setSaving(false);}
@@ -81,7 +84,11 @@ export function DocumentDirectory({writable,onOpen}) {
     </header>
     {creating && <form onSubmit={create} className="doc-compose">
       <label>Document title<input name="title" autoFocus required maxLength={120} placeholder="Weekly operations"/></label>
-      <label>First note<textarea name="note" required rows={3} placeholder="Write a note in Markdown. You can edit it with the agent later."/></label>
+      <div className="doc-tabs" role="group" aria-label="Start with">
+        <button type="button" aria-pressed={!table} onClick={()=>setTable(false)}>Note</button>
+        <button type="button" aria-pressed={table} onClick={()=>setTable(true)}>Table</button>
+      </div>
+      {table ? <label>Table name<Input name="note" maxLength={100} placeholder="Records"/></label> : <label>First note<textarea name="note" required rows={3} placeholder="Write a note in Markdown. You can edit it with the agent later."/></label>}
       <div className="doc-actions"><Button type="submit" disabled={saving}>{saving ? "Creating…" : "Create private document"}</Button>
         <Button variant="ghost" type="button" disabled={saving} onClick={()=>setCreating(false)}>Cancel</Button></div>
     </form>}

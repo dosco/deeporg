@@ -23,7 +23,8 @@ type DocumentSelection struct {
 	DocumentRef
 	Period  *DocumentPeriod `json:"period,omitempty"`
 	Inputs  map[string]any  `json:"inputs,omitempty"`
-	Block   string          `json:"block"`
+	Whole   bool            `json:"whole,omitempty"`
+	Block   string          `json:"block,omitempty"`
 	Cell    string          `json:"cell,omitempty"`
 	Start   int             `json:"start,omitempty"`
 	End     int             `json:"end,omitempty"`
@@ -32,7 +33,7 @@ type DocumentSelection struct {
 }
 
 func (p DocumentSelection) Resolve(d WorkDocument) (DocumentBlock, string, error) {
-	if p.DocumentRef == d.DocumentRef && p.ID != "" && p.Revision > 0 {
+	if !p.Whole && p.DocumentRef == d.DocumentRef && p.ID != "" && p.Revision > 0 {
 		for _, b := range d.Blocks {
 			if b.ID != p.Block {
 				continue

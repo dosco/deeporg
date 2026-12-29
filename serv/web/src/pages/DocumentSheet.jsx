@@ -6,7 +6,10 @@ import { historyTime } from "./DocumentHistoryTrack";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 import { useTimeline } from "./documentTimeline";
 
-import { ArrowRightLeft, CalendarClock, Ellipsis, RefreshCw, Repeat } from "@/components/icons";
+import { ImageBlock, ImageEditor, PhotoIcon, RecordSaveError } from "./DocumentMedia";
+import { DocumentRecords } from "./DocumentRecords";
+import { NewTable } from "./RecordSettings";
+import { BookOpenText, Table2, ArrowRightLeft, CalendarClock, Ellipsis, RefreshCw, Repeat } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Block, chartView } from "./DocumentBlock";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
@@ -62,7 +65,7 @@ function invalidInputs(doc, period, inputs) {
   return "";
 }
 
-export function Results({ view, live, target, workspace, onSelect, onRevise, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
+export function Results({ view, live, target, workspace, onSelect, onRevise, saveRecord, draft, onDraft, onRemove, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
   const { document: doc, snapshot } = view;
   const focus = target?.id===doc.id && target.revision===doc.revision ? target : null;
   const [selecting, setSelecting] = React.useState(() => focus?.end ? focus.block : "");
@@ -99,14 +102,15 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, inp
           {chartToggle && <Button size="sm" variant="ghost" onClick={() => setTables(previous => ({...previous,[block.id]:!previous[block.id]}))}>
             {tables[block.id] ? "Show chart" : "Show table"}
           </Button>}
-          {onRevise && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
+          {onRevise && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.image ? "Edit image" : block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
+          {onRemove && (block.image || block.records) && <Button size="sm" variant="ghost" onClick={() => onRemove(block)}>Delete {block.image ? "image" : "table"}</Button>}
           {attach && <>
-            <Button size="sm" variant="ghost" onClick={() => attach()}>Ask in chat</Button>
+            <Button size="sm" variant="ghost" onClick={() => attach()}>{workspace ? "Ask in chat" : "Attach section"}</Button>
             {onRevise && <Button size="sm" variant="ghost" onClick={() => attach({}, true)}>Edit in chat</Button>}
             {block.kind === "markdown" && <Button size="sm" variant="ghost" onClick={() => setSelecting(block.id)}>Select text</Button>}
           </>}
         </>;
-        const title = block.title || (block.kind !== "markdown" && (block.field || block.id));
+        const title = block.image ? "" : block.title || (block.kind !== "markdown" && (block.field || block.id));
         return (
           <section key={block.id} data-doc-block={block.id} data-kind={block.kind} data-block-active={workspace && activeBlock === block.id || undefined}
             onPointerDown={workspace && hasActions ? event => {
@@ -132,7 +136,7 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, inp
                       event.currentTarget.querySelector("summary").focus();
                     }
                   }}>
-                  <summary aria-label={"Actions for " + (title || block.id)} title="Section options"><Ellipsis size={17}/></summary>
+                  <summary aria-label={"Actions for " + (title || block.title || block.id)} title="Section options"><Ellipsis size={17}/></summary>
                   <div>{actions}</div>
                 </details> : actions}
               </div>}
@@ -141,13 +145,17 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, inp
               <SelectNoteText initial={focus?.block===block.id ? focus : null} key={doc.revision} block={block} attach={attach} canEdit={!!onRevise} close={()=>setSelecting("")}/>
             ) : live && block.kind === "markdown" && (live.active === block.id || peers.length) ? (
               <LiveNote block={block} live={live} peers={peers} />
+            ) : block.image ? (
+              <ImageBlock view={view} block={block} onFailure={onFailure}/>
+            ) : block.records ? (
+              <DocumentRecords view={view} block={block} save={(!draft || draft===block.id) && saveRecord} onDraft={onDraft} onFailure={onFailure}/>
             ) : block.form ? (
               <DocumentAction key={JSON.stringify(block.form)} block={block} doc={doc} disabled={!onApplied} onApplied={onApplied} onFailure={onFailure} />
             ) : block.page_size && result?.rows?.length && !view.capture && onFailure ? (
               <DocumentTable key={snapshot.execution_id} block={block} view={view} result={result} onFailure={onFailure} disabled={!canPage} />
             ) : block.sheet ? (
               <React.Suspense fallback={<p role="status">Opening spreadsheet…</p>}>
-                <Spreadsheet block={block} workspace={workspace} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
+                <Spreadsheet key={live ? doc.id : doc.revision} block={block} workspace={workspace} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
                   patch={patches?.[block.id]} onChange={onSheet && ((patch) => onSheet(block.id, patch))} />
               </React.Suspense>
             ) : block.control ? (
@@ -159,7 +167,7 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, inp
           </section>
         );
       })}
-      <details className="doc-evidence min-w-0 text-xs text-muted-foreground">
+      {(!workspace || doc.definitions?.length>0) && <details className="doc-evidence min-w-0 text-xs text-muted-foreground">
         <summary className="cursor-pointer">Execution details and queries</summary>
         {view.origin && <p className="mt-3 break-words">Revision saved {stamp(view.origin.created_at)} by member {view.origin.author}{view.origin.run && ` · Chat run ${view.origin.run}`}</p>}
         <p className="mt-3 break-all font-mono">{snapshot.execution_id}</p>
@@ -170,7 +178,7 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, inp
             <GraphQLBlock value={query} />
           </div>
         ))}
-      </details>
+      </details>}
     </div>
   );
 }
@@ -192,7 +200,10 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   const [inputs, setInputs] = React.useState();
   const [patches, setPatches] = React.useState({});
   const [editing, setEditing] = React.useState(null);
-  const staged = Boolean(editing) || Object.keys(patches).length > 0;
+  const [insert,setInsert] = React.useState(null);
+  const [recordDraft,setRecordDraft] = React.useState("");
+  const sheetDraft = Object.keys(patches).length > 0;
+  const staged = Boolean(editing || insert || recordDraft || sheetDraft);
   const [pending, setPending] = React.useState("");
   const busy = Boolean(pending);
   const changing = pending === "change";
@@ -212,6 +223,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
     setReplaying(false);
     setPatches({});
     setEditing(null);
+    setInsert(null);
+    setRecordDraft("");
     setInputs(undefined);
     setPeriod(null);
     setError("Document unavailable");
@@ -224,6 +237,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
     const { signal } = controller;
     setComparison(null);
     setReplaying(false);
+    let committed = false;
     setPending(command?.action || "list");
     setError("");
     try {
@@ -231,6 +245,9 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       if (signal.aborted) return;
       if (command?.action === "maintenance" || command?.action === "edit" || command?.action === "restore") {
         // The revision has committed. Do not resubmit if reloading fails.
+        committed = true;
+        setInsert(null);
+        setRecordDraft("");
         setPatches({});
         setEditing(null);
         setView(response);
@@ -282,11 +299,14 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
     } finally {
       if (!signal.aborted) setPending("");
     }
+    return committed;
   }, [clearAccess,workspace]);
 
   React.useEffect(() => {
     setPatches({});
     setEditing(null);
+    setInsert(null);
+    setRecordDraft("");
     void load(target.id ? { action: target.capture ? "frozen" : "live", id: target.id, revision: target.revision, capture: target.capture, inputs:target.inputs, period:target.period } : null, {reopen:target.compare});
     return () => {
       clearTimeout(debounce.current);
@@ -468,6 +488,23 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       : {rename:{[block.id]:title}};
     void load({action:"edit", ...ref, patch}, {overrides:inputs || period ? {inputs,period} : undefined});
   };
+  const insertBlock = (e,kind) => {
+    const menu = e.currentTarget.closest("details");
+    if (menu) menu.open = false;
+    setInsert(kind);
+  };
+  const cancelInsert = () => {
+    if (!busy) {setInsert(null);setError("");}
+  };
+  const saveRecord = (block,uploads) => {
+    if (busy || writing || !canWrite || frozen || invalid) return false;
+    return load({action:"edit", ...ref, patch:{put:[block]}, uploads}, {overrides:inputs || period ? {inputs,period} : undefined});
+  };
+  const removeBlock = block => {
+    if (window.confirm("Delete “"+block.title+"” from this document?")) {
+      void load({action:"edit", ...ref, patch:{remove:[block.id]}}, {overrides:inputs || period ? {inputs,period} : undefined});
+    }
+  };
   const saveSheets = () => {
     const overrides = inputs || period ? { period, inputs } : undefined;
     const sheets = Object.entries(patches).map(([id, patch]) => ({ id, ...patch }));
@@ -476,10 +513,10 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   // A cell is committed by Enter, paste, format, fill or blur. Coalesce
   // adjacent changes and retain the patch if the server reports a conflict.
   React.useEffect(() => {
-    if (!live?.session || !staged || editing || busy || invalid || error || live.cellFocused) return;
+    if (!live?.session || !sheetDraft || editing || busy || invalid || error || live.cellFocused) return;
     const timer = setTimeout(saveSheets, 200);
     return () => clearTimeout(timer);
-  }, [live?.session, live?.cellFocused, staged, editing, busy, invalid, error, patches, inputs, period, doc?.revision]);
+  }, [live?.session, live?.cellFocused, sheetDraft, editing, busy, invalid, error, patches, inputs, period, doc?.revision]);
   const documentSettings = doc && (
     <div className={workspace ? "doc-settings" : "contents"}>
       {owner && writable && (frozen || doc.revision === view.head) &&
@@ -493,6 +530,13 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   );
   const reportControls = doc && (
     <fieldset disabled={locked} className="doc-controls flex min-w-0 flex-wrap items-end gap-2 border-b pb-4">
+      {!frozen && onSelect && <Button size="sm" variant="ghost" disabled={!chat} onClick={()=>onSelect({
+        ...ref, whole:true, grant:view.access?.grant, inputs:view.snapshot.inputs, period:view.snapshot.period,
+      },doc.title)}><BookOpenText size={16}/>{workspace ? "Ask about document" : "Attach whole document"}</Button>}
+      {!frozen && canWrite && <>
+        <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={16}/>Add table</Button>
+        <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon/>Add image</Button>
+      </>}
       {!workspace && <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>}
       {(!workspace || !owner) && <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>}
       {(!workspace || !owner) && doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
@@ -513,7 +557,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
         </label>)}
       </div>}
       {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>{workspace && <ArrowRightLeft size={16}/>}Compare with current data</Button> : <>
-        <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>{workspace && <RefreshCw size={16}/>}Refresh</Button>
+        <Button size="sm" variant="outline" disabled={!!recordDraft || !!insert || Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>{workspace && <RefreshCw size={16}/>}Refresh</Button>
         {owner && writable && <SaveCheckpoint workspace={workspace} key={"save-"+doc.id+"-"+doc.revision} disabled={dirty || busy || Boolean(invalid || error)}
           onSave={label=>load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest, ...(label ? {label} : {}) })} />}
       </>}
@@ -538,7 +582,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   );
   const content = (
         <div className="grid min-w-0 content-start gap-5 overflow-auto pr-1" aria-busy={busy}>
-          {busy && <p role="status">{changing ? "Updating filters. Previous results are still visible." : "Loading…"}</p>}
+          {busy && <p className={pending==="edit" ? "sr-only" : undefined} role="status">{changing ? "Updating filters. Previous results are still visible." : "Loading…"}</p>}
           {(invalid || error) && <p role="alert" className="text-sm text-destructive">{invalid || error}</p>}
           {!doc && !busy && !error && (list.length ? list.map((entry) => (
             <button key={entry.id} type="button" className="flex items-center justify-between gap-4 rounded-lg border p-4 text-left hover:bg-accent"
@@ -580,18 +624,29 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(null); setError(""); }}>Discard changes</Button>
               </div>
             </section>}
-            {staged && !editing && <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-3">
+            {sheetDraft && !editing && <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-3">
               <span className="mr-auto text-sm">Unsaved spreadsheet changes</span>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => { setPatches({}); setError(""); }}>Discard changes</Button>
               <Button size="sm" disabled={!canWrite || busy || frozen || Boolean(invalid)} onClick={saveSheets}>Save revision</Button>
             </div>}
             {(error || invalid) && <p className="text-sm">Showing the last successful results.</p>}
-            <Results target={target} workspace={workspace} key={live ? doc.id : `${doc.id}-${doc.revision}`} view={view} live={live} onSelect={chat} inputs={inputs}
-              onRevise={canRevise && (block => setEditing({block, title:block.title || "", text:block.text || ""}))}
-              patches={patches} onSheet={!writing && !editing && (current || dirty && !busy) && canWrite && changeSheet}
+            <RecordSaveError.Provider value={insert || recordDraft ? error : ""}>
+            <Results target={target} workspace={workspace} key={doc.id} view={view} live={live} onSelect={chat} inputs={inputs}
+              saveRecord={(canRevise || !!recordDraft) && saveRecord} draft={recordDraft}
+              onDraft={id=>{setRecordDraft(id);if(!id && recordDraft) setError("");}}
+              onRemove={canRevise && doc.blocks.length>1 && removeBlock}
+              onRevise={canRevise && (block => block.image ? setInsert(block) : setEditing({block, title:block.title || "", text:block.text || ""}))}
+              patches={patches} onSheet={!writing && !editing && !insert && !recordDraft && (current || dirty && !busy) && canWrite && changeSheet}
               canPage={current && !invalid && !error} onFailure={clearAccess}
               onApplied={!writing && current && canWrite && !dirty && !invalid && !error && refresh}
-              onInput={!frozen && !locked && ((name, value) => change(period, { ...inputs, [name]: value }))} />
+              onInput={!frozen && !locked && !insert && !recordDraft && ((name, value) => change(period, { ...inputs, [name]: value }))} />
+            {insert==="table" && <NewTable save={saveRecord} close={cancelInsert}/>}
+            {(insert==="image" || insert?.image) && <ImageEditor block={insert?.image && insert} save={saveRecord} close={cancelInsert}/>}
+            </RecordSaveError.Provider>
+            {workspace && !frozen && canWrite && <div className="record-insert">
+              <button type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={15}/>Add table</button>
+              <button type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon size={15}/>Add image</button>
+            </div>}
             {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">{comparison.capture ? "Compared report · "+comparison.document.title : "Current data"}</h3><Results view={comparison} /></div>}
             </>}
           </>}
