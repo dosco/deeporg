@@ -52,11 +52,23 @@ const Layout = ({ children }) => {
   });
   useConsoleEvents(bootstrapQuery.data);
   const route = routeDefinition(location.pathname);
+  // Keep the installation access draft in this tab while the console clears
+  // and reauthorizes its data. The editor checks the verified owner on reuse.
+  const [installationAccessDraft, setInstallationAccessDraft] = React.useState(null);
+  React.useEffect(() => {
+    const current = bootstrapQuery.data;
+    if (current) {
+      setInstallationAccessDraft(draft => current.identity?.authenticated && current.manage &&
+        draft?.owner === current.identity.user_ref ? draft : null);
+    }
+  }, [bootstrapQuery.data]);
   const consoleValue = React.useMemo(() => ({
     bootstrap: bootstrapQuery.data,
     isLoading: bootstrapQuery.isLoading,
     error: bootstrapQuery.error,
-  }), [bootstrapQuery.data, bootstrapQuery.error, bootstrapQuery.isLoading]);
+    installationAccessDraft,
+    setInstallationAccessDraft,
+  }), [bootstrapQuery.data, bootstrapQuery.error, bootstrapQuery.isLoading, installationAccessDraft]);
 
   // An agent sends the browser to /connect to be allowed. That address has to
   // survive setup and sign-in, or the agent is left waiting for an answer.
@@ -137,6 +149,7 @@ const Layout = ({ children }) => {
       <div className="relative min-h-dvh bg-background text-foreground">
         <SetupDatabase
           step="Step 2 of 3"
+          revision={bootstrapQuery.data?.setup?.config_revision}
           sampleData={setupState(bootstrapQuery.data).sampleData}
           onDone={() => {
             queryClient.clear();
@@ -158,6 +171,7 @@ const Layout = ({ children }) => {
       <div className="relative min-h-dvh bg-background text-foreground">
         <SetupModel
           step="Step 3 of 3"
+          revision={bootstrapQuery.data?.setup?.config_revision}
           onDone={() => {
             queryClient.clear();
             navigate("/user/agent", { replace: true });

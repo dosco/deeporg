@@ -15,7 +15,8 @@ const PROVIDERS = [
 // a model to think with. The server checks the key with one small request
 // before saving it, then restarts with it; onDone runs once it is back.
 // onSkip leaves the step for later.
-const SetupModel = ({ onDone, onSkip, step = "", embedded = false }) => {
+const SetupModel = ({ onDone, onSkip, step = "", embedded = false, revision }) => {
+  const [baseRevision] = React.useState(revision);
   const [provider, setProvider] = React.useState("openai");
   const [apiKey, setAPIKey] = React.useState("");
   const [model, setModel] = React.useState("");
@@ -35,8 +36,9 @@ const SetupModel = ({ onDone, onSkip, step = "", embedded = false }) => {
     setPhase("checking");
     let reply;
     try {
-      reply = await chooseModel({ provider, apiKey: apiKey.trim(), model: nameModel ? model.trim() : "" });
+      reply = await chooseModel({ provider, apiKey: apiKey.trim(), model: nameModel ? model.trim() : "", version: baseRevision });
     } catch (err) {
+      if (err?.status === 409) setAPIKey("");
       setError(err?.message || "The provider did not accept that key.");
       setPhase("form");
       return;

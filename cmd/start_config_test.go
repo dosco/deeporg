@@ -475,6 +475,8 @@ func TestSetupChoosesAModelAndKeepsItsKeyEncrypted(t *testing.T) {
 	}
 	var providerErr error
 	var applied atomic.Int32
+	checking := make(chan struct{})
+	finishCheck := make(chan struct{})
 	boot := func() (string, func()) {
 		t.Helper()
 		conf, err := loadStartFlowConfig(sc)
@@ -484,7 +486,13 @@ func TestSetupChoosesAModelAndKeepsItsKeyEncrypted(t *testing.T) {
 		hs, err := serv.NewGraphJinService(conf,
 			serv.OptionSetLogOutput(zapcore.AddSync(&lockedBuffer{})),
 			serv.OptionSetConfigApplier(func() error { applied.Add(1); return nil }),
-			serv.OptionSetAgentClientFactory(func(gjagent.Config) (ax.AIClient, error) { return okModelClient{err: providerErr}, nil }),
+			serv.OptionSetAgentClientFactory(func(cfg gjagent.Config) (ax.AIClient, error) {
+				if cfg.Model == "slow-model" {
+					close(checking)
+					<-finishCheck
+				}
+				return okModelClient{err: providerErr}, nil
+			}),
 		)
 		if err != nil {
 			t.Fatalf("start: %v", err)
@@ -584,6 +592,52 @@ func TestSetupChoosesAModelAndKeepsItsKeyEncrypted(t *testing.T) {
 	}
 	if status := accountsGet(t, base+"/api/v1/agent/status", cookie); !strings.Contains(status, `"provider":"anthropic"`) || !strings.Contains(status, `"api_key_configured":true`) || strings.Contains(status, key) {
 		t.Fatalf("agent status after the model step: %s", clip(status))
+	}
+
+	// A second admin saves while the provider is validating the first key.
+	// The old revision must survive that validation step.
+	ctx := t.Context()
+	doc, revision, err := serv.ReadStoredConfigWithVersion(ctx, sc.Store, sc.sealKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := make(chan int, 1)
+	go func() {
+		status, _, _ := accountsPost(t, base+modelURL, cookie, map[string]any{
+			"provider": "openai", "model": "slow-model", "api_key": "stale-key", "version": revision,
+		})
+		late <- status
+	}()
+	released := false
+	defer func() {
+		if !released {
+			close(finishCheck)
+		}
+	}()
+	select {
+	case <-checking:
+	case status := <-late:
+		t.Fatalf("model save completed before the validation barrier with HTTP %d", status)
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider validation did not start")
+	}
+	newRevision, err := serv.WriteStoredConfigIfVersion(ctx, sc.Store, sc.sealKey(), doc+"blocklist: [other_admin]\n", revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(finishCheck)
+	released = true
+	select {
+	case status := <-late:
+		if status != http.StatusConflict {
+			t.Fatalf("stale save answered HTTP %d, want 409", status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale model save did not finish")
+	}
+	saved, current, savedKey, err := serv.ReadStoredConfigForStartup(ctx, sc.Store, sc.sealKey())
+	if err != nil || current != newRevision || savedKey != key || !strings.Contains(saved, "provider: anthropic") || !strings.Contains(saved, "other_admin") {
+		t.Fatalf("stale model save changed the winning settings or key: revision %q, error %v", current, err)
 	}
 }
 

@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,6 +92,9 @@ sources: []%s
 				OptionSetLogOutput(zapcore.AddSync(io.Discard)),
 				OptionSetConfigApplier(func() error {
 					applierCalls.Add(1)
+					if tc.staleStore {
+						return errors.New("test reload failure")
+					}
 					return nil
 				}),
 			)
@@ -116,13 +120,6 @@ sources: []%s
 				t.Fatal("running configuration store did not reuse its snapshot")
 			}
 
-			if tc.staleStore {
-				// Another copy saves a change after this one started.
-				if err := WriteStoredConfig(ctx, storePath, testSealKey, initialDoc+"blocklist: [other_copy]\n"); err != nil {
-					t.Fatalf("WriteStoredConfig from another copy: %v", err)
-				}
-			}
-
 			// Read current catalog revision via gj_config query.
 			rev := controlPlaneConfigRevision(t, svc)
 
@@ -130,9 +127,10 @@ sources: []%s
 				gj_config(id: "current", update: {
 					mode: "preview",
 					expected_catalog_revision: %q,
+					expected_config_revision: %q,
 					blocklist: ["secret", "password", "new_item"]
 				}) { valid preview_id change_summary_json errors_json }
-			}`, rev)
+			}`, rev, initialVer)
 			previewRes, err := svc.gj().GraphQL(adminCtx, previewQuery, nil, &core.RequestConfig{})
 			if err != nil || len(previewRes.Errors) > 0 {
 				t.Fatalf("gj_config preview failed: err=%v res=%+v", err, previewRes)
@@ -156,13 +154,31 @@ sources: []%s
 					mode: "apply",
 					preview_id: %q,
 					expected_catalog_revision: %q,
+					expected_config_revision: %q,
 					blocklist: ["secret", "password", "new_item"]
 				}) { valid applied catalog_revision change_summary_json errors_json }
-			}`, previewOut.GJConfig.PreviewID, rev)
+			}`, previewOut.GJConfig.PreviewID, rev, initialVer)
+			if tc.staleStore {
+				// A second writer commits after preview. This replica sees the
+				// version, but fails to activate it before the first editor saves.
+				if err := WriteStoredConfig(ctx, storePath, testSealKey, initialDoc+"blocklist: [other_copy]\n"); err != nil {
+					t.Fatalf("WriteStoredConfig from another copy: %v", err)
+				}
+				svc.applyStoredConfig(ctx)
+				if applierCalls.Load() != 1 || svc.conf().storeVersion != initialVer {
+					t.Fatal("failed reload changed the active revision")
+				}
+			}
 			applyRes, err := svc.gj().GraphQL(adminCtx, applyQuery, nil, &core.RequestConfig{})
 			if tc.staleStore {
 				if err == nil || !strings.Contains(err.Error(), "stored configuration changed") {
 					t.Fatalf("expected a version conflict, got %v", err)
+				}
+				if len(applyRes.Errors) != 1 || applyRes.Errors[0].Extensions["code"] != "PRECONDITION_FAILED" {
+					t.Fatalf("expected a structured conflict, got %+v", applyRes.Errors)
+				}
+				if res, err := svc.gj().GraphQL(core.WithoutDataCache(adminCtx), previewQuery, nil, &core.RequestConfig{}); err == nil || len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != "PRECONDITION_FAILED" {
+					t.Fatalf("a fresh preview on the stale server returned %v", err)
 				}
 				if slices.Contains(svc.conf().Core.Blocklist, "new_item") {
 					t.Fatal("rejected configuration leaked into the running service")
@@ -198,6 +214,9 @@ sources: []%s
 			}
 			if newVer == initialVer {
 				t.Fatalf("stored config version did not advance: still %q", newVer)
+			}
+			if svc.conf().storeVersion != newVer {
+				t.Fatalf("active revision = %q, want %q", svc.conf().storeVersion, newVer)
 			}
 			savedDoc, err := ReadStoredConfig(ctx, storePath, testSealKey)
 			if err != nil {
@@ -550,6 +569,31 @@ func TestStoreBackedGJConfigApprovalSecrets(t *testing.T) {
 	doc, err := ReadStoredConfig(admin, store, testSealKey)
 	if err != nil || strings.Contains(doc, password) || !strings.Contains(doc, secretRefPrefix) || svc.runtimeCore().Sources[0].Password != password {
 		t.Fatalf("approval did not apply the original credential: %v", err)
+	}
+}
+
+func TestStoreBackedGJConfigApprovalKeepsOriginalRevision(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "store.db")
+	svc, rt := configApprovalService(t, func(c *Config) { c.SetStore(store, testSealKey) })
+	admin := configAdminCtx()
+	_, approval, err := rt.ProposeWrite(withAgentCaller(admin), map[string]any{
+		"query": `mutation { gj_config(id: "current", update: { blocklist: ["from_approval"] }) { valid } }`,
+	})
+	if err != nil || approval == nil {
+		t.Fatalf("proposal failed: %v", err)
+	}
+	base := svc.conf().storeVersion
+	winning, err := WriteStoredConfigIfVersion(admin, store, testSealKey, "blocklist: [other_admin]\n", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.decideApproval(admin, approval.ID, "approve", approval.Hash)
+	if !errors.Is(err, errStaleConfigApproval) {
+		t.Fatalf("approval based on %q after revision %q committed returned %v", base, winning, err)
+	}
+	saved, version, err := ReadStoredConfigWithVersion(admin, store, testSealKey)
+	if err != nil || version != winning || strings.Contains(saved, "from_approval") {
+		t.Fatalf("stale approval changed the configuration at %q: %v", version, err)
 	}
 }
 

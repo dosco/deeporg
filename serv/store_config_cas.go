@@ -20,6 +20,43 @@ const storedConfigCASAttempts = 8
 // configuration fails because the stored version is not expected.
 var ErrStoredConfigChanged = errors.New("stored configuration changed")
 
+const storedConfigConflictMessage = "The stored configuration changed. Review the current settings before submitting again."
+
+// configEditRevision binds a settings edit to the version this replica is
+// actually serving. Legacy callers without a token are bound at entry.
+func (s *graphjinService) configEditRevision(ctx context.Context, expected string) (string, error) {
+	active := s.conf().storeVersion
+	if expected == "" {
+		expected = active
+	}
+	if expected == "" || expected != active {
+		return "", ErrStoredConfigChanged
+	}
+	st := s.configStore()
+	if st == nil {
+		return "", errors.New("the configuration store is not open")
+	}
+	current, err := storedConfigVersion(ctx, st)
+	if err != nil {
+		return "", err
+	}
+	if current != expected {
+		return "", ErrStoredConfigChanged
+	}
+	return expected, nil
+}
+
+// publishConfigRevision marks a committed version active after it is loaded.
+// The caller holds storeApplyMu.
+func (s *graphjinService) publishConfigRevision(version string) {
+	s.updateRuntime(func(rt *runtimeSnapshot) {
+		conf := *rt.conf
+		conf.SetStoreVersion(version)
+		rt.conf = &conf
+	})
+	s.storeSeenVersion = version
+}
+
 type storedConfigPhaseError struct {
 	msg string
 	err error
@@ -116,14 +153,29 @@ func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey str
 }
 
 func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, doc, expected string) (string, error) {
-	if err := ValidateStoredConfig(doc); err != nil {
-		return "", err
-	}
-	rec, err := prepareStoredConfig(ctx, st, sealKey, doc, nil)
+	rec, err := prepareConfigWrite(ctx, st, sealKey, doc)
 	if err != nil {
 		return "", err
 	}
 	return commitStoredConfig(ctx, st, rec, expected)
+}
+
+func prepareConfigWrite(ctx context.Context, st *sqlAuthStore, sealKey, doc string) (*storedConfigRecord, error) {
+	if err := ValidateStoredConfig(doc); err != nil {
+		return nil, err
+	}
+	return prepareStoredConfig(ctx, st, sealKey, doc, nil)
+}
+
+func readConfigForEdit(ctx context.Context, st *sqlAuthStore, sealKey, expected string) (string, error) {
+	doc, version, err := readStoredConfigWithVersion(ctx, st, sealKey)
+	if err != nil {
+		return "", &storedConfigPhaseError{msg: "could not read the stored configuration", err: err}
+	}
+	if version != expected {
+		return "", ErrStoredConfigChanged
+	}
+	return doc, nil
 }
 
 func commitStoredConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
@@ -154,6 +206,12 @@ func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConf
 			version, err = write(&writer)
 			if err != nil {
 				return err
+			}
+			if rec.sealedModelKey != "" {
+				key := storedConfigRecord{Sealed: rec.sealedModelKey}
+				if err := writer.upsert(ctx, storedSecretKind, StoredModelKey, &key, time.Time{}); err != nil {
+					return err
+				}
 			}
 			if err := persistCompilerRules(ctx, tx, st, rec.roles); err != nil {
 				return err
@@ -202,35 +260,9 @@ func writeConfigCAS(ctx context.Context, st *sqlAuthStore, rec *storedConfigReco
 	return strconv.FormatInt(ver+1, 10), nil
 }
 
-// updateStoredConfig applies transform against a snapshot of the stored
-// configuration and saves the result with optimistic concurrency, re-reading
-// and retrying if another writer commits first.
-func updateStoredConfig(
-	ctx context.Context,
-	st *sqlAuthStore,
-	sealKey string,
-	transform func(doc string) (string, error),
-) (string, error) {
-	for range storedConfigCASAttempts {
-		doc, version, err := readStoredConfigWithVersion(ctx, st, sealKey)
-		if err != nil {
-			return "", &storedConfigPhaseError{msg: "could not read the stored configuration", err: err}
-		}
-		updated, err := transform(doc)
-		if err != nil {
-			return "", &storedConfigPhaseError{msg: err.Error(), err: err}
-		}
-		newVersion, err := writeStoredConfigIfVersion(ctx, st, sealKey, updated, version)
-		if !errors.Is(err, ErrStoredConfigChanged) {
-			return newVersion, err
-		}
-	}
-	return "", ErrStoredConfigChanged
-}
-
 func writeStoredConfigUpdateError(w http.ResponseWriter, err error, saveFailedMsg string) {
 	if errors.Is(err, ErrStoredConfigChanged) {
-		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "the stored configuration changed while saving; try again"})
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": storedConfigConflictMessage})
 		return
 	}
 	var phaseErr *storedConfigPhaseError

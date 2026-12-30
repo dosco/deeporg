@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dosco/graphjin/serv/v4"
@@ -73,4 +75,40 @@ func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
 		t.Fatalf("stale import got err=%v, want ErrStoredConfigChanged", err)
 	}
 	assertStoredConfig(concurrent)
+}
+
+func TestConfigExportCarriesRevisionForGuardedApply(t *testing.T) {
+	inEmptyDir(t)
+	ctx := t.Context()
+	sc, err := loadStartConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "sources: [{name: original, kind: database, type: sqlite, path: /tmp/original.db}]\n"
+	revision, err := importStoredConfig(ctx, sc, original, "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(input string, args ...string) (string, error) {
+		cmd := configCmd()
+		out := new(bytes.Buffer)
+		cmd.SetOut(out)
+		cmd.SetErr(out)
+		cmd.SetIn(strings.NewReader(input))
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(ctx)
+		return out.String(), err
+	}
+	exported, err := run("", "export", "--with-revision")
+	header, _, _ := strings.Cut(exported, "\n")
+	base, ok := strings.CutPrefix(header, "# config_revision: ")
+	if err != nil || !ok || base != revision || !strings.Contains(exported, "name: original") {
+		t.Fatalf("versioned export %q: %v", exported, err)
+	}
+	if _, err := run("sources: []\n", "apply", "--expect", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(exported, "apply", "--expect", base); !errors.Is(err, serv.ErrStoredConfigChanged) {
+		t.Fatalf("stale apply returned %v", err)
+	}
 }

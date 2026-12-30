@@ -49,11 +49,11 @@ export function waitForDatabase(options) {
 // chooseModel gives the server a model provider and its key to check and, if
 // the key works, save. The server restarts with it, so follow this with
 // waitForModel.
-export function chooseModel({ provider, apiKey, model }) {
+export function chooseModel({ provider, apiKey, model, version }) {
   return fetchJSON("/api/v1/setup/model", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ provider, api_key: apiKey, model }),
+    body: JSON.stringify({ provider, api_key: apiKey, model, version }),
   });
 }
 
@@ -134,8 +134,10 @@ export function saveRole(name, rules, version, comment) {
 }
 
 // removeRole removes a role nobody has.
-export function removeRole(name) {
-  return fetchJSON(`/api/v1/setup/roles?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+export function removeRole(name, version) {
+  const query = new URLSearchParams({ name });
+  if (version) query.set("version", version);
+  return fetchJSON(`/api/v1/setup/roles?${query}`, { method: "DELETE" });
 }
 
 // changeRole gives a person a role: admin, user, or one made on the page.

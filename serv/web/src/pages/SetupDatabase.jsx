@@ -20,7 +20,8 @@ const KINDS = [
 // "Step 2 of 3", is shown while this is part of first-run setup. After
 // setup an admin connects another database with the same screen: askName
 // adds a name for it, and embedded lays it out as part of a console page.
-const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName = false, embedded = false }) => {
+const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName = false, embedded = false, revision }) => {
+  const [baseRevision] = React.useState(revision);
   const [name, setName] = React.useState("");
   const [byParts, setByParts] = React.useState(false);
   const [url, setURL] = React.useState("");
@@ -52,7 +53,7 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
     }
     let reply;
     try {
-      reply = await connectDatabase(connection);
+      reply = await connectDatabase({ ...connection, version: baseRevision });
     } catch (err) {
       setError({ message: err?.message || "We could not connect to that database." });
       setPhase("form");
@@ -83,7 +84,7 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
     setPhase("sample");
     let reply;
     try {
-      reply = await connectDatabase({ sample: true });
+      reply = await connectDatabase({ sample: true, version: baseRevision });
     } catch (err) {
       setError({ message: err?.message || "The sample data could not be prepared." });
       setPhase("form");

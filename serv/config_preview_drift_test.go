@@ -165,6 +165,7 @@ paths:
 func TestHandleUpdateCurrentConfig_SealedAPISecretKeepsNextPatchScoped(t *testing.T) {
 	ms := newSourceModeConfigMCPServer(t, map[string]string{"main": createSQLiteDBFile(t, "main.sqlite3", true)})
 	ms.service.conf().SetStore(filepath.Join(t.TempDir(), "settings.db"), testSealKey)
+	ms.service.conf().SetStoreVersion(storedConfigNoVersion)
 	if err := ms.service.initConfigStore(context.Background()); err != nil {
 		t.Fatal(err)
 	}

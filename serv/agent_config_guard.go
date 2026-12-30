@@ -93,6 +93,7 @@ type configProposalKey struct{}
 type configProposal struct {
 	patch   map[string]any
 	payload map[string]any
+	version string
 }
 
 func withConfigProposal(ctx context.Context, p *configProposal) context.Context {
@@ -106,7 +107,7 @@ func configProposalFrom(ctx context.Context) *configProposal {
 
 // configControlKeys steer the preview/apply handshake; they are not part of
 // the change. A proposal drops them and the approval supplies its own.
-var configControlKeys = map[string]bool{"id": true, "mode": true, "preview_id": true, "expected_catalog_revision": true}
+var configControlKeys = map[string]bool{"id": true, "mode": true, "preview_id": true, "expected_catalog_revision": true, "expected_config_revision": true}
 
 func configPatchFrom(input map[string]any) map[string]any {
 	patch := make(map[string]any, len(input))
@@ -121,12 +122,18 @@ func configPatchFrom(input map[string]any) map[string]any {
 // validateProposal runs the dry run for a proposal: the full update pipeline
 // in validate mode, which changes nothing.
 func (h controlPlaneGraphQL) validateProposal(ctx context.Context, p *configProposal, root core.ManagedMutationRoot) (map[string]any, error) {
+	if expected := configStringArg(root.Input, "expected_config_revision"); expected != "" && expected != p.version {
+		return nil, fmt.Errorf("%s: %w", storedConfigConflictMessage, core.ErrRevisionConflict)
+	}
 	p.patch = configPatchFrom(root.Input)
 	args := make(map[string]any, len(p.patch)+1)
 	for key, value := range p.patch {
 		args[key] = value
 	}
 	args["mode"] = "validate"
+	if p.version != "" {
+		args["expected_config_revision"] = p.version
+	}
 	ms := &mcpServer{service: h.service, ctx: ctx}
 	res, err := ms.handleUpdateCurrentConfig(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}})
 	p.payload = mcpResultPayload(res, err)
@@ -178,6 +185,10 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 			"an admin makes the change from the console's admin pages, the deeporg CLI on the server")), nil, nil
 	}
 
+	version := s.conf().storeVersion
+	if s.hasConfigStore() && version == "" {
+		return configFailure("The configuration revision is unavailable. Review the current settings before proposing a change."), nil, nil
+	}
 	fingerprint, revision := s.configFingerprint(), ""
 	if snap, err := s.catalogSnapshot(); err == nil && snap != nil {
 		revision = snap.Revision
@@ -190,7 +201,7 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 		}
 		vars = raw
 	}
-	proposal := &configProposal{}
+	proposal := &configProposal{version: version}
 	var rc core.RequestConfig
 	if namespace != "" {
 		rc.SetNamespace(namespace)
@@ -231,6 +242,7 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 		"reload_mode":        proposal.payload["reload_mode"],
 		"config_fingerprint": fingerprint,
 		"catalog_revision":   revision,
+		"config_revision":    version,
 	}
 	varsRaw, err := json.Marshal(map[string]any{"config_patch": proposal.patch})
 	if err != nil {
@@ -381,6 +393,14 @@ func (s *graphjinService) checkConfigApproval(ctx context.Context, row map[strin
 	}
 	preview := mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))
 	stale := stringFromAny(preview["config_fingerprint"]) != s.configFingerprint()
+	if s.hasConfigStore() {
+		version := stringFromAny(preview["config_revision"])
+		if version == "" {
+			stale = true
+		} else if _, err := s.configEditRevision(ctx, version); err != nil {
+			stale = true
+		}
+	}
 	if revision := stringFromAny(preview["catalog_revision"]); revision != "" {
 		if snap, err := s.catalogSnapshot(); err == nil && snap != nil && snap.Revision != revision {
 			stale = true
@@ -411,6 +431,11 @@ func (s *graphjinService) applyConfigApproval(ctx context.Context, row map[strin
 		vars = mapFromAny(parseJSONValue(raw))
 	}
 	patch := mapFromAny(vars["config_patch"])
+	original := mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))
+	version := stringFromAny(original["config_revision"])
+	if s.hasConfigStore() && version == "" {
+		return approvalStatusFailed, "", errStaleConfigApproval.Error()
+	}
 	ms := &mcpServer{service: s, ctx: ctx}
 	run := func(mode, previewID, revision string) map[string]any {
 		args := make(map[string]any, len(patch)+3)
@@ -424,10 +449,13 @@ func (s *graphjinService) applyConfigApproval(ctx context.Context, row map[strin
 		if revision != "" {
 			args["expected_catalog_revision"] = revision
 		}
+		if version != "" {
+			args["expected_config_revision"] = version
+		}
 		res, err := ms.handleUpdateCurrentConfig(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}})
 		return mcpResultPayload(res, err)
 	}
-	revision := stringFromAny(mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))["catalog_revision"])
+	revision := stringFromAny(original["catalog_revision"])
 	previewed := run("preview", "", revision)
 	if previewed["success"] == false || stringFromAny(previewed["preview_id"]) == "" {
 		return approvalStatusFailed, "", firstPayloadError(previewed)

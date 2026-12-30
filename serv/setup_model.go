@@ -33,6 +33,7 @@ func (s *graphjinService) setupNeedsModel() bool {
 }
 
 type setupModelRequest struct {
+	Version  string `json:"version"`
 	Provider string `json:"provider"`
 	APIKey   string `json:"api_key"`
 	Model    string `json:"model"`
@@ -71,11 +72,16 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	baseVersion, err := s.configEditRevision(ctx, req.Version)
+	if err != nil {
+		writeStoredConfigUpdateError(w, err, "could not verify the settings revision")
+		return
+	}
 	// Check the key against the provider before keeping it.
 	candidate := s.conf().Agent
 	candidate.Provider, candidate.Model = provider, model
 	checkCtx, cancel := context.WithTimeout(ctx, setupModelCheckTimeout)
-	err := gjagent.CheckAPIKey(checkCtx, candidate, key, s.agentClientFactory)
+	err = gjagent.CheckAPIKey(checkCtx, candidate, key, s.agentClientFactory)
 	cancel()
 	if err != nil {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{
@@ -88,15 +94,7 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
-	// The key first: a configuration that names a provider with no key would
-	// leave the agent off, while a key with no configuration changes nothing.
-	if err := writeStoredSecret(ctx, s.accounts.store, s.conf().storeSealKey, StoredModelKey, key); err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the key"})
-		return
-	}
-	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf().storeSealKey, func(doc string) (string, error) {
-		return storedConfigWithModel(doc, provider, model)
-	}); err != nil {
+	if err := s.saveSetupModel(ctx, baseVersion, provider, model, key); err != nil {
 		writeStoredConfigUpdateError(w, err, "could not save the model choice")
 		return
 	}
@@ -108,6 +106,29 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 		f.Flush()
 	}
 	s.applyStoredConfigSoon()
+}
+
+func (s *graphjinService) saveSetupModel(ctx context.Context, expected, provider, model, apiKey string) error {
+	st, key := s.accounts.store, s.conf().storeSealKey
+	doc, err := readConfigForEdit(ctx, st, key, expected)
+	if err != nil {
+		return err
+	}
+	doc, err = storedConfigWithModel(doc, provider, model)
+	if err != nil {
+		return err
+	}
+	rec, err := prepareConfigWrite(ctx, st, key, doc)
+	if err != nil {
+		return err
+	}
+	sealed, err := sealStoredConfig(key, apiKey)
+	if err != nil {
+		return err
+	}
+	rec.sealedModelKey = sealed
+	_, err = commitStoredConfig(ctx, st, rec, expected)
+	return err
 }
 
 // storedConfigWithModel sets the agent's provider and model in the document

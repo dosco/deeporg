@@ -728,6 +728,8 @@ mcp:
 
 The server saves encrypted source credentials and their references in one database transaction. The confirmation step checks administrator permissions and the configuration version.
 
+On an installation database, read `gj_config(id: "current") { config_revision catalog_revision }` before editing. Carry both values through preview and apply. The config revision protects the settings you read, and the catalog revision checks schema drift. If either check fails, review the current settings before resubmitting the edit.
+
 An admin can also update `identity.role_claims`,
 `identity.group_claims` and `identity.admin_roles`. Each supplied list replaces
 the previous list. Supply at least one nonblank name per list. Keep an admin
@@ -738,6 +740,7 @@ mutation {
   gj_config(id: "current", update: {
     mode: "preview"
     expected_catalog_revision: "<from gj_config>"
+    expected_config_revision: "<config_revision from gj_config>"
     identity: {
       role_claims: ["roles"]
       group_claims: ["groups"]
@@ -748,7 +751,7 @@ mutation {
 ```
 
 Preview leaves the document unchanged. To apply, repeat the same change with
-`mode: "apply"`, the returned `preview_id` and the same catalog revision.
+`mode: "apply"`, the returned `preview_id` and the same revisions.
 
 An apply writes each changed core section from the running configuration.
 For example, updating one password rewrites the full `sources` list and may

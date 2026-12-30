@@ -196,6 +196,47 @@ describe("admin setup", () => {
     expect(screen.getByText("All tables are open to permitted data roles.")).toBeInTheDocument();
   });
 
+  it("keeps a stale access draft through a console access refresh for the same admin", async () => {
+    let version = "4";
+    const fetchMock = stubFetch((method, url) => {
+      if (method === "PATCH" && url === "/api/v1/setup/access") {
+        version = "5";
+        return { status: 409, body: { error: "The stored configuration changed." } };
+      }
+      return { status: 200, body: { ...details, access_revision: version, databases: [
+        { name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "salaries", access: version === "4" ? "everyone" : "admins" }] },
+      ] } };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Session({ authorized, owner = "first-admin" }) {
+      const [installationAccessDraft, setInstallationAccessDraft] = React.useState(null);
+      const bootstrap = { ...admin, identity: { authenticated: true, user_ref: owner } };
+      return <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap, installationAccessDraft, setInstallationAccessDraft }}>
+          <MemoryRouter initialEntries={["/admin/setup"]}>{authorized && <AdminSetup />}</MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>;
+    }
+    const { rerender } = render(<Session authorized />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Choose who can read each table of sample" }));
+    fireEvent.change(screen.getByLabelText("Who can read salaries"), { target: { value: "nobody" } });
+    fireEvent.change(screen.getByLabelText("Change comment"), { target: { value: "My draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
+
+    expect(await screen.findByText("Saved choice for salaries is admin data roles only.")).toBeInTheDocument();
+    rerender(<Session authorized={false} />);
+    expect(screen.queryByLabelText("Who can read salaries")).not.toBeInTheDocument();
+    rerender(<Session authorized />);
+    expect(await screen.findByLabelText("Who can read salaries")).toHaveValue("nobody");
+    expect(screen.getByLabelText("Change comment")).toHaveValue("My draft");
+    expect(screen.getByRole("button", { name: "Apply changes" })).toBeDisabled();
+    const save = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/access" && options?.method === "PATCH");
+    expect(JSON.parse(save[1].body).version).toBe("4");
+    rerender(<Session authorized owner="other-admin" />);
+    expect(screen.queryByLabelText("Change comment")).not.toBeInTheDocument();
+  });
+
   it("makes a role that sees some rows of one table and none of another", async () => {
     const table_list = [
       { name: "deals", access: "everyone", columns: ["amount", "id", "owner_email", "region"] },

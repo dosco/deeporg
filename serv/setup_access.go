@@ -188,6 +188,11 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "provide up to 100 source edits and a comment of up to 1000 bytes"})
 		return
 	}
+	version, err := s.configEditRevision(ctx, draft.Version)
+	if err != nil {
+		writeStoredConfigUpdateError(w, err, "could not verify the settings revision")
+		return
+	}
 	edits := make([]setupTableAccessPolicy, 0, len(draft.Changes))
 	sources := make([]string, 0, len(draft.Changes))
 	seen := map[string]bool{}
@@ -205,8 +210,8 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 		sources = append(sources, policy.database)
 		edits = append(edits, policy)
 	}
-	ctx, err := s.withInstallationAccessAudit(ctx, installationAccessAudit{
-		Comment: strings.TrimSpace(draft.Comment), Sources: sources, expected: draft.Version,
+	ctx, err = s.withInstallationAccessAudit(ctx, installationAccessAudit{
+		Comment: strings.TrimSpace(draft.Comment), Sources: sources, expected: version,
 	})
 	if err != nil {
 		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not verify the administrator"})
@@ -339,9 +344,8 @@ func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc
 	// newer stored configuration cannot see the write first and restart it.
 	s.storeApplyMu.Lock()
 	defer s.storeApplyMu.Unlock()
-	// Another copy on the same store, or `deeporg config import`, may write
-	// between the read and the write; the version check makes that a retry
-	// on the newer document instead of a lost change.
+	// The write still checks this revision in the transaction in case
+	// another replica or the CLI commits after this read.
 	store, key := s.accounts.store, s.conf().storeSealKey
 	doc, current, err := readStoredConfigWithVersion(ctx, store, key)
 	if err != nil {
@@ -368,12 +372,7 @@ func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc
 		return s.configApplier != nil, nil
 	}
 	// This server runs the version just written.
-	s.updateRuntime(func(rt *runtimeSnapshot) {
-		conf := *rt.conf
-		conf.SetStoreVersion(version)
-		rt.conf = &conf
-	})
-	s.storeSeenVersion = version
+	s.publishConfigRevision(version)
 	return false, nil
 }
 

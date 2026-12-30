@@ -196,7 +196,7 @@ func TestWriteStoredConfigIfVersionConcurrentFirstWriteOnlyOneWins(t *testing.T)
 	}
 }
 
-func TestUpdateStoredConfigRetriesWhenAnotherWriterIntervenes(t *testing.T) {
+func TestStoredConfigEditKeepsItsBaseWhenAnotherWriterIntervenes(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "store.db")
 	st1, done1, err := openStoreSettings(ctx, path)
@@ -215,41 +215,34 @@ func TestUpdateStoredConfigRetriesWhenAnotherWriterIntervenes(t *testing.T) {
 		t.Fatalf("seed store: v=%q err=%v", v0, err)
 	}
 
-	var attempts int
-	newVer, err := updateStoredConfig(ctx, st1, testSealKey, func(doc string) (string, error) {
-		attempts++
-		if attempts == 1 {
-			// Simulate another server replica or `config import` committing while
-			// st1 is preparing its update.
-			intervened, err := storedConfigWithSource(doc, map[string]any{
-				"name": "replica_db",
-				"kind": "database",
-				"type": "sqlite",
-				"path": "/tmp/replica.db",
-			})
-			if err != nil {
-				return "", err
-			}
-			if _, err := writeStoredConfigIfVersion(ctx, st2, testSealKey, intervened, v0); err != nil {
-				return "", err
-			}
-		}
-		return storedConfigWithModel(doc, "anthropic", "claude-sonnet-4-5")
+	doc, err := readConfigForEdit(ctx, st1, testSealKey, v0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := storedConfigWithModel(doc, "anthropic", "claude-sonnet-4-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intervened, err := storedConfigWithSource(doc, map[string]any{
+		"name": "replica_db",
+		"kind": "database",
+		"type": "sqlite",
+		"path": "/tmp/replica.db",
 	})
 	if err != nil {
-		t.Fatalf("updateStoredConfig: %v", err)
+		t.Fatal(err)
 	}
-	if attempts != 2 {
-		t.Fatalf("attempts = %d, want 2 (initial read + retry after conflict)", attempts)
+	if _, err := writeStoredConfigIfVersion(ctx, st2, testSealKey, intervened, v0); err != nil {
+		t.Fatal(err)
 	}
-	if newVer != "2" {
-		t.Fatalf("newVer = %q, want 2", newVer)
+	if _, err := writeStoredConfigIfVersion(ctx, st1, testSealKey, draft, v0); !errors.Is(err, ErrStoredConfigChanged) {
+		t.Fatalf("stale edit returned %v", err)
 	}
 	saved, err := ReadStoredConfig(ctx, path, testSealKey)
 	if err != nil {
 		t.Fatalf("ReadStoredConfig: %v", err)
 	}
-	if !strings.Contains(saved, "replica_db") || !strings.Contains(saved, "anthropic") {
-		t.Fatalf("concurrent update lost one change:\n%s", saved)
+	if !strings.Contains(saved, "replica_db") || strings.Contains(saved, "anthropic") {
+		t.Fatalf("stale edit changed the stored configuration:\n%s", saved)
 	}
 }

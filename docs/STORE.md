@@ -20,7 +20,11 @@ Use `st.statement` for the auth store, `d.statement` for the workspace directory
 
 The config watcher checks `configGetVersion` every five seconds. It selects only `version` for the config key. A missing row returns `none`. The watcher loads the full configuration when it detects a changed revision.
 
+The active revision names the settings a replica is serving. A failed reload leaves that revision in place. A replica with an older active revision rejects settings changes until it has loaded the current one. The database also compares the editor's base revision in the write transaction. If another writer commits first, the edit is rejected. Model setup commits the provider settings and encrypted key together.
+
 When the server uses a data cache, it can reuse a sealed copy of the reconstructed configuration. Every load first reads the current record from the installation database. The cache key includes its revision and a digest of the sealed record, so a CLI write or a restore can select a different snapshot even if the writer never contacted the cache. A server write invalidates its config entries after the transaction commits. Version polling and authorization continue to use live reads.
+
+For a file you intend to edit, use `deeporg config export --with-revision > settings.yml`. Keep the revision from the YAML header and pass it to `deeporg config apply --expect REVISION < settings.yml`. Without `--expect`, apply uses the revision it reads when apply starts.
 
 In [auth_store.go](../serv/auth_store.go), the conditional writes share a version check and increment. The database checks the key and expected version in the same statement that updates the row. For example, the configuration write uses the following bindings.
 

@@ -79,9 +79,10 @@ type consoleBootstrapConnect struct {
 }
 
 type consoleBootstrapSetup struct {
-	NeedsAdmin    bool `json:"needs_admin"`
-	NeedsDatabase bool `json:"needs_database"`
-	NeedsModel    bool `json:"needs_model"`
+	NeedsAdmin     bool   `json:"needs_admin"`
+	NeedsDatabase  bool   `json:"needs_database"`
+	NeedsModel     bool   `json:"needs_model"`
+	ConfigRevision string `json:"config_revision,omitempty"`
 	// SampleData is true when the database step can load sample data.
 	SampleData bool `json:"sample_data"`
 }
@@ -168,6 +169,9 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		var setup *consoleBootstrapSetup
 		if needsAdmin, needsDatabase, needsModel := s.setupNeedsAdmin(r.Context()), s.setupNeedsDatabase(), s.setupNeedsModel(); needsAdmin || needsDatabase || needsModel {
 			setup = &consoleBootstrapSetup{NeedsAdmin: needsAdmin, NeedsDatabase: needsDatabase, NeedsModel: needsModel, SampleData: s.storeBacked() && s.sampleData != nil}
+			if s.storeBacked() && s.callerIsAdmin(ctx) {
+				setup.ConfigRevision = s.conf().storeVersion
+			}
 		}
 
 		var manage *consoleBootstrapManage

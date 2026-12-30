@@ -64,6 +64,10 @@ func (s *graphjinService) setupDetails(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
+	// Keep the editor's revision paired with the policy it displays.
+	lock := s.configLocker()
+	lock.Lock()
+	defer lock.Unlock()
 	out := map[string]any{"store_backed": s.storeBacked()}
 	if s.storeBacked() {
 		out["access_revision"] = s.conf().storeVersion

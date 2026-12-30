@@ -512,7 +512,7 @@ func (s *graphjinService) setupRoles(w http.ResponseWriter, r *http.Request, ah 
 	case http.MethodPost:
 		s.saveRole(ctx, w, r)
 	case http.MethodDelete:
-		s.removeRole(ctx, w, strings.ToLower(strings.TrimSpace(r.URL.Query().Get("name"))))
+		s.removeRole(ctx, w, strings.ToLower(strings.TrimSpace(r.URL.Query().Get("name"))), r.URL.Query().Get("version"))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -530,6 +530,11 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 	}
 	if len(req.Comment) > 1000 {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "a change comment can have up to 1000 bytes"})
+		return
+	}
+	version, err := s.configEditRevision(ctx, req.Version)
+	if err != nil {
+		writeStoredConfigUpdateError(w, err, "could not verify the settings revision")
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(req.Name))
@@ -597,7 +602,7 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 		}
 	}
 
-	ctx, err := s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name, Comment: strings.TrimSpace(req.Comment), expected: req.Version})
+	ctx, err = s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name, Comment: strings.TrimSpace(req.Comment), expected: version})
 	if err != nil {
 		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not verify the administrator"})
 		return
@@ -638,7 +643,12 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 	s.replyConfigChange(w, map[string]any{"name": name}, restarting)
 }
 
-func (s *graphjinService) removeRole(ctx context.Context, w http.ResponseWriter, name string) {
+func (s *graphjinService) removeRole(ctx context.Context, w http.ResponseWriter, name, version string) {
+	expected, err := s.configEditRevision(ctx, version)
+	if err != nil {
+		writeStoredConfigUpdateError(w, err, "could not verify the settings revision")
+		return
+	}
 	if !s.customRoleDefined(name) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "there is no role of that name"})
 		return
@@ -652,7 +662,7 @@ func (s *graphjinService) removeRole(ctx context.Context, w http.ResponseWriter,
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": fmt.Sprintf("%d people or invites have the role %s. Give them another role first.", holders, name)})
 		return
 	}
-	ctx, err = s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name})
+	ctx, err = s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name, expected: expected})
 	if err != nil {
 		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not verify the administrator"})
 		return

@@ -31,7 +31,7 @@ function SetupConnectionAlert() {
 // decide who reads which rows, and who has an account. Each can be added to
 // or changed here.
 const AdminSetup = () => {
-  const { bootstrap } = useConsole();
+  const { bootstrap, installationAccessDraft, setInstallationAccessDraft } = useConsole();
   const queryClient = useQueryClient();
   const { canManage, storeBacked } = manageState(bootstrap);
   const search = useLocation()?.search;
@@ -71,10 +71,10 @@ const AdminSetup = () => {
     </div>;
   }
   if (editing === "database") {
-    return <SetupDatabase embedded askName onDone={changed} onSkip={() => setEditing("")} />;
+    return <SetupDatabase embedded askName revision={details.data?.access_revision} onDone={changed} onSkip={() => setEditing("")} />;
   }
   if (editing === "model") {
-    return <SetupModel embedded onDone={changed} onSkip={() => setEditing("")} />;
+    return <SetupModel embedded revision={details.data?.access_revision} onDone={changed} onSkip={() => setEditing("")} />;
   }
   if (details.isLoading) {
     return <LoadingState />;
@@ -102,8 +102,9 @@ const AdminSetup = () => {
       {storeBacked && (
         <Panel title="Your data" titleId="setup-data">
           <p className="mt-2 text-sm text-muted-foreground">After connecting a source, allow it in Accounts and assign access labels to the people who need it.</p>
-          <InstallationTableAccess databases={databases} revision={access_revision} history={access_history}
-            onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
+          <InstallationTableAccess key={bootstrap?.identity?.user_ref} databases={databases} revision={access_revision}
+            history={access_history} tabDraft={installationAccessDraft} setTabDraft={setInstallationAccessDraft} owner={bootstrap?.identity?.user_ref}
+            onSaved={() => queryClient.invalidateQueries()} onConflict={details.refetch} onRestarted={changed} />
           <div className="mt-4">
             <Button type="button" variant="secondary" onClick={() => setEditing("database")}>
               {databases.length === 0 ? "Connect a database" : "Connect another database"}
@@ -160,40 +161,45 @@ function accessSummary(tables) {
 }
 
 // Stage table visibility from every database against one settings revision.
-function InstallationTableAccess({ databases, revision, history, onSaved, onRestarted }) {
-  const [draft, setDraft] = React.useState({});
-  const [baseRevision, setBaseRevision] = React.useState();
-  const [comment, setComment] = React.useState("");
+function InstallationTableAccess({ databases, revision, history, tabDraft, setTabDraft, owner, onSaved, onConflict, onRestarted }) {
+  const [localDraft, setLocalDraft] = React.useState(null);
+  const savedDraft = setTabDraft && owner ? (tabDraft?.owner === owner ? tabDraft : null) : localDraft;
+  const { tables: draft = {}, baseRevision, comment = "" } = savedDraft || {};
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState("");
   const changes = Object.entries(draft).map(([database, tables]) => ({ database, tables }));
+  const stale = changes.length > 0 && baseRevision !== revision;
+
+  function remember(next) {
+    if (setTabDraft && owner) {
+      setTabDraft(current => next || (current === savedDraft ? null : current));
+    } else {
+      setLocalDraft(next);
+    }
+  }
 
   function stage(database, tables) {
-    if (!changes.length) setBaseRevision(revision);
-    setDraft((current) => {
-      const next = { ...current };
-      if (tables) next[database] = tables;
-      else delete next[database];
-      return next;
-    });
+    const next = { ...draft };
+    if (tables) next[database] = tables;
+    else delete next[database];
+    remember({ owner, tables: next, baseRevision: changes.length ? baseRevision : revision, comment });
   }
 
   async function apply() {
     setPending(true);
     setError("");
     try {
-      const reply = await saveTableAccess(baseRevision || revision, changes, comment);
+      const reply = await saveTableAccess(baseRevision, changes, comment);
+      remember(null);
       if (reply.restarting) {
         await waitForRestart({ boot: reply.boot, restarting: true });
         onRestarted?.();
         return;
       }
-      setDraft({});
-      setBaseRevision(undefined);
-      setComment("");
       onSaved?.();
     } catch (err) {
       setError(errorText(err, "The access changes could not be saved."));
+      if (err?.status === 409) void onConflict?.();
     } finally {
       setPending(false);
     }
@@ -208,19 +214,23 @@ function InstallationTableAccess({ databases, revision, history, onSaved, onRest
           <span className="text-muted-foreground">{database.type}, {database.tables} {database.tables === 1 ? "table" : "tables"}</span>
         </div>
         <TableAccess database={database} draft={draft[database.name]} pending={pending}
+          stale={stale}
           onChange={(tables) => stage(database.name, tables)} />
       </li>)}
     </ul>
     {changes.length > 0 && <div className="grid gap-2">
       <label className="grid gap-1">Change comment
-        <Input value={comment} maxLength={1000} onChange={(event) => setComment(event.target.value)} />
+        <Input value={comment} maxLength={1000} onChange={(event) => remember({ ...savedDraft, comment: event.target.value })} />
       </label>
       <div className="flex gap-2">
-        <Button onClick={apply} disabled={pending}>{pending ? "Applying…" : "Apply changes"}</Button>
-        <Button variant="ghost" disabled={pending} onClick={() => { setDraft({}); setBaseRevision(undefined); setComment(""); setError(""); }}>Discard draft</Button>
+        <Button onClick={apply} disabled={pending || stale}>{pending ? "Applying…" : "Apply changes"}</Button>
+        <Button variant="ghost" disabled={pending} onClick={() => { remember(null); setError(""); }}>Discard draft</Button>
       </div>
     </div>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
+    {stale && <p role="status" className="text-muted-foreground">
+      Settings changed while you were editing. Compare your draft with the saved choices before discarding it and editing again.
+    </p>}
     {history.length > 0 && <details>
       <summary>Installation access history</summary>
       <ul className="space-y-1">
@@ -233,9 +243,9 @@ function InstallationTableAccess({ databases, revision, history, onSaved, onRest
   </div>;
 }
 
-function TableAccess({ database, draft, pending, onChange }) {
+function TableAccess({ database, draft, pending, stale, onChange }) {
   const tables = database.table_list || [];
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(Boolean(stale && draft));
   if (!tables.length) return null;
 
   function change(name, access) {
@@ -255,11 +265,16 @@ function TableAccess({ database, draft, pending, onChange }) {
     {open && <ul className="grid max-w-md gap-2">
       {tables.map((table) => <li key={table.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
         <span className="truncate font-mono">{table.name}</span>
-        <Select aria-label={`Who can read ${table.name}`} className="w-40" disabled={pending}
+        <Select aria-label={`Who can read ${table.name}`} className="w-40" disabled={pending || stale}
           value={draft ? draft[table.name] || "everyone" : table.access}
           onChange={(event) => change(table.name, event.target.value)}>
           {ACCESS_CHOICES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </Select>
+        {stale && draft && (draft[table.name] || "everyone") !== table.access && (
+          <span className="col-span-full text-xs text-muted-foreground">
+            Saved choice for {table.name} is {ACCESS_CHOICES.find((option) => option.value === table.access)?.label}.
+          </span>
+        )}
       </li>)}
     </ul>}
   </div>;
@@ -369,12 +384,13 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
   // editing is "" (the list), "new", or the name of the role being changed.
   const [editing, setEditing] = React.useState("");
   const [removing, setRemoving] = React.useState("");
+  const [removeRevision, setRemoveRevision] = React.useState();
   const [error, setError] = React.useState("");
 
   async function remove(name) {
     setError("");
     try {
-      const reply = await removeRole(name);
+      const reply = await removeRole(name, removeRevision);
       setRemoving("");
       if (reply.restarting) {
         await waitForRestart({ boot: reply.boot, restarting: true });
@@ -428,7 +444,7 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
                     </Button>
                   </span>
                 ) : role.people === 0 && !role.invites ? (
-                  <Button size="inline" variant="quiet" type="button" aria-label={`Remove the role ${role.name}`} onClick={() => setRemoving(role.name)}>
+                  <Button size="inline" variant="quiet" type="button" aria-label={`Remove the role ${role.name}`} onClick={() => { setRemoveRevision(revision); setRemoving(role.name); }}>
                     Remove
                   </Button>
                 ) : null}

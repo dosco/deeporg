@@ -25,9 +25,7 @@ var storeConfigCheckEvery = 5 * time.Second
 const storedConfigNoVersion = "none"
 
 // SetStoreVersion records the version of the stored configuration this
-// server was started from, as StoredConfigVersion reported it. Read it before
-// the configuration itself: a change that lands in between is then seen as
-// newer, and loaded.
+// server loaded. Use the revision of the same stored configuration snapshot.
 func (c *Config) SetStoreVersion(version string) {
 	if c != nil {
 		c.storeVersion = version
@@ -92,6 +90,9 @@ func (s *graphjinService) startStoreWatch() {
 	if s.storeSeenVersion == "" {
 		if version, err := storedConfigVersion(context.Background(), st); err == nil {
 			s.storeSeenVersion = version
+			conf := *s.conf()
+			conf.SetStoreVersion(version)
+			s.setConf(&conf)
 		}
 	}
 	if s.configApplier == nil {

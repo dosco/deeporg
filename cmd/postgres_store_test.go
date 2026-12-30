@@ -213,6 +213,14 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 		t.Fatalf("the stored configuration could not be written back: %v", err)
 	}
 
+	// The replica still serves the previous revision after the CLI write.
+	// Reopen the editor on a replica that has loaded the new revision.
+	if status, body, _ := accountsPost(t, base+"/api/v1/setup/database", ada, map[string]any{"name": "same", "url": storeURL}); status != http.StatusConflict {
+		t.Fatalf("stale replica accepted a source edit with HTTP %d: %s", status, clip(body))
+	}
+	stop()
+	base, stop = boot()
+
 	// Someone connects, as data, the very database the store is in. Its
 	// tables hold accounts and password hashes, and stay closed to everyone.
 	if status, body, _ := accountsPost(t, base+"/api/v1/setup/database", ada, map[string]any{"name": "same", "url": storeURL}); status != http.StatusOK {

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -150,6 +151,7 @@ type ConfigUpdateResult struct {
 	Message           string        `json:"message"`
 	Changes           []string      `json:"changes,omitempty"`
 	Errors            []string      `json:"errors,omitempty"`
+	ErrorCode         string        `json:"error_code,omitempty"`
 	Databases         []string      `json:"databases,omitempty"`
 	Scope             string        `json:"scope,omitempty"`
 	ReloadMode        string        `json:"reload_mode,omitempty"`
@@ -436,6 +438,30 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}
 
 	storeBacked := ms.service.hasConfigStore()
+	baseVersion := configStringArg(args, "expected_config_revision")
+	caller, _ := artifactUserID(ctx)
+	if storeBacked && (mode != "validate" || baseVersion != "") {
+		s := ms.service
+		if mode == "apply" {
+			rec, ok := ms.ensureConfigPreviewStore().get(previewID)
+			if !ok || rec.Caller != caller || rec.BaseConfigRevision == "" {
+				message := "Configuration preview is unavailable. Review the settings and preview the change again."
+				return ms.finishConfigUpdate(ctx, ConfigUpdateResult{Message: message, Mode: mode, Errors: []string{message}})
+			}
+			baseVersion = rec.BaseConfigRevision
+			s.storeApplyMu.Lock()
+			defer s.storeApplyMu.Unlock()
+		}
+		var err error
+		baseVersion, err = s.configEditRevision(ctx, baseVersion)
+		if err != nil {
+			message, code := "The configuration revision is unavailable.", ""
+			if stderrors.Is(err, ErrStoredConfigChanged) {
+				message, code = storedConfigConflictMessage, "PRECONDITION_FAILED"
+			}
+			return ms.finishConfigUpdate(ctx, ConfigUpdateResult{Message: message, Mode: mode, Errors: []string{message}, ErrorCode: code})
+		}
+	}
 	if paths := plaintextSecretUpdatePaths(args); len(paths) > 0 {
 		var err error
 		if !storeBacked || ms.service.configStore() == nil {
@@ -864,14 +890,20 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	oldCore := cloneCoreConfig(ms.service.conf().Core)
 	var reloadPlan configRuntimeReloadPlan
 	var impact configUpdateImpact
+	var committedVersion string
 	persist := func(candidate *core.Config) *ConfigUpdateResult {
 		if !storeBacked || len(changes) == 0 {
 			return nil
 		}
-		if err := ms.saveConfigToStore(ctx, candidate, args, mcpPatch, servPatch); err != nil {
-			message := "configuration was not persisted: " + redactRuntimeError(err)
+		var err error
+		committedVersion, err = ms.saveConfigToStore(ctx, baseVersion, candidate, args, mcpPatch, servPatch)
+		if err != nil {
+			message, code := "configuration was not persisted: "+redactRuntimeError(err), ""
+			if stderrors.Is(err, ErrStoredConfigChanged) {
+				message, code = storedConfigConflictMessage, "PRECONDITION_FAILED"
+			}
 			result := &ConfigUpdateResult{Message: message, Errors: []string{message}, Mode: mode,
-				CatalogRevision: expectedRev, ErrorsJSON: jsonStringValue([]string{message})}
+				ErrorCode: code, CatalogRevision: expectedRev, ErrorsJSON: jsonStringValue([]string{message})}
 			impact.apply(result)
 			return result
 		}
@@ -951,6 +983,8 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 			rec := ms.ensureConfigPreviewStore().put(configPreviewRecord{
 				PatchHash:           patchHash,
 				BaseCatalogRevision: expectedRev,
+				BaseConfigRevision:  baseVersion,
+				Caller:              caller,
 				BaseSourceRevisions: baseSourceRevisions,
 				ChangedSources:      reloadPlan.changedSources,
 				ChangeSummaryJSON:   jsonStringValue(changes),
@@ -978,14 +1012,19 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 
 		persistedCore := cloneCoreConfig(stagedCore)
 		if reloadPlan.mode == "source_scoped" {
+			var persistFailure *ConfigUpdateResult
 			commit := func() error {
 				if failed := persist(&persistedCore); failed != nil {
+					persistFailure = failed
 					return fmt.Errorf("%s", failed.Message)
 				}
 				return nil
 			}
 			if err := ms.commitSourceScopedRuntime(&persistedCore, stage, reloadPlan, commit); err != nil {
 				stage.close()
+				if persistFailure != nil {
+					return ms.finishConfigUpdate(ctx, *persistFailure)
+				}
 				errText := redactRuntimeError(err)
 				result := ConfigUpdateResult{
 					Success:   false,
@@ -1039,6 +1078,8 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		rec := ms.ensureConfigPreviewStore().put(configPreviewRecord{
 			PatchHash:           patchHash,
 			BaseCatalogRevision: expectedRev,
+			BaseConfigRevision:  baseVersion,
+			Caller:              caller,
 			BaseSourceRevisions: baseSourceRevisions,
 			ChangedSources:      reloadPlan.changedSources,
 			ChangeSummaryJSON:   jsonStringValue(changes),
@@ -1121,6 +1162,10 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		if servReload == servReloadRestart {
 			changes = append(changes, "restart required for serv changes to take effect")
 		}
+	}
+
+	if committedVersion != "" && len(errors) == 0 {
+		ms.service.publishConfigRevision(committedVersion)
 	}
 
 	result := ConfigUpdateResult{

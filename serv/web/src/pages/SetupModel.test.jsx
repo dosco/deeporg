@@ -74,6 +74,25 @@ describe("setup: choose a model", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ provider: "openai", api_key: "sk-test-key", model: "some-model" });
   });
 
+  it("keeps the draft and the original revision when another admin saves", async () => {
+    const request = stubFetch([{ status: 409, body: { error: "The stored configuration changed." } }]);
+    const onDone = vi.fn();
+    const { rerender } = render(<SetupModel revision="12" onDone={onDone} />);
+    fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "anthropic" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name a specific model" }));
+    fireEvent.change(screen.getByLabelText(/^Model name/), { target: { value: "my-draft" } });
+    fireEvent.change(screen.getByLabelText(/^API key/), { target: { value: "sk-test-key" } });
+    rerender(<SetupModel revision="13" onDone={onDone} />);
+    fireEvent.click(screen.getByRole("button", { name: "Check and save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The stored configuration changed.");
+    expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({ version: "12", model: "my-draft" });
+    expect(screen.getByLabelText("Provider")).toHaveValue("anthropic");
+    expect(screen.getByLabelText(/^Model name/)).toHaveValue("my-draft");
+    expect(screen.getByLabelText(/^API key/)).toHaveValue("");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it("can be left for later, and says what stays off", () => {
     stubFetch([{ status: 200, body: {} }]);
     const onSkip = vi.fn();

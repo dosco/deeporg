@@ -61,6 +61,7 @@ type storedConfigRecord struct {
 	CompilerRuleCount int `json:"compiler_rule_count,omitempty"`
 	roles             []storedCompilerRule
 	accessAudit       *installationAccessAudit
+	sealedModelKey    string
 	// The sealed document holds references. Its separately encrypted values
 	// travel with the same database version and compare-and-swap.
 	Credentials map[string]string `json:"credentials,omitempty"`
@@ -218,12 +219,45 @@ func MergeStoredConfig(base, doc string) (merged string, ignored []string, err e
 // ReadStoredConfig returns the configuration document kept in the store file
 // at path, or "" when there is none yet. It creates the store if it is new.
 func ReadStoredConfig(ctx context.Context, path, sealKey string) (string, error) {
+	doc, _, err := ReadStoredConfigWithVersion(ctx, path, sealKey)
+	return doc, err
+}
+
+// ReadStoredConfigWithVersion returns the document and its exact revision.
+func ReadStoredConfigWithVersion(ctx context.Context, path, sealKey string) (doc, version string, err error) {
 	st, done, err := openStoreSettings(ctx, path)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer done()
-	return readStoredConfig(ctx, st, sealKey)
+	return readStoredConfigWithVersion(ctx, st, sealKey)
+}
+
+// ReadStoredConfigForStartup also loads the model key from the same revision.
+func ReadStoredConfigForStartup(ctx context.Context, path, sealKey string) (doc, version, modelKey string, err error) {
+	st, done, err := openStoreSettings(ctx, path)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer done()
+	for range storedConfigCASAttempts {
+		doc, version, err := readStoredConfigWithVersion(ctx, st, sealKey)
+		if err != nil {
+			return "", "", "", err
+		}
+		key, err := readStoredSecret(ctx, st, sealKey, StoredModelKey)
+		if err != nil {
+			return "", "", "", fmt.Errorf("stored model key: %w", err)
+		}
+		current, err := storedConfigVersion(ctx, st)
+		if err != nil {
+			return "", "", "", err
+		}
+		if current == version {
+			return doc, version, key, nil
+		}
+	}
+	return "", "", "", ErrStoredConfigChanged
 }
 
 // WriteStoredConfig replaces the configuration document in the store file at
@@ -293,14 +327,6 @@ func readStoredSecret(ctx context.Context, st *sqlAuthStore, sealKey, name strin
 		return "", nil
 	}
 	return openStoredConfig(sealKey, record.Sealed)
-}
-
-func writeStoredSecret(ctx context.Context, st *sqlAuthStore, sealKey, name, value string) error {
-	sealed, err := sealStoredConfig(sealKey, value)
-	if err != nil {
-		return err
-	}
-	return st.upsert(ctx, storedSecretKind, name, &storedConfigRecord{Sealed: sealed}, time.Time{})
 }
 
 // StoreIsPostgres reports whether a store setting names a Postgres database
@@ -545,35 +571,31 @@ func DeriveStoreSecret(secretKey, purpose string) string {
 
 // Persist the validated candidate with a version check before publishing it.
 // A losing writer must never expose an uncommitted configuration to requests.
-func (ms *mcpServer) saveConfigToStore(ctx context.Context, candidate *core.Config, patchArgs, mcpPatch, servPatch map[string]any) error {
+// The caller holds storeApplyMu until it publishes the new runtime.
+func (ms *mcpServer) saveConfigToStore(ctx context.Context, expected string, candidate *core.Config, patchArgs, mcpPatch, servPatch map[string]any) (string, error) {
 	s := ms.service
 	st := s.configStore()
 	if st == nil {
-		return errors.New("the configuration store is not open")
+		return "", errors.New("the configuration store is not open")
 	}
-	// Held until this server has recorded the version it wrote, so its own
-	// check for a newer stored configuration does not restart it to load a
-	// change it is already running.
-	s.storeApplyMu.Lock()
-	defer s.storeApplyMu.Unlock()
 	doc, version, err := readStoredConfigWithVersion(ctx, st, s.conf().storeSealKey)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if s.storeSeenVersion != "" && version != s.storeSeenVersion {
-		return fmt.Errorf("another change was saved to the stored configuration since this server loaded it; apply this one again once the server has reloaded: %w", ErrStoredConfigChanged)
+	if version != expected || s.conf().storeVersion != expected {
+		return "", ErrStoredConfigChanged
 	}
 	updated, err := storedConfigWithAppliedChanges(doc, candidate, patchArgs, mcpPatch, servPatch)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := ValidateStoredConfig(updated); err != nil {
-		return err
+		return "", err
 	}
 	refs := map[string]string{}
 	rec, err := prepareStoredConfig(ctx, st, s.conf().storeSealKey, updated, refs)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// The live administrative snapshot must carry exactly the same
 	// references as the document. Only the staged connectors get values.
@@ -588,18 +610,10 @@ func (ms *mcpServer) saveConfigToStore(ctx context.Context, candidate *core.Conf
 			return "", fmt.Errorf("missing reference for source credential")
 		})
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
-	newVersion, err := commitStoredConfig(ctx, st, rec, version)
-	if err != nil {
-		if errors.Is(err, ErrStoredConfigChanged) {
-			return fmt.Errorf("another change was saved to the stored configuration at the same time; apply this one again once the server has reloaded: %w", err)
-		}
-		return err
-	}
-	s.storeSeenVersion = newVersion
-	return nil
+	return commitStoredConfig(ctx, st, rec, expected)
 }
 
 // storedConfigSections names, for each section of the stored document, the

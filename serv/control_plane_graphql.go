@@ -94,6 +94,7 @@ func graphjinControlPlaneTables() []core.ManagedTable {
 			cpCol("roles", "json", false), cpCol("blocklist", "json", false), cpCol("functions", "json", false), cpCol("resolvers", "json", false),
 			cpCol("mcp", "json", false), cpCol("serv", "json", false), cpCol("config_json", "json", false), cpCol("redacted_paths", "json", false), cpCol("updated_at", "text", false), cpCol("catalog_revision", "text", false),
 			cpCol("mode", "text", false), cpCol("preview_id", "text", false), cpCol("expected_catalog_revision", "text", false), cpCol("source_patches", "json", false),
+			cpCol("config_revision", "text", false), cpCol("expected_config_revision", "text", false),
 
 			cpCol("valid", "boolean", false), cpCol("applied", "boolean", false), cpCol("expires_at", "text", false), cpCol("change_summary_json", "json", false), cpCol("findings_json", "json", false), cpCol("errors_json", "json", false),
 			cpCol("scope", "text", false), cpCol("reload_mode", "text", false), cpCol("reload_strategy", "text", false),
@@ -418,7 +419,8 @@ func (h controlPlaneGraphQL) configRow() map[string]any {
 
 	mcpConfig := mcpConfigMap(conf)
 	row := map[string]any{
-		"id": "current",
+		"id":              "current",
+		"config_revision": conf.storeVersion,
 
 		"active_database": (&mcpServer{service: h.service}).getActiveDatabase(),
 		"sources":         sources,
@@ -1074,6 +1076,9 @@ func (h controlPlaneGraphQL) mutateConfig(ctx context.Context, root core.Managed
 	res, err := ms.handleUpdateCurrentConfig(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: root.Input}})
 	payload := mcpResultPayload(res, err)
 	if payload["success"] == false {
+		if payload["error_code"] == "PRECONDITION_FAILED" {
+			return nil, fmt.Errorf("%s: %w", firstPayloadError(payload), core.ErrRevisionConflict)
+		}
 		return nil, fmt.Errorf("%s", firstPayloadError(payload))
 	}
 	mode, _ := payload["mode"].(string)

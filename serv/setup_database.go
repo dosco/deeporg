@@ -70,6 +70,7 @@ type setupDatabaseRequest struct {
 	// Sample asks for the built-in sample company's data in place of a
 	// connection of the caller's own.
 	Sample   bool   `json:"sample"`
+	Version  string `json:"version"`
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	URL      string `json:"url"`
@@ -272,6 +273,11 @@ func (s *graphjinService) setupConnectDatabase(w http.ResponseWriter, r *http.Re
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 		return
 	}
+	baseVersion, err := s.configEditRevision(ctx, req.Version)
+	if err != nil {
+		writeStoredConfigUpdateError(w, err, "could not verify the settings revision")
+		return
+	}
 	if req.Sample {
 		if s.sampleData == nil {
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "sample data is not available on this server"})
@@ -303,9 +309,7 @@ func (s *graphjinService) setupConnectDatabase(w http.ResponseWriter, r *http.Re
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
-	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf().storeSealKey, func(doc string) (string, error) {
-		return storedConfigWithSource(doc, source)
-	}); err != nil {
+	if err := s.saveSetupDatabase(ctx, baseVersion, source); err != nil {
 		writeStoredConfigUpdateError(w, err, "could not save the connection")
 		return
 	}
@@ -319,6 +323,20 @@ func (s *graphjinService) setupConnectDatabase(w http.ResponseWriter, r *http.Re
 		f.Flush()
 	}
 	s.applyStoredConfigSoon()
+}
+
+func (s *graphjinService) saveSetupDatabase(ctx context.Context, expected string, source map[string]any) error {
+	st, key := s.accounts.store, s.conf().storeSealKey
+	doc, err := readConfigForEdit(ctx, st, key, expected)
+	if err != nil {
+		return err
+	}
+	doc, err = storedConfigWithSource(doc, source)
+	if err != nil {
+		return err
+	}
+	_, err = writeStoredConfigIfVersion(ctx, st, key, doc, expected)
+	return err
 }
 
 // applyStoredConfigSoon makes the saved configuration take effect once the

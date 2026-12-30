@@ -17,6 +17,8 @@ type configPreviewRecord struct {
 	ID                  string
 	PatchHash           string
 	BaseCatalogRevision string
+	BaseConfigRevision  string
+	Caller              string
 	// BaseSourceRevisions holds the per-source catalog revisions when the
 	// preview started. Apply compares them to tell real conflicts from
 	// unrelated schema drift.

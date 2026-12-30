@@ -476,6 +476,8 @@ func configNanoColumns() []core.NanoColumn {
 		{Name: "mode", Type: "text"},
 		{Name: "preview_id", Type: "text"},
 		{Name: "expected_catalog_revision", Type: "text"},
+		{Name: "config_revision", Type: "text"},
+		{Name: "expected_config_revision", Type: "text"},
 		{Name: "scope", Type: "text"},
 		{Name: "reload_mode", Type: "text"},
 		{Name: "reload_strategy", Type: "text"},
