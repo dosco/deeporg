@@ -598,3 +598,61 @@ func memoryCacheIndexContains(
 	_, ok := keys[key]
 	return ok
 }
+
+func TestMemoryCacheOwnsResponseBytes(t *testing.T) {
+	c, err := NewMemoryCache(CachingConfig{TTL: 60}, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	input := []byte("first")
+	if err := c.Set(t.Context(), "key", input, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	input[0] = 'x'
+	first, _, ok := c.Get(t.Context(), "key")
+	if !ok || string(first) != "first" {
+		t.Fatalf("caller changed stored data: %q", first)
+	}
+	first[0] = 'y'
+	second, _, ok := c.Get(t.Context(), "key")
+	if !ok || string(second) != "first" {
+		t.Fatalf("one cache hit changed the next: %q", second)
+	}
+}
+
+func TestMemoryCacheRetiresInvalidationsWithoutRevivingOldReads(t *testing.T) {
+	c, err := NewMemoryCache(CachingConfig{TTL: 1}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := t.Context()
+	ref := core.RemoteResolverRef("resolver", "old")
+	fence := core.RemoteResolverRef("resolver", "pending")
+	start := time.Now()
+	if err := c.InvalidateRows(ctx, []core.RowRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.FenceCacheRefs(ctx, []core.RowRef{fence}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if err := c.InvalidateRows(ctx, []core.RowRef{core.RemoteResolverRef("resolver", "new")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, retained := c.modTimes[ref.DependencyKey()]; retained {
+		t.Fatal("expired invalidation still retained")
+	}
+	for _, sample := range []struct {
+		ref   core.RowRef
+		start time.Time
+	}{{ref, start}, {fence, time.Now()}} {
+		if err := c.Set(ctx, "late", []byte("old"), []core.RowRef{sample.ref}, sample.start); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := c.Get(ctx, "late"); ok {
+			t.Fatalf("admitted stale or fenced fill for %s", sample.ref.DependencyKey())
+		}
+	}
+}

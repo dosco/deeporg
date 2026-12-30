@@ -217,7 +217,8 @@ type sqlAuthStore struct {
 	// cache optionally fronts reads of records that never change after they
 	// are written (OAuth clients, refresh tokens). The store stays the source
 	// of truth; single-use records are never cached.
-	cache redis.UniversalClient
+	cache       redis.UniversalClient
+	configCache *storedConfigCache
 }
 
 type authStoreRow struct {

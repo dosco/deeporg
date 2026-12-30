@@ -109,7 +109,8 @@ type graphjinEngine struct {
 	defaultDB string
 
 	// Response cache provider (optional, set via OptionSetResponseCache)
-	responseCache ResponseCacheProvider
+	responseCache        ResponseCacheProvider
+	uncertainCacheWrites sync.Map
 	// Cache key builder
 	cacheKeyBuilder *CacheKeyBuilder
 

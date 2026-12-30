@@ -185,6 +185,7 @@ func (s *gstate) resolveRemotes(
 				}
 			}
 
+			fillCtx := s.beginFragmentFill(ctx1, cacheKey)
 			start := time.Now()
 			b, refs, cursor, err := produce(ctx1)
 			audits.slot(sel).remote(s, sel, rkey, false, err)
@@ -195,7 +196,7 @@ func (s *gstate) resolveRemotes(
 				return
 			}
 
-			s.fragmentCacheSet(ctx1, cacheKey, b, refs, start, cacheOpts)
+			s.fragmentCacheSet(fillCtx, cacheKey, b, refs, start, cacheOpts)
 			to[n] = jsn.Field{Key: []byte(sel.FieldName), Value: b}
 			if cursorWanted {
 				extraMutex.Lock()

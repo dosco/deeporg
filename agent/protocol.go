@@ -728,6 +728,7 @@ func (r *protocolRuntime) ValidateWhereClause(ctx context.Context, args map[stri
 }
 
 func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
+	ctx = core.WithoutDataCache(ctx)
 	r.addNamespace(args)
 	query := stringArg(args, "query")
 	// An empty call used to wander into the discovery guard, collect a

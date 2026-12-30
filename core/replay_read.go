@@ -75,6 +75,7 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 		}
 	}
 	called := false
+	pending := &cacheTransaction{}
 	handled, err := s.journal.mutation(ctx, db.name, db.dbtype, func(pool *sql.DB, tx *sql.Tx) (*Result, error) {
 		if called || pool != db.db || tx == nil {
 			return nil, errors.New("invalid journal transaction")
@@ -86,7 +87,8 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 		}
 		rc.Tx = tx
 		s.r.requestconfig = rc
-		if err := s.executeSQL(ctx); err != nil {
+		pending.tx = tx
+		if err := s.executeSQL(context.WithValue(ctx, cacheTransactionKey{}, pending)); err != nil {
 			return nil, err
 		}
 		// Match the fields used by the agent's tool result, including any
@@ -98,6 +100,9 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 		return &Result{Data: data, qc: qc, rootLimits: rootLimitInfoFromQCode(qc, s.vmap),
 			namingGaps: namingGapsFromQCode(qc, s.gj.namingLookup)}, nil
 	})
+	for _, invalidate := range pending.writes {
+		invalidate(context.WithoutCancel(ctx))
+	}
 	if err != nil {
 		s.data = nil
 	}

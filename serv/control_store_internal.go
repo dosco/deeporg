@@ -339,12 +339,13 @@ func storeTransaction(ctx context.Context, db *sql.DB, dbType string, change fun
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err = change(tx); err != nil {
+	var committing bool
+	err = core.RunCacheTransaction(ctx, tx, func(context.Context) error {
+		err := change(tx)
+		committing = err == nil
 		return err
-	}
-	err = tx.Commit()
-	if (dbType == "sqlite" || dbType == "sqlite3") && isInternalStoreSQLiteBusyError(err) {
+	})
+	if committing && (dbType == "sqlite" || dbType == "sqlite3") && isInternalStoreSQLiteBusyError(err) {
 		if _, rollbackErr := conn.ExecContext(context.Background(), "ROLLBACK"); rollbackErr != nil {
 			// Never return a connection with uncertain transaction state.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })

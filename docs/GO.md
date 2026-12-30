@@ -74,6 +74,10 @@ result, err := change.RunWith(ctx, engine, nil, &core.RequestConfig{Tx: tx})
 
 Use `Insert`, `Update`, `Upsert` or `Delete` for writes. The builder requires a filter on updates, upserts and deletes. SQLite upserts match the declared primary key and apply the filter on conflict. Dialects without an upsert implementation return an error. For an input with individual named parameters use `gql.Bindings{"total": "amount"}` and supply `gql.Vars{"amount": total}` at execution.
 
+When using a data cache, call `core.RunCacheTransaction` for a transaction that includes GraphJin mutations. It commits after the callback succeeds, rolls back on error, and invalidates affected tables after commit. For a preview, `core.RollbackCacheTransaction` always rolls back. A raw `*sql.Tx` supplies no commit notification, so GraphJin conservatively suspends cache entries for the tables it writes. This suspension lasts for the in-memory cache's lifetime or until the Redis cache namespace is cleared.
+
+Pass `core.WithoutDataCache(ctx)` for reads that must run at the source. Mutations on that context still invalidate cache entries.
+
 ### Preparing repeated reads
 
 Build the query with named parameters for values that change. Any ordinary value supplied to the builder stays fixed for the lifetime of this prepared query. Use a fresh verified context on every call.

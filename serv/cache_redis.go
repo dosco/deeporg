@@ -5,10 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,31 +23,38 @@ import (
 
 // Hardcoded constants for cache behavior
 const (
-	cachePrefix          = "gj:cache"             // Redis key prefix
+	cachePrefix          = "gj:cache:v2"          // Redis key prefix
 	swrWorkers           = 10                     // SWR worker pool size
 	compressionThreshold = 1024                   // Only compress > 1KB
 	rowLevelThreshold    = 500                    // Switch to table-level above this
 	maxResponseSize      = 1 << 20                // 1MB max cacheable response
-	redisTimeout         = 100 * time.Millisecond // Redis operation timeout
+	redisTimeout         = 100 * time.Millisecond // budget for one Redis round trip
+	redisConnectTimeout  = 2 * time.Second        // establish the connection and initialize the cache
 	redisRetryInterval   = 30 * time.Second       // Retry interval when Redis unavailable
 )
 
-// Redis key prefixes
+var errRedisInvalidationQueued = errors.New("redis cache invalidation queued for retry")
+
 const (
-	respKeyPrefix  = "resp:"
-	rowKeyPrefix   = "row:"
-	tableKeyPrefix = "table:"
-	modKeyPrefix   = "mod:"
-	tableModPrefix = "tablemod:"
+	respKeyPrefix = "resp:"
+	modKeyPrefix  = "mod:"
+	cacheFence    = "fenced"
+	cacheInitial  = "initial:"
 )
+
+type redisDependency struct {
+	Ref     core.RowRef `json:"ref"`
+	Version string      `json:"version"`
+}
 
 // CacheEntry represents a cached response with metadata
 type CacheEntry struct {
-	Data         []byte `json:"d"`
-	Compressed   bool   `json:"c,omitempty"`
-	OriginalSize int    `json:"o,omitempty"`
-	FreshUntil   int64  `json:"f"`
-	StaleUntil   int64  `json:"s"`
+	Data         []byte            `json:"d"`
+	Compressed   bool              `json:"c,omitempty"`
+	OriginalSize int               `json:"o,omitempty"`
+	FreshUntil   int64             `json:"f"`
+	StaleUntil   int64             `json:"s"`
+	Dependencies []redisDependency `json:"deps,omitempty"`
 }
 
 // RedisCache provides Redis-based response caching with row-level invalidation
@@ -57,7 +66,16 @@ type RedisCache struct {
 	metrics      *CacheMetrics
 	available    atomic.Bool
 	lastCheck    atomic.Int64
+	generation   atomic.Pointer[redisGeneration]
 	excludeTable map[string]bool
+
+	pendingMu sync.Mutex
+	pending   map[core.RowRef]bool
+	retrying  atomic.Bool
+	stopOnce  sync.Once
+	wake      chan struct{}
+	stop      chan struct{}
+	done      chan struct{}
 
 	// OpenTelemetry metric instruments
 	otelHitCounter          metric.Int64Counter
@@ -71,12 +89,12 @@ type RedisCache struct {
 
 // NewRedisCache creates a new Redis cache instance
 func NewRedisCache(redisURL string, conf CachingConfig) (*RedisCache, error) {
-	client, err := openRedisClient(redisURL)
+	client, err := openRedisClientWithTimeout(redisURL, redisConnectTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), redisTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), redisConnectTimeout)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
@@ -89,9 +107,17 @@ func NewRedisCache(redisURL string, conf CachingConfig) (*RedisCache, error) {
 		conf:         conf,
 		metrics:      &CacheMetrics{},
 		excludeTable: make(map[string]bool),
+		pending:      make(map[core.RowRef]bool),
+		wake:         make(chan struct{}, 1),
+		stop:         make(chan struct{}),
+		done:         make(chan struct{}),
 	}
 	if queue := os.Getenv("DEEPORG_TASK_QUEUE"); queue != "" {
 		rc.scope = hashString(queue)[:16] + ":"
+	}
+	if _, err := rc.fillGeneration(ctx, false); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("redis cache generation: %w", err)
 	}
 	rc.available.Store(true)
 
@@ -126,16 +152,13 @@ func NewRedisCache(redisURL string, conf CachingConfig) (*RedisCache, error) {
 		rc.workerPool = NewSWRWorkerPool(swrWorkers, rc)
 	}
 
+	go rc.retryInvalidations()
 	return rc, nil
 }
 
 // Key building methods
 func (c *RedisCache) respKey(hash string) string {
 	return cachePrefix + ":" + c.scope + respKeyPrefix + hash
-}
-
-func (c *RedisCache) depKey(ref core.RowRef) string {
-	return cachePrefix + ":" + c.scope + rowKeyPrefix + ref.DependencyKey()
 }
 
 func (c *RedisCache) depModKey(ref core.RowRef) string {
@@ -186,7 +209,8 @@ func (c *RedisCache) Get(ctx context.Context, key string) ([]byte, bool, bool) {
 		return nil, false, false
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
+	// Read the response, then validate its dependencies.
+	ctx, cancel := context.WithTimeout(ctx, 2*redisTimeout)
 	defer cancel()
 
 	data, err := c.client.Get(ctx, c.respKey(key)).Bytes()
@@ -210,6 +234,11 @@ func (c *RedisCache) Get(ctx context.Context, key string) ([]byte, bool, bool) {
 
 	// Expired (past hard TTL)
 	if now >= entry.StaleUntil {
+		c.recordMiss(ctx)
+		return nil, false, false
+	}
+
+	if !c.dependenciesCurrent(ctx, entry.Dependencies) {
 		c.recordMiss(ctx)
 		return nil, false, false
 	}
@@ -256,22 +285,29 @@ func (c *RedisCache) SetWithOptions(
 		return nil
 	}
 
-	// Filter out excluded tables
-	filteredRefs := c.filterExcludedTables(refs)
-
-	// Check for race condition - verify no rows were modified during query
-	if len(filteredRefs) > 0 {
-		safe, err := c.checkModificationSafety(ctx, filteredRefs, queryStartTime)
-		if err != nil || !safe {
-			return err
-		}
+	if len(c.filterExcludedTables(refs)) != len(refs) {
+		return nil
 	}
-
-	now := time.Now()
 	ttl, freshTTL, ok := cacheEntryTTLs(c.conf, opts)
 	if !ok {
 		return nil
 	}
+	// A read that outlived the invalidation history cannot safely seed it again.
+	if len(refs) != 0 && time.Since(queryStartTime) >= time.Duration(c.conf.TTL)*time.Second {
+		return nil
+	}
+	// Read dependency versions, check the generation, then write the response.
+	ctx, cancel := context.WithTimeout(ctx, 3*redisTimeout)
+	defer cancel()
+	deps, err := c.dependenciesForFill(ctx, refs, queryStartTime, ttl)
+	if err != nil || (len(refs) != 0 && deps == nil) {
+		if err != nil {
+			c.handleError(err)
+			c.recordError(ctx)
+		}
+		return err
+	}
+	now := time.Now()
 
 	// Compress if beneficial
 	compressed := false
@@ -296,6 +332,7 @@ func (c *RedisCache) SetWithOptions(
 		OriginalSize: originalSize,
 		FreshUntil:   now.Add(freshTTL).Unix(),
 		StaleUntil:   now.Add(ttl).Unix(),
+		Dependencies: deps,
 	}
 
 	entryJSON, err := json.Marshal(entry)
@@ -303,21 +340,7 @@ func (c *RedisCache) SetWithOptions(
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
-	defer cancel()
-
-	pipe := c.client.Pipeline()
-
-	// Store response
-	pipe.Set(ctx, c.respKey(key), entryJSON, ttl)
-
-	for _, ref := range cacheIndexRefs(filteredRefs, len(filteredRefs) <= rowLevelThreshold) {
-		depKey := c.depKey(ref)
-		pipe.SAdd(ctx, depKey, key)
-		pipe.Expire(ctx, depKey, ttl)
-	}
-
-	_, err = pipe.Exec(ctx)
+	err = c.client.Set(ctx, c.respKey(key), entryJSON, ttl).Err()
 	if err != nil {
 		c.handleError(err)
 		c.recordError(ctx)
@@ -332,121 +355,261 @@ func (c *RedisCache) SetWithOptions(
 	return nil
 }
 
-// InvalidateRows invalidates cache entries for specific rows (called after mutations)
-func (c *RedisCache) InvalidateRows(ctx context.Context, refs []core.RowRef) error {
-	if !c.isAvailable() || len(refs) == 0 {
-		return nil
-	}
+// A cache fill may learn its table dependencies only after its source read.
+// Rotate this scope-wide marker before publishing any individual invalidation.
+// Checking it after capturing dependency versions covers missing/evicted keys.
+// Hits still validate only their own dependencies.
+const redisFillGeneration = `
+local current = redis.call('GET', KEYS[1])
+if not current or ARGV[1] == 'rotate' then
+  current = ARGV[2]
+  redis.call('SET', KEYS[1], current, 'PX', ARGV[3])
+end
+return current
+`
 
-	// Filter out excluded tables
-	filteredRefs := c.filterExcludedTables(refs)
-	if len(filteredRefs) == 0 {
-		return nil
-	}
+type redisFillKey struct{}
 
-	ctx, cancel := context.WithTimeout(ctx, redisTimeout*2) // Allow more time for invalidation
-	defer cancel()
-
-	now := time.Now().UnixMilli()
-	ttl := time.Duration(c.conf.TTL) * time.Second
-	invalidateRefs := cacheIndexRefs(filteredRefs, true)
-
-	// Record modification timestamps first
-	pipe := c.client.Pipeline()
-	for _, ref := range invalidateRefs {
-		pipe.Set(ctx, c.depModKey(ref), now, ttl)
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		c.handleError(err)
-		return err
-	}
-
-	hashesToDelete := make(map[string]bool)
-	for _, ref := range invalidateRefs {
-		hashes, err := c.client.SMembers(ctx, c.depKey(ref)).Result()
-		if err != nil && err != redis.Nil {
-			continue
-		}
-		for _, hash := range hashes {
-			hashesToDelete[hash] = true
-		}
-	}
-
-	if len(hashesToDelete) == 0 {
-		return nil
-	}
-
-	// Delete response caches and row indices
-	pipe = c.client.Pipeline()
-	for hash := range hashesToDelete {
-		pipe.Del(ctx, c.respKey(hash))
-	}
-	for _, ref := range invalidateRefs {
-		pipe.Del(ctx, c.depKey(ref))
-	}
-
-	_, err := pipe.Exec(ctx)
-	if err != nil {
-		c.handleError(err)
-		c.recordError(ctx)
-		return err
-	}
-
-	c.recordInvalidation(ctx, int64(len(hashesToDelete)))
-	return nil
+type redisGeneration struct {
+	token    string
+	observed time.Time // local time this client received the marker
 }
 
-// InvalidateTables invalidates cache entries associated with whole tables.
-func (c *RedisCache) InvalidateTables(ctx context.Context, tables []string) error {
-	if !c.isAvailable() || len(tables) == 0 {
-		return nil
+func (c *RedisCache) fillGeneration(ctx context.Context, rotate bool) (*redisGeneration, error) {
+	mode := "read"
+	if rotate {
+		mode = "rotate"
 	}
+	token, err := c.client.Eval(ctx, redisFillGeneration, []string{cachePrefix + ":" + c.scope + "fill-generation"}, mode, taskRandomHex(), max(1, int64(c.conf.TTL)*1000)).Text()
+	if err != nil {
+		return nil, err
+	}
+	current := c.generation.Load()
+	if current == nil || current.token != token {
+		current = &redisGeneration{token: token, observed: time.Now()}
+		c.generation.Store(current)
+	}
+	return current, nil
+}
+
+func (c *RedisCache) BeginCacheFill(ctx context.Context) context.Context {
+	// Empty on failure so the source can still answer without admitting a fill.
+	if !c.isAvailable() {
+		return context.WithValue(ctx, redisFillKey{}, "")
+	}
+	bounded, cancel := context.WithTimeout(ctx, redisTimeout)
+	defer cancel()
+	generation, err := c.fillGeneration(bounded, false)
+	if err != nil {
+		return context.WithValue(ctx, redisFillKey{}, "")
+	}
+	return context.WithValue(ctx, redisFillKey{}, generation.token)
+}
+
+// The version lives at least as long as every entry referencing it. A cache
+// fill that races an invalidation can store only the old version. A subsequent
+// hit validates the dependency versions before returning the value.
+const redisCacheVersion = `
+local current = redis.call('GET', KEYS[1])
+local ttl = tonumber(ARGV[2])
+if current == 'fenced' or ARGV[1] == 'fenced' then
+  if not current or current ~= 'fenced' then
+    redis.call('SET', KEYS[1], 'fenced')
+  end
+  return 'fenced'
+end
+if current then
+  ttl = math.max(ttl, redis.call('PTTL', KEYS[1]))
+end
+local initialize = string.sub(ARGV[1], 1, 8) == 'initial:'
+if not current or not initialize then
+  current = ARGV[1]
+  redis.call('SET', KEYS[1], current, 'PX', ttl)
+else
+  redis.call('PEXPIRE', KEYS[1], ttl)
+end
+return current
+`
+
+func (c *RedisCache) dependenciesForFill(ctx context.Context, refs []core.RowRef, start time.Time, ttl time.Duration) ([]redisDependency, error) {
+	index := cacheIndexRefs(refs, len(refs) <= rowLevelThreshold)
+	if len(index) == 0 {
+		return nil, nil
+	}
+	pipe := c.client.Pipeline()
+	cmds := make([]*redis.Cmd, len(index))
+	// An evicted or expired dependency must never give a fresh fill the
+	// same initial version as an older entry that Redis still has.
+	initialVersion := cacheInitial + taskRandomHex()
+	for i, ref := range index {
+		cmds[i] = pipe.Eval(ctx, redisCacheVersion, []string{c.depModKey(ref)}, initialVersion, max(1, ttl.Milliseconds()))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, err
+	}
+	deps := make([]redisDependency, 0, len(index))
+	for i, cmd := range cmds {
+		version, err := cmd.Text()
+		if err != nil {
+			return nil, err
+		}
+		if version == cacheFence {
+			return nil, nil
+		}
+		deps = append(deps, redisDependency{Ref: index[i], Version: version})
+	}
+	current, err := c.fillGeneration(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if before, ok := ctx.Value(redisFillKey{}).(string); ok {
+		if before != current.token {
+			return nil, nil
+		}
+	} else if time.Since(start) < 0 || start.Before(current.observed) {
+		// A direct Set has no pre-read token. Admit it only if this client
+		// already knew the current generation when the source read began.
+		return nil, nil
+	}
+	return deps, nil
+}
+
+func (c *RedisCache) dependenciesCurrent(ctx context.Context, deps []redisDependency) bool {
+	if len(deps) == 0 {
+		return true
+	}
+	pipe := c.client.Pipeline()
+	cmds := make([]*redis.StringCmd, len(deps))
+	for i, dep := range deps {
+		if refExcludedByConfig(c.excludeTable, dep.Ref) {
+			return false
+		}
+		cmds[i] = pipe.Get(ctx, c.depModKey(dep.Ref))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		if err != redis.Nil {
+			c.handleError(err)
+		}
+		return false
+	}
+	for i, cmd := range cmds {
+		if got, err := cmd.Result(); err != nil || got != deps[i].Version {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *RedisCache) InvalidateRows(ctx context.Context, refs []core.RowRef) error {
+	return c.updateDependencies(ctx, refs, false)
+}
+
+func (c *RedisCache) FenceCacheRefs(ctx context.Context, refs []core.RowRef) error {
+	return c.updateDependencies(ctx, refs, true)
+}
+
+func (c *RedisCache) InvalidateTables(ctx context.Context, tables []string) error {
 	refs := make([]core.RowRef, 0, len(tables))
 	for _, table := range tables {
-		table = strings.TrimSpace(table)
-		ref := core.DBTableRef("", table)
-		if table == "" || refExcludedByConfig(c.excludeTable, ref) {
-			continue
+		if table = strings.TrimSpace(table); table != "" {
+			refs = append(refs, core.DBTableRef("", table))
 		}
-		refs = append(refs, ref)
 	}
 	return c.InvalidateRows(ctx, refs)
 }
 
-// checkModificationSafety verifies no rows were modified during query execution
-func (c *RedisCache) checkModificationSafety(
-	ctx context.Context,
-	refs []core.RowRef,
-	queryStartTime time.Time,
-) (bool, error) {
+func (c *RedisCache) updateDependencies(ctx context.Context, refs []core.RowRef, fenced bool) error {
+	refs = cacheIndexRefs(c.filterExcludedTables(refs), true)
 	if len(refs) == 0 {
-		return true, nil
+		return nil
 	}
+	updates := make(map[core.RowRef]bool, len(refs))
+	for _, ref := range refs {
+		updates[ref] = fenced
+	}
+	var publishErr error
+	if c.isAvailable() {
+		if err := c.publishDependencies(ctx, updates); err == nil {
+			return nil
+		} else {
+			publishErr = err
+			c.handleError(err)
+			c.recordError(ctx)
+		}
+	}
+	c.pendingMu.Lock()
+	c.retrying.Store(true)
+	for ref, fence := range updates {
+		c.pending[ref] = c.pending[ref] || fence
+	}
+	c.pendingMu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return errors.Join(errRedisInvalidationQueued, publishErr)
+}
 
-	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
+func (c *RedisCache) publishDependencies(ctx context.Context, updates map[core.RowRef]bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*redisTimeout)
 	defer cancel()
-
-	pipe := c.client.Pipeline()
-	indexRefs := cacheIndexRefs(refs, true)
-	cmds := make([]*redis.StringCmd, 0, len(indexRefs))
-
-	for _, ref := range indexRefs {
-		cmds = append(cmds, pipe.Get(ctx, c.depModKey(ref)))
+	// Every publication gets a fresh Redis generation. Dependency versions
+	// only need equality, including across clock skew or an evicted key.
+	generation, err := c.fillGeneration(ctx, true)
+	if err != nil {
+		return err
 	}
+	pipe := c.client.Pipeline()
+	ttl := max(1, int64(c.conf.TTL)*1000)
+	for ref, fence := range updates {
+		value := generation.token
+		if fence {
+			value = cacheFence
+		}
+		pipe.Eval(ctx, redisCacheVersion, []string{c.depModKey(ref)}, value, ttl)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+	c.recordInvalidation(ctx, int64(len(updates)))
+	return nil
+}
 
-	_, _ = pipe.Exec(ctx)
-
-	queryStartMs := queryStartTime.UnixMilli()
-	for _, cmd := range cmds {
-		if ts, err := cmd.Int64(); err == nil {
-			if ts > queryStartMs {
-				// Row was modified during query - unsafe to cache
-				return false, nil
+func (c *RedisCache) retryInvalidations() {
+	defer close(c.done)
+	for {
+		select {
+		case <-c.stop:
+			return
+		case <-c.wake:
+		}
+		for {
+			c.pendingMu.Lock()
+			batch := c.pending
+			c.pending = make(map[core.RowRef]bool)
+			if len(batch) == 0 {
+				c.retrying.Store(false)
+				c.available.Store(true)
+			}
+			c.pendingMu.Unlock()
+			if len(batch) == 0 {
+				break
+			}
+			if err := c.publishDependencies(context.Background(), batch); err == nil {
+				continue
+			}
+			c.pendingMu.Lock()
+			for ref, fence := range batch {
+				c.pending[ref] = c.pending[ref] || fence
+			}
+			c.pendingMu.Unlock()
+			select {
+			case <-c.stop:
+				return
+			case <-time.After(25 * time.Millisecond):
 			}
 		}
 	}
-
-	return true, nil
 }
 
 // filterExcludedTables removes refs excluded by table or source-aware keys.
@@ -466,18 +629,20 @@ func (c *RedisCache) filterExcludedTables(refs []core.RowRef) []core.RowRef {
 
 // Availability management
 func (c *RedisCache) isAvailable() bool {
-	return c.available.Load()
+	return c.available.Load() && !c.retrying.Load()
 }
 
 func (c *RedisCache) handleError(err error) {
-	if err != nil {
+	// A request that ended or exhausted its cache budget says nothing about
+	// the next caller's connection. Failed invalidations still queue for retry.
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		c.available.Store(false)
 		c.lastCheck.Store(time.Now().Unix())
 	}
 }
 
 func (c *RedisCache) maybeRetryConnection() {
-	if c.isAvailable() {
+	if c.isAvailable() || c.retrying.Load() {
 		return
 	}
 
@@ -538,6 +703,8 @@ func (c *RedisCache) Metrics() *CacheMetrics {
 
 // Close closes the Redis connection and worker pool
 func (c *RedisCache) Close() error {
+	c.stopOnce.Do(func() { close(c.stop) })
+	<-c.done
 	if c.workerPool != nil {
 		c.workerPool.Shutdown()
 	}

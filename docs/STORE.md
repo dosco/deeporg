@@ -20,6 +20,8 @@ Use `st.statement` for the auth store, `d.statement` for the workspace directory
 
 The config watcher checks `configGetVersion` every five seconds. It selects only `version` for the config key. A missing row returns `none`. The watcher loads the full configuration when it detects a changed revision.
 
+When the server uses a data cache, it can reuse a sealed copy of the reconstructed configuration. Every load first reads the current record from the installation database. The cache key includes its revision and a digest of the sealed record, so a CLI write or a restore can select a different snapshot even if the writer never contacted the cache. A server write invalidates its config entries after the transaction commits. Version polling and authorization continue to use live reads.
+
 In [auth_store.go](../serv/auth_store.go), the conditional writes share a version check and increment. The database checks the key and expected version in the same statement that updates the row. For example, the configuration write uses the following bindings.
 
 ```go

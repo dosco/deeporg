@@ -167,26 +167,38 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	ctx = withAccessTx(ctx, db, tx)
-	actual, _, err := target.snapshot(ctx, s, tx, nil)
-	if err != nil || actual != expected || !core.SourceAccessStillCurrent(ctx) {
-		return nil, errTargetChanged
+	var res *core.Result
+	var rejected, resultErrors bool
+	err = core.RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+		ctx = withAccessTx(ctx, db, tx)
+		actual, _, err := target.snapshot(ctx, s, tx, nil)
+		if err != nil || actual != expected || !core.SourceAccessStillCurrent(ctx) {
+			return errTargetChanged
+		}
+		res, err = s.gj().GraphQLTx(ctx, tx, query, json.RawMessage(vars), rc)
+		if err != nil {
+			rejected = true
+			return err
+		}
+		if res == nil {
+			return errTargetUnavailable
+		}
+		if len(res.Errors) != 0 {
+			rejected, resultErrors = true, true
+			return errTargetUnavailable
+		}
+		if !core.SourceAccessStillCurrent(ctx) {
+			return errTargetChanged
+		}
+		return nil
+	})
+	if resultErrors {
+		return res, nil
 	}
-	res, err := s.gj().GraphQLTx(ctx, tx, query, json.RawMessage(vars), rc)
-	if res == nil && err == nil {
-		return nil, errTargetUnavailable
-	}
-	if err != nil || len(res.Errors) != 0 {
-		return res, err
-	}
-	if !core.SourceAccessStillCurrent(ctx) {
-		return nil, errTargetChanged
-	}
-	if err := tx.Commit(); err != nil {
+	if err != nil && !rejected {
 		return nil, err
 	}
-	return res, nil
+	return res, err
 }
 
 func approvalDigest(row map[string]any) string {

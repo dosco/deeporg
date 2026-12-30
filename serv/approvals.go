@@ -562,21 +562,23 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 	if err != nil {
 		return nil, nil, -1, fmt.Errorf("this write did NOT execute: its preview could not start: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
-	dryCtx := gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx)
 	query := stringArg(args, "query")
-	// How many rows the write changes. An update or delete is counted before
-	// it runs, by its own where clause: its returned rows can undercount. An
-	// insert's returned rows are the rows it inserted. Anything else is
-	// unknown (-1).
+	// Count an update or delete by its own filter before the preview writes.
+	// Its returned rows can undercount. Inserts count their returned rows.
 	changed := int64(-1)
-	if target != nil {
-		target.digest, changed, err = target.snapshot(withAccessTx(dryCtx, db, tx), r.service, tx, proofFrom(ctx))
-		if err != nil {
-			return nil, nil, -1, err
+	var out any
+	err = core.RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
+		dryCtx := gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx)
+		var err error
+		if target != nil {
+			target.digest, changed, err = target.snapshot(withAccessTx(dryCtx, db, tx), r.service, tx, proofFrom(ctx))
+			if err != nil {
+				return err
+			}
 		}
-	}
-	out, err := r.ExecuteGraphQL(dryCtx, args)
+		out, err = r.ExecuteGraphQL(dryCtx, args)
+		return err
+	})
 	if err != nil {
 		return out, nil, -1, err
 	}

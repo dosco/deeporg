@@ -560,12 +560,6 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 		}
 	}
 
-	// Whole responses are intentionally not cached. Fragment caches are
-	// handled at each source fetch; mutations only publish invalidations.
-	if s.gj.responseCache != nil && s.r.operation != qcode.QTQuery {
-		s.invalidateCache(c)
-	}
-
 	return
 }
 
@@ -758,52 +752,42 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	return s.executeSQL(c)
 }
 
-func (s *gstate) executeSQL(c context.Context) (err error) {
-	var conn *sql.Conn
-
-	if s.tx() == nil {
-		// get a database connection from the target database
-		c1, span1 := s.gj.spanStart(c, "Get Connection")
-		defer span1.End()
-
-		db := s.getTargetDB()
-		err = retryOperation(c1, func() (err1 error) {
-			conn, err1 = db.Conn(c1)
-			return
-		})
-		if err != nil {
-			span1.Error(err)
-			return
-		}
-		defer conn.Close() //nolint:errcheck
+func (s *gstate) executeSQL(c context.Context) error {
+	if err := s.execute(c); err != nil {
+		return err
 	}
-
-	// set the local user id on the connection if needed
-	if s.gj.conf.SetUserID {
-		c1, span2 := s.gj.spanStart(c, "Set Local User ID")
-		defer span2.End()
-
-		err = retryOperation(c1, func() (err1 error) {
-			return s.setLocalUserID(c1, conn)
-		})
-		if err != nil {
-			span2.Error(err)
-			return
-		}
-	}
-
-	// execute query
-	if err = s.execute(c, conn); err != nil {
-		return
-	}
-
-	// Mixed-roots: SQL output has only the real-table roots; inject
-	// markers for the top-level remote roots so execRemoteJoin can
-	// resolve them.
+	// SQL output has only real-table roots. Mark top-level remote roots
+	// so execRemoteJoin can resolve them.
 	if qc := s.cs.st.qc; qc != nil && qc.Remotes > 0 {
 		s.data = injectRemoteMarkers(s.data, qc)
 	}
-	return
+	return nil
+}
+
+func (s *gstate) openSQLConnection(ctx context.Context) (conn *sql.Conn, err error) {
+	if s.tx() == nil {
+		c, span := s.gj.spanStart(ctx, "Get Connection")
+		defer span.End()
+		err = retryOperation(c, func() error {
+			var e error
+			conn, e = s.getTargetDB().Conn(c)
+			return e
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if s.gj.conf.SetUserID {
+		c, span := s.gj.spanStart(ctx, "Set Local User ID")
+		defer span.End()
+		if err = retryOperation(c, func() error { return s.setLocalUserID(c, conn) }); err != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return nil, err
+		}
+	}
+	return conn, nil
 }
 
 func (s *gstate) sourceModeAuthorizeCompileError(err error) error {
@@ -855,7 +839,7 @@ func (s *gstate) applyDefaultVars(defaults []qcode.Var) {
 	}
 }
 
-func (s *gstate) execute(c context.Context, conn *sql.Conn) (err error) {
+func (s *gstate) execute(c context.Context) (err error) {
 
 	if err = s.validateAndUpdateVars(c); err != nil {
 		return
@@ -886,6 +870,14 @@ func (s *gstate) execute(c context.Context, conn *sql.Conn) (err error) {
 	parts := dialect.SplitQuery(cs.st.sql)
 
 	if len(parts) > 1 {
+		conn, openErr := s.openSQLConnection(c)
+		if openErr != nil {
+			return openErr
+		}
+		if conn != nil {
+			defer conn.Close() //nolint:errcheck
+		}
+		defer s.trackCacheWrite(c, s.getTargetDBCtx().name, cs.st.qc)()
 		s.data, err = s.executeScript(c, conn, s.tx(), dbType, parts, args.values, cs.st.qc)
 		if err == nil {
 			s.dhash = sha256.Sum256(s.data)
@@ -934,7 +926,7 @@ func (s *gstate) execute(c context.Context, conn *sql.Conn) (err error) {
 	if cached, ok := s.fragmentCacheGet(c1, cacheKey, func() ([]byte, []RowRef, CacheEntryOptions, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c), swrRefreshTimeout)
 		defer cancel()
-		refreshConn, err := dbCtx.db.Conn(ctx)
+		refreshConn, err := s.openSQLConnection(ctx)
 		if err != nil {
 			return nil, nil, CacheEntryOptions{}, err
 		}
@@ -951,13 +943,22 @@ func (s *gstate) execute(c context.Context, conn *sql.Conn) (err error) {
 		s.dhash = sha256.Sum256(cached)
 		err = nil
 	} else {
+		conn, openErr := s.openSQLConnection(c1)
+		if openErr != nil {
+			return openErr
+		}
+		if conn != nil {
+			defer conn.Close() //nolint:errcheck
+		}
+		defer s.trackCacheWrite(c, dbName, cs.st.qc)()
+		fillCtx := s.beginFragmentFill(c1, cacheKey)
 		start := time.Now()
 		s.data, s.dhash, err = produce(c1, conn)
 		s.audit.plan(dbName, "database", cs.st.qc, false, err)
 		if err == nil {
 			cachedData, refs, perr := s.processDBFragmentForCache(dbName, cs.st.qc, s.data)
 			if perr == nil {
-				s.fragmentCacheSet(c1, cacheKey, cachedData, refs, start, CacheEntryOptions{})
+				s.fragmentCacheSet(fillCtx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
 			}
 		}
 	}
@@ -1528,29 +1529,6 @@ func (s *gstate) tryCacheSet(c context.Context) {
 
 	// Store in cache
 	_ = s.gj.responseCache.Set(c, s.cacheKey, cleaned, refs, s.queryStarted)
-}
-
-// invalidateCache invalidates cache entries for rows affected by a mutation.
-func (s *gstate) invalidateCache(c context.Context) {
-	if s.gj.responseCache == nil || len(s.data) == 0 {
-		return
-	}
-
-	cs := s.cs
-	if cs == nil || cs.st.qc == nil {
-		return
-	}
-
-	// Extract affected row IDs from mutation response
-	refs := ExtractMutationRefs(cs.st.qc, s.data)
-	if len(refs) > 0 {
-		dbName := s.database
-		if dbName == "" {
-			dbName = s.gj.defaultDB
-		}
-		refs = s.scopeDBRefs(dbName, refs)
-		_ = s.gj.responseCache.InvalidateRows(c, refs)
-	}
 }
 
 // hasOffsetPagination checks if any selection uses offset-based pagination.

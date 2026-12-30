@@ -36,7 +36,7 @@ func (s *gstate) fragmentCacheEnabled(qc *qcode.QCode) bool {
 }
 
 func (s *gstate) buildFragmentCacheKey(ctx context.Context, kind string, parts map[string]interface{}) string {
-	if !s.fragmentCacheEnabled(nil) {
+	if DataCacheBypassed(ctx) || !s.fragmentCacheEnabled(nil) {
 		return ""
 	}
 	if parts == nil {
@@ -77,6 +77,15 @@ func (s *gstate) fragmentCacheGet(
 	return data, true
 }
 
+func (s *gstate) beginFragmentFill(ctx context.Context, key string) context.Context {
+	if key != "" {
+		if cache, ok := s.gj.responseCache.(CacheFillStarter); ok {
+			return cache.BeginCacheFill(ctx)
+		}
+	}
+	return ctx
+}
+
 func (s *gstate) fragmentCacheSet(
 	ctx context.Context,
 	key string,
@@ -112,11 +121,18 @@ func (s *gstate) processDBFragmentForCache(dbName string, qc *qcode.QCode, data 
 	if err != nil {
 		return data, nil, err
 	}
-	scoped := s.scopeDBRefs(dbName, refs)
-	if s.isCodeSQLDatabase(dbName) {
-		scoped = appendUniqueCacheRefs(scoped, codeSQLSelectedTableRefs(dbName, qc)...)
+	return cleaned, appendUniqueCacheRefs(s.scopeDBRefs(dbName, refs), s.dbReadRefs(dbName, qc)...), nil
+}
+
+// Include tables used by filters and joins, even if the result has no rows
+// or consists entirely of aggregates. Those tables can change the next result.
+func (s *gstate) dbReadRefs(dbName string, qc *qcode.QCode) []RowRef {
+	plan, _ := describePlan(dbName, "database", qc, nil)
+	refs := make([]RowRef, 0, len(plan.Uses))
+	for _, use := range plan.Uses {
+		refs = append(refs, DBTableRef(dbName, use.Table))
 	}
-	return cleaned, scoped, nil
+	return s.scopeDBRefs(dbName, refs)
 }
 
 func (s *gstate) scopeDBRefs(dbName string, refs []RowRef) []RowRef {
@@ -144,26 +160,6 @@ func (s *gstate) isCodeSQLDatabase(dbName string) bool {
 	return ok && dbConf.ManagedType == "codesql"
 }
 
-func codeSQLSelectedTableRefs(dbName string, qc *qcode.QCode) []RowRef {
-	if qc == nil {
-		return nil
-	}
-	refs := make([]RowRef, 0, len(qc.Selects))
-	for i := range qc.Selects {
-		sel := &qc.Selects[i]
-		if sel.Table == "" || sel.SkipRender == qcode.SkipTypeRemote {
-			continue
-		}
-		refs = append(refs, RowRef{
-			Source: CacheSourceCodeSQL,
-			Scope:  dbName,
-			Kind:   CacheKindTable,
-			Table:  sel.Table,
-		})
-	}
-	return refs
-}
-
 func appendUniqueCacheRefs(refs []RowRef, more ...RowRef) []RowRef {
 	if len(more) == 0 {
 		return refs
@@ -189,6 +185,56 @@ func appendUniqueCacheRefs(refs []RowRef, more ...RowRef) []RowRef {
 	return out
 }
 
+func (s *gstate) dbWriteRefs(dbName string, qc *qcode.QCode) []RowRef {
+	var refs []RowRef
+	if qc != nil && qc.Type == qcode.QTMutation {
+		for _, target := range qc.Mutates {
+			if target.WritesTable && target.Ti.Name != "" {
+				refs = append(refs, DBTableRef(dbName, target.Ti.Name))
+			}
+		}
+	}
+	return s.scopeDBRefs(dbName, refs)
+}
+
+// A raw database/sql transaction has no completion notification. Stop using
+// cache entries for its write dependencies unless its owner supplies one.
+func (s *gstate) trackCacheWrite(ctx context.Context, dbName string, qc *qcode.QCode) func() {
+	cache := s.gj.responseCache
+	if cache == nil || qc == nil || qc.Type != qcode.QTMutation {
+		return func() {}
+	}
+	refs := s.dbWriteRefs(dbName, qc)
+	if len(refs) == 0 {
+		return func() {}
+	}
+	invalidate := func(c context.Context) { _ = cache.InvalidateRows(c, refs) }
+	tx := s.tx()
+	if tx == nil {
+		return func() { invalidate(context.WithoutCancel(ctx)) }
+	}
+	pending, _ := ctx.Value(cacheTransactionKey{}).(*cacheTransaction)
+	if pending == nil || pending.tx != tx {
+		registered, _ := cacheTransactions.Load(tx)
+		pending, _ = registered.(*cacheTransaction)
+	}
+	if pending != nil {
+		pending.mu.Lock()
+		pending.writes = append(pending.writes, invalidate)
+		pending.mu.Unlock()
+		return func() {}
+	}
+	for _, ref := range refs {
+		s.gj.uncertainCacheWrites.Store(ref.DependencyKey(), struct{}{})
+	}
+	if fencer, ok := cache.(ResponseCacheFencer); ok {
+		_ = fencer.FenceCacheRefs(context.WithoutCancel(ctx), refs)
+	} else {
+		invalidate(context.WithoutCancel(ctx))
+	}
+	return func() {}
+}
+
 func (s *gstate) dbFragmentKey(
 	ctx context.Context,
 	kind string,
@@ -197,8 +243,17 @@ func (s *gstate) dbFragmentKey(
 	args []interface{},
 	qc *qcode.QCode,
 ) string {
-	if !s.fragmentCacheEnabled(qc) {
+	if DataCacheBypassed(ctx) || !s.fragmentCacheEnabled(qc) {
 		return ""
+	}
+	uncertain := false
+	s.gj.uncertainCacheWrites.Range(func(_, _ any) bool { uncertain = true; return false })
+	if uncertain {
+		for _, ref := range s.dbReadRefs(dbName, qc) {
+			if _, fenced := s.gj.uncertainCacheWrites.Load(ref.DependencyKey()); fenced {
+				return ""
+			}
+		}
 	}
 	var schemaHash string
 	if s.gj != nil {

@@ -2558,7 +2558,7 @@ func (r *coreRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (
 	if tx, ok := ctx.Value(transactionKey{}).(*sql.Tx); ok && tx != nil {
 		rc.Tx = tx
 	}
-	res, err := r.gj.GraphQL(ctx, query, varsJSON, &rc)
+	res, err := r.gj.GraphQL(core.WithoutDataCache(ctx), query, varsJSON, &rc)
 	if err != nil && core.JournaledExecutionStarted(ctx) {
 		// A driver or remote handler can report an error after committing.
 		// Let the journal resolve it before Ax can act on the tool result.

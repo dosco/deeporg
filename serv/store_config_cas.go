@@ -72,6 +72,7 @@ func configRowsAtVersion(table gql.Table, fields, orderBy []storeColumn) core.Do
 }
 
 func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey string) (string, string, error) {
+	start := time.Now()
 	row, err := st.get(ctx, storedConfigKind, storedConfigID)
 	if err != nil {
 		return "", "", err
@@ -87,6 +88,18 @@ func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey str
 	if record.Format != storedConfigurationFormat {
 		return "", version, errWorkspaceFormat
 	}
+	cache := st.configCacheForRead(ctx)
+	var key string
+	fillCtx := ctx
+	if cache != nil && sealKey != "" {
+		key = cache.key(row)
+		if doc, found := cache.get(ctx, key, sealKey); found {
+			return doc, version, nil
+		}
+		if starter, ok := cache.backend.(core.CacheFillStarter); ok {
+			fillCtx = starter.BeginCacheFill(ctx)
+		}
+	}
 	doc, err := openStoredConfig(sealKey, record.Sealed)
 	if err != nil {
 		return "", version, err
@@ -96,6 +109,9 @@ func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey str
 		return "", version, err
 	}
 	doc, err = hydrateCompilerRoles(ctx, st, sealKey, doc, row.version, record.CompilerRuleCount, sources, record.SourcesPresent)
+	if err == nil && key != "" {
+		cache.put(fillCtx, key, sealKey, doc, start)
+	}
 	return doc, version, err
 }
 
@@ -109,6 +125,7 @@ func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, 
 	}
 	return commitStoredConfig(ctx, st, rec, expected)
 }
+
 func commitStoredConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
 	return commitCompilerConfig(ctx, st, rec, func(writer *sqlAuthStore) (string, error) {
 		return writeConfigCAS(ctx, writer, rec, expected)
@@ -116,7 +133,7 @@ func commitStoredConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfig
 }
 
 func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, write func(*sqlAuthStore) (string, error)) (string, error) {
-	return storeWithBusyRetry(ctx, st.dbType, func() (string, error) {
+	version, err := storeWithBusyRetry(ctx, st.dbType, func() (string, error) {
 		var version string
 		err := storeTransaction(ctx, st.db, st.dbType, func(tx *sql.Tx) error {
 			var data string
@@ -153,6 +170,10 @@ func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConf
 		})
 		return version, err
 	})
+	if err == nil && st.configCache != nil {
+		_ = st.configCache.backend.InvalidateRows(context.WithoutCancel(ctx), st.configCache.refs)
+	}
+	return version, err
 }
 
 func writeConfigCAS(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {

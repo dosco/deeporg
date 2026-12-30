@@ -101,6 +101,20 @@ sources: []%s
 
 			svc := hs.Load().(*graphjinService)
 			adminCtx := sourceModeAdminTestContext()
+			store := svc.configStore()
+			if store == nil || store.configCache == nil {
+				t.Fatal("running configuration store has no data cache")
+			}
+			hits := svc.cache.Metrics().Snapshot()["hits"]
+			for range 2 {
+				loaded, version, err := readStoredConfigWithVersion(ctx, store, testSealKey)
+				if err != nil || version != initialVer || !sameStoredSettings(initialDoc, loaded) {
+					t.Fatalf("running config revision = %s, error = %v", version, err)
+				}
+			}
+			if svc.cache.Metrics().Snapshot()["hits"] <= hits {
+				t.Fatal("running configuration store did not reuse its snapshot")
+			}
 
 			if tc.staleStore {
 				// Another copy saves a change after this one started.

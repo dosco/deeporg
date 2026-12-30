@@ -664,7 +664,7 @@ func (r *serviceAgentRuntime) ValidateWhereClause(ctx context.Context, args map[
 // but an agent must not bypass mcp.allow_mutations by calling its internal
 // runtime instead of the public MCP tool handler.
 func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
-	ctx = withAgentCaller(ctx)
+	ctx = withAgentCaller(core.WithoutDataCache(ctx))
 	if r != nil && r.service != nil && r.service.conf() != nil && !r.service.conf().MCP.AllowMutations {
 		if query := stringArg(args, "query"); isMutation(query) {
 			return nil, fmt.Errorf("mutations are not allowed. Enable allow_mutations in config")

@@ -75,6 +75,7 @@ func (p *SWRWorkerPool) refresh(job swrJob) error {
 			return nil
 		}
 		defer release()
+		ctx = shared.BeginCacheFill(ctx)
 	}
 	// Invalidation must cover modifications during the query itself.
 	start := time.Now()

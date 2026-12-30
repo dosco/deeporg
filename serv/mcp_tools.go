@@ -89,6 +89,9 @@ const heldRunWriteRefusal = "this write did NOT run: it needs the user's approva
 // handleExecuteGraphQL executes a GraphQL query or mutation
 func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx = ms.effectiveContext(ctx)
+	if isAgentCaller(ctx) {
+		ctx = core.WithoutDataCache(ctx)
+	}
 	// Check if raw queries are allowed
 	if !ms.service.conf().MCP.AllowRawQueries {
 		return mcp.NewToolResultError("raw queries are not allowed. Use execute_saved_query instead or enable allow_raw_queries in config."), nil

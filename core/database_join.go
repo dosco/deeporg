@@ -239,6 +239,7 @@ func (s *gstate) executeDatabaseJoinQuery(
 		return cached, nil
 	}
 
+	fillCtx := s.beginFragmentFill(ctx, cacheKey)
 	start := time.Now()
 	data, err = produce(ctx, conn)
 	audit.database(s.cs.st.qc, qc, sel, dbCtx, false, err)
@@ -246,7 +247,7 @@ func (s *gstate) executeDatabaseJoinQuery(
 		return nil, err
 	}
 	if cachedData, refs, perr := s.processDBFragmentForCache(dbCtx.name, qc, data); perr == nil {
-		s.fragmentCacheSet(ctx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
+		s.fragmentCacheSet(fillCtx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
 	}
 
 	return data, nil
@@ -835,13 +836,6 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		return encrypted, nil
 	}
 
-	// Get connection
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for %s: %w", dbName, err)
-	}
-	defer conn.Close() //nolint:errcheck
-
 	// Build argument list
 	args, err := s.gj.argList(ctx, plan.md, plan.vars, s.r.requestconfig, false, psqlCompiler)
 	if err != nil {
@@ -853,6 +847,12 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 	// string is what executeScript exists to prevent: it left a statement open
 	// on a pooled connection, and with it a table lock nothing could release.
 	if parts := psqlCompiler.GetDialect().SplitQuery(plan.sql); len(parts) > 1 {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get connection for %s: %w", dbName, err)
+		}
+		defer conn.Close() //nolint:errcheck
+		defer s.trackCacheWrite(ctx, dbName, qc)()
 		if dbCtx.dbtype == "sqlite" && qc.InsertConflictFallback {
 			s.gj.sqliteConflictGetMu.Lock()
 			defer s.gj.sqliteConflictGetMu.Unlock()
@@ -913,6 +913,13 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		return s.resolveDatabaseRootRemotes(ctx, dbName, qc, cached)
 	}
 
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection for %s: %w", dbName, err)
+	}
+	defer conn.Close() //nolint:errcheck
+	defer s.trackCacheWrite(ctx, dbName, qc)()
+	fillCtx := s.beginFragmentFill(ctx, cacheKey)
 	start := time.Now()
 	data, err = produce(ctx, conn)
 	s.audit.plan(dbName, "database", qc, false, err)
@@ -920,7 +927,7 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		return nil, err
 	}
 	if cachedData, refs, perr := s.processDBFragmentForCache(dbName, qc, data); perr == nil {
-		s.fragmentCacheSet(ctx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
+		s.fragmentCacheSet(fillCtx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
 	}
 
 	return s.resolveDatabaseRootRemotes(ctx, dbName, qc, data)

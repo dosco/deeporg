@@ -786,6 +786,10 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		return nil, fmt.Errorf("configuration store: %w", err)
 	}
 
+	if store := s.configStore(); store != nil && s.cache != nil {
+		store.configCache = newStoredConfigCache(s.cache, s.conf().storePath, store.schema)
+	}
+
 	// With local accounts and no other MCP sign-in configured, MCP clients
 	// sign in with an account too.
 	accountOAuth, err := s.initAccountOAuth()

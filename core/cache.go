@@ -2,10 +2,86 @@ package core
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"sync"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 )
+
+type dataCacheBypassKey struct{}
+
+// WithoutDataCache runs queries against their sources without looking up or
+// filling result caches. Mutations still invalidate affected entries.
+func WithoutDataCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dataCacheBypassKey{}, true)
+}
+
+// DataCacheBypassed reports whether the context requests source reads.
+func DataCacheBypassed(ctx context.Context) bool {
+	return ctx.Value(dataCacheBypassKey{}) != nil
+}
+
+type cacheTransactionKey struct{}
+
+var cacheTransactions sync.Map // *sql.Tx -> *cacheTransaction, held until its owner finishes
+
+type cacheTransaction struct {
+	tx     *sql.Tx
+	mu     sync.Mutex
+	writes []func(context.Context)
+}
+
+// RunCacheTransaction runs work with an existing transaction and owns its
+// commit or rollback. Pass ctx from run to GraphJin and the same tx in
+// RequestConfig. Cache invalidation follows commit, including an ambiguous
+// commit error, rather than the execution of a statement inside the transaction.
+func RunCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error) error {
+	return runCacheTransaction(ctx, tx, run, false)
+}
+
+// RollbackCacheTransaction runs previews in a transaction that always rolls back.
+func RollbackCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error) error {
+	return runCacheTransaction(ctx, tx, run, true)
+}
+
+func runCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error, rollback bool) error {
+	if tx == nil {
+		return errors.New("cache transaction requires a SQL transaction")
+	}
+	pending := &cacheTransaction{tx: tx}
+	if _, exists := cacheTransactions.LoadOrStore(tx, pending); exists {
+		return errors.New("cache transaction is already managed")
+	}
+	defer cacheTransactions.Delete(tx)
+	defer tx.Rollback() //nolint:errcheck
+	if err := run(ctx); err != nil {
+		return err
+	}
+	if rollback {
+		return tx.Rollback()
+	}
+	err := tx.Commit()
+	pending.mu.Lock()
+	defer pending.mu.Unlock()
+	for _, invalidate := range pending.writes {
+		invalidate(context.WithoutCancel(ctx))
+	}
+	return err
+}
+
+// CacheFillStarter lets a shared cache observe the start of a source read.
+// Pass the returned context to Set so it can detect intervening writes.
+type CacheFillStarter interface {
+	BeginCacheFill(context.Context) context.Context
+}
+
+// ResponseCacheFencer suspends dependencies written by a caller-managed SQL
+// transaction whose completion GraphJin cannot observe.
+type ResponseCacheFencer interface {
+	FenceCacheRefs(context.Context, []RowRef) error
+}
 
 // ResponseCacheProvider defines the interface for response caching.
 // This is implemented by the service layer (serv package) to provide

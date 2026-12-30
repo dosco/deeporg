@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"sync"
@@ -17,11 +18,8 @@ const defaultMemoryCacheSize = 10000
 
 // memoryCacheEntry wraps a cache entry with expiration info
 type memoryCacheEntry struct {
-	entry      CacheEntry
-	refs       []core.RowRef
-	indexRefs  []core.RowRef
-	storedAt   time.Time
-	queryStart time.Time
+	entry     CacheEntry
+	indexRefs []core.RowRef
 }
 
 // MemoryCache provides in-memory LRU response caching with row-level invalidation
@@ -35,7 +33,8 @@ type MemoryCache struct {
 	// Dependency index: dependency key -> set of fragment keys
 	rowIndex   map[string]map[string]struct{}
 	tableIndex map[string]map[string]struct{}
-	modTimes   map[string]int64 // dependency key -> modification timestamp (ms)
+	modTimes   map[string]time.Time // a zero timestamp fences a dependency
+	nextPrune  time.Time
 	cacheMu    sync.Mutex
 	mu         sync.RWMutex
 
@@ -61,7 +60,7 @@ func NewMemoryCache(conf CachingConfig, maxEntries int) (*MemoryCache, error) {
 		excludeTable: make(map[string]bool),
 		rowIndex:     make(map[string]map[string]struct{}),
 		tableIndex:   make(map[string]map[string]struct{}),
-		modTimes:     make(map[string]int64),
+		modTimes:     make(map[string]time.Time),
 	}
 	cache, err := lru.NewWithEvict[string, *memoryCacheEntry](maxEntries, mc.removeEntryIndexes)
 	if err != nil {
@@ -154,6 +153,9 @@ func (mc *MemoryCache) Get(ctx context.Context, key string) ([]byte, bool, bool)
 		}
 	}
 
+	if !entry.entry.Compressed {
+		respData = bytes.Clone(respData)
+	}
 	mc.recordHit(ctx)
 
 	// Check if stale (past soft TTL but before hard TTL)
@@ -181,8 +183,10 @@ func (mc *MemoryCache) SetWithOptions(
 	queryStartTime time.Time,
 	opts core.CacheEntryOptions,
 ) error {
-	// Filter out excluded tables
 	filteredRefs := mc.filterExcludedTables(refs)
+	if len(filteredRefs) != len(refs) {
+		return nil
+	}
 
 	now := time.Now()
 	ttl, freshTTL, ok := cacheEntryTTLs(mc.conf, opts)
@@ -204,6 +208,9 @@ func (mc *MemoryCache) SetWithOptions(
 		}
 	}
 
+	if !compressed {
+		data = bytes.Clone(data)
+	}
 	entry := &memoryCacheEntry{
 		entry: CacheEntry{
 			Data:         data,
@@ -212,10 +219,7 @@ func (mc *MemoryCache) SetWithOptions(
 			FreshUntil:   now.Add(freshTTL).Unix(),
 			StaleUntil:   now.Add(ttl).Unix(),
 		},
-		refs:       filteredRefs,
-		indexRefs:  cacheIndexRefs(filteredRefs, len(filteredRefs) <= rowLevelThreshold),
-		storedAt:   now,
-		queryStart: queryStartTime,
+		indexRefs: cacheIndexRefs(filteredRefs, len(filteredRefs) <= rowLevelThreshold),
 	}
 
 	mc.cacheMu.Lock()
@@ -252,6 +256,14 @@ func (mc *MemoryCache) SetWithOptions(
 
 // InvalidateRows invalidates cache entries for specific rows
 func (mc *MemoryCache) InvalidateRows(ctx context.Context, refs []core.RowRef) error {
+	return mc.invalidateRows(ctx, refs, time.Now())
+}
+
+func (mc *MemoryCache) FenceCacheRefs(ctx context.Context, refs []core.RowRef) error {
+	return mc.invalidateRows(ctx, refs, time.Time{})
+}
+
+func (mc *MemoryCache) invalidateRows(ctx context.Context, refs []core.RowRef, at time.Time) error {
 	if len(refs) == 0 {
 		return nil
 	}
@@ -262,19 +274,32 @@ func (mc *MemoryCache) InvalidateRows(ctx context.Context, refs []core.RowRef) e
 		return nil
 	}
 
-	now := time.Now().UnixMilli()
-
 	mc.cacheMu.Lock()
 	defer mc.cacheMu.Unlock()
 
 	mc.mu.Lock()
 
+	// Once a source read is older than the cache TTL it cannot fill the
+	// cache. Retire old write timestamps, keeping unresolved transaction fences.
+	now := time.Now()
+	if !now.Before(mc.nextPrune) {
+		ttl := time.Duration(mc.conf.TTL) * time.Second
+		cutoff := now.Add(-ttl)
+		for key, written := range mc.modTimes {
+			if !written.IsZero() && !written.After(cutoff) {
+				delete(mc.modTimes, key)
+			}
+		}
+		mc.nextPrune = now.Add(ttl)
+	}
 	invalidateRefs := cacheIndexRefs(filteredRefs, true)
 	keysToDelete := make(map[string]struct{})
 
 	for _, ref := range invalidateRefs {
 		depKey := ref.DependencyKey()
-		mc.modTimes[depKey] = now
+		if previous, ok := mc.modTimes[depKey]; !ok || (!previous.IsZero() && (at.IsZero() || at.After(previous))) {
+			mc.modTimes[depKey] = at
+		}
 		for respKey := range mc.rowIndex[depKey] {
 			keysToDelete[respKey] = struct{}{}
 		}
@@ -313,12 +338,14 @@ func (mc *MemoryCache) InvalidateTables(ctx context.Context, tables []string) er
 
 // checkModificationSafety verifies no rows were modified during query execution
 func (mc *MemoryCache) checkModificationSafety(refs []core.RowRef, queryStartTime time.Time) bool {
+	if age := time.Since(queryStartTime); age < 0 || age >= time.Duration(mc.conf.TTL)*time.Second {
+		return false
+	}
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
 
-	queryStartMs := queryStartTime.UnixMilli()
 	for _, ref := range cacheIndexRefs(refs, true) {
-		if ts, ok := mc.modTimes[ref.DependencyKey()]; ok && ts > queryStartMs {
+		if ts, ok := mc.modTimes[ref.DependencyKey()]; ok && (ts.IsZero() || !queryStartTime.After(ts)) {
 			return false
 		}
 	}
@@ -437,6 +464,7 @@ func (mc *MemoryCache) Close() error {
 	mc.mu.Lock()
 	mc.rowIndex = make(map[string]map[string]struct{})
 	mc.tableIndex = make(map[string]map[string]struct{})
+	clear(mc.modTimes)
 	mc.mu.Unlock()
 	return nil
 }
