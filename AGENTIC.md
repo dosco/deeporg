@@ -2510,9 +2510,10 @@ denies follow-ups and transcript replay after revocation.
 A row subscription cannot watch a number: aggregates and group-bys have no
 cursor, so `gj_watch` rejects them as subscriptions. To watch a count, sum or
 average, give the watch a `schedule`, a plain `query`, and a `metric`
-condition. DeepORG runs the query on every tick as the owner, the database
-computes the aggregate, and the watch compares the number with its previous
-reading:
+condition. DeepORG reads the source directly during setup and on each
+scheduled tick, even for named queries with a cached result. The database
+computes the aggregate under the watch owner's current permissions. The watch
+compares each number with its previous reading.
 
 ```graphql
 mutation {

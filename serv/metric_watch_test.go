@@ -242,6 +242,89 @@ func setOpenOrders(t *testing.T, db *sql.DB, n int) {
 	}
 }
 
+func TestMetricWatchReadsFreshWithWarmCache(t *testing.T) {
+	for _, backend := range []string{"memory", "redis"} {
+		t.Run(backend, func(t *testing.T) {
+			dsn := "file:" + t.TempDir() + "/watches.db?_pragma=busy_timeout(10000)"
+			db, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			writer, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = writer.Close() })
+			_, svc := newSQLiteWatchServiceWithDB(t, db, dsn, 20)
+			if err := svc.initArtifactsBeforeCore(); err != nil {
+				t.Fatal(err)
+			}
+			caching := CachingConfig{TTL: 3600, FreshTTL: 3600}
+			if backend == "redis" {
+				svc.cache, err = NewRedisCache("unix://"+startRedisUnixForTest(t).Options().Addr, caching)
+			} else {
+				svc.cache, err = NewMemoryCache(caching, 128)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.cache.Close() })
+			startSQLiteWatchCore(t, svc, db)
+			t.Cleanup(svc.gj().Close)
+
+			ctx := artifactUserCtx("user_1")
+			const query = `query OpenOrderCount { orders(where: { status: { eq: "open" } }) { count_id } }`
+			tick := time.Now().UTC().Truncate(time.Minute).Add(-4 * time.Minute)
+			if _, _, err := readWatchMetricQuery(ctx, svc.gj(), query, "", tick, time.UTC, false); err != nil {
+				t.Fatal(err)
+			}
+			read := func() *core.Result {
+				t.Helper()
+				result, err := svc.gj().GraphQL(ctx, query, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			if first := read(); first.CacheHit() {
+				t.Error("a measurement populated the named query's result cache")
+			}
+			warm := read()
+			if !warm.CacheHit() {
+				t.Fatal("the ordinary named query did not warm the cache")
+			}
+			// This connection changes the source outside GraphJin.
+			setOpenOrders(t, writer, 1)
+			watch, err := insertMetricWatch(t, svc, ctx, "cached_open_orders", map[string]any{
+				"query": query, "schedule": map[string]any{"cron": "* * * * *", "timezone": "UTC"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := stringFromAny(watch["id"])
+			if got := metricWatchState(t, svc, ctx, id).LastValue; got != float64(1) {
+				t.Errorf("initial probe read %v, want 1", got)
+			}
+			setWatchNextFire(t, db, id, tick)
+			for i, n := range []int{1, 3, 0, 2} {
+				setOpenOrders(t, writer, n)
+				now := tick.Add(time.Duration(i)*time.Minute + time.Second)
+				sweep, err := svc.sweepWatchSchedules(ctx, now)
+				if err != nil {
+					t.Fatalf("tick %d: %v", i, err)
+				}
+				if got := metricWatchState(t, svc, ctx, id).LastValue; got != float64(n) || sweep.Fired != i%2 {
+					t.Errorf("tick %d read %v and fired %d times, want %d and %d", i, got, sweep.Fired, n, i%2)
+				}
+			}
+			if after := read(); !after.CacheHit() || string(after.Data) != string(warm.Data) {
+				t.Fatal("metric checks replaced or evicted the ordinary cached result")
+			}
+		})
+	}
+}
+
 func TestMetricWatchCreateValidation(t *testing.T) {
 	db, replicas := newScheduleWatchReplicas(t, 1)
 	svc := replicas[0]

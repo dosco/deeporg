@@ -541,7 +541,9 @@ func readWatchMetricQuery(ctx context.Context, gj *core.GraphJin, query, variabl
 	if err != nil {
 		return nil, nil, err
 	}
-	res, err := gj.GraphQL(ctx, query, vars, nil)
+	// Measurements must see writes from other applications. Keep this
+	// bypass shared by the schedule, initial probe and report access check.
+	res, err := gj.GraphQL(core.WithoutDataCache(ctx), query, vars, nil)
 	if err != nil {
 		return nil, nil, err
 	}
