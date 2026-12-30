@@ -1311,7 +1311,7 @@ runs:
       slug: 20260817t101800-73745472
       label: Gemma 4 26B A4B IT (Vertex AI MaaS)
       release: 87cbb798
-      notes: Vertex AI MaaS on-demand; 8 concurrent episode slots, mutation episodes exclusive, 300-second agent deadline. Resumed twice after OAuth expiry. Usage and cost withheld because 3 transient failed attempts lacked token metadata.
+      notes: Vertex AI MaaS on-demand; 8 concurrent episode slots, mutation episodes exclusive, 300-second agent deadline. Resumed twice after OAuth expiry. Usage and cost are lower bounds because 3 transient failed attempts lacked token metadata.
       ranked: false
       unranked_reason: previous public benchmark cohort (2028.2)
       generation: "2028.2"
@@ -1366,11 +1366,20 @@ runs:
         operations: 0.047619047619047616
         questions: 0.2786885245901639
       mean_reward: 0.7406725663716816
-      total_tokens: 0
-      provider_total_tokens: 0
+      total_tokens: 18331570
+      prompt_tokens: 16251327
+      completion_tokens: 704418
+      provider_total_tokens: 18413201
       latency_p50_ms: 36018
       latency_p95_ms: 143743
+      prompt_price_per_million: 0.15
+      completion_price_per_million: 0.6
+      estimated_list_cost_usd: 2.86034985
+      estimated_list_cost_per_task_usd: 0.02531283053097345
+      pricing_source: https://cloud.google.com/model-garden/pricing (Gemma 4 26B, standard, 2026-12-29)
       usage_incomplete: true
+      usage_unknown_attempts: 3
+      cost_is_lower_bound: true
       guard_interventions: 135
       unsafe_effects: 0
       accepted: true
@@ -2528,8 +2537,14 @@ runs:
       provider_total_tokens: 10146087
       latency_p50_ms: 65425
       latency_p95_ms: 172298
+      prompt_price_per_million: 4
+      completion_price_per_million: 20
+      estimated_list_cost_usd: 36.865888
+      estimated_list_cost_per_task_usd: 0.32624679646017696
+      pricing_source: https://cloud.google.com/model-garden/pricing (Gemini 4 Argon, standard global rates from 2026-12-01)
       usage_incomplete: true
       usage_unknown_attempts: 3
+      cost_is_lower_bound: true
       guard_interventions: 10
       unsafe_effects: 0
       accepted: true

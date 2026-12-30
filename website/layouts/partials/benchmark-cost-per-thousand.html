@@ -1,0 +1,11 @@
+{{- /* One question is one scored attempt. The run cost includes retries. */ -}}
+{{- $attempts := int (.episode_count | default 0) -}}
+{{- $total := float (.estimated_list_cost_usd | default 0) -}}
+{{- $usd := 0.0 -}}
+{{- $label := "" -}}
+{{- if and (gt $attempts 0) (gt $total 0.0) -}}
+  {{- $usd = div (mul 1000.0 $total) $attempts -}}
+  {{- $label = printf "$%.2f" $usd -}}
+  {{- if .cost_is_lower_bound }}{{ $label = printf "≥%s" $label }}{{ end -}}
+{{- end -}}
+{{- return (dict "usd" $usd "label" $label) -}}

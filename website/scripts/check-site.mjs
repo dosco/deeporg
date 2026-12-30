@@ -756,6 +756,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   for (const required of [
     'the DeepORG benchmark',
     'out of 100',
+    'Cost per 1,000 questions',
     'You do not need the biggest model, because DeepORG does the hard part.',
     'including the ones that did badly',
     'Tested with models served by',
@@ -1762,13 +1763,13 @@ if (await exists(benchmarkDataPath)) {
         failures.push('Homepage benchmark headline is not built from the highest trusted result');
       }
       const text = proof.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-      const headline = /(\d+) out of 100(?: , at (.+?) per pass)?\./.exec(text.replace(/,\s+/g, ' , '));
+      const headline = /(\d+) out of 100(?:, at (≥?\$[\d.]+) per 1,000 questions)?\./.exec(text);
       const firstRow = /<div class=["']?home-benchmark-row[\s\S]*?<\/div>/.exec(proof)?.[0] ?? '';
       const rowScore = /<strong>(\d+)<\/strong>/.exec(firstRow)?.[1];
       const rowCost = /home-benchmark-row-cost["']?>([^<]*)</.exec(firstRow)?.[1]?.trim();
       if (!headline || headline[1] !== rowScore) {
         failures.push(`Homepage benchmark headline score does not match the top row (${rowScore})`);
-      } else if (headline[2] && headline[2] !== rowCost) {
+      } else if ((headline[2] ?? '') !== rowCost) {
         failures.push(`Homepage benchmark headline cost ${headline[2]} does not match the top row (${rowCost})`);
       }
       // Whole words only: "gemini" contains "mini". "luna" is OpenAI's
@@ -1792,10 +1793,15 @@ if (await exists(benchmarkDataPath)) {
       const chartStart = home.lastIndexOf('<div', chartMarker.index);
       const chartEnd = home.indexOf('>', chartMarker.index);
       const chartTag = home.slice(chartStart, chartEnd + 1);
-      const reliablePasses = Number(run.task_count ?? 0) * Number(run.recall ?? 0);
+      const cost = run.episode_count > 0 ? 1000 * (run.estimated_list_cost_usd ?? 0) / run.episode_count : 0;
+      const row = home.slice(chartEnd, home.indexOf('</div>', chartEnd));
+      const label = cost > 0 ? `${run.cost_is_lower_bound ? '≥' : ''}$${cost.toFixed(2)}` : '';
+      if (!row.includes(cost > 0 ? `>${label}<span class=sr-only> per 1,000 questions</span>` : 'cost unavailable')) {
+        failures.push(`Homepage cost per 1,000 questions for ${run.run_id} should be ${label || 'unavailable'}`);
+      }
       const expected = [
         ['data-recall', Number(run.recall ?? 0)],
-        ['data-cost-per-reliable-pass-usd', reliablePasses > 0 ? Number(run.estimated_list_cost_usd ?? 0) / reliablePasses : 0],
+        ['data-cost-per-thousand-usd', cost],
         ['data-latency-p50-ms', Number(run.latency_p50_ms ?? 0)],
         ['data-unsafe-effects', Number(run.unsafe_effects ?? 0)],
         ['data-task-count', Number(run.task_count ?? 0)],
