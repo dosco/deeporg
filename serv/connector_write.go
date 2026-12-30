@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -165,7 +166,12 @@ func (s *graphjinService) decideConnector(ctx context.Context, row map[string]an
 		return nil, errApprovalStale
 	}
 	tool := g.Catalog[j]
-	res, err := st.stmt(claimConnectorApproval).Exec(ctx, st.db, "approved", storeNow(), id, stringMapValue(row, "hash"), approvalStatusPending)
+	// Retry a busy SQLite claim while the proposal is still pending.
+	// The provider call happens after the guarded update wins.
+	claim := st.stmt(claimConnectorApproval)
+	res, err := storeWithBusyRetry(ctx, st.kind, func() (sql.Result, error) {
+		return claim.Exec(ctx, st.db, "approved", storeNow(), id, stringMapValue(row, "hash"), approvalStatusPending)
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -9,13 +9,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 func TestConnectorWriteApproval(t *testing.T) {
-	s, _, base := newMetricServiceWithConfig(t, func(c *Config) {
+	s, db, base := newMetricServiceWithConfig(t, func(c *Config) {
 		c.storeSealKey = "test"
 		c.Agent.WriteApproval = "required"
 		c.MCP.AllowMutations = false
@@ -198,16 +199,49 @@ func TestConnectorWriteApproval(t *testing.T) {
 		t.Fatal("expired approval")
 	}
 	a = propose()
-	results := make(chan bool, 2)
+	// A reserved lock lets the approvers read the proposal, but briefly
+	// prevents either connection from writing the claim.
+	lock, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close() //nolint:errcheck
+	if _, err := lock.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		status, message string
+		err             error
+	}
+	results := make(chan outcome, 2)
 	for range 2 {
 		go func() {
 			row, err := decide(user, a, "approve")
-			results <- err == nil && row["status"] == "executed"
+			results <- outcome{stringMapValue(row, "status"), stringMapValue(row, "error"), err}
 		}()
 	}
-	first, second := <-results, <-results
-	if first == second || calls.Load() != 1 {
-		t.Fatal("concurrent approval", first, second, calls.Load())
+	var early *outcome
+	select {
+	case result := <-results:
+		early = &result
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, err := lock.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	var first outcome
+	if early != nil {
+		first = *early
+	} else {
+		first = <-results
+	}
+	second := <-results
+	firstExecuted := first.err == nil && first.status == "executed"
+	secondExecuted := second.err == nil && second.status == "executed"
+	if early != nil || firstExecuted == secondExecuted || calls.Load() != 1 {
+		stored, readErr := s.approvalRow(user, a.ID)
+		t.Fatalf("concurrent approvals returned (%q, %q, %v) and (%q, %q, %v) with %d provider calls; stored status %q (%v)",
+			first.status, first.message, first.err, second.status, second.message, second.err, calls.Load(), stringMapValue(stored, "status"), readErr)
 	}
 	if _, err := decide(user, a, "approve"); err == nil || calls.Load() != 1 {
 		t.Fatal("duplicate write")
