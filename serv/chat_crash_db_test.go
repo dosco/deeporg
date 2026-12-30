@@ -24,7 +24,12 @@ type testStoreServer struct {
 
 func startTestStoreServer(t *testing.T) testStoreServer {
 	t.Helper()
-	s := testStoreServer{kind: os.Getenv("GJ_TEST_CHAT_DB")}
+	return startTestStoreServerFor(t, os.Getenv("GJ_TEST_CHAT_DB"))
+}
+
+func startTestStoreServerFor(t *testing.T, kind string) testStoreServer {
+	t.Helper()
+	s := testStoreServer{kind: kind}
 	var image, port, catalog, password string
 	switch s.kind {
 	case "", "sqlite":

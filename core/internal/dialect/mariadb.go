@@ -569,7 +569,8 @@ func (d *MariaDBDialect) renderInlineJSONFields(ctx Context, r InlineChildRender
 	// Handle nested children
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote ||
+			csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 		if i != 0 {
@@ -635,7 +636,8 @@ func (d *MariaDBDialect) renderSubqueryJSONFields(ctx Context, r InlineChildRend
 	// Handle nested children - reference pre-computed columns
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote ||
+			csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 		if i != 0 {
@@ -764,7 +766,8 @@ func (d *MariaDBDialect) renderBaseColumns(ctx Context, r InlineChildRenderer, s
 	// Render nested children as inline subqueries
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote ||
+			csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 		if i != 0 {
@@ -1871,7 +1874,8 @@ func (d *MariaDBDialect) RenderJSONRoot(ctx Context, sel *qcode.Select) {
 
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote ||
+			csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 

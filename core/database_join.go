@@ -489,6 +489,7 @@ type dbResult struct {
 	data           json.RawMessage
 	fragmentHits   int64
 	fragmentMisses int64
+	applied        bool
 	err            error
 }
 
@@ -678,6 +679,12 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			if err == nil {
 				data, err = rootState.runDatabaseRoots(ctx1, plan)
 			}
+			applied := err == nil && s.r.operation == qcode.QTMutation
+			if err == nil {
+				// Release the root's connection before taking a connection
+				// from another pool. Parallel roots can join each other.
+				data, err = rootState.resolveDatabaseRootJoins(ctx1, plan.qc, data)
+			}
 			if err != nil {
 				span.Error(err)
 			}
@@ -687,6 +694,7 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 				data:           data,
 				fragmentHits:   rootState.fragmentHits.Load(),
 				fragmentMisses: rootState.fragmentMisses.Load(),
+				applied:        applied,
 				err:            err,
 			}
 		}(i, name)
@@ -716,19 +724,16 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 	return s.mergeRootResults(results)
 }
 
-// partlyAppliedMutationError reports a mutation that failed in one database
-// after it had already committed in another. Checking every half first leaves
-// only failures that need the database to find, a constraint for one, and by
-// then nothing can take the other writes back. The caller is at least told
-// they stand, so it does not repeat them or report that nothing changed.
+// partlyAppliedMutationError reports which writes stand when any source
+// fails. A source can also commit before a join needed for its response fails.
 func partlyAppliedMutationError(results []dbResult) error {
 	var failed *dbResult
 	var applied []string
 	for i := range results {
-		switch {
-		case results[i].err == nil:
+		if results[i].applied {
 			applied = append(applied, results[i].database)
-		case failed == nil:
+		}
+		if failed == nil && results[i].err != nil {
 			failed = &results[i]
 		}
 	}
@@ -868,7 +873,7 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		if err != nil {
 			return nil, fmt.Errorf("encryption failed for %s: %w", dbName, err)
 		}
-		return s.resolveDatabaseRootRemotes(ctx, dbName, qc, encrypted)
+		return encrypted, nil
 	}
 
 	// Execute query
@@ -910,7 +915,7 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		return cachedData, refs, CacheEntryOptions{}, err
 	}); ok {
 		s.audit.plan(dbName, "database", qc, true, nil)
-		return s.resolveDatabaseRootRemotes(ctx, dbName, qc, cached)
+		return cached, nil
 	}
 
 	conn, err := db.Conn(ctx)
@@ -930,39 +935,33 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		s.fragmentCacheSet(fillCtx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
 	}
 
-	return s.resolveDatabaseRootRemotes(ctx, dbName, qc, data)
+	return data, nil
 }
 
-func (s *gstate) resolveDatabaseRootRemotes(
+func (s *gstate) resolveDatabaseRootJoins(
 	ctx context.Context,
-	dbName string,
 	qc *qcode.QCode,
-	data []byte,
+	data json.RawMessage,
 ) (json.RawMessage, error) {
-	if qc == nil || qc.Remotes == 0 || len(data) == 0 {
-		return json.RawMessage(data), nil
+	if qc == nil || len(data) == 0 {
+		return data, nil
 	}
-
-	sub := gstate{
-		audit:               s.audit,
-		gj:                  s.gj,
-		r:                   cloneGraphqlReq(s.r),
-		cs:                  &cstate{st: stmt{qc: qc}},
-		data:                injectRemoteMarkers(data, qc),
-		role:                s.role,
-		trustedReservedRole: s.trustedReservedRole,
-		database:            dbName,
-		skipCache:           s.skipCache,
+	joins := countDatabaseJoins(qc) != 0
+	if qc.Remotes == 0 && !joins {
+		return data, nil
 	}
-	err := sub.execRemoteJoin(ctx)
-	if hits := sub.fragmentHits.Load(); hits != 0 {
-		s.fragmentHits.Add(hits)
+	s.cs = &cstate{st: stmt{qc: qc}}
+	s.data = data
+	if qc.Remotes != 0 {
+		s.data = injectRemoteMarkers(data, qc)
+		if err := s.execRemoteJoin(ctx); err != nil {
+			return nil, err
+		}
 	}
-	if misses := sub.fragmentMisses.Load(); misses != 0 {
-		s.fragmentMisses.Add(misses)
+	if joins {
+		if err := s.execDatabaseJoins(ctx); err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	return json.RawMessage(sub.data), nil
+	return s.data, nil
 }
