@@ -261,6 +261,18 @@ A caller can use the same operation name with different query text. The engine t
 
 ## Recording query dependencies
 
+Call `engine.PlanQueryDependencies(ctx, query, vars, requestConfig)` to find the logical tables and columns a read may use. Use the same verified caller context you would pass to `GraphQL`.
+
+```go
+plan, err := engine.PlanQueryDependencies(ctx, query, vars, nil)
+```
+
+The report includes filters, joins, and row-policy dependencies. A cross-source child appears even if there are no matching parent rows. Planning does not run the supplied query or read or populate the response cache. A configured database role lookup may still resolve the caller's identity.
+
+Keep the report private. It can include policy columns and internal schema names. Treat `Incomplete` as requiring conservative handling for opaque work such as file and API reads. Dependencies are logical table references. Reads inside a view, database function, or external system may require separate tracking.
+
+To record the fragments that actually ran, use the execution observer below.
+
 Use `core.WithExecutionAudit` on a verified request context to receive metadata about a foreground execution. Ordinary calls leave collection off. This example uses the `List` function above.
 
 ```go

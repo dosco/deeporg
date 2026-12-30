@@ -256,6 +256,10 @@ func (s *gstate) executeDatabaseJoinQuery(
 // buildChildGraphQLQuery constructs a GraphQL query for a cross-database child table.
 // For example: query { orders(where: {user_id: {eq: 42}}) { id total items { name qty } } }
 func buildChildGraphQLQuery(sel *qcode.Select, selects []qcode.Select, fkCol sdata.DBColumn, parentID []byte) []byte {
+	return buildDatabaseJoinQuery(sel, selects, fkCol, parentID, false)
+}
+
+func buildDatabaseJoinQuery(sel *qcode.Select, selects []qcode.Select, fkCol sdata.DBColumn, parentID []byte, planOnly bool) []byte {
 	var buf bytes.Buffer
 
 	buf.WriteString("query { ")
@@ -265,7 +269,11 @@ func buildChildGraphQLQuery(sel *qcode.Select, selects []qcode.Select, fkCol sda
 	buf.WriteString("(where: {")
 	buf.WriteString(fkCol.Name)
 	buf.WriteString(": {eq: ")
-	writeGraphQLLiteral(&buf, fkCol, parentID)
+	if planOnly {
+		buf.WriteString("$gj_dependency_key")
+	} else {
+		writeGraphQLLiteral(&buf, fkCol, parentID)
+	}
 	buf.WriteString("}})")
 
 	// Write the requested fields

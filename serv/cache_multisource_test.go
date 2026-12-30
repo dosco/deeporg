@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,6 +32,7 @@ func TestCrossSourceCacheMatrix(t *testing.T) {
 					inventory := mixedSourceDB(t, left, prefix+"_inventory", "stock_items", 10)
 					billing := mixedSourceDB(t, right, prefix+"_billing", "price_items", 20)
 					gj := mixedSourceEngine(t, inventory, billing, backend)
+					testMixedSourceDependencyPlan(t, gj, inventory.schema, billing.schema)
 					const aliases = `query Aliases { stock_items(id:1) { costs: price_items { amount: value tags: price_labels { tag: label } } } }`
 					warmCache(t, gj, aliases, `{"stock_items":{"costs":[{"amount":20,"tags":[{"tag":"primary"}]}]}}`)
 					testMixedSourceCache(t, gj)
@@ -115,6 +117,36 @@ func mixedSourceEngine(t *testing.T, inventory, billing mixedSource, backend str
 	inventory.db.SetMaxOpenConns(1)
 	billing.db.SetMaxOpenConns(1)
 	return gj
+}
+
+func testMixedSourceDependencyPlan(t *testing.T, gj *core.GraphJin, inventorySchema, billingSchema string) {
+	t.Helper()
+	const query = `query FutureStock { stock_items(id:999) { price_items { value } } }`
+	ctx := context.WithValue(t.Context(), core.UserIDKey, 1)
+	ctx = core.WithRequestAccess(ctx, core.RequestAccess{Sources: map[string]bool{"inventory": false, "billing": false}})
+	want := []core.QueryDependency{
+		{Source: "billing", Schema: billingSchema, Table: "price_items", Columns: []string{"id", "value"}},
+		{Source: "inventory", Schema: inventorySchema, Table: "stock_items", Columns: []string{"id", "peer_id"}},
+	}
+	checkPlan := func() {
+		t.Helper()
+		plan, err := gj.PlanQueryDependencies(ctx, query, nil, nil)
+		if err != nil || plan.Incomplete || !slices.EqualFunc(plan.Tables, want, func(a, b core.QueryDependency) bool {
+			return a.Source == b.Source && a.Schema == b.Schema && a.Table == b.Table && slices.Equal(a.Columns, b.Columns)
+		}) {
+			t.Fatalf("expected both logical tables: %+v, %v", plan, err)
+		}
+	}
+	checkPlan()
+	var audit core.ExecutionAudit
+	observed := core.WithExecutionAudit(ctx, func(_ context.Context, record core.ExecutionAudit) { audit = record })
+	for _, wantHit := range []bool{false, true} {
+		data, hit := cacheRequestContext(t, observed, gj, query, nil)
+		if data != `{"stock_items":null}` || hit != wantHit || len(audit.Fragments) != 1 || audit.Fragments[0].Source != "inventory" {
+			t.Fatalf("expected empty parent with cache hit %t: %s, %t, %+v", wantHit, data, hit, audit)
+		}
+	}
+	checkPlan()
 }
 
 func testMixedSourceCache(t *testing.T, gj *core.GraphJin) {
