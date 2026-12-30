@@ -23,7 +23,7 @@ const (
 	watchValidationProbeTimeout = 10 * time.Second
 )
 
-const watchStoreFields = `id name task_id description query saved_query_name variables_json condition_js delivery_json enrich_json absence_json schedule_cron schedule_tz next_fire_at metric_json metric_state_json evidence_json lifecycle lease_expires_at lease_owner_id status approval enabled account_id owner_id owner_role last_data_hash last_cursor_json last_fired_at last_error failure_count created_at updated_at`
+const watchStoreFields = `id name task_id description query saved_query_name variables_json condition_js delivery_json enrich_json absence_json schedule_cron schedule_tz next_fire_at metric_json metric_state_json evidence_json lifecycle lease_expires_at lease_owner_id status approval enabled account_id owner_id owner_role last_data_hash last_cursor_json last_fired_at last_error failure_count created_at updated_at edit_revision`
 
 const watchEventStoreFields = `id watch_id data_hash data_json data_truncated evidence_json delivery_status delivery_attempts delivery_json receipt_json enrichment_json seen seen_at snoozed_until account_id owner_id created_at updated_at`
 
@@ -71,6 +71,7 @@ func watchColumns() []core.ManagedColumn {
 		cpCol("next_fire_at", "text", false),
 		cpCol("metric", "json", false),
 		cpCol("metric_state", "json", false),
+		cpCol("edit_revision", "text", false),
 		cpCol("routine_thread_id", "text", false),
 		cpCol("flow_review_json", "json", false),
 		cpCol("action_review_json", "json", false),
@@ -156,8 +157,13 @@ func (h watchControlPlane) queryRows(ctx context.Context, root core.ManagedQuery
 
 func (h watchControlPlane) ExecuteManagedMutation(ctx context.Context, req core.ManagedMutationRequest) (json.RawMessage, error) {
 	for _, root := range req.Roots {
-		if root.Table == watchesRootTable && hasWatchActionReviewInput(root.Input) && len(req.Roots) != 1 {
-			return nil, fmt.Errorf("gj_watch action review must be submitted as a separate mutation")
+		if root.Table == watchesRootTable && len(req.Roots) != 1 {
+			if hasWatchActionReviewInput(root.Input) {
+				return nil, fmt.Errorf("gj_watch action review must be submitted as a separate mutation")
+			}
+			if _, guarded := root.Input["edit_revision"]; guarded {
+				return nil, fmt.Errorf("submit the metric watch edit as a separate mutation")
+			}
 		}
 	}
 	out := make(map[string]any, len(req.Roots))
@@ -177,6 +183,9 @@ func (h watchControlPlane) mutateRow(ctx context.Context, root core.ManagedMutat
 		switch root.Operation {
 		case "insert", "upsert", "update":
 			if hasWatchReviewInput(root.Input) {
+				if _, guarded := root.Input["edit_revision"]; guarded {
+					return nil, fmt.Errorf("submit the metric watch edit separately from a review")
+				}
 				return h.reviewWatch(ctx, root)
 			}
 			return h.upsertWatch(ctx, root)
@@ -280,7 +289,8 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 
 func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutationRoot, first *firstRoutineWatch) (map[string]any, error) {
 	s := h.service
-	if _, _, _, _, ok := s.watchDB(); !ok {
+	db, dbType, _, _, ok := s.watchDB()
+	if !ok {
 		return nil, fmt.Errorf("watch store database is not configured")
 	}
 	ownerID, ok := artifactUserID(ctx)
@@ -299,6 +309,21 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			return nil, fmt.Errorf("gj_watch %s is server-managed; use flow_review_json or action_review_json", field)
 		}
 	}
+	var editBase map[string]any
+	if seen, guarded := root.Input["edit_revision"]; guarded {
+		var err error
+		editBase, err = h.metricWatchEditBase(ctx, root, ownerID, seen)
+		if err != nil {
+			return nil, err
+		}
+		patch := root.Input
+		root.Input = watchUpdateInput(editBase, patch)
+		for _, field := range []string{"status", "enabled"} {
+			if _, supplied := patch[field]; !supplied {
+				delete(root.Input, field)
+			}
+		}
+	}
 	_, explicitStatus := root.Input["status"]
 	resumeByID := root.Operation == "update" && !explicitStatus && boolInput(root.Input, "enabled", false)
 	if root.Operation == "update" && strings.TrimSpace(stringInput(root.Input, "name", "")) == "" {
@@ -314,7 +339,12 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	admin := s.identityRoleIsAdmin(ctx)
 	id := watchID(ownerID, name)
-	if admin {
+	if editBase != nil {
+		if name != stringMapValue(editBase, "name") {
+			return nil, fmt.Errorf("the metric watch name must match the watch being edited")
+		}
+		id = stringMapValue(editBase, "id")
+	} else if admin {
 		id = strings.TrimSpace(stringInput(root.Input, "id", id))
 		if id == "" {
 			return nil, fmt.Errorf("gj_watch id cannot be empty")
@@ -330,6 +360,9 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	metric, metered, err := parseWatchMetricInput(root.Input["metric"])
 	if err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
+	}
+	if editBase != nil && !metered {
+		return nil, fmt.Errorf("a metric watch edit requires a metric")
 	}
 	var evidence map[string]any
 	var metricState watchMetricState
@@ -361,9 +394,12 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	if err := h.enforceWatchLimit(ctx, ownerID, id); err != nil {
 		return nil, err
 	}
-	existing, err := s.internalWatchStoreRow(ctx, id)
-	if err != nil {
-		return nil, err
+	existing := editBase
+	if existing == nil {
+		existing, err = s.internalWatchStoreRow(ctx, id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if existing != nil && !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, fmt.Errorf("gj_watch write denied")
@@ -636,6 +672,9 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		"last_data_hash": lastDataHash, "last_cursor_json": nullableJSONString(lastCursorJSON), "last_fired_at": nullableJSONString(lastFiredAt), "last_error": lastError, "failure_count": failureCount,
 		"created_at": createdAt, "updated_at": now,
 	}
+	if metered {
+		input["edit_revision"] = taskRandomHex()
+	}
 	var rows []map[string]any
 	if existing == nil {
 		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Insert(input))
@@ -664,8 +703,12 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		if guardedReport {
 			where = append(where, gql.Eq("updated_at", stringMapValue(existing, "updated_at")))
 		}
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(where...).Update(update))
-		if guardedReport && err == nil && len(rows) == 0 {
+		if editBase != nil {
+			err = updateMetricWatchAtRevision(ctx, db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, editBase, update)
+		} else {
+			rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(where...).Update(update))
+		}
+		if guardedReport && editBase == nil && err == nil && len(rows) == 0 {
 			// Some stores reselect the updated row with the old timestamp
 			// predicate. Verify the persisted configuration before acknowledging.
 			latest, readErr := s.internalWatchStoreRow(ctx, id)
@@ -721,8 +764,12 @@ func (h watchControlPlane) completeWatchUpdateInput(ctx context.Context, root co
 	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, fmt.Errorf("gj_watch %s not found", id)
 	}
+	return watchUpdateInput(existing, root.Input), nil
+}
+
+func watchUpdateInput(existing, patch map[string]any) map[string]any {
 	input := map[string]any{
-		"id":               id,
+		"id":               stringMapValue(existing, "id"),
 		"name":             stringMapValue(existing, "name"),
 		"description":      stringMapValue(existing, "description"),
 		"query":            stringMapValue(existing, "query"),
@@ -750,10 +797,10 @@ func (h watchControlPlane) completeWatchUpdateInput(ctx context.Context, root co
 	if text := jsonMapString(existing, "metric_json"); text != "" {
 		input["metric"] = text
 	}
-	for key, value := range root.Input {
+	for key, value := range patch {
 		input[key] = value
 	}
-	return input, nil
+	return input
 }
 
 func (h watchControlPlane) deleteWatch(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
@@ -1490,6 +1537,7 @@ func watchStoreRow(row map[string]any, rawIDs bool) map[string]any {
 		"next_fire_at":      stringMapValue(row, "next_fire_at"),
 		"metric":            watchMetricProjection(row),
 		"metric_state":      watchMetricStateProjection(row),
+		"edit_revision":     metricWatchEditRevision(row),
 		"routine_thread_id": watchRoutineThreadProjection(row),
 		"evidence_json":     row["evidence_json"],
 		"lifecycle":         watchLifecycle(stringMapValue(row, "lifecycle")),

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -140,12 +141,36 @@ func (s StoreStatement) Query(ctx context.Context, db interface {
 	}
 	return db.QueryContext(ctx, s.query, v...)
 }
-func (s StoreStatement) Exec(ctx context.Context, db interface {
+
+type storeExecer = interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, args ...any) (sql.Result, error) {
+}
+
+func (s StoreStatement) Exec(ctx context.Context, db storeExecer, args ...any) (sql.Result, error) {
 	v, err := s.bind(db, true, args)
 	if err != nil {
 		return nil, err
 	}
 	return db.ExecContext(ctx, s.query, v...)
+}
+
+// ErrRevisionConflict indicates that a guarded update did not affect exactly one row.
+var ErrRevisionConflict = errors.New("revision precondition failed")
+
+// ExecRevision runs a trusted single-row update. The document must match the
+// primary key and expected revision and assign a fresh revision in the same
+// statement. The caller supplies row scope and handles any enclosing transaction.
+func (s StoreStatement) ExecRevision(ctx context.Context, db storeExecer, args ...any) error {
+	result, err := s.Exec(ctx, db, args...)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrRevisionConflict
+	}
+	return nil
 }

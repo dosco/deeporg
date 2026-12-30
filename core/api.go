@@ -1415,6 +1415,12 @@ func newError(query string, err error) (errList []Error) {
 	if repair := BuildGraphJinErrorRepair(query, err.Error()); repair.Known() {
 		e.Extensions = map[string]any{"graphjin_repair": repair}
 	}
+	if errors.Is(err, ErrRevisionConflict) {
+		if e.Extensions == nil {
+			e.Extensions = make(map[string]any)
+		}
+		e.Extensions["code"] = "PRECONDITION_FAILED"
+	}
 	errList = []Error{e}
 	return
 }

@@ -1225,6 +1225,7 @@ var Watches = struct {
 	FailureCount    gql.Column[int64]
 	CreatedAt       gql.Column[string]
 	UpdatedAt       gql.Column[string]
+	EditRevision    gql.Column[string]
 }{
 	Table:           gql.Table{Name: "watches"},
 	ID:              "id",
@@ -1260,6 +1261,7 @@ var Watches = struct {
 	FailureCount:    "failure_count",
 	CreatedAt:       "created_at",
 	UpdatedAt:       "updated_at",
+	EditRevision:    "edit_revision",
 }
 
 var WorkMetrics = struct {

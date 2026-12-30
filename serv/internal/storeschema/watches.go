@@ -37,6 +37,7 @@ var watches = []ddl.TableBuilder{
 		Column("failure_count", ddl.Bigint().NotNull().Default(0)).
 		Column("created_at", timestampNow).
 		Column("updated_at", timestampNow).
+		Column("edit_revision", ddl.Text().NotNull().MySQLVarchar(64).Default("")).
 		Index("idx_graphjin_watches_owner", "owner_id").
 		Index("idx_graphjin_watches_enabled", "enabled", "status"),
 

@@ -80,6 +80,12 @@ Run `go test ./cmd -run '^TestInstallationStoreBackends$' -count=1 -v` with Dock
 
 `TestStoreGraphQLDocuments` compiles fixed statements for the applicable databases. `TestFluentStoreBoundary` checks the private compiler entry points. These checks complement the upgrade and recovery tests below.
 
+## Metric watch editor revisions
+
+The console keeps the `edit_revision` it read with a metric watch and passes it in the update for that watch ID. The private compiler checks the previous revision, owner and account in the same statement that writes the new definition and revision. A conflict returns `PRECONDITION_FAILED` and the console keeps the draft until the user decides to load the latest definition. Scheduled readings can advance without changing the editor revision.
+
+The additive migration gives existing watches an initial token derived from their row lifetime. The next definition write issues a stored token. All instances that can change watch definitions need the pilot build for this guarantee. The pilot has no change history or undo.
+
 ## Reproducing migration recovery checks
 
 The Build workflow runs the same migration and process recovery tests on SQLite, PostgreSQL 15, MySQL 8.0 and MariaDB 10.11. Install `redis-server` or `valkey-server` on your path. The three server backends also need local Docker. From the repository root, run

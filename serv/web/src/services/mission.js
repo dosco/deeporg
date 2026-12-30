@@ -31,7 +31,7 @@ const watchesQuery = (includeOwner) => `query MissionWatches {
   gj_watch(order_by: { updated_at: desc }, limit: 100) {
     id name task_id description query lifecycle status approval enabled last_fired_at
     last_error failure_count delivery_json schedule next_fire_at metric metric_state
-    routine_thread_id evidence_json created_at updated_at ${includeOwner ? "owner_ref" : ""}
+    routine_thread_id evidence_json created_at updated_at edit_revision ${includeOwner ? "owner_ref" : ""}
   }
   gj_watch_event(
     where: { seen: { eq: false } }
@@ -127,21 +127,33 @@ function dataRows(payload, root) {
   return payload?.data?.[root] || [];
 }
 
-const watchFields = `id name query schedule next_fire_at metric metric_state delivery_json status enabled last_error last_fired_at`;
+const watchFields = `id name query schedule next_fire_at metric metric_state delivery_json status enabled last_error last_fired_at edit_revision`;
+
+export async function loadMetricWatch(id) {
+  const payload = await graphqlRequest(
+    `query MissionMetricWatch($id: String!) {
+      gj_watch(where: { id: { eq: $id } }, limit: 1) { ${watchFields} }
+    }`,
+    { id }
+  );
+  const watch = firstRow(payload?.data?.gj_watch);
+  if (!watch?.edit_revision) throw new Error("This metric watch is no longer available.");
+  return watch;
+}
 
 // saveMetricWatch creates or replaces a metric watch: a schedule, a plain
 // query, and the threshold its number is checked against on every tick.
 // Watches are keyed by owner and name, so saving an existing name updates it.
 // A prompt or an agent makes it a routine; with an agent, the answer lands in
 // that agent's home thread.
-export async function saveMetricWatch({ id, name, query, schedule, metric, prompt, profile }) {
+export async function saveMetricWatch({ id, name, query, schedule, metric, prompt, profile, editRevision }) {
   let delivery = { kind: "inbox" };
   if (prompt?.trim() || profile) {
     delivery = { kind: "agent" };
     if (prompt?.trim()) delivery.prompt = prompt.trim();
     if (profile) delivery.profile = profile;
   }
-  return saveWatch(id, { name, query, schedule, metric, delivery_json: delivery });
+  return saveWatch(id, { name, query, schedule, metric, delivery_json: delivery, edit_revision: editRevision });
 }
 
 export function scheduleDocumentReport(report, schedule, action) {

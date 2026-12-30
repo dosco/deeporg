@@ -9,7 +9,7 @@ import { Link } from "@/app/router";
 import { Plus, Radar, TrendingDown, TrendingUp } from "@/components/icons";
 
 import { listProfiles } from "../../services/agent";
-import { deleteWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../../services/mission";
+import { deleteWatch, loadMetricWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../../services/mission";
 import { parseJSON, relativeTime } from "../../services/graphql";
 import { DataErrorState } from "../../components/ui";
 import { Badge } from "@/components/ui/badge";
@@ -169,6 +169,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const report = documentReport || metric?.op === "report";
   const evidence = typeof watch.evidence_json === "string" ? parseJSON(watch.evidence_json) : watch.evidence_json;
   const viewer = bootstrap?.identity?.user_ref;
+  const canEdit = !report && watch.edit_revision && (!bootstrap?.manage || viewer === watch.owner_ref);
   // The normal watch list is owner-scoped. Admins can also see other
   // people's watches, so their query includes the owner reference.
   const teamDelivery = report && bootstrap?.routine_team_delivery && evidence?.routine_setup_review &&
@@ -193,7 +194,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
       </header>
 
       <div className="min-w-0">
-        {report ? <h3 className="break-words font-display text-[1.375rem] leading-tight">{watch.name}</h3> :
+        {!canEdit ? <h3 className="break-words font-display text-[1.375rem] leading-tight">{watch.name}</h3> :
         <Button type="button" size="inline" variant="ghost" className="block truncate font-display text-[1.375rem] leading-tight hover:underline" onClick={() => onEdit(watch)}>
           {watch.name}
         </Button>}
@@ -363,6 +364,7 @@ function formFromWatch(watch) {
   const delivery = deliveryOf(watch);
   return {
     id: watch.id,
+    editRevision: watch.edit_revision,
     name: watch.name,
     query: watch.query || "",
     path: metric.path || "",
@@ -400,6 +402,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
       }
       return saveMetricWatch({
         id: form.id,
+        editRevision: form.editRevision,
         name: form.name.trim(),
         query: form.query.trim(),
         schedule: { cron: form.cron.trim(), timezone: form.timezone.trim() || "UTC" },
@@ -410,8 +413,17 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
     },
     onSuccess: onSaved,
   });
+  const reload = useMutation({
+    mutationFn: () => loadMetricWatch(form.id),
+    onSuccess: (latest) => {
+      setForm(formFromWatch(latest));
+      setPreview(null);
+      save.reset();
+    },
+  });
+  const conflict = save.error?.errors?.some(error => error.extensions?.code === "PRECONDITION_FAILED");
   const candidates = preview ? numericPaths(preview) : [];
-  const canSave = form.name.trim() && form.query.trim() && form.path.trim() && (form.op === "changed" || String(form.threshold).trim() !== "");
+  const canSave = !conflict && (!form.id || form.editRevision) && form.name.trim() && form.query.trim() && form.path.trim() && (form.op === "changed" || String(form.threshold).trim() !== "");
   const cadencePreset = CADENCES.some((c) => c.cron === form.cron) ? form.cron : "custom";
 
   return (
@@ -427,7 +439,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
           className="mt-5 grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (canSave) {
+            if (canSave && !save.isPending) {
               save.mutate();
             }
           }}
@@ -518,7 +530,12 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
               </Select>
             </Field>
           )}
-          {save.error && <DataErrorState error={save.error} queryMessage="Couldn't save this watch." />}
+          {conflict ? <div className="grid gap-2">
+            <p role="alert">This watch changed while you were editing. Your draft is still here.</p>
+            <Button type="button" variant="outline" className="justify-self-start" disabled={reload.isPending}
+              onClick={() => reload.mutate()}>Discard draft and load latest</Button>
+            {reload.error && <DataErrorState error={reload.error} queryMessage="Couldn't load this watch." />}
+          </div> : save.error && <DataErrorState error={save.error} queryMessage="Couldn't save this watch." />}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!canSave || save.isPending}>{save.isPending ? "Saving" : "Save watch"}</Button>

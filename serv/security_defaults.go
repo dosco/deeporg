@@ -267,6 +267,7 @@ func watchPublicProjectionColumns() []string {
 		"next_fire_at",
 		"metric",
 		"metric_state",
+		"edit_revision",
 		"routine_thread_id",
 		"evidence_json",
 		"lifecycle",

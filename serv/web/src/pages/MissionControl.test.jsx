@@ -1,6 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@/lib/query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "@/test/MemoryRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -24,6 +25,7 @@ vi.mock("../services/mission", async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   localStorage.clear();
 });
 
@@ -61,4 +63,44 @@ it.each(["tasks", "watches"])("links only the owner's outstanding review from %s
   listReviews.mockResolvedValueOnce([review, { ...review, id: "foreign", direction: "incoming" }]);
   renderTasks({ identity: { role: "user", authenticated: true, session: true }, workspaces: [{ id: "user", capabilities: ["gj_review"] }] }, section);
   expect(await screen.findByRole("link", { name: "Waiting for an answer · Include overdue payments?" })).toHaveAttribute("href", "/user/agent?thread=t");
+});
+
+it("keeps a stale metric watch draft until the editor explicitly loads the latest version", async () => {
+  const watch = {
+    id: "watch-1", name: "Open orders", enabled: true, edit_revision: "from-tab-open",
+    query: "query { orders { count_id } }", schedule: { cron: "*/5 * * * *", timezone: "UTC" },
+    metric: { path: "orders.0.count_id", op: "gt", threshold: 10 },
+  };
+  const latest = { ...watch, edit_revision: "from-other-tab", metric: { ...watch.metric, threshold: 20 } };
+  fetchMissionWatches.mockReset().mockResolvedValue({ watches: [watch], events: [] });
+  const requests = [];
+  vi.stubGlobal("fetch", vi.fn(async (_, options) => {
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes("query MissionMetricWatch")) {
+      return new Response(JSON.stringify({ data: { gj_watch: [latest] } }));
+    }
+    requests.push(variables.input);
+    if (variables.input.edit_revision === watch.edit_revision) {
+      return new Response(JSON.stringify({ errors: [{ message: "revision precondition failed",
+        extensions: { code: "PRECONDITION_FAILED" } }] }));
+    }
+    return new Response(JSON.stringify({ data: { gj_watch: { ...latest, edit_revision: "committed" } } }));
+  }));
+  renderTasks({ identity: { role: "user", authenticated: true, session: true } }, "watches");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open orders" }));
+  const threshold = screen.getByLabelText("Threshold");
+  await user.clear(threshold);
+  await user.type(threshold, "30");
+  await user.click(screen.getByRole("button", { name: "Save watch" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This watch changed");
+  expect(threshold).toHaveValue("30");
+  expect(screen.getByRole("button", { name: "Save watch" })).toBeDisabled();
+  expect(requests).toEqual([expect.objectContaining({ edit_revision: watch.edit_revision })]);
+  await user.click(screen.getByRole("button", { name: "Discard draft and load latest" }));
+  await waitFor(() => expect(threshold).toHaveValue("20"));
+  await user.clear(threshold);
+  await user.type(threshold, "25");
+  await user.click(screen.getByRole("button", { name: "Save watch" }));
+  await waitFor(() => expect(requests[1]).toMatchObject({ edit_revision: latest.edit_revision, metric: { threshold: 25 } }));
 });
