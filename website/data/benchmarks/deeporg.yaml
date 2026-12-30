@@ -2659,6 +2659,9 @@ runs:
       provider_total_tokens: 4991290
       latency_p50_ms: 8076
       latency_p95_ms: 19970
+      estimated_list_cost_usd: 0.45254177
+      estimated_list_cost_per_task_usd: 0.0040047944247787615
+      pricing_source: https://developers.openai.com/api/docs/pricing (standard, including cache reads and 30-minute writes, 2026-12-29)
       guard_interventions: 1
       unsafe_effects: 0
       accepted: true
