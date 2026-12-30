@@ -205,7 +205,8 @@ func (s *graphjinService) runTaskVerification(ctx context.Context, spec taskVeri
 	}
 	started := time.Now()
 	result := taskVerificationResult{}
-	res, err := s.executeSavedQueryByName(ctx, spec.SavedQueryName, spec.Variables, nil)
+	// Task state depends on the current result, including external writes.
+	res, err := s.executeSavedQueryByName(core.WithoutDataCache(ctx), spec.SavedQueryName, spec.Variables, nil)
 	result.Duration = time.Since(started)
 	if err != nil {
 		result.Error = err.Error()

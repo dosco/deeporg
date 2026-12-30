@@ -54,6 +54,71 @@ func TestTaskVerifySpecValidationAndPredicates(t *testing.T) {
 	}
 }
 
+func TestTaskVerificationReadsFreshWithWarmCache(t *testing.T) {
+	for _, backend := range []string{"memory", "redis"} {
+		t.Run(backend, func(t *testing.T) {
+			db, svc := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
+				conf.Core.Tasks.Enabled = true
+			})
+			caching := CachingConfig{TTL: 600, FreshTTL: 600}
+			var err error
+			if backend == "redis" {
+				svc.cache, err = NewRedisCache("unix://"+startRedisUnixForTest(t).Options().Addr, caching)
+			} else {
+				svc.cache, err = NewMemoryCache(caching, 128)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.cache.Close() })
+			if err := svc.initArtifactsBeforeCore(); err != nil {
+				t.Fatal(err)
+			}
+			startSQLiteWatchCore(t, svc, db)
+			t.Cleanup(svc.gj().Close)
+			cp := newTaskControlPlane(svc)
+			ctx := contextWithUserRole(artifactUserCtx("verify_owner"), "analyst")
+			const check = "late_orders_check"
+			saveTaskVerificationQuery(t, svc, ctx, check)
+			task := insertTaskForTest(t, cp, ctx, "Close after late orders are resolved")
+			id := fmt.Sprint(task["id"])
+
+			read := func() *core.Result {
+				t.Helper()
+				result, err := svc.executeSavedQueryByName(ctx, check, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			read()
+			if cached := read(); !cached.CacheHit() || string(cached.Data) != `{"orders":[]}` {
+				t.Fatalf("expected a cached empty result, got %s", cached.Data)
+			}
+			if _, err := db.Exec(`INSERT INTO orders (id, status) VALUES (1, 'late')`); err != nil {
+				t.Fatal(err)
+			}
+
+			updated, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
+				Table: tasksRootTable, Operation: "update", Where: map[string]any{"id": id},
+				Input: map[string]any{
+					"status": "closed", "outcome": "Late orders resolved.",
+					"verify_json": map[string]any{
+						"saved_query_name": check, "expect": map[string]any{"path": "orders", "op": "empty"},
+					},
+				},
+			})
+			if err != nil || updated["status"] != "open" || updated["verify_status"] != "failed" {
+				t.Fatalf("verification must fail with the source's late order: status=%v verification=%v err=%v", updated["status"], updated["verify_status"], err)
+			}
+			assertTaskVerificationEntries(t, svc, ctx, id, 1, "failed")
+			if cached := read(); !cached.CacheHit() || string(cached.Data) != `{"orders":[]}` {
+				t.Fatalf("verification replaced the ordinary cached result: %s", cached.Data)
+			}
+		})
+	}
+}
+
 func TestTaskImmediateVerificationPassAndFail(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 5, 20)
 	ctx := contextWithUserRole(artifactUserCtx("verify_owner"), "analyst")

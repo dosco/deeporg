@@ -955,10 +955,10 @@ trail and is preferred to deleting it. Deleting a task removes its entries and
 clears `task_id` from linked watches.
 
 For a verified close, `verify_json` names a saved query plus a typed expectation
-and may include one bounded, delayed `recheck`. Verification runs under the
-stored owner identity and has no configuration knobs in v1: the window clamps
-to 1 minute through 30 days and the durable sweep runs every 30 seconds. A
-passing check closes the task; a failing check leaves it open and records a
+and may include one bounded, delayed `recheck`. Verification reads the source
+directly under the stored owner's current permissions. The window clamps to
+1 minute through 30 days, and the durable sweep runs every 30 seconds. A
+passing check closes the task. A failing check leaves it open and records a
 server-managed `verification` trail entry. Inline GraphQL and JavaScript
 conditions are not accepted.
 
