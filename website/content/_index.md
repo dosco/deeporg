@@ -24,7 +24,10 @@ description: "DeepORG is one AI agent for your whole organization. It answers qu
 <section id="research" class="dx-pillars" aria-labelledby="research-title">
   <div class="dx-research">
     <div class="dx-value-copy">
-      <h2 id="research-title">Built on solid research.</h2>
+      <div class="dx-research-heading">
+        <h2 id="research-title">Built on solid research.</h2>
+        <a href="https://axllm.dev/"><img src="/logos/axcee-wordmark.webp" width="120" height="120" alt="Ax homepage" loading="lazy"></a>
+      </div>
       <p>DeepORG uses <a href="https://axllm.dev/building-blocks/agents/">AxAgent</a> so a smaller model can read five sales totals instead of thousands of orders. That can lower your AI bill.</p>
       {{< luna-result >}}
     </div>

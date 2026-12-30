@@ -1721,6 +1721,7 @@ if (await exists(benchmarkDataPath)) {
   if (topBest && (await exists(homePath))) {
     const home = await readFile(homePath, 'utf8');
     const research = home.match(/<section id=["']?research\b[\s\S]*?<\/section>/)?.[0] ?? '';
+    if (!research.includes('/logos/axcee-wordmark.webp')) failures.push('Homepage #research missing the Ax mascot');
     if (!research.includes('Built on solid research.') || (research.match(/\/logos\/arxiv-white\.svg/g) ?? []).length !== 2) {
       failures.push('Homepage #research needs its heading and an arXiv logo for each paper');
     }

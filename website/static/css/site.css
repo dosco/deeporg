@@ -4145,6 +4145,23 @@ h3 {
   border-radius: var(--corner-panel);
 }
 
+.dx-research-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.dx-research-heading a {
+  flex: 0 0 clamp(4.5rem, 25%, 7.5rem);
+  min-width: 0;
+  border-radius: var(--corner-panel);
+}
+
+.dx-research-heading img {
+  display: block;
+  height: auto;
+}
+
 .dx-research h2 {
   margin: 0;
   font-size: clamp(2rem, 3.6vw, 3rem);
