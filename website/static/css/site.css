@@ -2625,6 +2625,16 @@ a.database-logo-item:focus-visible strong {
   --benchmark-accent-alt: #3b82f6;
 }
 
+.benchmark-cost-unit,
+.benchmark-landing-stats .benchmark-cost-unit {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font: 500 0.8125rem/1.35 var(--font-sans);
+  letter-spacing: normal;
+  text-wrap: balance;
+}
+
 .benchmark-category-chart {
   display: grid;
   gap: 1rem;
@@ -3110,6 +3120,7 @@ a.database-logo-item:focus-visible strong {
 
 .benchmark-landing-stats > div {
   display: grid;
+  align-content: start;
   gap: 0.25rem;
   padding: 1.25rem 1rem;
   text-align: center;
@@ -3436,6 +3447,10 @@ a.database-logo-item:focus-visible strong {
 }
 
 @media (max-width: 540px) {
+  .benchmark-landing-stats > div {
+    padding-inline: 0.5rem;
+  }
+
   .benchmark-landing-meta {
     align-items: flex-start;
     flex-direction: column;
@@ -3475,8 +3490,18 @@ a.database-logo-item:focus-visible strong {
 
   .benchmark-matrix thead th:first-child,
   .benchmark-matrix tbody th {
-    min-width: 14rem;
-    width: 14rem;
+    min-width: min(38vw, 10rem);
+    width: min(38vw, 10rem);
+  }
+
+  .benchmark-matrix th,
+  .benchmark-matrix td {
+    padding: 0.75rem;
+  }
+
+  .benchmark-matrix thead th:not(:first-child) {
+    min-width: min(50vw, 12rem);
+    overflow-wrap: anywhere;
   }
 }
 
@@ -5601,9 +5626,11 @@ html:has(.tour dialog[open]) { overflow: hidden; }
 }
 
 .home-benchmark-row-cost {
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.9rem;
+  color: var(--heading);
+  font-size: 1.05rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
 
 .dx-board-more summary {

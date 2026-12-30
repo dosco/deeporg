@@ -3,5 +3,5 @@
   <a class="home-benchmark-row-label" href="{{ printf "/benchmarks/deeporg/runs/%s/" .slug | relURL }}">{{ .label }}</a>
   <span class="home-benchmark-row-bar" aria-hidden="true"><i style="width: {{ printf "%.1f" (mul (float .recall) 100) }}%"></i></span>
   <span class="home-benchmark-row-score"><strong>{{ printf "%.0f" (mul (float .recall) 100) }}</strong><span class="sr-only"> out of 100</span></span>
-  <span class="home-benchmark-row-cost">{{ with $cost.label }}{{ . }}<span class="sr-only"> per 1,000 questions</span>{{ else }}<span title="No cost estimate for this run" aria-label="cost unavailable">—</span>{{ end }}</span>
+  <span class="home-benchmark-row-cost">{{ partial "benchmark-cost-label.html" $cost }}</span>
 </div>

@@ -1,0 +1,5 @@
+{{- with .label -}}
+  {{ . }}<small class="benchmark-cost-unit"> per 1,000 questions</small>
+{{- else -}}
+  <span title="No cost estimate for this run" aria-label="cost unavailable">—</span>
+{{- end -}}

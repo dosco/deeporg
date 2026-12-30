@@ -22,7 +22,7 @@
     </section>
     <section>
       <h3>Cost and corrections</h3>
-      {{ range first 1 $bestRuns }}<p>We estimate model costs from recorded token usage and provider prices. The cost per task includes all attempts.{{ with .pricing_source }} The top run uses {{ . }}.{{ end }}</p>{{ end }}
+      {{ range first 1 $bestRuns }}<p>We estimate model costs from recorded token usage and provider prices. We divide the estimated model cost for the run by the number of attempts, then multiply by 1,000.{{ with .pricing_source }} The top run uses {{ . }}.{{ end }}</p>{{ end }}
       <p>We once retracted a run whose outdated scorer rejected a valid database dialect. Read the <a href="{{ printf "/benchmarks/%s/methodology/#scoring-correction" $data.benchmark.slug | relURL }}">correction and the guards added afterward</a>.</p>
     </section>
   </div>

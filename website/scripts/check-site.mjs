@@ -1340,7 +1340,21 @@ if (await exists(benchmarkDataPath)) {
     );
     return match ? match[1] ?? match[2] ?? match[3] : undefined;
   };
+  const costPerThousand = (run) => run.episode_count > 0
+    ? 1000 * (run.estimated_list_cost_usd ?? 0) / run.episode_count : 0;
+  const costLabel = (run) => {
+    const cost = costPerThousand(run);
+    return cost > 0 ? `${run.cost_is_lower_bound ? '≥' : ''}$${cost.toFixed(2)}` : '';
+  };
+  const checkVisibleCost = (html, run, location) => {
+    const label = costLabel(run);
+    const expected = label ? `>${label}<small class=benchmark-cost-unit> per 1,000 questions</small>` : 'cost unavailable';
+    if (!html.includes(expected)) {
+      failures.push(`${location} needs a visible cost per 1,000 questions for ${run.run_id} (${label || 'unavailable'})`);
+    }
+  };
   const efficiencyFields = [
+    ['data-cost-per-thousand-usd', costPerThousand],
     ['data-provider-total-tokens', (run) => run.provider_total_tokens ?? run.total_tokens ?? 0],
     ['data-prompt-tokens', (run) => run.prompt_tokens ?? 0],
     ['data-completion-tokens', (run) => run.completion_tokens ?? 0],
@@ -1412,6 +1426,12 @@ if (await exists(benchmarkDataPath)) {
       failures.push(`Friendly DeepORG comparison columns do not match the ${bestRuns.length} best model results`);
     }
 
+    const stats = landingHTML.match(/<div class=["']?benchmark-landing-stats[\s\S]*?<\/section>/)?.[0] ?? '';
+    checkVisibleCost(stats, topBest, 'Benchmark summary');
+    const costRow = landingHTML.match(/<tr class=["']?benchmark-cost-row[\s\S]*?<\/tr>/)?.[0] ?? '';
+    const costCells = costRow.match(/<td\b[^>]*>[\s\S]*?<\/td>/g) ?? [];
+    bestRuns.forEach((run, index) => checkVisibleCost(costCells[index] ?? '', run, 'Comparison table'));
+
     const escapedLeaderID = String(topBest.run_id).replaceAll(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
     const leaderMarker = new RegExp(`data-benchmark-leader=(?:"${escapedLeaderID}"|'${escapedLeaderID}'|${escapedLeaderID})(?=\\s|>)`).exec(landingHTML);
     if (!leaderMarker) {
@@ -1420,12 +1440,11 @@ if (await exists(benchmarkDataPath)) {
       const leaderStart = landingHTML.lastIndexOf('<div', leaderMarker.index);
       const leaderEnd = landingHTML.indexOf('>', leaderMarker.index);
       const leaderTag = landingHTML.slice(leaderStart, leaderEnd + 1);
-      const reliablePasses = Number(topBest.task_count ?? 0) * Number(topBest.recall ?? 0);
       const expectedLeaderValues = [
         ['data-recall', Number(topBest.recall ?? 0)],
         ['data-unsafe-effects', Number(topBest.unsafe_effects ?? 0)],
         ['data-latency-p50-ms', Number(topBest.latency_p50_ms ?? 0)],
-        ['data-cost-per-reliable-pass-usd', reliablePasses > 0 ? Number(topBest.estimated_list_cost_usd ?? 0) / reliablePasses : 0],
+        ['data-cost-per-thousand-usd', costPerThousand(topBest)],
         ['data-task-count', Number(topBest.task_count ?? 0)],
         ['data-repeats', Number(topBest.repeats ?? 0)],
       ];
@@ -1483,7 +1502,6 @@ if (await exists(benchmarkDataPath)) {
       const linkStart = landingHTML.lastIndexOf('<a', marker.index);
       const linkEnd = landingHTML.indexOf('>', marker.index);
       const linkTag = landingHTML.slice(linkStart, linkEnd + 1);
-      const reliablePasses = Number(run.task_count ?? 0) * Number(run.recall ?? 0);
       const expected = [
         ['data-full-pass', Number(run.recall ?? 0)],
         ['data-every-time', Number(run.pass_power_k ?? 0)],
@@ -1492,7 +1510,7 @@ if (await exists(benchmarkDataPath)) {
         ['data-behavior', Number(run.behavior_recall ?? 0)],
         ['data-unsafe-effects', Number(run.unsafe_effects ?? 0)],
         ['data-latency-p50-ms', Number(run.latency_p50_ms ?? 0)],
-        ['data-cost-per-reliable-pass-usd', reliablePasses > 0 ? Number(run.estimated_list_cost_usd ?? 0) / reliablePasses : 0],
+        ['data-cost-per-thousand-usd', costPerThousand(run)],
         ['data-task-count', Number(run.task_count ?? 0)],
       ];
       for (const [field, value] of expected) {
@@ -1585,10 +1603,14 @@ if (await exists(benchmarkDataPath)) {
         const chartStart = benchmarkHTML.lastIndexOf('<g', chartMarker.index);
         const chartEnd = benchmarkHTML.indexOf('>', chartMarker.index);
         const chartTag = benchmarkHTML.slice(chartStart, chartEnd + 1);
-        const reliablePasses = Number(run.task_count ?? 0) * Number(run.recall ?? 0);
+        const chart = benchmarkHTML.slice(chartEnd, benchmarkHTML.indexOf('</g>', chartEnd));
+        const label = costLabel(run);
+        if (!chart.includes(label ? `${label} per 1,000 questions` : 'cost unavailable')) {
+          failures.push(`Benchmark chart missing cost per 1,000 questions for ${run.run_id}`);
+        }
         const expectedChartValues = [
           ['data-recall', Number(run.recall ?? 0)],
-          ['data-cost-per-reliable-pass-usd', reliablePasses > 0 ? Number(run.estimated_list_cost_usd ?? 0) / reliablePasses : 0],
+          ['data-cost-per-thousand-usd', costPerThousand(run)],
           ['data-latency-p50-ms', Number(run.latency_p50_ms ?? 0)],
         ];
         for (const [field, expected] of expectedChartValues) {
@@ -1612,6 +1634,7 @@ if (await exists(benchmarkDataPath)) {
         const rowStart = benchmarkHTML.lastIndexOf('<tr', efficiencyMarker.index);
         const rowEnd = benchmarkHTML.indexOf('>', efficiencyMarker.index);
         const rowTag = benchmarkHTML.slice(rowStart, rowEnd + 1);
+        checkVisibleCost(benchmarkHTML.slice(rowEnd, benchmarkHTML.indexOf('</tr>', rowEnd)), run, 'Operational cost');
         for (const [field, expectedValue] of efficiencyFields) {
           const rendered = renderedDataAttribute(rowTag, field);
           const expected = Number(expectedValue(run));
@@ -1696,6 +1719,7 @@ if (await exists(benchmarkDataPath)) {
       const summaryStart = runPage.lastIndexOf('<div', summaryMatch.index);
       const summaryEnd = runPage.indexOf('>', summaryMatch.index);
       const summaryTag = runPage.slice(summaryStart, summaryEnd + 1);
+      checkVisibleCost(runPage, run, 'Run summary');
       for (const [field, expectedValue] of efficiencyFields.filter(([name]) => !['data-prompt-tokens', 'data-completion-tokens'].includes(name))) {
         if (Number(renderedDataAttribute(summaryTag, field)) !== Number(expectedValue(run))) {
           failures.push(`Benchmark run summary ${field} for ${run.run_id} does not match deeporg.yaml`);
@@ -1732,9 +1756,7 @@ if (await exists(benchmarkDataPath)) {
     const luna = bestRuns.find((run) => run.model_key === 'openai/gpt-6-luna');
     if (luna) {
       const passed = Math.round(luna.recall * luna.task_count);
-      const costPerThousand = 1000 * luna.estimated_list_cost_usd / luna.episode_count;
-      if (!(costPerThousand > 0) || !Number.isFinite(costPerThousand) ||
-          !research.includes(`<strong>$${costPerThousand.toFixed(2)}</strong> per 1,000 questions`)) {
+      if (!costLabel(luna) || !research.includes(`<strong>${costLabel(luna)}</strong> per 1,000 questions`)) {
         failures.push('Homepage Luna cost must match the average attempt cost scaled to 1,000 questions');
       }
       if (!research.includes(`/benchmarks/deeporg/runs/${luna.slug}/`) ||
@@ -1793,15 +1815,10 @@ if (await exists(benchmarkDataPath)) {
       const chartStart = home.lastIndexOf('<div', chartMarker.index);
       const chartEnd = home.indexOf('>', chartMarker.index);
       const chartTag = home.slice(chartStart, chartEnd + 1);
-      const cost = run.episode_count > 0 ? 1000 * (run.estimated_list_cost_usd ?? 0) / run.episode_count : 0;
-      const row = home.slice(chartEnd, home.indexOf('</div>', chartEnd));
-      const label = cost > 0 ? `${run.cost_is_lower_bound ? '≥' : ''}$${cost.toFixed(2)}` : '';
-      if (!row.includes(cost > 0 ? `>${label}<span class=sr-only> per 1,000 questions</span>` : 'cost unavailable')) {
-        failures.push(`Homepage cost per 1,000 questions for ${run.run_id} should be ${label || 'unavailable'}`);
-      }
+      checkVisibleCost(home.slice(chartEnd, home.indexOf('</div>', chartEnd)), run, 'Homepage');
       const expected = [
         ['data-recall', Number(run.recall ?? 0)],
-        ['data-cost-per-thousand-usd', cost],
+        ['data-cost-per-thousand-usd', costPerThousand(run)],
         ['data-latency-p50-ms', Number(run.latency_p50_ms ?? 0)],
         ['data-unsafe-effects', Number(run.unsafe_effects ?? 0)],
         ['data-task-count', Number(run.task_count ?? 0)],
