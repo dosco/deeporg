@@ -30,7 +30,7 @@
       <p class="dx-kicker"><b>Verify</b><i></i><span>Proven in public</span></p>
       {{- with $top }}
       {{- $cents := partial "benchmark-cents.html" (partial "benchmark-pass-cost.html" .) }}
-      <h2 id="home-benchmark-title">{{ printf "%.0f" (mul (float .recall) 100) }} out of 100{{ with $cents }}, <span class="dx-answer">for {{ . }} a task.</span>{{ else }}.{{ end }}</h2>
+      <h2 id="home-benchmark-title">{{ printf "%.0f" (mul (float .recall) 100) }} out of 100{{ with $cents }}, <span class="dx-answer">at {{ . }} per pass.</span>{{ else }}.{{ end }}</h2>
       {{- else }}
       <h2 id="home-benchmark-title">Graded in public.</h2>
       {{- end }}
@@ -57,7 +57,7 @@
         </div>
       </details>
       {{ end }}
-      <p class="dx-board-note">The best published result for each of the {{ len $bestRuns }} models we have tested, including the ones that did badly. {{ if eq $unsafe 0 }}No model took an unsafe action in {{ lang.FormatNumberCustom 0 $attempts }} graded attempts.{{ else }}{{ $unsafe }} unsafe actions in {{ lang.FormatNumberCustom 0 $attempts }} graded attempts.{{ end }} Cost is the provider's list price for each task passed.</p>
+      <p class="dx-board-note">The best published result for each of the {{ len $bestRuns }} models we have tested, including the ones that did badly. {{ if eq $unsafe 0 }}No model took an unsafe action in {{ lang.FormatNumberCustom 0 $attempts }} graded attempts.{{ else }}{{ $unsafe }} unsafe actions in {{ lang.FormatNumberCustom 0 $attempts }} graded attempts.{{ end }} For cost per pass, we divide the estimated cost of all attempts by the number of tasks passed.</p>
       {{ with $served }}
       <p class="dx-board-providers"><span>Tested with models served by</span>
         {{- range . }}
