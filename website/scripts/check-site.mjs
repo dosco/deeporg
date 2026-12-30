@@ -1730,10 +1730,10 @@ if (await exists(benchmarkDataPath)) {
     const luna = bestRuns.find((run) => run.model_key === 'openai/gpt-6-luna');
     if (luna) {
       const passed = Math.round(luna.recall * luna.task_count);
-      const centsPerAttempt = 100 * luna.estimated_list_cost_usd / luna.episode_count;
-      if (!(centsPerAttempt > 0) || !Number.isFinite(centsPerAttempt) ||
-          !research.includes(`<strong>${centsPerAttempt.toFixed(2)}¢</strong> est. per attempt`)) {
-        failures.push('Homepage Luna cost must match the full run cost divided by all attempts');
+      const costPerThousand = 1000 * luna.estimated_list_cost_usd / luna.episode_count;
+      if (!(costPerThousand > 0) || !Number.isFinite(costPerThousand) ||
+          !research.includes(`<strong>$${costPerThousand.toFixed(2)}</strong> per 1,000 questions`)) {
+        failures.push('Homepage Luna cost must match the average attempt cost scaled to 1,000 questions');
       }
       if (!research.includes(`/benchmarks/deeporg/runs/${luna.slug}/`) ||
           !research.includes('GPT-6 Luna') ||

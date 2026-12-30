@@ -5,7 +5,7 @@
   <span><strong>{{ printf "%.0f" (mul (float .recall) .task_count) }} / {{ .task_count }}</strong> tasks passed</span>
   {{ with .latency_p50_ms }}<span><strong>{{ printf "%.1f" (div (float .) 1000) }} s</strong> median per attempt</span>{{ end }}
   {{ if and .estimated_list_cost_usd .episode_count (not .cost_is_lower_bound) }}
-  <span><strong>{{ printf "%.2f¢" (div (mul 100.0 .estimated_list_cost_usd) .episode_count) }}</strong> est. per attempt</span>
+  <span title="Estimated model cost at this run’s average usage"><strong>{{ printf "$%.2f" (div (mul 1000.0 .estimated_list_cost_usd) .episode_count) }}</strong> per 1,000 questions</span>
   {{ end }}
 </a>
 {{- end -}}
