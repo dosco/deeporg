@@ -256,10 +256,10 @@ func TestConnectorWriteApproval(t *testing.T) {
 	if _, err := decide(user, a, "approve"); err == nil || calls.Load() != 1 {
 		t.Fatal("duplicate write")
 	}
-	// A writer starts after the provider accepts the request. Hold it longer
-	// than the usual standalone retry window. Only the store may retry.
-	a = propose()
-	t.Run("busy_after_provider", func(t *testing.T) {
+	// Hold the store past the standalone retry window after the provider
+	// accepts the request. Only the store may retry.
+	busyAfterProvider := func(t *testing.T, block func(*testing.T, *sql.DB) func()) {
+		a := propose()
 		accepted, respond = make(chan struct{}, 1), make(chan struct{})
 		defer func() { accepted, respond = nil, nil }()
 		count := func() int {
@@ -283,7 +283,7 @@ func TestConnectorWriteApproval(t *testing.T) {
 		case err := <-done:
 			t.Fatalf("call did not reach provider: %v", err)
 		}
-		release := lockConnectorStore(t, db)
+		release := block(t, db)
 		close(respond)
 		time.Sleep(450 * time.Millisecond)
 		release()
@@ -297,6 +297,26 @@ func TestConnectorWriteApproval(t *testing.T) {
 		if _, err := decide(user, a, "approve"); err == nil || calls.Load() != before+1 {
 			t.Fatal("provider replayed")
 		}
+	}
+	t.Run("busy_after_provider", func(t *testing.T) {
+		busyAfterProvider(t, lockConnectorStore)
+	})
+	t.Run("busy_commit_after_provider", func(t *testing.T) {
+		// A read lock allows both the status change and the audit insert,
+		// then forces the atomic settlement to roll back at COMMIT.
+		busyAfterProvider(t, func(t *testing.T, db *sql.DB) func() {
+			reader, err := db.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := func() { _ = reader.Rollback() }
+			t.Cleanup(release)
+			var n int
+			if err := reader.QueryRow("SELECT count(*) FROM _graphjin_capability_activity").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return release
+		})
 	})
 	a = propose()
 	t.Run("audit_failure", func(t *testing.T) {

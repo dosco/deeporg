@@ -219,18 +219,14 @@ func (s *gstate) executeMatch(ctx context.Context) (err error) {
 	if owned != nil {
 		return s.applyMatchStatements(ctx, db, owned, plan, bindings)
 	}
-	tx, err := databaseBegin(ctx, db.db, matchTransactionOptions(db.dbtype))
-	if err != nil {
-		return err
-	}
-	original := s.r.requestconfig
-	rc := cloneRequestConfig(original)
-	if rc == nil {
-		rc = &RequestConfig{}
-	}
-	rc.Tx, s.r.requestconfig = tx, rc
-	defer func() { s.r.requestconfig = original }()
-	err = RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	_, err = db.runWriteTransaction(ctx, matchTransactionOptions(db.dbtype), func(ctx context.Context, tx *sql.Tx) error {
+		original := s.r.requestconfig
+		rc := cloneRequestConfig(original)
+		if rc == nil {
+			rc = &RequestConfig{}
+		}
+		rc.Tx, s.r.requestconfig = tx, rc
+		defer func() { s.r.requestconfig = original }()
 		return s.applyMatchStatements(ctx, db, tx, plan, bindings)
 	})
 	if err != nil {

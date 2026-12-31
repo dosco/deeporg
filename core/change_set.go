@@ -285,21 +285,14 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 	if len(checks) != 0 && db.dbtype != "oracle" {
 		options = &sql.TxOptions{Isolation: sql.LevelSerializable}
 	}
-	tx, err := databaseBegin(ctx, db.db, options)
-	if err != nil {
-		return err
-	}
-	commitAttempt := false
-	err = RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	unconfirmed, err := db.runWriteTransaction(ctx, options, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := execute(ctx, db.db, tx)
-		commitAttempt = err == nil
 		return err
 	})
-	if commitAttempt {
+	if err == nil {
 		s.writeStatus = SourceWriteApplied
-		if err != nil {
-			s.writeStatus = SourceWriteUnknown
-		}
+	} else if unconfirmed {
+		s.writeStatus = SourceWriteUnknown
 	}
 	return err
 }

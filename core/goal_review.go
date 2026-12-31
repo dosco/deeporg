@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -119,19 +118,7 @@ func (s *gstate) checkGoalRows(ctx context.Context, rows []*goalRow) error {
 // transaction. Do not hold a connection while inspecting another source.
 func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction) (bool, error) {
 	r := a.row
-	// Pin the connection through cleanup. Some SQLite drivers leave a
-	// transaction open after a failed COMMIT even though sql.Tx is done.
-	conn, err := r.db.db.Conn(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer conn.Close() //nolint:errcheck
-	tx, err := databaseBegin(ctx, conn, &sql.TxOptions{Isolation: sql.LevelSerializable})
-	if err != nil {
-		return false, err
-	}
-	ready := false
-	err = RunCacheTransaction(ctx, tx, func(c context.Context) error {
+	return r.db.runWriteTransaction(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable}, func(c context.Context, tx *sql.Tx) error {
 		if bind, _ := c.Value(goalTransactionKey{}).(func(context.Context, *sql.DB, *sql.Tx) context.Context); bind != nil {
 			c = bind(c, r.db.db, tx)
 		}
@@ -168,23 +155,8 @@ func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction) 
 		if g.Load() != s.gj || !SourceAccessStillCurrent(c) {
 			return ErrReviewedDataChanged
 		}
-		if err := c.Err(); err != nil {
-			return err
-		}
-		ready = true
-		return nil
+		return c.Err()
 	})
-	unknown := ready && err != nil && !errors.Is(err, ErrDatabaseCallBudgetExceeded)
-	if unknown && r.db.dbtype == "sqlite" {
-		// Infrastructure recovery only, never replay an action. A successful
-		// rollback confirms that the transaction had not committed.
-		if _, cleanupErr := conn.ExecContext(context.Background(), "ROLLBACK"); cleanupErr != nil {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		} else {
-			unknown = false
-		}
-	}
-	return unknown, err
 }
 
 func sameGoalValue(a, b json.RawMessage) bool { return bytes.Equal(a, b) }

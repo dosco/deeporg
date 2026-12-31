@@ -38,15 +38,17 @@ type cacheTransaction struct {
 // RequestConfig. Cache invalidation follows commit, including an ambiguous
 // commit error, rather than the execution of a statement inside the transaction.
 func RunCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error) error {
-	return runCacheTransaction(ctx, tx, run, false)
+	return runCacheTransaction(ctx, tx, run, func() error { return databaseCommit(ctx, tx) })
 }
 
 // RollbackCacheTransaction runs previews in a transaction that always rolls back.
 func RollbackCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error) error {
-	return runCacheTransaction(ctx, tx, run, true)
+	return runCacheTransaction(ctx, tx, run, nil)
 }
 
-func runCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error, rollback bool) error {
+// A nil commit requests a preview. An owned write can finish connection
+// recovery before cache callbacks, which may use the same pool.
+func runCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error, commit func() error) error {
 	if tx == nil {
 		return errors.New("cache transaction requires a SQL transaction")
 	}
@@ -59,10 +61,10 @@ func runCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Conte
 	if err := run(ctx); err != nil {
 		return err
 	}
-	if rollback {
+	if commit == nil {
 		return tx.Rollback()
 	}
-	err := databaseCommit(ctx, tx)
+	err := commit()
 	pending.mu.Lock()
 	defer pending.mu.Unlock()
 	for _, invalidate := range pending.writes {
