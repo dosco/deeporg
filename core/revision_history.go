@@ -136,28 +136,28 @@ func (s *gstate) readRowHistory(ctx context.Context, root qcode.Select, read rev
 	// snapshot. InnoDB SERIALIZABLE can take shared range locks on
 	// history and deadlock with writers appending unrelated revisions.
 	// Keep the stronger review transaction for confirmations that write.
-	var tx *sql.Tx
+	var owned *ownedTransaction
 	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
-		tx, err = databaseBegin(ctx, db.db, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		owned, err = db.beginOwnedTransaction(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	} else {
-		tx, err = db.beginReviewedTransaction(ctx)
+		owned, err = db.beginReviewedTransaction(ctx)
 	}
 	if err != nil {
 		return RowRevision{}, err
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer owned.rollback() //nolint:errcheck
 	config := cloneRequestConfig(rc)
 	if config == nil {
 		config = &RequestConfig{}
 	}
-	config.Tx, s.r.requestconfig = tx, config
+	config.Tx, s.r.requestconfig = owned.tx, config
 	if err := s.execute(ctx); err != nil {
 		return RowRevision{}, err
 	}
 	if !pointRowPresent(s.data, root.FieldName) {
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
-	records, err := databaseQuery(ctx, tx, querySQL, args...)
+	records, err := databaseQuery(ctx, owned.tx, querySQL, args...)
 	if err != nil {
 		return RowRevision{}, err
 	}
@@ -168,7 +168,7 @@ func (s *gstate) readRowHistory(ctx context.Context, root qcode.Select, read rev
 	if !SourceAccessStillCurrent(ctx) {
 		return RowRevision{}, errUnavailableSourceTable
 	}
-	if err := databaseCommit(ctx, tx); err != nil {
+	if _, err := owned.commit(ctx); err != nil {
 		return RowRevision{}, err
 	}
 	return record, nil

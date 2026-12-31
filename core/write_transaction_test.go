@@ -95,6 +95,36 @@ func TestSQLiteWriteTransactionDiscardsUncertainConnection(t *testing.T) {
 	}
 }
 
+// A failed callback or a denied commit can leave a live sql.Tx. If driver
+// rollback and connection recovery both fail, never lend that connection out.
+func TestSQLiteRollbackFailureDiscardsConnection(t *testing.T) {
+	for _, name := range []string{"callback", "commit budget"} {
+		t.Run(name, func(t *testing.T) {
+			f := &failedCommitConnector{}
+			pool := sql.OpenDB(f)
+			defer pool.Close()
+			ctx, err := WithDatabaseCallBudget(t.Context(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ErrDatabaseCallBudgetExceeded
+			var callbackErr error
+			if name == "callback" {
+				callbackErr = errors.New("stop before commit")
+				want = callbackErr
+			}
+			calls := 0
+			err = RunSQLiteTransaction(ctx, pool, nil, func(context.Context, *sql.Tx) error {
+				calls++
+				return callbackErr
+			})
+			if !errors.Is(err, want) || calls != 1 || !f.recovery || !f.closed || pool.Stats().OpenConnections != 0 {
+				t.Fatalf("err=%v calls=%d recovery=%v closed=%v pool=%+v", err, calls, f.recovery, f.closed, pool.Stats())
+			}
+		})
+	}
+}
+
 type failedCommitConnector struct {
 	commitErr        error
 	recovery, closed bool
