@@ -27,7 +27,8 @@ type Action struct {
 
 // Problem bounds every resource. Goal and Preserve are inclusive minima.
 // Preserve must hold initially and after each action. MaxStates bounds the
-// number of distinct states retained, including the initial state (default 10000).
+// number of states across independent components, counting the initial state
+// once (default 10000).
 type Problem struct {
 	Capacity, Initial, Goal, Preserve Facts
 	Actions                           []Action
@@ -78,7 +79,9 @@ func (p Problem) compile() (initial, capacity, goal, floor []int, ops []operatio
 			return
 		}
 	}
-	for _, k := range names {
+	indices := make(map[string]int, len(names))
+	for i, k := range names {
+		indices[k] = i
 		if p.Initial[k] < p.Preserve[k] {
 			err = fmt.Errorf("initial %q is below its required minimum", k)
 			return
@@ -90,19 +93,28 @@ func (p Problem) compile() (initial, capacity, goal, floor []int, ops []operatio
 	}
 	actions := slices.Clone(p.Actions)
 	slices.SortFunc(actions, func(a, b Action) int { return strings.Compare(a.Name, b.Name) })
+	// Visit only facts used by this action. Large independent problems are
+	// sparse and should not pay for every fact/action pair during binding.
+	var touched []int
 	for i, a := range actions {
 		if strings.TrimSpace(a.Name) == "" || i > 0 && actions[i-1].Name == a.Name || a.Cost < 0 {
 			err = fmt.Errorf("action %q needs a unique name and nonnegative cost", a.Name)
 			return
 		}
+		touched = touched[:0]
 		for _, f := range []Facts{a.Require, a.Consume, a.Produce} {
 			if err = check(f); err != nil {
 				err = fmt.Errorf("action %q: %w", a.Name, err)
 				return
 			}
+			for k := range f {
+				touched = append(touched, indices[k])
+			}
 		}
 		op := operation{name: a.Name, cost: a.Cost}
-		for j, k := range names {
+		slices.Sort(touched)
+		for _, j := range slices.Compact(touched) {
+			k := names[j]
 			min := max(a.Require[k], a.Consume[k])
 			delta := a.Produce[k] - a.Consume[k]
 			if min != 0 || delta != 0 {
@@ -137,9 +149,9 @@ func meets(state, minimum []int) bool {
 	return true
 }
 
-// Solve uses uniform-cost search, minimizing total cost then step count.
-// Sorted action names and deterministic discovery order break ties. Each
-// state has at most one queue entry, even for zero-cost cycles.
+// Solve minimizes total cost then step count. Independent resource groups
+// run in order of their smallest fact name. Within each group, sorted action
+// names and deterministic discovery order break ties.
 func Solve(ctx context.Context, p Problem) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -148,12 +160,99 @@ func Solve(ctx context.Context, p Problem) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	candidates := make([]planner.Action, len(ops))
-	for i, op := range ops {
-		candidates[i] = planner.Action{Name: op.name, Cost: op.cost, Apply: func(src, dst []int) bool {
-			return op.apply(src, dst, capacity, floor)
-		}}
-	}
-	r, err := planner.Search(ctx, initial, candidates, func(v []int) bool { return meets(v, goal) }, p.MaxStates)
+	parts := resourceComponents(initial, capacity, goal, floor, ops)
+	r, err := planner.Search(ctx, parts, p.MaxStates)
 	return Result{Status: Status(r.Status), Actions: r.Actions, Cost: r.Cost, States: r.States}, err
+}
+
+// Conservatively join every fact an operation reads or changes, including
+// read-only requirements and reserves. Shared stock or a shared prerequisite
+// must be solved together. Independent groups need no interleaving search.
+func resourceComponents(initial, capacity, goal, floor []int, ops []operation) []planner.Component {
+	if meets(initial, goal) {
+		return nil
+	}
+	if len(initial) == 1 || len(ops) <= 1 {
+		part := planner.Component{Initial: initial, Satisfied: func(v []int) bool { return meets(v, goal) }}
+		for _, op := range ops {
+			part.Actions = append(part.Actions, op.action(capacity, floor))
+		}
+		return []planner.Component{part}
+	}
+	parent := make([]int, len(initial))
+	for i := range parent {
+		parent[i] = i
+	}
+	root := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	for _, op := range ops {
+		if len(op.changes) < 2 {
+			continue
+		}
+		a := root(op.changes[0].index)
+		for _, c := range op.changes[1:] {
+			b := root(c.index)
+			parent[b] = a
+		}
+	}
+	type group struct {
+		initial, capacity, goal, floor []int
+		actions                        []planner.Action
+	}
+	needed := make(map[int]bool)
+	for i, v := range goal {
+		if v > initial[i] {
+			needed[root(i)] = true
+		}
+	}
+	byRoot := map[int]*group{}
+	var ordered []*group
+	local := make([]int, len(initial))
+	for i, v := range initial {
+		key := root(i)
+		if !needed[key] {
+			continue
+		}
+		g := byRoot[key]
+		if g == nil {
+			g = &group{}
+			byRoot[key] = g
+			ordered = append(ordered, g)
+		}
+		local[i] = len(g.initial)
+		g.initial = append(g.initial, v)
+		g.capacity = append(g.capacity, capacity[i])
+		g.goal = append(g.goal, goal[i])
+		g.floor = append(g.floor, floor[i])
+	}
+	for _, op := range ops {
+		if len(op.changes) == 0 {
+			continue
+		}
+		g := byRoot[root(op.changes[0].index)]
+		if g == nil {
+			continue
+		}
+		// These operations are private to this invocation of compile.
+		for i, c := range op.changes {
+			op.changes[i].index = local[c.index]
+		}
+		g.actions = append(g.actions, op.action(g.capacity, g.floor))
+	}
+	parts := make([]planner.Component, 0, len(ordered))
+	for _, g := range ordered {
+		parts = append(parts, planner.Component{Initial: g.initial, Actions: g.actions, Satisfied: func(v []int) bool { return meets(v, g.goal) }})
+	}
+	return parts
+}
+
+func (op operation) action(capacity, floor []int) planner.Action {
+	return planner.Action{Name: op.name, Cost: op.cost, Apply: func(src, dst []int) bool {
+		return op.apply(src, dst, capacity, floor)
+	}}
 }

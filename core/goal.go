@@ -97,7 +97,6 @@ type goalRow struct {
 	want, current goalValues
 	read          Document
 	vars          json.RawMessage
-	index         map[string]int
 	candidates    []*goalAction
 }
 
@@ -109,9 +108,10 @@ type goalAction struct {
 }
 
 type goalModel struct {
-	rows    []*goalRow
-	choices []*goalAction
-	plan    GoalPlan
+	rows     []*goalRow
+	choices  []*goalAction
+	plan     GoalPlan
+	excluded []string
 }
 
 // PlanGoal accepts only a query with @goal. In particular, passing a mutation
@@ -180,7 +180,11 @@ func (s *gstate) runGoal(ctx context.Context) error {
 // The model is request-local. Only a host-registered document may contribute
 // an effect. A goal supplies desired values, never an action body or a cost.
 func (s *gstate) goalModel(ctx context.Context) (goalModel, error) {
-	var m goalModel
+	return s.goalModelFor(ctx, nil)
+}
+
+func (s *gstate) goalModelFor(ctx context.Context, excluded []string) (goalModel, error) {
+	m := goalModel{excluded: excluded}
 	if ctx.Value(reportSourceKey{}) != nil || s.management || s.trustedReservedRole {
 		return m, errors.New("goals require a data request")
 	}
@@ -249,7 +253,7 @@ func (s *gstate) goalModel(ctx context.Context) (goalModel, error) {
 	if !SourceAccessStillCurrent(ctx) {
 		return m, errGoalRow
 	}
-	if err := m.solve(ctx, byName); err != nil {
+	if err := m.solve(ctx); err != nil {
 		return goalModel{}, err
 	}
 	if !SourceAccessStillCurrent(ctx) {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -9,69 +10,37 @@ import (
 	"github.com/dosco/graphjin/core/v4/internal/planner"
 )
 
-// Intern scalar values once. Each column on each distinct row occupies one
-// slot. Only the initial state and assignments can introduce a new value.
-func (m *goalModel) solve(ctx context.Context, byName map[string]*goalRow) error {
-	var initial []int
-	ids := map[string]int{}
-	encode := func(row *goalRow, values goalValues) map[int]int {
-		out := make(map[int]int, len(values))
-		for _, k := range slices.Sorted(maps.Keys(values)) {
-			value := string(values[k])
-			n, ok := ids[value]
-			if !ok {
-				n = len(ids)
-				ids[value] = n
-			}
-			out[row.index[k]] = n
-		}
-		return out
-	}
-	matches := func(v []int, conditions map[int]int) bool {
-		for i, want := range conditions {
-			if v[i] != want {
-				return false
-			}
-		}
-		return true
-	}
-	want := map[int]int{}
-	for _, r := range m.rows {
-		r.index = map[string]int{}
-		for _, col := range slices.Sorted(maps.Keys(r.current)) {
-			r.index[col] = len(initial)
-			initial = append(initial, 0)
-		}
-		for i, v := range encode(r, r.current) {
-			initial[i] = v
-		}
-		maps.Copy(want, encode(r, r.want))
-	}
+// An eligible action reads and writes exactly one distinct target. The only
+// cross-row guard is "after": the other target must already meet its goal.
+// Any valid route projects onto a valid local route per row. Concatenating
+// local optima in dependency order attains that lower bound, without trying
+// permutations of unrelated writes.
+func (m *goalModel) solve(ctx context.Context) error {
+	pending := slices.Clone(m.rows)
+	slices.SortFunc(pending, func(a, b *goalRow) int { return strings.Compare(a.name, b.name) })
+	done := map[string]bool{"": true}
+	parts := make([]planner.Component, 0, len(pending))
 	choices := map[string]*goalAction{}
-	var ops []planner.Action
-	for _, r := range m.rows {
-		for _, a := range r.candidates {
-			key := r.name + "." + a.action.spec.Name
-			conditions := encode(r, a.guards)
-			if prev := byName[r.after]; prev != nil {
-				maps.Copy(conditions, encode(prev, prev.want))
-			}
-			assignments := encode(r, a.effects)
-			choices[key] = a
-			ops = append(ops, planner.Action{Name: key, Cost: a.action.goalCost, Apply: func(src, dst []int) bool {
-				if !matches(src, conditions) || matches(src, assignments) {
-					return false
-				}
-				copy(dst, src)
-				for i, v := range assignments {
-					dst[i] = v
-				}
-				return true
-			}})
-		}
+	for _, row := range pending {
+		done[row.name] = row.satisfied()
 	}
-	slices.SortFunc(ops, func(a, b planner.Action) int { return strings.Compare(a.Name, b.Name) })
-	result, err := planner.Search(ctx, initial, ops, func(v []int) bool { return matches(v, want) }, maxGoalStates)
+	for len(pending) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		i := slices.IndexFunc(pending, func(row *goalRow) bool { return done[row.name] || done[row.after] })
+		if i < 0 {
+			return errors.New("unresolved goal prerequisite")
+		}
+		r := pending[i]
+		pending = slices.Delete(pending, i, i+1)
+		if done[r.name] {
+			continue
+		}
+		parts = append(parts, r.component(m.excluded, choices))
+		done[r.name] = true
+	}
+	result, err := planner.Search(ctx, parts, maxGoalStates)
 	if err != nil {
 		return err
 	}
@@ -99,4 +68,73 @@ func (m *goalModel) solve(ctx context.Context, byName map[string]*goalRow) error
 		})
 	}
 	return nil
+}
+
+func (r *goalRow) satisfied() bool {
+	for col, value := range r.want {
+		if !sameGoalValue(r.current[col], value) {
+			return false
+		}
+	}
+	return true
+}
+
+type goalSlot struct{ index, value int }
+type goalSlots []goalSlot
+
+func (slots goalSlots) match(state []int) bool {
+	for _, s := range slots {
+		if state[s.index] != s.value {
+			return false
+		}
+	}
+	return true
+}
+
+// Intern scalar values per row. A transition performs only integer checks
+// and assignments, without looking up column names or parsing JSON.
+func (r *goalRow) component(excluded []string, choices map[string]*goalAction) planner.Component {
+	index := make(map[string]int, len(r.current))
+	for i, col := range slices.Sorted(maps.Keys(r.current)) {
+		index[col] = i
+	}
+	ids := map[string]int{}
+	encode := func(values goalValues) goalSlots {
+		out := make(goalSlots, 0, len(values))
+		for _, k := range slices.Sorted(maps.Keys(values)) {
+			value := string(values[k])
+			n, ok := ids[value]
+			if !ok {
+				n = len(ids)
+				ids[value] = n
+			}
+			out = append(out, goalSlot{index[k], n})
+		}
+		return out
+	}
+	initial := make([]int, len(r.current))
+	for _, slot := range encode(r.current) {
+		initial[slot.index] = slot.value
+	}
+	part := planner.Component{Initial: initial, Satisfied: encode(r.want).match}
+	for _, a := range r.candidates {
+		key := r.name + "." + a.action.spec.Name
+		if _, found := slices.BinarySearch(excluded, key); found {
+			continue
+		}
+		conditions, assignments := encode(a.guards), encode(a.effects)
+		choices[key] = a
+		part.Actions = append(part.Actions, planner.Action{Name: key, Cost: a.action.goalCost, Apply: func(src, dst []int) bool {
+			if !conditions.match(src) || assignments.match(src) {
+				return false
+			}
+			copy(dst, src)
+			for _, s := range assignments {
+				dst[s.index] = s.value
+			}
+			return true
+		}})
+	}
+	slices.SortFunc(part.Actions, func(a, b planner.Action) int { return strings.Compare(a.Name, b.Name) })
+	return part
 }
