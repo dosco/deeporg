@@ -308,3 +308,34 @@ func TestStoreTransactionFailedCommit(t *testing.T) {
 		t.Fatalf("next borrower saw %d rows: %v", n, err)
 	}
 }
+
+func TestSQLiteReportSnapshotReleasesConnection(t *testing.T) {
+	db, err := openManagedArtifactSQLite(t.Context(), filepath.Join(t.TempDir(), "report.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// SQLite accepts writes in a ReadOnly transaction. Use a marker to
+	// distinguish the snapshot's rollback from an accidental commit.
+	if _, err := db.Exec("CREATE TABLE marker(id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"sqlite", "sqlite3"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelSerializable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO marker VALUES(1)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := finishReportSnapshot(ctx, kind, tx); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM marker").Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s left %d rows: %v", kind, n, err)
+		}
+	}
+}

@@ -189,7 +189,7 @@ func (s *graphjinService) executeReports(ctx context.Context, ns string, d gjage
 	if len(d.Definitions) > 0 {
 		gj := s.gj()
 		source := gj.DefaultDatabase()
-		db, _, err := gj.DBForDatabase(source)
+		db, kind, err := gj.DBForDatabase(source)
 		if err != nil || db == nil {
 			return nil, errDocumentRead
 		}
@@ -314,7 +314,7 @@ func (s *graphjinService) executeReports(ctx context.Context, ns string, d gjage
 			}
 		}
 		if tx != nil {
-			if err := tx.Commit(); err != nil {
+			if err := finishReportSnapshot(ctx, kind, tx); err != nil {
 				return nil, err
 			}
 		}
@@ -441,4 +441,18 @@ func documentRows(d gjagent.WorkDocument, id, source string, root queryshape.Roo
 		}
 	}
 	return res, nil
+}
+
+// SQLite reports only read. Rollback releases their snapshot without a COMMIT
+// that can fail after database/sql has returned the connection to the pool.
+// Keep the lazy BeginTx above so a cache hit never borrows a connection.
+func finishReportSnapshot(ctx context.Context, kind string, tx *sql.Tx) error {
+	if kind == "sqlite" || kind == "sqlite3" {
+		err := tx.Rollback()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	return tx.Commit()
 }
