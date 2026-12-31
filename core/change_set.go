@@ -75,7 +75,14 @@ func (s *gstate) planChangeSetRoots(ctx context.Context, atomic bool) ([]*change
 		if err != nil {
 			return nil, nil, err
 		}
-		if target == nil || explicit != "" && explicit != target.name || !SourceAccessAllowed(ctx, target.name, true) {
+		if target == nil || explicit != "" && explicit != target.name {
+			return nil, nil, errUnavailableSourceTable
+		}
+		// An embedding can authorize its private store independently of the
+		// caller's business sources. Each root still compiles against that
+		// reserved role's table rules. Recovery always checks source grants.
+		private := atomic && s.trustedReservedRole && state.trustedReservedRole
+		if !private && !SourceAccessAllowed(ctx, target.name, true) {
 			return nil, nil, errUnavailableSourceTable
 		}
 		if atomic && db != nil && db != target {
@@ -162,7 +169,7 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 	if rc := s.r.requestconfig; rc != nil && (rc.Tx != nil || len(rc.Vars) != 0) {
 		return ErrAtomicChangeSetUnavailable
 	}
-	if s.gj.abacEnabled && !sourceAccessFixesRole(ctx) {
+	if s.gj.abacEnabled && !s.trustedReservedRole && !sourceAccessFixesRole(ctx) {
 		return fmt.Errorf("%w: requires a fixed request role", ErrAtomicChangeSetUnavailable)
 	}
 	if ctx.Value(reportSourceKey{}) != nil {
@@ -212,7 +219,7 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 		var targets []MutationEventTarget
 		markJournaledExecution(ctx)
 		for _, step := range steps {
-			if !SourceAccessStillCurrent(ctx) {
+			if !s.trustedReservedRole && !SourceAccessStillCurrent(ctx) {
 				return nil, errUnavailableSourceTable
 			}
 			if err := step.s.executeSQL(ctx); err != nil {
@@ -236,7 +243,7 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 				}
 			}
 		}
-		if !SourceAccessStillCurrent(ctx) {
+		if !s.trustedReservedRole && !SourceAccessStillCurrent(ctx) {
 			return nil, errUnavailableSourceTable
 		}
 		for _, check := range checks {

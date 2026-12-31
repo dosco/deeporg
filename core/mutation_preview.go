@@ -160,14 +160,10 @@ func (g *GraphJin) ApplyReviewedMutation(ctx context.Context, preview MutationPr
 			if err != nil {
 				return err
 			}
-			if receiptHash(observed) != proof.digest || !SourceAccessStillCurrent(ctx) {
-				return ErrReviewedDataChanged
-			}
-			_, err = run(db.db, tx)
-			if err == nil && !SourceAccessStillCurrent(ctx) {
-				return ErrReviewedDataChanged
-			}
-			return err
+			return applyIfReviewed(ctx, receiptHash(observed), proof.digest, func(context.Context) error {
+				_, err := run(db.db, tx)
+				return err
+			})
 		})
 	})
 }

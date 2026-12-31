@@ -142,6 +142,12 @@ func (r RowQuery) Select(fields ...any) RowQuery {
 	return r
 }
 
+// Distinct returns unique projected rows.
+func (r RowQuery) Distinct() RowQuery {
+	r.q = r.q.Arg("distinct", true)
+	return r
+}
+
 func (r RowQuery) OrderBy(order ...Order) RowQuery {
 	items := make([]any, len(order))
 	for i, o := range order {
@@ -201,6 +207,26 @@ func (r RowQuery) InsertBatch(count int, columns ...any) RowQuery {
 		rows[i] = Object(fields...)
 	}
 	return r.write("insert", List(rows...))
+}
+
+// UpdateOnConflict copies the selected incoming columns when an insert
+// conflicts with the declared key.
+func (r RowQuery) UpdateOnConflict(key []string, columns ...string) RowQuery {
+	if r.action != "insert" || len(key) == 0 || len(columns) == 0 {
+		r.q.err = fmt.Errorf("expected insert, conflict key and update columns")
+		return r
+	}
+	keys := make([]any, len(key))
+	for i, name := range key {
+		keys[i] = name
+	}
+	updates := make([]any, len(columns))
+	for i, name := range columns {
+		updates[i] = name
+	}
+	r.q = r.q.Arg("on_conflict", Object(
+		Arg("columns", List(keys...)), Arg("action", Enum("update")), Arg("set", List(updates...))))
+	return r
 }
 
 // IgnoreConflict names the declared key for an insert that may already exist.

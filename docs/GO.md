@@ -10,6 +10,8 @@ Find examples by task with `core.SearchGuides("rolling average", 4)` and open a 
 
 Use the [GraphQL and fluent API guide](../core/DATA_FEATURES.md) to pick a write guard, review an edit, recover a retry, serve cached reads or synchronize a list. It includes [database limits](../core/DATA_FEATURES.md#database-guarantees) and a [runnable SQLite example](../tests/revision/example_data_features_test.go).
 
+See [reusable data operations](../core/DATA_OPERATIONS.md) for atomic batches, actions, transitions, budgets, computed fields and recovery across sources. The [DeepORG examples](STORE.md#where-deeporg-uses-core-data-operations) show how the service uses these APIs and where it retains domain-specific behavior.
+
 For a coding agent, `deeporg mcp add codex` or `deeporg mcp add claude` configures the MCP connection and installs the bundled skills in the project. Use `all` for both clients or `--global` for the home directory. To install only the core guidance, copy [graphjin-core/SKILL.md](../cmd/tmpl/skills/graphjin-core/SKILL.md) to `.codex/skills/graphjin-core/SKILL.md` or `.claude/skills/graphjin-core/SKILL.md` in the project.
 
 Run the [data feature stress test](../core/DATA_FEATURES.md#stress-testing-data-features) when changing caching, transaction handling or cross-source execution. The guide covers all 12 mutation drivers, 66 cross-source pairs, both caches and a separate workload for the four installation databases.
@@ -207,6 +209,12 @@ return n == 1, err
 ```
 
 The store compiler has no request authorization or role filters. Keep user queries on the regular engine. See [fluent row operations](STORE.md#fluent-row-operations) for joins, batches, expression updates and the guard against unfiltered writes.
+
+The example joins a caller-owned transaction. When Core can own the transaction, use `gql.From("jobs").ByID(id).Require(gql.Eq("state", "pending")).Update(gql.Values{"state": "running"}).Returning("id")` with the authorized engine and handle `core.ErrMatchCount`. For a trusted keyed update that checks and advances a revision, use [`ExecRevision`](STORE.md#config-revisions-and-polling).
+
+For trusted tools using existing tables, use `core.InspectStoreCompiler` during setup or `engine.StoreCompilerForSource` to reuse an engine's discovered schema. Supply table names to restrict the statements the compiler accepts. These entry points support SQLite, PostgreSQL, MySQL and MariaDB.
+
+Use `engine.ExplainDocument` to preflight an ordinary parsed or built GraphQL operation with the caller's current permissions. It returns the sources, roots and guards without executing the operation.
 
 ### Generating typed columns
 

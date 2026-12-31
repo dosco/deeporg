@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+type liveAuditKey struct{}
+
 type liveQueries struct {
 	active atomic.Int64
 	mu     sync.Mutex
@@ -128,6 +130,7 @@ func (g *GraphJin) LiveQuery(ctx context.Context, query string, vars json.RawMes
 					observer(c, a)
 				}
 			})
+			observed = context.WithValue(observed, liveAuditKey{}, func(_ context.Context, a ExecutionAudit) { audit = a })
 			changes, next, err := g.SyncQuery(observed, query, vars, nil, keys, checkpoint)
 			engine.liveQueries.update(signal, audit)
 			if err == nil && !SourceAccessStillCurrent(ctx) {

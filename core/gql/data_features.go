@@ -2,7 +2,6 @@ package gql
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -104,14 +103,11 @@ func (q Query) Contract() Query { return q.OperationDirective("contract") }
 
 // Explain returns an authorized operation plan without executing its roots.
 func (q Query) Explain(ctx context.Context, engine *core.GraphJin, vars ...Vars) (core.OperationPlan, error) {
-	result, err := q.OperationDirective("explain").Run(ctx, engine, vars...)
+	doc, raw, err := q.Build(vars...)
 	if err != nil {
 		return core.OperationPlan{}, err
 	}
-	if result == nil || result.Extensions == nil || result.Extensions.Plan == nil {
-		return core.OperationPlan{}, errors.New("operation did not return a plan")
-	}
-	return *result.Extensions.Plan, nil
+	return engine.ExplainDocument(ctx, doc, raw, nil)
 }
 
 // Recoverable commits the mutation's roots with individual durable receipts.

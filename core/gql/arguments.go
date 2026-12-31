@@ -3,6 +3,7 @@ package gql
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,15 +18,38 @@ type Argument struct {
 	value any
 }
 
-// Arg creates an argument. Scalars, Enum, Object and List are structural
-// literals visible in the document. Use Param or Bind for request data.
+// Arg creates an argument. Scalars, Enum, Object, List, and decoded JSON
+// objects and arrays are structural literals. Use Param or Bind to pass data
+// separately from the operation text.
 func Arg(name string, value any) Argument { return Argument{name, argumentValue(value)} }
 
 func argumentValue(v any) any {
+	return inputValue(v, 0)
+}
+
+func inputValue(v any, depth int) any {
 	if column, ok := v.(interface{ ColumnName() string }); ok {
 		return Enum(column.ColumnName())
 	}
-	return v
+	if depth > graph.MaxFragmentDepth {
+		return invalidRowArgument{fmt.Errorf("GraphQL argument too deeply nested")}
+	}
+	switch input := v.(type) {
+	case map[string]any:
+		fields := make([]Argument, 0, len(input))
+		for _, key := range slices.Sorted(maps.Keys(input)) {
+			fields = append(fields, Argument{key, inputValue(input[key], depth+1)})
+		}
+		return objectValue{fields}
+	case []any:
+		items := make([]any, len(input))
+		for i, item := range input {
+			items[i] = inputValue(item, depth+1)
+		}
+		return listValue{items}
+	default:
+		return v
+	}
 }
 
 // Enum is an unquoted label such as asc, sum or a related column in an expression.
@@ -68,6 +92,8 @@ func (b *builder) literal(value any, depth int, defaults bool) *graph.Node {
 	}
 	n := &graph.Node{}
 	switch v := value.(type) {
+	case parsedLiteral:
+		return v.node
 	case invalidRowArgument:
 		b.err = v.err
 	case Param, operand:

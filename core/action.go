@@ -22,6 +22,9 @@ type Action struct {
 	Document    Document
 	Variables   json.RawMessage
 	Checks      []MutationCheck
+	// ReservedRole restricts an internal action to a role verified by the
+	// host's reserved role authorizer and excludes it from discovery.
+	ReservedRole string
 	// Compensations maps each root alias of a recoverable action to a guarded
 	// mutation on that root's source. The mutations use the action inputs.
 	Compensations map[string]CompensatingMutation
@@ -33,6 +36,15 @@ type registeredAction struct {
 	params     map[string]bool
 	fixed      map[string]json.RawMessage
 	transition *authorizedStateTransition
+}
+
+// OptionSetAction accepts the result of an action builder. Construction
+// errors fail initialization, including when rebuilding a staged engine.
+func OptionSetAction(action Action, err error) Option {
+	if err != nil {
+		return func(*graphjinEngine) error { return err }
+	}
+	return OptionSetActions(action)
 }
 
 // OptionSetActions registers immutable, application-owned mutation documents.
@@ -57,6 +69,9 @@ func OptionSetActions(actions ...Action) Option {
 			if !graph.ValidName(spec.Name) || strings.HasPrefix(spec.Name, "__") ||
 				op == nil || op.Type != graph.OpMutate || op.Name == "IntrospectionQuery" {
 				return fmt.Errorf("action %q needs a public name and mutation document", spec.Name)
+			}
+			if spec.ReservedRole != "" && !isReservedRoleName(spec.ReservedRole) {
+				return fmt.Errorf("action %q requires a reserved role", spec.Name)
 			}
 			if _, exists := e.actions[spec.Name]; exists {
 				return fmt.Errorf("duplicate action %q", spec.Name)
@@ -147,7 +162,7 @@ func (s *gstate) runAction(ctx context.Context, maxRoots int) error {
 	}
 	f := op.Fields[0]
 	action, ok := s.gj.actions[f.Name]
-	if !ok {
+	if !ok || action.spec.ReservedRole != "" && (!s.trustedReservedRole || s.role != action.spec.ReservedRole) {
 		return fmt.Errorf("unknown action %q", f.Name)
 	}
 	if maxRoots > 0 && action.roots > maxRoots {
@@ -162,6 +177,9 @@ func (s *gstate) runAction(ctx context.Context, maxRoots int) error {
 		raw, err := s.actionValue(arg.Val, false)
 		if err != nil {
 			return fmt.Errorf("action argument %s: %w", arg.Name, err)
+		}
+		if action.transition != nil && arg.Name != "id" && len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') {
+			return fmt.Errorf("transition argument %q requires a scalar", arg.Name)
 		}
 		vars[arg.Name] = raw
 	}
@@ -281,6 +299,9 @@ func (e *graphjinEngine) visibleActions(ctx context.Context, vis metadataVisibil
 	var out []ActionInfo
 	for _, name := range slices.Sorted(maps.Keys(e.actions)) {
 		a := e.actions[name].spec
+		if a.ReservedRole != "" {
+			continue
+		}
 		req, err := e.documentRequest(a.Document, nil, nil)
 		if err != nil {
 			continue

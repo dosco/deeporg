@@ -85,6 +85,40 @@ func TestCoreDataFeaturesSQL(t *testing.T) {
 	}
 	exec("INSERT INTO feature_jobs(id,phase,note) VALUES(1,'open','initial')")
 	exec("INSERT INTO feature_jobs(id,phase,note) VALUES(2,'closed','other')")
+	switch kind {
+	case "sqlite", "postgres", "mysql", "mariadb":
+		store, err := core.InspectStoreCompiler(ctx, db, kind, "", "feature_jobs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Exercise the same row compiler used by samples and seed scripts.
+		sum := gql.Field("total").Arg("expr", gql.Object(gql.Arg("sum", gql.Enum("id"))))
+		doc, err := gql.Rows("feature_jobs").Select(sum).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var total int64
+		if err := store.PrepareDocument(doc).Row(ctx, db).Scan(&total); err != nil || total != 3 {
+			t.Fatalf("inspected store aggregate: %d, %v", total, err)
+		}
+		count := gql.Field("frequency").As("frequency").Arg("expr", gql.Object(gql.Arg("count", "*")))
+		doc, err = gql.Rows("feature_jobs").Select("phase", count).GroupBy("phase").
+			OrderBy(gql.Desc("frequency"), gql.Asc("phase")).Limit(1).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var phase string
+		if err := store.PrepareDocument(doc).Row(ctx, db).Scan(&phase, &total); err != nil || phase != "closed" || total != 1 {
+			t.Fatalf("inspected store grouping: %q, %d, %v", phase, total, err)
+		}
+		doc, err = gql.Rows("feature_archive").Select("id").Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PrepareDocument(doc).Err(); err == nil {
+			t.Fatal("inspected store accepted an unregistered table")
+		}
+	}
 	active := "FALSE"
 	if kind == "oracle" || kind == "mssql" {
 		active = "0"

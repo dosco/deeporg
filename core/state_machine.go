@@ -14,6 +14,9 @@ import (
 // StateTransition declares an action that changes a state column by primary key.
 type StateTransition struct {
 	Name, From, To string
+	// Fields are additional required scalar inputs written in the same
+	// guarded update. They cannot replace the primary key or state column.
+	Fields []string
 }
 
 // StateMachine protects an application-owned scalar state column. Inserts
@@ -21,6 +24,7 @@ type StateTransition struct {
 type StateMachine struct {
 	Source, Schema, Table, Column, Initial string
 	Transitions                            []StateTransition
+	ReservedRole                           string
 }
 
 type stateTarget struct{ source, schema, table string }
@@ -38,6 +42,10 @@ func OptionSetStateMachines(machines ...StateMachine) Option {
 	configured := slices.Clone(machines)
 	for i := range configured {
 		configured[i].Transitions = slices.Clone(configured[i].Transitions)
+		for j := range configured[i].Transitions {
+			t := &configured[i].Transitions[j]
+			t.Fields = slices.Clone(t.Fields)
+		}
 	}
 	return func(e *graphjinEngine) error {
 		if e.stateMachines == nil {
@@ -57,8 +65,15 @@ func OptionSetStateMachines(machines ...StateMachine) Option {
 				if t.From == "" || t.To == "" {
 					return fmt.Errorf("transition %q requires source and destination states", t.Name)
 				}
-				query := fmt.Sprintf(`mutation { %s(id:$id, require:{%s:{eq:$state_before}}, update:$update) @database(name:%s)`,
-					key.table, machine.Column, jsonLiteral(key.source))
+				update := machine.Column + ":$state_after"
+				for _, field := range t.Fields {
+					if !graph.ValidName(field) || field == machine.Column {
+						return fmt.Errorf("invalid field %q on transition %q", field, t.Name)
+					}
+					update += ", " + field + ":$" + field
+				}
+				query := fmt.Sprintf(`mutation { %s(id:$id, require:{%s:{eq:$state_before}}, update:{%s}) @database(name:%s)`,
+					key.table, machine.Column, update, jsonLiteral(key.source))
 				if key.schema != "" {
 					query += " @schema(name:" + jsonLiteral(key.schema) + ")"
 				}
@@ -69,12 +84,15 @@ func OptionSetStateMachines(machines ...StateMachine) Option {
 				}
 				fixed, err := json.Marshal(map[string]any{
 					"state_before": t.From,
-					"update":       map[string]string{machine.Column: t.To},
+					"state_after":  t.To,
 				})
 				if err != nil {
 					return err
 				}
-				if err := OptionSetActions(Action{Name: t.Name, Document: doc, Variables: fixed, Arguments: []string{"id"}})(e); err != nil {
+				if err := OptionSetActions(Action{
+					Name: t.Name, Document: doc, Variables: fixed,
+					Arguments: append([]string{"id"}, t.Fields...), ReservedRole: machine.ReservedRole,
+				})(e); err != nil {
 					return err
 				}
 				action := e.actions[t.Name]
@@ -189,6 +207,12 @@ func (e *graphjinEngine) validateStateMachines() error {
 		normalized[actual] = policy
 		for name, action := range e.actions {
 			if action.transition != nil && action.transition.target == target {
+				for _, field := range action.spec.Arguments[1:] {
+					col, err := table.GetColumn(field)
+					if err != nil || col.Name == column.Name || col.PrimaryKey || col.Array || col.Blocked {
+						return fmt.Errorf("transition %q needs a writable non-key field %q", name, field)
+					}
+				}
 				action.transition = &authorizedStateTransition{target: actual}
 				e.actions[name] = action
 			}

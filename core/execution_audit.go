@@ -64,10 +64,15 @@ func WithExecutionAudit(ctx context.Context, record func(context.Context, Execut
 }
 
 func (s *gstate) startAudit(ctx context.Context) func(context.Context, ExecutionAudit) {
-	if ctx == nil || s.trustedReservedRole || s.management {
+	if ctx == nil || s.management {
 		return nil
 	}
 	record, _ := ctx.Value(executionAuditKey{}).(func(context.Context, ExecutionAudit))
+	if s.trustedReservedRole {
+		// A private live list needs table dependencies, but its schema
+		// must never reach the foreground request's audit observer.
+		record, _ = ctx.Value(liveAuditKey{}).(func(context.Context, ExecutionAudit))
+	}
 	if record != nil {
 		op := "query"
 		if s.r.operation == qcode.QTMutation {

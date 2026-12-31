@@ -308,7 +308,7 @@ func (s *gstate) applyMatchStatements(ctx context.Context, db *dbContext, tx *sq
 	if err != nil {
 		return err
 	}
-	if !SourceAccessStillCurrent(ctx) {
+	if !s.trustedReservedRole && !SourceAccessStillCurrent(ctx) {
 		return errors.New("account source access changed before mutation commit")
 	}
 	s.trackCacheWrite(ctx, db.name, qc)()
