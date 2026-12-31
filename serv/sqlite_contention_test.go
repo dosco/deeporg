@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,4 +280,31 @@ func TestSQLiteLeaseContention(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestStoreTransactionFailedCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db, err := openManagedArtifactSQLite(ctx, filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// A deferred constraint fails at COMMIT even on the managed WAL connection.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE parent(id INTEGER PRIMARY KEY);
+		CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
+		t.Fatal(err)
+	}
+	err = storeTransaction(ctx, db, "sqlite", func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO child VALUES(1)")
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("expected deferred constraint failure, got %v", err)
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM child").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("next borrower saw %d rows: %v", n, err)
+	}
 }

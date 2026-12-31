@@ -3,7 +3,6 @@ package serv
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -352,9 +351,6 @@ func storeRevisionError(err, conflict error) error {
 	return err
 }
 
-// A busy SQLite COMMIT can leave the transaction open after database/sql
-// marks the Tx done. Keep the connection pinned until the transaction has
-// either committed or been rolled back before another request can use it.
 func storeTransaction(ctx context.Context, db *sql.DB, dbType string, change func(*sql.Tx) error) error {
 	return storeTransactionWithOptions(ctx, db, dbType, nil, func(_ context.Context, tx *sql.Tx) error {
 		return change(tx)
@@ -362,6 +358,9 @@ func storeTransaction(ctx context.Context, db *sql.DB, dbType string, change fun
 }
 
 func storeTransactionWithOptions(ctx context.Context, db *sql.DB, dbType string, opts *sql.TxOptions, change func(context.Context, *sql.Tx) error) error {
+	if dbType == "sqlite" || dbType == "sqlite3" {
+		return core.RunSQLiteTransaction(ctx, db, opts, change)
+	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -371,19 +370,9 @@ func storeTransactionWithOptions(ctx context.Context, db *sql.DB, dbType string,
 	if err != nil {
 		return err
 	}
-	var committing bool
-	err = core.RunCacheTransaction(ctx, tx, func(txCtx context.Context) error {
-		err := change(txCtx, tx)
-		committing = err == nil
-		return err
+	return core.RunCacheTransaction(ctx, tx, func(txCtx context.Context) error {
+		return change(txCtx, tx)
 	})
-	if committing && (dbType == "sqlite" || dbType == "sqlite3") && isInternalStoreSQLiteBusyError(err) {
-		if _, rollbackErr := conn.ExecContext(context.Background(), "ROLLBACK"); rollbackErr != nil {
-			// Never return a connection with uncertain transaction state.
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-	}
-	return err
 }
 
 // storeWithBusyRetry is only for reads and writes safe to repeat in full.

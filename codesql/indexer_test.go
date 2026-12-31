@@ -378,3 +378,30 @@ func assertMinCount(t *testing.T, db *sql.DB, query string, wantMin int) {
 		t.Fatalf("query %q count = %d, want at least %d", query, got, wantMin)
 	}
 }
+
+func TestCodeTransactionFailedCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db, err := sql.Open("sqlite", managedSQLiteDSN(filepath.Join(t.TempDir(), "code.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	// A deferred constraint fails at COMMIT even on the managed WAL connection.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE parent(id INTEGER PRIMARY KEY);
+		CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
+		t.Fatal(err)
+	}
+	err = runCodeTransaction(ctx, db, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO child VALUES(1)")
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("expected deferred constraint failure, got %v", err)
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM child").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("next borrower saw %d rows: %v", n, err)
+	}
+}
