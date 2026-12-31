@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,8 +37,9 @@ func goalApprovalServiceAt(t *testing.T, path, dir string, configure ...func(*Co
 	}
 	machine := core.StateMachine{Source: "main", Table: "users", Column: "name", Initial: "Ada", Transitions: []core.StateTransition{
 		{Name: "firstRename", From: "Ada", To: "Mary"}, {Name: "lastRename", From: "Mary", To: "Grace"},
+		{Name: "expressRename", From: "Ada", To: "Grace"},
 	}}
-	svc, err := newGraphJinService(conf, nil, OptionSetGoalPlanning(nil, []core.StateMachine{machine}, map[string]int{"firstRename": 2}))
+	svc, err := newGraphJinService(conf, nil, OptionSetGoalPlanning(nil, []core.StateMachine{machine}, map[string]int{"firstRename": 2, "expressRename": 4}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,8 +628,16 @@ func TestGoalApprovalRecovery(t *testing.T) {
 				want := "Mary"
 				if mode == "changed" {
 					want = "Mary,Ada"
-					if result.Replan == nil {
-						t.Fatal("no fresh proposal")
+					if result.Replan != nil {
+						t.Fatal("exposed an ordinary replan that could repeat committed actions")
+					}
+					hs := &HttpService{}
+					hs.Store(s)
+					res := shareRequest(hs.AgentApprovals(nil, nil), ctx, routeAgentApprovals+"/"+id,
+						jsonText(map[string]string{"decision": "repair", "hash": hash}))
+					if res.Code != 200 || !strings.Contains(res.Body.String(), "expressRename") ||
+						strings.Contains(res.Body.String(), `"fingerprint"`) {
+						t.Fatalf("HTTP repair %d %s", res.Code, res.Body)
 					}
 				}
 				if row["status"] != approvalStatusFailed || changes != want || len(result.Completed) != 1 || result.Verified {
@@ -642,5 +652,140 @@ func TestGoalApprovalRecovery(t *testing.T) {
 				t.Fatal("resumed a settled goal")
 			}
 		})
+	}
+}
+
+func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
+	items := func(v any) []any {
+		list, _ := v.([]any)
+		return list
+	}
+	svc, rt := goalApprovalService(t)
+	db := svc.dbs()["main"]
+	db.SetMaxOpenConns(1)
+	ctx := approvalUserCtx("user_1")
+	sql := func(query string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := func(want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRowContext(ctx, "SELECT name FROM users WHERE id=1").Scan(&got); err != nil || got != want {
+			t.Fatalf("name = %q, want %q: %v", got, want, err)
+		}
+	}
+	sql(`CREATE TABLE name_changes (name TEXT)`)
+	sql(`CREATE TRIGGER record_name AFTER UPDATE ON users BEGIN INSERT INTO name_changes VALUES (NEW.name); END`)
+	sql(`CREATE TRIGGER fail_second BEFORE UPDATE ON users WHEN NEW.name='Grace' BEGIN SELECT RAISE(ABORT,'blocked'); END`)
+	_, approval, err := rt.ProposeWrite(withAgentCaller(ctx), map[string]any{
+		"query": userGoal, "variables": map[string]any{"id": 1}, "propose_goal": true,
+	})
+	if err != nil || approval == nil {
+		t.Fatalf("hold %+v: %v", approval, err)
+	}
+	failed, err := svc.decideApproval(ctx, approval.ID, "approve", approval.Hash)
+	if err != nil || failed["status"] != approvalStatusFailed {
+		t.Fatalf("initial approval %+v: %v", failed, err)
+	}
+	result := mapFromAny(failed["result"])
+	if result["canRepair"] != true || len(items(result["completed"])) != 1 || result["run"] != nil {
+		t.Fatalf("public failure %+v", result)
+	}
+	name("Mary")
+
+	// A separate writer reverses the state after the first step committed.
+	// The cheapest unreviewed route would repeat it. Repair must exclude it.
+	sql(`DROP TRIGGER fail_second`)
+	sql(`UPDATE users SET name='Ada' WHERE id=1`)
+	if _, err := svc.decideApproval(approvalUserCtx("user_2"), approval.ID, "repair", approval.Hash); !errors.Is(err, errApprovalNotFound) {
+		t.Fatalf("another owner could request repair: %v", err)
+	}
+	if _, err := svc.decideApproval(withAgentCaller(ctx), approval.ID, "repair", approval.Hash); !errors.Is(err, errApprovalNotFound) {
+		t.Fatalf("an agent could request repair: %v", err)
+	}
+	review, err := svc.nativeReviewDecision(ctx, "", reviewCommand{
+		ID: "approval_" + approval.ID, Action: "repair", Version: approval.Hash,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := mapFromAny(review["detail"])
+	repair := mapFromAny(offer["repair"])
+	replacement := mapFromAny(repair["replacement"])
+	newID, hash := stringMapValue(replacement, "id"), stringMapValue(replacement, "hash")
+	preview := mapFromAny(replacement["preview"])
+	steps := items(preview["steps"])
+	if repair["status"] != "review" || newID == approval.ID || newID == "" || hash == approval.Hash ||
+		len(steps) != 1 || mapFromAny(steps[0])["action"] != "expressRename" || replacement["status"] != approvalStatusPending {
+		t.Fatalf("unexpected offer: %+v", offer)
+	}
+	diff := mapFromAny(preview["repair"])
+	if len(items(diff["completed"])) != 1 || len(items(diff["removed"])) != 1 {
+		t.Fatalf("missing route changes: %+v", diff)
+	}
+	second, err := svc.decideApproval(ctx, approval.ID, "repair", approval.Hash)
+	if err != nil || mapFromAny(mapFromAny(second["repair"])["replacement"])["id"] != newID {
+		t.Fatalf("repair created a duplicate: %+v %v", second, err)
+	}
+	name("Ada")
+	if _, err := svc.decideApproval(ctx, newID, "approve", approval.Hash); !errors.Is(err, errApprovalStale) {
+		t.Fatalf("original hash authorized the replacement: %v", err)
+	}
+
+	sql(`UPDATE users SET name='Bob' WHERE id=1`)
+	stale, err := svc.decideApproval(ctx, newID, "approve", hash)
+	if err != nil || stale["status"] != approvalStatusFailed {
+		t.Fatalf("accepted a stale replacement: %+v %v", stale, err)
+	}
+	name("Bob")
+	sql(`UPDATE users SET name='Ada' WHERE id=1`)
+	refreshed, err := svc.decideApproval(ctx, approval.ID, "repair", approval.Hash)
+	replacement = mapFromAny(mapFromAny(refreshed["repair"])["replacement"])
+	if err != nil || replacement["id"] == newID || replacement["status"] != approvalStatusPending {
+		t.Fatalf("failed to refresh a stale replacement: %+v %v", refreshed, err)
+	}
+	newID, hash = stringMapValue(replacement, "id"), stringMapValue(replacement, "hash")
+
+	start := make(chan struct{})
+	decisions := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			final, err := svc.decideApproval(ctx, newID, "approve", hash)
+			if err == nil && (final["status"] != approvalStatusExecuted || mapFromAny(final["result"])["verified"] != true) {
+				err = fmt.Errorf("unexpected repair result: %+v", final)
+			}
+			decisions <- err
+		}()
+	}
+	close(start)
+	first, secondErr := <-decisions, <-decisions
+	if (first == nil) == (secondErr == nil) {
+		t.Fatalf("expected exactly one successful decision: %v, %v", first, secondErr)
+	}
+	name("Grace")
+	for _, want := range []string{"Mary", "Grace"} {
+		var count int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM name_changes WHERE name=?", want).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("step %s wrote %d times: %v", want, count, err)
+		}
+	}
+	if _, err := svc.decideApproval(ctx, approval.ID, "repair", approval.Hash); !errors.Is(err, errApprovalDecided) {
+		t.Fatalf("the original approval remained repairable: %v", err)
+	}
+	original, err := svc.approvalRow(ctx, approval.ID)
+	var stored goalApprovalResult
+	if err != nil || json.Unmarshal([]byte(stringMapValue(original, "result_json")), &stored) != nil ||
+		!stored.Retired || stored.Run == nil || stored.RepairID != newID {
+		t.Fatalf("the predecessor lost its history: %+v %v", stored, err)
+	}
+	approvedReplacement, err := svc.approvalRow(ctx, newID)
+	stored = goalApprovalResult{}
+	if err != nil || json.Unmarshal([]byte(stringMapValue(approvedReplacement, "result_json")), &stored) != nil ||
+		stored.Run == nil || !slices.Equal(stored.Run.Excluded, []string{"users.firstRename"}) {
+		t.Fatalf("the replacement lost its run history: %+v %v", stored, err)
 	}
 }

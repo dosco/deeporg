@@ -102,3 +102,36 @@ it("shows the exact external write and identity and avoids a false rollback clai
   expect(await screen.findByText(/Check the provider/)).toBeVisible();
   expect(screen.queryByText(/nothing was applied/)).toBeNull();
 });
+
+it("reviews the replacement after a partial commit and waits for its separate approval", async () => {
+  const [ship] = approved.preview.steps;
+  const accept = { ...ship, action: "accept" };
+  const express = { ...ship, action: "express", cost: "4" };
+  const replacement = {
+    id: "apr_goal_repair", hash: "separate", status: "pending",
+    preview: { kind: "goal", cost: "4", steps: [express],
+      repair: { completed: [accept], removed: [ship], added: [1], previousCost: 1 } },
+  };
+  const decide = vi.fn(async () => ({
+    status: "failed", result: { canRepair: true, completed: [accept] },
+    repair: { status: "review", replacement },
+  }));
+  fetchApproval.mockResolvedValueOnce(replacement);
+  decideApproval.mockClear().mockResolvedValueOnce({
+    status: "executed", result: { verified: true, completed: [express] },
+  });
+  render(<ApprovalCard account="ours" approval={{
+    ...approved, status: "failed", result: { canRepair: true, completed: [accept] },
+    preview: { ...approved.preview, steps: [accept, ship] },
+  }} onDecision={decide} />);
+  await userEvent.click(screen.getByRole("button", { name: "Find a replacement plan" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("repair");
+  expect(await screen.findByText("Review the replacement plan")).toBeVisible();
+  expect(screen.getByRole("list", { name: "Committed in the previous plan" })).toHaveTextContent("accept");
+  expect(screen.getByRole("list", { name: "Removed from the previous plan" })).toHaveTextContent("ship");
+  expect(screen.getByText("Added in this plan")).toBeVisible();
+  expect(decideApproval).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(decideApproval).toHaveBeenCalledExactlyOnceWith(replacement.id, "approve", replacement.hash, "ours");
+  expect(await screen.findByText("Requested state verified")).toBeVisible();
+});

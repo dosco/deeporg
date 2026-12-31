@@ -126,14 +126,26 @@ func goalResumeAfter(row map[string]any) (time.Time, bool) {
 }
 
 func approvalPublicResult(row map[string]any) any {
-	if isGoalApproval(row) && stringMapValue(row, "status") == approvalStatusApproved {
+	if !isGoalApproval(row) {
+		return parseJSONValue(stringMapValue(row, "result_json"))
+	}
+	if stringMapValue(row, "status") == approvalStatusApproved {
 		after, ok := goalResumeAfter(row)
 		if !ok {
 			return nil
 		}
 		return map[string]any{"resumeAfter": after.Format(time.RFC3339Nano)}
 	}
-	return parseJSONValue(stringMapValue(row, "result_json"))
+	result := mapFromAny(parseJSONValue(stringMapValue(row, "result_json")))
+	if result != nil {
+		delete(result, "run")
+		delete(result, "repairId")
+		delete(result, "retired")
+		if _, ok := repairableGoal(row); ok {
+			result["canRepair"] = true
+		}
+	}
+	return result
 }
 
 // The installation already has a private receipt adapter for transactional
@@ -202,6 +214,8 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	rc := goalRequestConfig(stringMapValue(row, "namespace"))
 	execCtx = s.goalContext(execCtx)
 	var run core.GoalRun
+	var parent map[string]any
+	var predecessor goalApprovalResult
 	claim := approvalChange{from: approvalStatusPending, status: approvalStatusApproved}
 	if resume {
 		claim.prior = stringMapValue(row, "decided_at")
@@ -217,13 +231,22 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	} else {
 		prepare, cancel := context.WithDeadline(execCtx, expiry)
 		defer cancel()
-		run, err = s.gj().PrepareGoalRun(prepare, query, vars, rc, approvalDigest(row), id)
+		if parentID := goalRepairParentID(row); parentID != "" {
+			run, parent, predecessor, err = s.prepareGoalReplacement(ctx, prepare, row, parentID)
+		} else {
+			run, err = s.gj().PrepareGoalRun(prepare, query, vars, rc, approvalDigest(row), id)
+		}
 		if errors.Is(err, core.ErrReviewedDataChanged) {
 			result := core.GoalExecution{Completed: []core.GoalStep{}}
-			if fresh, e := s.gj().PlanGoal(prepare, query, vars, rc); e == nil {
-				result.Replan = &fresh
+			if parent == nil {
+				if fresh, e := s.gj().PlanGoal(prepare, query, vars, rc); e == nil {
+					result.Replan = &fresh
+				}
 			}
 			status, raw, msg := goalOutcome(result, err)
+			if parent != nil {
+				msg = "The replacement changed before approval. Find a current replacement plan from the previous approval."
+			}
 			return s.settleGoal(ctx, row, approvalChange{from: approvalStatusPending, status: status, result: raw, message: msg})
 		}
 		if err != nil {
@@ -237,7 +260,14 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	}
 	claimed := time.Now().UTC()
 	claim.claimed = claimed.Format(time.RFC3339Nano)
-	if _, err := s.transitionApproval(ctx, row, claim); err != nil {
+	if parent != nil {
+		claimCtx, cancel := context.WithDeadline(ctx, expiry)
+		defer cancel()
+		err = s.claimGoalReplacement(claimCtx, row, parent, predecessor, claim)
+	} else {
+		_, err = s.transitionApproval(ctx, row, claim)
+	}
+	if err != nil {
 		return nil, err
 	}
 	// The authorization or lease may expire while another writer holds a lock.
@@ -264,11 +294,19 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	}
 	if expired && err == nil && !result.Verified {
 		if len(result.Completed) == 0 {
-			return s.settleGoal(ctx, row, approvalChange{from: approvalStatusApproved, status: approvalStatusExpired, prior: claim.claimed})
+			return s.settleGoal(ctx, row, approvalChange{from: approvalStatusApproved, status: approvalStatusExpired, prior: claim.claimed,
+				result: mustMarshalString(goalApprovalResult{GoalExecution: result, Run: &run})})
 		}
 		err = context.DeadlineExceeded
 	}
-	status, raw, msg := goalOutcome(result, err)
+	status, _, msg := goalOutcome(result, err)
+	// Core's ordinary replan does not exclude committed actions. Offer only
+	// receipt-backed repair for an interrupted durable run.
+	result.Replan = nil
+	if errors.Is(err, core.ErrReviewedDataChanged) {
+		msg = fmt.Sprintf("Stopped after %d confirmed steps. The reviewed route changed. Find a replacement plan from this approval.", len(result.Completed))
+	}
+	raw := mustMarshalString(goalApprovalResult{GoalExecution: result, Run: &run})
 	return s.settleGoal(ctx, row, approvalChange{from: approvalStatusApproved, status: status, prior: claim.claimed, result: raw, message: msg})
 }
 

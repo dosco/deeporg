@@ -6,15 +6,15 @@ import { cn } from "@/lib/utils";
 import { decideApproval, fetchApproval } from "@/services/agent";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 
-// Load a goal's current approval before offering any action. An interrupted
-// goal can resume only through that same approval.
-export function ApprovalCard({ approval, account, onDecided, onDecision }) {
+// Load the current approval before resuming a goal or reviewing a repair.
+export function ApprovalCard({ approval, account, onDecided, onDecision, showReplacement = true }) {
   const goal = approval.preview?.kind === "goal" || approval.id?.startsWith("apr_goal_");
   const [state, setState] = React.useState(() => ({
     status: approval.status || (goal && !onDecision ? "loading" : "pending"),
     error: approval.error || "", result: approval.result || null, outcome: approval.outcome || null,
   }));
   const [deciding, setDeciding] = React.useState("");
+  const [repairError, setRepairError] = React.useState("");
   const [refresh, reload] = React.useReducer(n => n + 1, 0);
 
   React.useEffect(() => {
@@ -49,11 +49,13 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
 
   async function decide(decision) {
     setDeciding(decision);
+    setRepairError("");
     try {
       const row = onDecision ? await onDecision(decision) : await decideApproval(approval.id, decision, approval.hash, account);
-      setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null });
+      setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null, repair: row?.repair });
       await onDecided?.();
     } catch (error) {
+      if (decision === "repair") setRepairError(error.message || "Couldn’t check the remaining steps.");
       setState((current) => ({ ...current, status: goal && !onDecision ? "loading" : current.status,
         error: error.message || "The decision failed." }));
       // A lost response can follow a successful claim. Read the approval
@@ -75,10 +77,11 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
   const configChanges = preview.kind === "config" && Array.isArray(preview.change_summary)
     ? preview.change_summary.filter((change) => typeof change === "string")
     : [];
+  const replacement = state.repair?.replacement;
   return (
     <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-raised p-4 text-sm shadow-[0_0_0_1px_var(--border),var(--soft-shadow)]">
       <div className="min-w-0">
-        <p className="font-semibold first-letter:uppercase">{goal ? "Review the plan" : approval.summary || "Change awaiting approval"}</p>
+        <p className="font-semibold first-letter:uppercase">{goal ? preview.repair ? "Review the replacement plan" : "Review the plan" : approval.summary || "Change awaiting approval"}</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           {goal ? "Each step commits separately. If a later step fails, earlier changes remain. A changed plan needs a new approval."
           : external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : preview.kind === "config"
@@ -96,7 +99,8 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       {approval.expect && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
       )}
-      {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} status={state.status} />}
+      {goal && preview.repair && <GoalRepairDetails repair={preview.repair} />}
+      {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} status={state.status} added={preview.repair?.added} />}
       {!goal && sample.length > 0 && (
         <div className="grid gap-1 font-mono text-[0.6875rem] text-muted-foreground">
           {sample.map((row, index) => (
@@ -142,6 +146,18 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
         </p>
       )}
       {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}
+      {goal && state.result?.canRepair && !replacement && (
+        <div className="grid justify-items-start gap-2">
+          <Button type="button" variant="secondary" disabled={Boolean(deciding)} onClick={() => decide("repair")}>
+            {deciding === "repair" ? "Checking the remaining steps…" : "Find a replacement plan"}
+          </Button>
+          {state.repair && <GoalRepairStatus status={state.repair.status} />}
+        </div>
+      )}
+      {repairError && <p role="alert" className="text-xs text-destructive">{repairError}</p>}
+      {replacement && (showReplacement
+        ? <ApprovalCard key={replacement.id} approval={replacement} account={account} onDecided={onDecided} />
+        : <p role="status" className="text-xs text-muted-foreground">The replacement plan is ready for review.</p>)}
     </section>
   );
 }
@@ -178,7 +194,50 @@ function goalLiteral(value) {
   return String(value).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
-function GoalSteps({ steps, cost, result, status }) {
+function GoalRepairStatus({ status }) {
+  const message = {
+    resume: "The original route still matches the current records.",
+    verified: "The recorded steps reached the requested state.",
+    satisfied: "The records already match the requested state.",
+    impossible: "No eligible route reaches the requested state.",
+    limited: "The planner reached its search limit.",
+  }[status];
+  return message && <p role="status" className="text-xs text-muted-foreground">{message}</p>;
+}
+
+function GoalRepairDetails({ repair }) {
+  return (
+    <div className="grid gap-2 text-xs text-muted-foreground">
+      <p>Cost of the previous remaining steps {repair.previousCost}</p>
+      {repair.completed?.length > 0 && <GoalRepairSteps title="Committed in the previous plan" steps={repair.completed} />}
+      {repair.removed?.length > 0 && <GoalRepairSteps title="Removed from the previous plan" steps={repair.removed} />}
+    </div>
+  );
+}
+
+function GoalRepairSteps({ title, steps }) {
+  return (
+    <div>
+      <p className="font-medium">{title}</p>
+      <ul aria-label={title} className="list-disc pl-4">
+        {steps.map((step, index) => <li key={index} dir="ltr" className="break-all">
+          <p>{step.action} · {[step.source, step.schema, step.table].filter(Boolean).join(".")} · ID {goalLiteral(step.id)} · Cost {step.cost}</p>
+          <GoalStepValues step={step} />
+        </li>)}
+      </ul>
+    </div>
+  );
+}
+
+function GoalStepValues({ step }) {
+  return Object.entries(step.before).map(([key, value]) => (
+    <p key={key} className="font-mono text-xs">
+      {key} {goalLiteral(value)}{Object.hasOwn(step.after, key) ? " → " + goalLiteral(step.after[key]) : " (required)"}
+    </p>
+  ));
+}
+
+function GoalSteps({ steps, cost, result, status, added }) {
   if (!steps.length) return <p role="alert">The plan is unavailable. Request a fresh proposal.</p>;
   const completed = result?.completed?.length ?? 0;
   return (
@@ -191,11 +250,8 @@ function GoalSteps({ steps, cost, result, status }) {
           <li key={index} className="grid gap-1 break-all py-2" dir="ltr">
             <p className="font-medium">{index + 1}. {step.action} · Cost {step.cost}</p>
             <p className="font-mono text-xs">{[step.source, step.schema, step.table].filter(Boolean).join(".")} · ID {goalLiteral(step.id)}</p>
-            {Object.entries(step.before).map(([key, value]) => (
-              <p key={key} className="font-mono text-xs">
-                {key} {goalLiteral(value)}{Object.hasOwn(step.after, key) ? " → " + goalLiteral(step.after[key]) : " (required)"}
-              </p>
-            ))}
+            <GoalStepValues step={step} />
+            {added?.includes(index + 1) && <p className="text-xs text-muted-foreground">Added in this plan</p>}
             {index < completed && <p className="text-xs text-success">Committed</p>}
             {index === completed && result?.unconfirmed && <p className="text-xs text-destructive">Commit unconfirmed</p>}
             {result && index >= completed + (result.unconfirmed ? 1 : 0) && !result.verified &&
