@@ -301,3 +301,29 @@ func testStoreCommands(t *testing.T, db *sql.DB, kind string) {
 		t.Fatalf("audit events: %d, %v", len(history), err)
 	}
 }
+
+func TestRetiredQueryDependencyTableStaysPrivate(t *testing.T) {
+	db, s := newSQLiteWatchService(t, 20)
+	if err := s.initArtifactsBeforeCore(); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = "_graphjin_query_dependencies"
+	// A fresh store no longer creates the retired table.
+	if exists, err := sqliteColumnExists(t.Context(), db, legacy, "plan_json"); err != nil || exists {
+		t.Fatalf("retired index on fresh install: exists=%v, err=%v", exists, err)
+	}
+
+	// An upgraded store may already hold private records from the previous build.
+	crashExec(t, db, "CREATE TABLE "+legacy+" (id TEXT PRIMARY KEY, plan_json TEXT NOT NULL)",
+		"INSERT INTO "+legacy+" VALUES ('id', 'private dependency')")
+	startSQLiteWatchCore(t, s, db)
+	t.Cleanup(s.gj().Close)
+	ctx := artifactUserCtx("user_1")
+	if result, err := s.gj().GraphQL(ctx, `query { _graphjin_query_dependencies { plan_json } }`, nil, nil); err == nil {
+		t.Fatalf("legacy private table was queryable: %+v", result)
+	}
+	var contents string
+	if err := db.QueryRowContext(t.Context(), "SELECT plan_json FROM "+legacy).Scan(&contents); err != nil || contents != "private dependency" {
+		t.Fatalf("legacy data was changed: %q, %v", contents, err)
+	}
+}

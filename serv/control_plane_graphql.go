@@ -96,7 +96,7 @@ func graphjinControlPlaneTables() []core.ManagedTable {
 			cpCol("mode", "text", false), cpCol("preview_id", "text", false), cpCol("expected_catalog_revision", "text", false), cpCol("source_patches", "json", false),
 			cpCol("config_revision", "text", false), cpCol("expected_config_revision", "text", false),
 
-			cpCol("valid", "boolean", false), cpCol("applied", "boolean", false), cpCol("expires_at", "text", false), cpCol("change_summary_json", "json", false), cpCol("dependency_impact", "json", false), cpCol("findings_json", "json", false), cpCol("errors_json", "json", false),
+			cpCol("valid", "boolean", false), cpCol("applied", "boolean", false), cpCol("expires_at", "text", false), cpCol("change_summary_json", "json", false), cpCol("findings_json", "json", false), cpCol("errors_json", "json", false),
 			cpCol("scope", "text", false), cpCol("reload_mode", "text", false), cpCol("reload_strategy", "text", false),
 		}),
 	}
@@ -1083,7 +1083,7 @@ func (h controlPlaneGraphQL) mutateConfig(ctx context.Context, root core.Managed
 	}
 	mode, _ := payload["mode"].(string)
 	row := h.configRow()
-	overlayKeys := []string{"valid", "applied", "mode", "preview_id", "expires_at", "change_summary_json", "dependency_impact", "findings_json", "errors_json", "scope", "reload_mode", "reload_strategy"}
+	overlayKeys := []string{"valid", "applied", "mode", "preview_id", "expires_at", "change_summary_json", "findings_json", "errors_json", "scope", "reload_mode", "reload_strategy"}
 	if mode == "preview" {
 		overlayKeys = append(overlayKeys, "catalog_revision")
 	}

@@ -40,7 +40,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	// "path/filepath"
 	"sort"
 	"strings"
@@ -81,7 +80,6 @@ type graphjinService struct {
 	knowledgeSends              sync.Map // pending question key -> in-flight send on the serving instance
 	documentSubmissions         sync.Map // active request ID -> completion channel
 	storeReads                  storeReadCache
-	dependencyPilot             *dependencyWatchPilot
 	dispatch                    *taskDispatch
 	artifactProjectionRefreshes atomic.Int64
 
@@ -324,9 +322,6 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 	}
 	if s.cache != nil {
 		opts = append(opts, core.OptionSetResponseCache(s.cache))
-	}
-	if pilot := s.liveService().dependencyPilot; pilot != nil {
-		opts = append(opts, core.OptionObserveWriteDependencies(pilot.note))
 	}
 	if len(dbs) > 0 {
 		opts = append(opts, core.OptionSetDatabases(dbs))
@@ -695,8 +690,7 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		zlog: zlog,
 		log:  zlog.Sugar(),
 
-		configPreviews:  newConfigPreviewStore(),
-		dependencyPilot: newDependencyWatchPilot(os.Getenv("GJ_DEPENDENCY_PILOT_WATCH_ID")),
+		configPreviews: newConfigPreviewStore(),
 
 		tracer: otel.Tracer("graphjin.com/serv"),
 	}, runtimeSnapshot{conf: conf, dbs: dbs, managedDBs: make(map[string]managedDB)})
@@ -842,7 +836,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		s.seedOperatorWatches(context.Background())
 		s.startWatchRunner(context.Background())
 		s.startWatchScheduleRunner(context.Background())
-		s.startDependencyWatchPilot(context.Background())
 		s.startTaskVerifier(context.Background())
 		s.startOutcomeChecker(context.Background())
 		s.startThreadSweeper(context.Background())

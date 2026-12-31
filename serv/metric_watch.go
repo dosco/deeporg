@@ -529,19 +529,15 @@ func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variab
 	return data, err
 }
 
-func watchMetricVariables(ctx context.Context, variablesJSON string, now time.Time, loc *time.Location) (json.RawMessage, error) {
-	start := time.Monday
-	if c, _ := ctx.Value(operatingKey{}).(*gjagent.OperatingContext); c != nil {
-		start = c.Reporting.WeekStart
-	}
-	return resolveCalendarVariables(variablesJSON, now, loc, start)
-}
-
 func readWatchMetricQuery(ctx context.Context, gj *core.GraphJin, query, variablesJSON string, now time.Time, loc *time.Location, exactNumbers bool) (any, *core.Result, error) {
 	if gj == nil {
 		return nil, nil, fmt.Errorf("GraphJin core is not initialized")
 	}
-	vars, err := watchMetricVariables(ctx, variablesJSON, now, loc)
+	start := time.Monday
+	if c, _ := ctx.Value(operatingKey{}).(*gjagent.OperatingContext); c != nil {
+		start = c.Reporting.WeekStart
+	}
+	vars, err := resolveCalendarVariables(variablesJSON, now, loc, start)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -197,39 +197,21 @@ func (s *gstate) dbWriteRefs(dbName string, qc *qcode.QCode) []RowRef {
 	return s.scopeDBRefs(dbName, refs)
 }
 
-// OptionObserveWriteDependencies registers a trusted, nonblocking consumer of
-// table-level write hints. Hints are conservative and may arrive after a failed
-// or ambiguous write attempt. Managed transactions report at commit, and raw
-// caller-managed transactions are outside this observer's coverage.
-func OptionObserveWriteDependencies(observe func([]RowRef)) Option {
-	return func(gj *graphjinEngine) error {
-		gj.observeWriteDependencies = observe
-		return nil
-	}
-}
-
 // A raw database/sql transaction has no completion notification. Stop using
 // cache entries for its write dependencies unless its owner supplies one.
 func (s *gstate) trackCacheWrite(ctx context.Context, dbName string, qc *qcode.QCode) func() {
-	cache, observe := s.gj.responseCache, s.gj.observeWriteDependencies
-	if (cache == nil && observe == nil) || qc == nil || qc.Type != qcode.QTMutation {
+	cache := s.gj.responseCache
+	if cache == nil || qc == nil || qc.Type != qcode.QTMutation {
 		return func() {}
 	}
 	refs := s.dbWriteRefs(dbName, qc)
 	if len(refs) == 0 {
 		return func() {}
 	}
-	notify := func(c context.Context) {
-		if cache != nil {
-			_ = cache.InvalidateRows(c, refs)
-		}
-		if observe != nil {
-			observe(refs)
-		}
-	}
+	invalidate := func(c context.Context) { _ = cache.InvalidateRows(c, refs) }
 	tx := s.tx()
 	if tx == nil {
-		return func() { notify(context.WithoutCancel(ctx)) }
+		return func() { invalidate(context.WithoutCancel(ctx)) }
 	}
 	pending, _ := ctx.Value(cacheTransactionKey{}).(*cacheTransaction)
 	if pending == nil || pending.tx != tx {
@@ -238,11 +220,8 @@ func (s *gstate) trackCacheWrite(ctx context.Context, dbName string, qc *qcode.Q
 	}
 	if pending != nil {
 		pending.mu.Lock()
-		pending.writes = append(pending.writes, notify)
+		pending.writes = append(pending.writes, invalidate)
 		pending.mu.Unlock()
-		return func() {}
-	}
-	if cache == nil {
 		return func() {}
 	}
 	for _, ref := range refs {
@@ -251,7 +230,7 @@ func (s *gstate) trackCacheWrite(ctx context.Context, dbName string, qc *qcode.Q
 	if fencer, ok := cache.(ResponseCacheFencer); ok {
 		_ = fencer.FenceCacheRefs(context.WithoutCancel(ctx), refs)
 	} else {
-		_ = cache.InvalidateRows(context.WithoutCancel(ctx), refs)
+		invalidate(context.WithoutCancel(ctx))
 	}
 	return func() {}
 }

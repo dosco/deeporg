@@ -147,28 +147,27 @@ func convertRolesToInfo(roles []core.Role) []RoleInfo {
 
 // ConfigUpdateResult represents the result of a config update
 type ConfigUpdateResult struct {
-	Success           bool                    `json:"success"`
-	Message           string                  `json:"message"`
-	Changes           []string                `json:"changes,omitempty"`
-	Errors            []string                `json:"errors,omitempty"`
-	ErrorCode         string                  `json:"error_code,omitempty"`
-	Databases         []string                `json:"databases,omitempty"`
-	Scope             string                  `json:"scope,omitempty"`
-	ReloadMode        string                  `json:"reload_mode,omitempty"`
-	ReloadStrategy    string                  `json:"reload_strategy,omitempty"`
-	ChangedSources    []string                `json:"changed_sources,omitempty"`
-	ReloadFallback    bool                    `json:"reload_fallback,omitempty"`
-	Valid             bool                    `json:"valid,omitempty"`
-	Applied           bool                    `json:"applied,omitempty"`
-	Mode              string                  `json:"mode,omitempty"`
-	PreviewID         string                  `json:"preview_id,omitempty"`
-	ExpiresAt         string                  `json:"expires_at,omitempty"`
-	CatalogRevision   string                  `json:"catalog_revision,omitempty"`
-	ChangeSummaryJSON string                  `json:"change_summary_json,omitempty"`
-	FindingsJSON      string                  `json:"findings_json,omitempty"`
-	ErrorsJSON        string                  `json:"errors_json,omitempty"`
-	Next              *NextGuidance           `json:"next,omitempty"`
-	DependencyImpact  *configDependencyImpact `json:"dependency_impact,omitempty"`
+	Success           bool          `json:"success"`
+	Message           string        `json:"message"`
+	Changes           []string      `json:"changes,omitempty"`
+	Errors            []string      `json:"errors,omitempty"`
+	ErrorCode         string        `json:"error_code,omitempty"`
+	Databases         []string      `json:"databases,omitempty"`
+	Scope             string        `json:"scope,omitempty"`
+	ReloadMode        string        `json:"reload_mode,omitempty"`
+	ReloadStrategy    string        `json:"reload_strategy,omitempty"`
+	ChangedSources    []string      `json:"changed_sources,omitempty"`
+	ReloadFallback    bool          `json:"reload_fallback,omitempty"`
+	Valid             bool          `json:"valid,omitempty"`
+	Applied           bool          `json:"applied,omitempty"`
+	Mode              string        `json:"mode,omitempty"`
+	PreviewID         string        `json:"preview_id,omitempty"`
+	ExpiresAt         string        `json:"expires_at,omitempty"`
+	CatalogRevision   string        `json:"catalog_revision,omitempty"`
+	ChangeSummaryJSON string        `json:"change_summary_json,omitempty"`
+	FindingsJSON      string        `json:"findings_json,omitempty"`
+	ErrorsJSON        string        `json:"errors_json,omitempty"`
+	Next              *NextGuidance `json:"next,omitempty"`
 }
 
 type configUpdateImpact struct {
@@ -396,16 +395,6 @@ func (ms *mcpServer) configUpdateGate(ctx context.Context, args map[string]inter
 }
 
 func (ms *mcpServer) finishConfigUpdate(ctx context.Context, result ConfigUpdateResult) (*mcp.CallToolResult, error) {
-	if result.Success && result.Mode == "preview" && result.PreviewID != "" &&
-		(result.Scope == ConfigScopeCore || result.Scope == ConfigScopeMixed) &&
-		ms.service != nil && ms.service.liveService().dependencyPilot != nil {
-		impactCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		summary, err := ms.service.configDependencyImpact(impactCtx, result.CatalogRevision, result)
-		cancel()
-		if err == nil && core.SourceAccessStillCurrent(ctx) {
-			result.DependencyImpact = &summary
-		}
-	}
 	result.Next = ms.nextForConfigUpdate(result)
 	ms.recordConfigUpdateRuntimeEvent(ctx, result)
 	data, err := mcpMarshalJSON(result, true)

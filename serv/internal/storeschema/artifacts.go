@@ -3,21 +3,6 @@ package storeschema
 import "github.com/dosco/graphjin/core/v4/ddl"
 
 var artifacts = []ddl.TableBuilder{
-	ddl.Table("query_dependencies").
-		Column("id", textID).
-		Column("kind", ddl.Varchar(32).NotNull()).
-		Column("work_id", emptyText191).
-		Column("account_id", emptyText191).
-		Column("owner_id", emptyText191).
-		Column("owner_role", ddl.Varchar(64).NotNull()).
-		Column("definition", ddl.Varchar(128).NotNull()).
-		Column("scope_revision", emptyText191).
-		Column("catalog_revision", emptyText191).
-		Column("plan_json", emptyLongText).
-		Column("last_probe_at", ddl.Varchar(64).NotNull().Default("")).
-		Column("last_probe_crossed", ddl.Boolean().NotNull().SQLiteInteger().Default(false)).
-		Index("idx_query_dependencies_account", "account_id", "id"),
-
 	// Append-only scopes. The composite key makes each edit a compare-and-swap.
 	ddl.Table("operating_context").
 		Column("scope", ddl.Varchar(80).NotNull()).

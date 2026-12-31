@@ -185,16 +185,11 @@ func (s *graphjinService) executeSavedQueryByName(ctx context.Context, name stri
 			qualified = qualifyArtifactName(ns, qualified)
 		}
 	}
-	details, row, err := s.loadSavedQueryForContext(ctx, qualified)
+	details, _, err := s.getSavedQueryForContext(ctx, qualified)
 	if err != nil {
 		return nil, err
 	}
-	gj := s.gj()
-	res, err := gj.GraphQLBySavedQuery(ctx, details, vars, rc)
-	if err == nil && res != nil && len(res.Errors) == 0 && row != nil {
-		s.collectSavedQueryDependencies(ctx, gj, row, res.Role(), details, vars, rc)
-	}
-	return res, err
+	return s.gj().GraphQLBySavedQuery(ctx, details, vars, rc)
 }
 
 func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string, rc *core.RequestConfig) (bool, error) {
@@ -259,27 +254,21 @@ func (s *graphjinService) listSavedQueriesForContext(ctx context.Context) ([]cor
 }
 
 func (s *graphjinService) getSavedQueryForContext(ctx context.Context, qualifiedName string) (*core.SavedQueryDetails, bool, error) {
-	details, row, err := s.loadSavedQueryForContext(ctx, qualifiedName)
-	return details, row != nil, err
-}
-
-func (s *graphjinService) loadSavedQueryForContext(ctx context.Context, qualifiedName string) (*core.SavedQueryDetails, map[string]any, error) {
 	ctx = s.applyIdentityContext(ctx)
 	qualifiedName = strings.TrimSpace(qualifiedName)
 	if qualifiedName == "" {
-		return nil, nil, fmt.Errorf("query name is required")
+		return nil, false, fmt.Errorf("query name is required")
 	}
 	if row, ok, err := s.userArtifactRow(ctx, artifactKindSavedQuery, qualifiedName); err != nil {
-		return nil, nil, err
+		return nil, false, err
 	} else if ok {
-		details, _, err := s.savedQueryDetailsFromArtifact(ctx, row)
-		return details, row, err
+		return s.savedQueryDetailsFromArtifact(ctx, row)
 	}
 	if s.hasConfigStore() {
-		return nil, nil, fmt.Errorf("saved query %q not found", qualifiedName)
+		return nil, false, fmt.Errorf("saved query %q not found", qualifiedName)
 	}
 	details, err := s.demoQuery(qualifiedName)
-	return details, nil, err
+	return details, false, err
 }
 
 func (s *graphjinService) savedQueryDetailsFromArtifact(ctx context.Context, row map[string]any) (*core.SavedQueryDetails, bool, error) {
