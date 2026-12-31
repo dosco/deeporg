@@ -47,4 +47,8 @@ Time-limited record tasks remain scoped to the exact transition their owner gran
 
 ## Continue an interrupted plan
 
-Plan steps commit separately. If a plan is interrupted, open the original approval and use **Resume plan** once it is available. DeepORG checks source receipts and resumes from the last confirmed step. If data or the allowed route changed, review a fresh plan. After expiration, **Check committed steps** reports prior commits without running additional writes. Use explicit dependencies only when earlier committed work may remain in place if a later step fails.
+Plan steps commit separately. If a plan is interrupted, open the original approval and use **Resume plan** once it is available. DeepORG checks source receipts and resumes from the last confirmed step. After expiration, **Check committed steps** reports prior commits without running additional writes.
+
+If the reviewed route changed, select **Find a replacement plan** on the original approval. The review shows the confirmed commits, removed steps and replacement steps before you decide. Approving that replacement rechecks the receipts and the current records. Core excludes actions already committed for the same record in the original plan or any earlier replacement. Repair requires the original run and intact receipts.
+
+Use explicit dependencies only when earlier committed work may remain in place if a later step fails.

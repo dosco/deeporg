@@ -174,8 +174,17 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		items = append(items, rows...)
 	}
 	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionRead) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionUpdate) {
-		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).
-			Where(gql.Eq("owner_id", user), gql.In("status", []string{approvalStatusPending, approvalStatusApproved})))
+		query := s.storeQuery("approvals", approvalStoreFields).
+			Where(gql.Eq("owner_id", user), gql.Eq("account_id", account), gql.Eq("namespace", ns),
+				gql.Or(
+					gql.In("status", []string{approvalStatusPending, approvalStatusApproved}),
+					gql.And(gql.In("status", []string{approvalStatusFailed, approvalStatusExpired}),
+						gql.Or(gql.Like("id", goalApprovalPrefix+"%"), gql.Like("id", documentApprovalPrefix+"%"))),
+				))
+		if id != "" {
+			query = query.Where(gql.Eq("id", strings.TrimPrefix(id, "approval_")))
+		}
+		rows, err := s.internalStoreAllRows(ctx, query)
 		if err != nil {
 			return nil, err
 		}
@@ -186,11 +195,16 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 			}
 			actions := []string{"approve", "reject"}
 			if approvalStatus(r, now) != approvalStatusPending {
-				after, ok := goalResumeAfter(r)
-				if !ok || now.Before(after) || isAgentCaller(ctx) {
+				if isAgentCaller(ctx) {
 					continue
 				}
-				actions = []string{"resume"}
+				if _, ok := repairableGoal(r); ok {
+					actions = []string{"repair"}
+				} else if after, ok := goalResumeAfter(r); ok && !now.Before(after) {
+					actions = []string{"resume"}
+				} else {
+					continue
+				}
 			}
 			kind := "write"
 			if isConfigApproval(r) {
@@ -306,6 +320,9 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 		}
 		if isGoalApproval(row) {
 			out["error"], out["result"] = row["error"], row["result"]
+			if cmd.Action == "repair" {
+				out["repair"] = row["repair"]
+			}
 		}
 		result = out
 	case "metric":

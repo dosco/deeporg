@@ -797,9 +797,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, fmt.Errorf("deciding an approval needs a signed-in user")
 	}
 	decision = strings.ToLower(strings.TrimSpace(decision))
-	resume := decision == "resume"
-	if decision != "approve" && decision != "reject" && !resume {
-		return nil, fmt.Errorf("gj_approval requires approve, reject or resume for an interrupted goal")
+	resume, repair := decision == "resume", decision == "repair"
+	if decision != "approve" && decision != "reject" && !resume && !repair {
+		return nil, fmt.Errorf("gj_approval requires approve, reject, resume or repair")
 	}
 	row, err := s.approvalRow(ctx, id)
 	if err != nil {
@@ -809,7 +809,11 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, errApprovalNotFound
 	}
 	goal := isGoalApproval(row)
-	if resume {
+	if repair {
+		if _, ok := repairableGoal(row); !ok {
+			return nil, errApprovalDecided
+		}
+	} else if resume {
 		if !goal {
 			return nil, fmt.Errorf("only an interrupted goal can be resumed")
 		}
@@ -882,6 +886,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		if err := s.approvalStillPermitted(execCtx, row); err != nil {
 			return nil, err
 		}
+	}
+	if repair {
+		return s.reviewGoalRepair(ctx, execCtx, row)
 	}
 	if goal {
 		return s.decideGoalApproval(ctx, execCtx, row, resume)
@@ -1232,7 +1239,10 @@ func approvalContinuationDisplay(row map[string]any) string {
 
 func approvalContinuationInstruction(row map[string]any) string {
 	if message := goalFailureMessage(row); message != "" {
-		return message + " Report the recorded outcome. Never replay the steps. A changed route requires a new proposal and review."
+		if _, ok := repairableGoal(row); ok {
+			return message + " Report the recorded outcome and point the owner to Find a replacement plan on the approval. Only the owner can review a replacement."
+		}
+		return message + " Report the recorded outcome. A changed route requires a new review."
 	}
 	summary := approvalSummaryText(row)
 	switch stringMapValue(row, "status") {
@@ -1448,7 +1458,7 @@ func (h approvalControlPlane) ExecuteManagedMutation(ctx context.Context, req co
 //
 //	GET  /api/v1/agent/approvals       the caller's approvals, newest first
 //	GET  /api/v1/agent/approvals/{id}  one approval
-//	POST /api/v1/agent/approvals/{id}  decide it: {"decision": "approve"|"reject"|"resume", "hash": "..."}
+//	POST /api/v1/agent/approvals/{id}  decide it: {"decision": "approve"|"reject"|"resume"|"repair", "hash": "..."}
 func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Handler {
 	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
@@ -1487,7 +1497,7 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 				Hash     string `json:"hash"`
 			}
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\", \"hash\": \"...\"}"})
+				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\"|\"repair\", \"hash\": \"...\"}"})
 				return
 			}
 			row, err := s.decideApproval(ctx, id, body.Decision, body.Hash)
@@ -1504,7 +1514,7 @@ func writeApprovalResult(w http.ResponseWriter, data any, err error) {
 		writeJSONStatus(w, http.StatusOK, data)
 	case errors.Is(err, errApprovalNotFound):
 		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": err.Error()})
-	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, core.ErrGoalRecovery):
+	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, core.ErrGoalRecovery), errors.Is(err, core.ErrReviewedDataChanged):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": err.Error()})
 	default:
 		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
