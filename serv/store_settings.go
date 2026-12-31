@@ -62,6 +62,7 @@ type storedConfigRecord struct {
 	roles             []storedCompilerRule
 	accessAudit       *installationAccessAudit
 	sealedModelKey    string
+	clearModelKey     bool
 	// The sealed document holds references. Its separately encrypted values
 	// travel with the same database version and compare-and-swap.
 	Credentials map[string]string `json:"credentials,omitempty"`
@@ -277,17 +278,16 @@ func readStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey string) (st
 }
 
 func writeStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey, doc string) error {
-	if err := ValidateStoredConfig(doc); err != nil {
-		return err
+	for range storedConfigCASAttempts {
+		version, err := storedConfigVersion(ctx, st)
+		if err != nil {
+			return err
+		}
+		if _, err := writeStoredConfigIfVersion(ctx, st, sealKey, doc, version); !errors.Is(err, ErrStoredConfigChanged) {
+			return err
+		}
 	}
-	record, err := prepareStoredConfig(ctx, st, sealKey, doc, nil)
-	if err != nil {
-		return err
-	}
-	_, err = commitCompilerConfig(ctx, st, record, func(writer *sqlAuthStore) (string, error) {
-		return "", writer.upsert(ctx, storedConfigKind, storedConfigID, record, time.Time{})
-	})
-	return err
+	return ErrStoredConfigChanged
 }
 
 // storedSecretKind marks a single secret kept in the store, such as the model
@@ -613,7 +613,7 @@ func (ms *mcpServer) saveConfigToStore(ctx context.Context, expected string, can
 			return "", err
 		}
 	}
-	return commitStoredConfig(ctx, st, rec, expected)
+	return commitStoredConfig(ctx, st, s.conf().storeSealKey, rec, expected, nil)
 }
 
 // storedConfigSections names, for each section of the stored document, the

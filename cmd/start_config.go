@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -506,7 +507,7 @@ func configCmd() *cobra.Command {
 		return err
 	}}
 	apply.Flags().StringVar(&expected, "expect", "", "Require this current revision, or none for a fresh store")
-	cmd.AddCommand(configExportCmd(), apply)
+	cmd.AddCommand(configExportCmd(), apply, configHistoryCmd(), configUndoCmd())
 	return cmd
 }
 
@@ -514,24 +515,79 @@ func importStoredConfig(ctx context.Context, sc *startConfig, doc, expectedVersi
 	if err := serv.ValidateStoredConfig(doc); err != nil {
 		return "", err
 	}
-	// Load it the way the server will, so a document that cannot
-	// start the server is refused here and not at the next restart.
-	merged, _, err := serv.MergeStoredConfig(startBaseConfig(sc), doc)
-	if err != nil {
-		return "", err
-	}
-	cfg, err := installationConfig(sc, merged)
-	if err != nil {
-		return "", err
-	}
-	if err := cfg.NormalizeSources(); err != nil {
+	if err := validateConfigForStart(sc, doc); err != nil {
 		return "", err
 	}
 	return serv.WriteStoredConfigIfVersion(ctx, sc.Store, sc.sealKey(), doc, expectedVersion)
 }
 
+func validateConfigForStart(sc *startConfig, doc string) error {
+	// Load it the way the server will, so a document that cannot
+	// start the server is refused here and not at the next restart.
+	merged, _, err := serv.MergeStoredConfig(startBaseConfig(sc), doc)
+	if err != nil {
+		return err
+	}
+	cfg, err := installationConfig(sc, merged)
+	if err != nil {
+		return err
+	}
+	return cfg.NormalizeSources()
+}
+
+func configHistoryCmd() *cobra.Command {
+	var before string
+	cmd := &cobra.Command{
+		Use:   "history",
+		Short: "List saved settings revisions and their audit metadata",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sc, err := existingStartConfig(cmd)
+			if err != nil {
+				return err
+			}
+			history, err := serv.ReadStoredConfigHistory(cmd.Context(), sc.Store, before)
+			if err != nil {
+				return err
+			}
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			return enc.Encode(history)
+		},
+	}
+	cmd.Flags().StringVar(&before, "before", "", "List revisions older than this cursor from the previous page")
+	return cmd
+}
+
+func configUndoCmd() *cobra.Command {
+	var expected string
+	cmd := &cobra.Command{
+		Use:   "undo REVISION",
+		Short: "Restore a saved settings snapshot as a new revision",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sc, err := existingStartConfig(cmd)
+			if err != nil {
+				return err
+			}
+			version, err := serv.UndoStoredConfig(cmd.Context(), sc.Store, sc.sealKey(), args[0], expected, func(doc string) error {
+				return validateConfigForStart(sc, doc)
+			})
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), version)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&expected, "expect", "", "Current revision reported by config history")
+	_ = cmd.MarkFlagRequired("expect")
+	return cmd
+}
+
 func configExportCmd() *cobra.Command {
 	var withRevision bool
+	var historicalRevision string
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Print the configuration kept in the store",
@@ -542,7 +598,13 @@ func configExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			doc, revision, err := serv.ReadStoredConfigWithVersion(cmd.Context(), sc.Store, sc.sealKey())
+			var doc, revision string
+			if cmd.Flags().Changed("revision") {
+				revision = historicalRevision
+				doc, err = serv.ReadStoredConfigAtRevision(cmd.Context(), sc.Store, sc.sealKey(), revision)
+			} else {
+				doc, revision, err = serv.ReadStoredConfigWithVersion(cmd.Context(), sc.Store, sc.sealKey())
+			}
 			if err != nil {
 				return err
 			}
@@ -559,5 +621,6 @@ func configExportCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&withRevision, "with-revision", false, "Include the exported revision as a YAML comment for config apply --expect")
+	cmd.Flags().StringVar(&historicalRevision, "revision", "", "Export a saved revision from config history")
 	return cmd
 }

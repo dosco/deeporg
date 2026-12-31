@@ -45,7 +45,7 @@ func StoredConfigVersion(ctx context.Context, store string) (string, error) {
 
 func storedConfigVersion(ctx context.Context, st *sqlAuthStore) (string, error) {
 	var version int64
-	err := st.statement(configGetVersion).Row(ctx, accessConnection(ctx, st.db), storedConfigKind, storedConfigID).Scan(&version)
+	err := st.statement(configGetVersion).Row(ctx, st.configConnection(ctx), storedConfigKind, storedConfigID).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedConfigNoVersion, nil
 	}

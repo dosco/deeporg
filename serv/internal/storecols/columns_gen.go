@@ -744,6 +744,26 @@ var HumanReviews = struct {
 	Document:  "document",
 }
 
+var InstallationConfigRevisions = struct {
+	gql.Table
+	Revision         gql.Column[int64]
+	PreviousRevision gql.Column[int64]
+	RestoredFrom     gql.Column[int64]
+	Operation        gql.Column[string]
+	Actor            gql.Column[string]
+	ChangedAt        gql.Column[int64]
+	SealedSnapshot   gql.Column[string]
+}{
+	Table:            gql.Table{Name: "installation_config_revisions"},
+	Revision:         "revision",
+	PreviousRevision: "previous_revision",
+	RestoredFrom:     "restored_from",
+	Operation:        "operation",
+	Actor:            "actor",
+	ChangedAt:        "changed_at",
+	SealedSnapshot:   "sealed_snapshot",
+}
+
 var InstallationSources = struct {
 	gql.Table
 	SourceName   gql.Column[string]

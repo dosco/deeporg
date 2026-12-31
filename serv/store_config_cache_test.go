@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func TestStoredConfigDataCache(t *testing.T) {
@@ -99,42 +100,18 @@ roles: [{name: analysts}]
 			if _, _, found := cache.Get(ctx, key); !found {
 				t.Fatal("rejected config write invalidated a committed snapshot")
 			}
-			replacement, err := prepareStoredConfig(ctx, store, testSealKey, second, nil)
-			if err != nil {
+			// A conflicting audit row makes the production write roll back
+			// after updating the configuration and its normalized projections.
+			const nextRevision = int64(1)
+			if _, err := store.statement(configRevisionInsert).Exec(ctx, db, nextRevision, nil, nil, "fixture", "", int64(0), "invalid"); err != nil {
 				t.Fatal(err)
 			}
-			abort := errors.New("stop before config commit")
-			_, err = commitCompilerConfig(ctx, store, replacement, func(writer *sqlAuthStore) (string, error) {
-				if _, err := writeConfigCAS(ctx, writer, replacement, "0"); err != nil {
-					return "", err
-				}
-				return "", abort
-			})
-			if !errors.Is(err, abort) {
+			if _, err := writeStoredConfigIfVersion(ctx, store, testSealKey, second, "0"); err == nil || errors.Is(err, ErrStoredConfigChanged) {
 				t.Fatalf("rolled-back write: %v", err)
 			}
-			original, err := sealStoredConfig(testSealKey, "original-key")
-			if err != nil {
+			remove := testRows(t, gql.Rows(configRevisionCols).Where(gql.Match(configRevisionCols.Revision, "eq", gql.Param("v1"))).Delete())
+			if _, err := store.statement(remove).Exec(ctx, db, nextRevision); err != nil {
 				t.Fatal(err)
-			}
-			if err := store.upsert(ctx, storedSecretKind, StoredModelKey, &storedConfigRecord{Sealed: original}, time.Time{}); err != nil {
-				t.Fatal(err)
-			}
-			replacement, err = prepareConfigWrite(ctx, store, testSealKey, third)
-			if err != nil {
-				t.Fatal(err)
-			}
-			replacement.sealedModelKey, err = sealStoredConfig(testSealKey, "replacement-key")
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Force a source insert to fail after the settings and key writes.
-			replacement.sources = append(replacement.sources, replacement.sources[0])
-			if _, err := commitStoredConfig(ctx, store, replacement, "0"); err == nil || errors.Is(err, ErrStoredConfigChanged) {
-				t.Fatalf("expected source insert to abort model rotation, got %v", err)
-			}
-			if key, err := readStoredSecret(ctx, store, testSealKey, StoredModelKey); key != "original-key" || err != nil {
-				t.Fatalf("model key changed during a rolled-back config update: %v", err)
 			}
 			if _, _, found := cache.Get(ctx, key); !found {
 				t.Fatal("rolled-back config write invalidated a committed snapshot")

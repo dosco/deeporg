@@ -76,6 +76,12 @@ func credentialSlot(scope string, path []string) string {
 // prepareStoredConfig keeps only the credentials referenced by the new
 // document. A losing CAS writer cannot overwrite a key or leak a new record.
 func prepareStoredConfig(ctx context.Context, st *sqlAuthStore, key, doc string, refs map[string]string) (*storedConfigRecord, error) {
+	return prepareConfigRecord(ctx, key, doc, refs, func() (map[string]string, error) {
+		return storedCredentials(ctx, st)
+	})
+}
+
+func prepareConfigRecord(ctx context.Context, key, doc string, refs map[string]string, credentials func() (map[string]string, error)) (*storedConfigRecord, error) {
 	settings, err := parseStoredConfig(doc)
 	if err != nil {
 		return nil, err
@@ -111,7 +117,7 @@ func prepareStoredConfig(ctx context.Context, st *sqlAuthStore, key, doc string,
 			}
 			if isSecretRef(value) {
 				if previous == nil {
-					previous, err = storedCredentials(ctx, st)
+					previous, err = credentials()
 					if err != nil {
 						return "", err
 					}

@@ -206,7 +206,7 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 	if db, kind, _, ok := s.artifactDB(); ok {
 		directory := workspaceDirectory{db: db, dbType: kind, schema: cfg.Schema}
 		// The retired query dependency index can still exist in upgraded stores.
-		for _, private := range []string{storedCompilerRulesTable, storedSourcesTable, ddl.HistoryTable, "query_dependencies"} {
+		for _, private := range []string{storedCompilerRulesTable, storedSourcesTable, ddl.HistoryTable, "query_dependencies", "installation_config_revisions"} {
 			if _, err := storeColumns(context.Background(), db, directory.table(private)); err == nil {
 				privateTables = append(privateTables, private)
 			}

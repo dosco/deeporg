@@ -26,6 +26,10 @@ When the server uses a data cache, it can reuse a sealed copy of the reconstruct
 
 For a file you intend to edit, use `deeporg config export --with-revision > settings.yml`. Keep the revision from the YAML header and pass it to `deeporg config apply --expect REVISION < settings.yml`. Without `--expect`, apply uses the revision it reads when apply starts.
 
+Each successful config write records audit metadata and an encrypted snapshot in the private `installation_config_revisions` table. The config row, source definitions, compiler rules, and history commit together. When upgrading an existing installation, the first successful write also archives the prior current revision as a baseline. The snapshot retains the source credentials and encrypted model key needed to restore that revision. Keep the history and its seal key protected alongside the current configuration.
+
+`deeporg config history` returns the current revision and the newest 50 audit entries. Pass `--before` with `next_before` to continue. The output includes revision numbers, timestamps, the actor when available, and the source revision for an undo. Use `deeporg config export --revision REVISION` to inspect the saved settings with opaque credential references. Use `deeporg config apply --expect CURRENT` to reject an edit based on an older revision. Run `deeporg config undo REVISION --expect CURRENT` to restore an older snapshot as a new revision. Undo validates the stored settings against the current startup configuration. The server picks up the new revision through its normal polling path.
+
 In [auth_store.go](../serv/auth_store.go), the conditional writes share a version check and increment. The database checks the key and expected version in the same statement that updates the row. For example, the configuration write uses the following bindings.
 
 ```go

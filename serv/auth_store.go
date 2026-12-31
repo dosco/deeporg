@@ -247,6 +247,7 @@ var (
 	authLatest = authRead.OrderBy(authCols.CreatedAt.Desc()).Limit(1)
 
 	configGet        = mustStoreDocument(authByKey.Select(authCols.Data))
+	configGetHead    = mustStoreDocument(authByKey.Select(authCols.Data, authCols.Version, authCols.UpdatedAt))
 	configGetVersion = mustStoreDocument(authByKey.Select(authCols.Version))
 	authGet          = mustStoreDocument(authRead.Where(authCols.ID.EqParam("v2")))
 	authList         = mustStoreDocument(authRead.OrderBy(authCols.CreatedAt.Asc(), authCols.ID.Asc()).Limit(gql.Param("v2")))

@@ -108,7 +108,7 @@ func persistStoredSources(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, sou
 }
 
 func loadStoredSources(ctx context.Context, st *sqlAuthStore, key string, version int64, count int) ([]any, error) {
-	rows, err := accessRows(ctx, st.db, st.statement(sourcesAtVersion),
+	rows, err := accessRows(ctx, st.configConnection(ctx), st.statement(sourcesAtVersion),
 		func(row *sql.Rows) ([2]string, error) {
 			var name, secret sql.NullString
 			err := row.Scan(&name, &secret)

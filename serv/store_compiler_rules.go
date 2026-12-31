@@ -218,7 +218,7 @@ func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rul
 }
 
 func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string, version int64, count int, definitions []any, present bool) (string, error) {
-	rows, err := accessRows(ctx, st.db, st.statement(rulesAtVersion), func(row *sql.Rows) (storedCompilerRule, error) {
+	rows, err := accessRows(ctx, st.configConnection(ctx), st.statement(rulesAtVersion), func(row *sql.Rows) (storedCompilerRule, error) {
 		var role, table sql.NullInt64
 		var blob, source sql.NullString
 		err := row.Scan(&source, &role, &table, &blob)

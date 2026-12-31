@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -137,19 +137,30 @@ func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey str
 			fillCtx = starter.BeginCacheFill(ctx)
 		}
 	}
-	doc, err := openStoredConfig(sealKey, record.Sealed)
-	if err != nil {
-		return "", version, err
-	}
-	sources, err := loadStoredSources(ctx, st, sealKey, row.version, record.SourceCount)
-	if err != nil {
-		return "", version, err
-	}
-	doc, err = hydrateCompilerRoles(ctx, st, sealKey, doc, row.version, record.CompilerRuleCount, sources, record.SourcesPresent)
+	doc, err := hydrateStoredConfig(ctx, st, sealKey, &record, row.version)
 	if err == nil && key != "" {
 		cache.put(fillCtx, key, sealKey, doc, start)
 	}
 	return doc, version, err
+}
+
+func (st *sqlAuthStore) configConnection(ctx context.Context) accessQueryer {
+	if st.tx != nil {
+		return st.tx
+	}
+	return accessConnection(ctx, st.db)
+}
+
+func hydrateStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey string, record *storedConfigRecord, version int64) (string, error) {
+	doc, err := openStoredConfig(sealKey, record.Sealed)
+	if err != nil {
+		return "", err
+	}
+	sources, err := loadStoredSources(ctx, st, sealKey, version, record.SourceCount)
+	if err != nil {
+		return "", err
+	}
+	return hydrateCompilerRoles(ctx, st, sealKey, doc, version, record.CompilerRuleCount, sources, record.SourcesPresent)
 }
 
 func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, doc, expected string) (string, error) {
@@ -157,7 +168,7 @@ func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, 
 	if err != nil {
 		return "", err
 	}
-	return commitStoredConfig(ctx, st, rec, expected)
+	return commitStoredConfig(ctx, st, sealKey, rec, expected, nil)
 }
 
 func prepareConfigWrite(ctx context.Context, st *sqlAuthStore, sealKey, doc string) (*storedConfigRecord, error) {
@@ -178,38 +189,55 @@ func readConfigForEdit(ctx context.Context, st *sqlAuthStore, sealKey, expected 
 	return doc, nil
 }
 
-func commitStoredConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
-	return commitCompilerConfig(ctx, st, rec, func(writer *sqlAuthStore) (string, error) {
-		return writeConfigCAS(ctx, writer, rec, expected)
-	})
-}
-
-func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, write func(*sqlAuthStore) (string, error)) (string, error) {
-	version, err := storeWithBusyRetry(ctx, st.dbType, func() (string, error) {
-		var version string
-		err := storeTransaction(ctx, st.db, st.dbType, func(tx *sql.Tx) error {
-			var data string
-			err := st.statement(configGet).Row(ctx, tx, storedConfigKind, storedConfigID).Scan(&data)
-			if err == nil {
-				var existing storedConfigRecord
-				if err = json.Unmarshal([]byte(data), &existing); err != nil {
-					return err
-				}
-				if existing.Format != storedConfigurationFormat {
-					return errWorkspaceFormat
-				}
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
+func commitStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey string, rec *storedConfigRecord, expected string, restoredFrom *int64) (string, error) {
+	var previous *int64
+	var revision int64
+	if expected != "" && expected != storedConfigNoVersion {
+		ver, err := parseConfigRevision(expected)
+		if err != nil {
+			return "", err
+		}
+		if ver == math.MaxInt64 {
+			return "", errors.New("the stored configuration revision limit has been reached")
+		}
+		previous, revision = &ver, ver+1
+	}
+	version := strconv.FormatInt(revision, 10)
+	actor, _ := artifactUserID(ctx)
+	operation := "write"
+	if restoredFrom != nil {
+		operation = "undo"
+	}
+	if rec.accessAudit != nil && rec.accessAudit.Actor != "" {
+		actor = rec.accessAudit.Actor
+	}
+	_, err := storeWithBusyRetry(ctx, st.dbType, func() (struct{}, error) {
+		return struct{}{}, storeTransaction(ctx, st.db, st.dbType, func(tx *sql.Tx) error {
 			writer := *st
 			writer.tx = tx
-			version, err = write(&writer)
+			baseline, err := writer.configBaseline(ctx, sealKey, previous)
 			if err != nil {
 				return err
 			}
+			won, err := writer.writeConfigCAS(ctx, rec, previous)
+			if err != nil {
+				return err
+			}
+			if !won {
+				return ErrStoredConfigChanged
+			}
+			if baseline != nil {
+				if err := writer.appendConfigRevision(ctx, baseline.revision, nil, nil, "baseline", "", baseline.changedAt, baseline.sealed); err != nil {
+					return err
+				}
+			}
 			if rec.sealedModelKey != "" {
-				key := storedConfigRecord{Sealed: rec.sealedModelKey}
-				if err := writer.upsert(ctx, storedSecretKind, StoredModelKey, &key, time.Time{}); err != nil {
+				if err := writer.upsert(ctx, storedSecretKind, StoredModelKey,
+					&storedConfigRecord{Sealed: rec.sealedModelKey}, time.Time{}); err != nil {
+					return err
+				}
+			} else if rec.clearModelKey {
+				if _, err := writer.writeExec(ctx, writer.statement(authDelete), storedSecretKind, StoredModelKey); err != nil {
 					return err
 				}
 			}
@@ -219,6 +247,9 @@ func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConf
 			if err := persistStoredSources(ctx, tx, st, rec.sources); err != nil {
 				return err
 			}
+			if err := writer.insertConfigRevision(ctx, sealKey, rec, revision, previous, restoredFrom, operation, actor, time.Now().UnixMilli()); err != nil {
+				return err
+			}
 			if rec.accessAudit != nil {
 				audit := *rec.accessAudit
 				audit.Revision = version
@@ -226,38 +257,21 @@ func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConf
 			}
 			return nil
 		})
-		return version, err
 	})
-	if err == nil && st.configCache != nil {
-		_ = st.configCache.backend.InvalidateRows(context.WithoutCancel(ctx), st.configCache.refs)
-	}
-	return version, err
-}
-
-func writeConfigCAS(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
-
-	if expected == "" || expected == storedConfigNoVersion {
-		won, err := st.insertIfAbsent(ctx, storedConfigKind, storedConfigID, rec, time.Time{})
-		if err != nil {
-			return "", err
-		}
-		if !won {
-			return "", ErrStoredConfigChanged
-		}
-		return "0", nil
-	}
-	ver, err := strconv.ParseInt(expected, 10, 64)
-	if err != nil || ver < 0 {
-		return "", fmt.Errorf("%q is not a stored configuration version; use the one StoredConfigVersion returns", expected)
-	}
-	won, err := st.updateIfVersion(ctx, storedConfigKind, storedConfigID, rec, ver, time.Time{})
 	if err != nil {
 		return "", err
 	}
-	if !won {
-		return "", ErrStoredConfigChanged
+	if st.configCache != nil {
+		_ = st.configCache.backend.InvalidateRows(context.WithoutCancel(ctx), st.configCache.refs)
 	}
-	return strconv.FormatInt(ver+1, 10), nil
+	return version, nil
+}
+
+func (st *sqlAuthStore) writeConfigCAS(ctx context.Context, rec *storedConfigRecord, previous *int64) (bool, error) {
+	if previous == nil {
+		return st.insertIfAbsent(ctx, storedConfigKind, storedConfigID, rec, time.Time{})
+	}
+	return st.updateIfVersion(ctx, storedConfigKind, storedConfigID, rec, *previous, time.Time{})
 }
 
 func writeStoredConfigUpdateError(w http.ResponseWriter, err error, saveFailedMsg string) {

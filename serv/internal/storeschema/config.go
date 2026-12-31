@@ -16,4 +16,13 @@ var config = []ddl.TableBuilder{
 		Column("position", ddl.Integer().NotNull()).
 		Column("digest", ddl.Varchar(128).NotNull()).
 		Column("sealed_source", ddl.Text().NotNull()),
+
+	ddl.Table("installation_config_revisions").
+		Column("revision", ddl.Bigint().PrimaryKey()).
+		Column("previous_revision", ddl.Bigint()).
+		Column("restored_from", ddl.Bigint()).
+		Column("operation", ddl.Varchar(16).NotNull()).
+		Column("actor", emptyText).
+		Column("changed_at", ddl.Bigint().NotNull()).
+		Column("sealed_snapshot", ddl.Text().NotNull().MySQLLongText()),
 }

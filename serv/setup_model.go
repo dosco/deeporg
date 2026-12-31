@@ -127,7 +127,7 @@ func (s *graphjinService) saveSetupModel(ctx context.Context, expected, provider
 		return err
 	}
 	rec.sealedModelKey = sealed
-	_, err = commitStoredConfig(ctx, st, rec, expected)
+	_, err = commitStoredConfig(ctx, st, key, rec, expected, nil)
 	return err
 }
 
