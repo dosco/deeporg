@@ -112,8 +112,7 @@ func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq
 		if err != nil {
 			return true, err
 		}
-		namedScope, _ := json.Marshal([]string{source, req.namespace, scope, fmt.Sprint(user), key})
-		id := receiptHash(namedScope)
+		id := scopedMutationReceiptID(source, req.namespace, scope, user, key)
 		replayed, err := commands.execute(ctx, db.db, kind, id, request, run)
 		if err == nil {
 			receipt = MutationReceipt{ID: id, Replay: replayed}
@@ -122,6 +121,11 @@ func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq
 	}
 	ctx = withCoreMutationJournal(ctx, query, journal, func() error { return ErrIdempotencyUnavailable })
 	return ctx, &receipt, nil
+}
+
+func scopedMutationReceiptID(source, namespace, scope string, user any, key string) string {
+	namedScope, _ := json.Marshal([]string{source, namespace, scope, fmt.Sprint(user), key})
+	return receiptHash(namedScope)
 }
 
 func receiptRequestHash(query string, vars json.RawMessage) (string, error) {
@@ -164,13 +168,13 @@ func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationRecei
 		}
 		commands.claim = func(ctx context.Context, tx *sql.Tx, id, request string) error {
 			const insert = `{"operation":"insertOne","collection":"` + mutationReceiptTable + `","document":{"_id":"$1","request_hash":"$2"}}`
-			_, err := tx.ExecContext(ctx, insert, id, request)
+			_, err := databaseExec(ctx, tx, insert, id, request)
 			return err
 		}
 		commands.lookup = func(ctx context.Context, db *sql.DB, id string) (string, error) {
 			const find = `{"operation":"findOne","collection":"` + mutationReceiptTable + `","filter":{"_id":"$1"}}`
 			var raw []byte
-			if err := db.QueryRowContext(ctx, find, id).Scan(&raw); err != nil {
+			if err := databaseQueryRow(ctx, db, find, id).Scan(&raw); err != nil {
 				return "", err
 			}
 			var receipt *struct {
@@ -199,7 +203,7 @@ func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationRecei
 	}
 	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
 		var engine string
-		err := db.db.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", table.SQLSchema(), table.SQLName()).Scan(&engine)
+		err := databaseQueryRow(ctx, db.db, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", table.SQLSchema(), table.SQLName()).Scan(&engine)
 		if err != nil || !strings.EqualFold(engine, "InnoDB") {
 			return commands, fmt.Errorf("%w: receipt storage must use InnoDB", ErrIdempotencyUnavailable)
 		}
@@ -252,7 +256,7 @@ func (c mutationReceiptCommands) execute(ctx context.Context, db *sql.DB, kind, 
 }
 
 func (c mutationReceiptCommands) try(ctx context.Context, db *sql.DB, options *sql.TxOptions, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, bool, error) {
-	tx, err := db.BeginTx(ctx, options)
+	tx, err := databaseBegin(ctx, db, options)
 	if err != nil {
 		return false, false, err
 	}

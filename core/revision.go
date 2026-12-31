@@ -284,7 +284,7 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 			return errors.New("revision update requires an owned transaction on this database")
 		}
 		name := "gj_rev_" + strings.ReplaceAll(next.String(), "-", "")[:22]
-		if _, err = tx.ExecContext(ctx, caps.Save+name); err != nil {
+		if _, err = databaseExec(ctx, tx, caps.Save+name); err != nil {
 			return err
 		}
 		if err = run(tx); err != nil {
@@ -300,7 +300,7 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 			return errors.Join(err, release)
 		}
 		if caps.Release != "" {
-			_, err = tx.ExecContext(ctx, caps.Release+name)
+			_, err = databaseExec(ctx, tx, caps.Release+name)
 		}
 		if err != nil {
 			_ = tx.Rollback()
@@ -321,7 +321,7 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 		return s.executeBigQueryRevision(ctx)
 	}
 	for attempt := 0; ; attempt++ {
-		tx, err := s.getTargetDB().BeginTx(ctx, nil)
+		tx, err := databaseBegin(ctx, s.getTargetDB(), nil)
 		if err != nil {
 			return err
 		}
@@ -333,7 +333,7 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 			}
 			return err
 		}
-		err = tx.Commit()
+		err = databaseCommit(ctx, tx)
 		s.trackCacheWrite(ctx, s.getTargetDBCtx().name, qc)()
 		return err
 	}
@@ -387,7 +387,7 @@ func (s *gstate) runRevisionStatements(ctx context.Context, exec interface {
 			return err
 		}
 		var n int64
-		if err := exec.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		if err := databaseQueryRow(ctx, exec, q, args...).Scan(&n); err != nil {
 			return err
 		}
 		if n != 1 {
@@ -402,7 +402,7 @@ func (s *gstate) runRevisionStatements(ctx context.Context, exec interface {
 		if err != nil {
 			return err
 		}
-		res, err := exec.ExecContext(ctx, query, args...)
+		res, err := databaseExec(ctx, exec, query, args...)
 		if err != nil {
 			return err
 		}
@@ -420,7 +420,7 @@ func (s *gstate) runRevisionStatements(ctx context.Context, exec interface {
 			return err
 		}
 		var count int64
-		if err := exec.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		if err := databaseQueryRow(ctx, exec, query, args...).Scan(&count); err != nil {
 			return err
 		}
 		if count != 1 {
@@ -432,7 +432,7 @@ func (s *gstate) runRevisionStatements(ctx context.Context, exec interface {
 		return err
 	}
 	var raw []byte
-	if err = exec.QueryRowContext(ctx, query, args...).Scan(&raw); err != nil {
+	if err = databaseQueryRow(ctx, exec, query, args...).Scan(&raw); err != nil {
 		return err
 	}
 	s.data, s.dhash, err = encryptResultFragment(raw, s.gj.printFormat, s.gj.encryptionKey)
@@ -518,7 +518,7 @@ func (s *gstate) executeBigQueryGuarded(ctx context.Context, p *psql.RevisionPla
 	script.WriteString("COMMIT TRANSACTION; END gj_edit; SELECT gj_result;")
 	var raw sql.NullString
 	for attempt := 0; ; attempt++ {
-		err = db.db.QueryRowContext(ctx, script.String(), params...).Scan(&raw)
+		err = databaseQueryRow(ctx, db.db, script.String(), params...).Scan(&raw)
 		if err == nil {
 			break
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/psql"
@@ -26,6 +27,12 @@ type RowRevision struct {
 	Previous string          `json:"previous,omitempty"`
 	Before   json.RawMessage `json:"before,omitempty"`
 	After    json.RawMessage `json:"after"`
+	At       *time.Time      `json:"at,omitempty"`
+}
+
+type revisionRead struct {
+	revision string
+	at       time.Time
 }
 
 // ReadRowRevision reads one recorded revision for a currently visible row.
@@ -43,6 +50,20 @@ func (g *GraphJin) ReadRowRevision(ctx context.Context, query string, vars json.
 }
 
 func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revision string) (RowRevision, error) {
+	return s.readRowHistory(ctx, root, revisionRead{revision: revision})
+}
+
+// ReadRowRevisionAt reconstructs a visible row from the latest audit snapshot
+// recorded at or before at. A missing snapshot returns ErrRevisionHistoryUnavailable.
+func (g *GraphJin) ReadRowRevisionAt(ctx context.Context, query string, vars json.RawMessage, rc *RequestConfig, at time.Time) (RowRevision, error) {
+	s, root, err := g.prepareRevisionSelection(ctx, query, vars, rc)
+	if err != nil {
+		return RowRevision{}, err
+	}
+	return s.readRowHistory(ctx, root, revisionRead{at: at.UTC()})
+}
+
+func (s *gstate) readRowHistory(ctx context.Context, root qcode.Select, read revisionRead) (RowRevision, error) {
 	rc := s.r.requestconfig
 	db := s.getTargetDBCtx()
 	if s.tx() != nil {
@@ -56,10 +77,15 @@ func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revisio
 	var columns []sdata.DBColumn
 	var aliases []string
 	for _, f := range root.Fields {
+		if f.FieldName == "__gj_id" {
+			continue
+		}
 		if f.Type == qcode.FieldTypeCol && f.SkipRender == qcode.SkipTypeNone && f.FieldFilter.Exp == nil &&
-			slices.Contains(policy.HistoryColumns, f.Col.Name) {
+			(slices.Contains(policy.HistoryColumns, f.Col.Name) || read.revision == "" && f.Col.PrimaryKey && !wideRevisionDB(db.dbtype) && db.dbtype != "mongodb") {
 			columns = append(columns, f.Col)
 			aliases = append(aliases, f.FieldName)
+		} else if read.revision == "" && f.SkipRender == qcode.SkipTypeNone {
+			return RowRevision{}, fmt.Errorf("field %q is not available in the audit snapshot", f.FieldName)
 		}
 	}
 	if len(columns) == 0 {
@@ -70,10 +96,10 @@ func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revisio
 		return RowRevision{}, err
 	}
 	if wideRevisionDB(db.dbtype) {
-		return s.readEmbeddedRowRevision(ctx, root, policy.Shape, scope, revision, columns, aliases)
+		return s.readEmbeddedRowRevision(ctx, root, policy.Shape, scope, read, columns, aliases)
 	}
 	if db.dbtype == "mongodb" {
-		return s.readMongoRowRevision(ctx, root, policy.Shape, scope, revision, columns, aliases)
+		return s.readMongoRowRevision(ctx, root, policy.Shape, scope, read, columns, aliases)
 	}
 	key, err := db.qcodeCompiler.CompileRowKey(root, s.r.document.Fields[0].Args[0])
 	if err != nil {
@@ -85,10 +111,10 @@ func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revisio
 		binding, unscoped = scope, 0
 	}
 	ctx = context.WithValue(WithoutDataCache(ctx), mutationBindingsKey{}, map[string]any{
-		"@history_revision": revision, "@history_shape": policy.Shape,
+		"@history_revision": read.revision, "@history_shape": policy.Shape,
 		"@history_scope": binding, "@history_unscoped": unscoped,
 	})
-	stmt, err := db.psqlCompiler.CompileRevisionRead(root.Ti, key, columns)
+	stmt, err := db.psqlCompiler.CompileRevisionRead(root.Ti, key, columns, read.revision == "")
 	if err != nil {
 		return RowRevision{}, err
 	}
@@ -101,7 +127,7 @@ func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revisio
 		if db.dbtype == "redshift" && db.dbinfo.Version == 1 {
 			return RowRevision{}, ErrRevisionHistoryUnavailable
 		}
-		return s.readWarehouseRevision(ctx, root, querySQL, args, revision, aliases, columns)
+		return s.readWarehouseRevision(ctx, root, querySQL, args, read, aliases, columns)
 	case "sqlite", "postgres", "mysql", "mariadb", "mssql", "oracle":
 	default:
 		return RowRevision{}, fmt.Errorf("%w: %s history reads", ErrRevisionHistoryUnavailable, db.dbtype)
@@ -112,7 +138,7 @@ func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revisio
 	// Keep the stronger review transaction for confirmations that write.
 	var tx *sql.Tx
 	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
-		tx, err = db.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		tx, err = databaseBegin(ctx, db.db, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	} else {
 		tx, err = db.beginReviewedTransaction(ctx)
 	}
@@ -131,24 +157,24 @@ func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revisio
 	if !pointRowPresent(s.data, root.FieldName) {
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
-	records, err := tx.QueryContext(ctx, querySQL, args...)
+	records, err := databaseQuery(ctx, tx, querySQL, args...)
 	if err != nil {
 		return RowRevision{}, err
 	}
-	record, err := scanRowRevision(records, revision, aliases, columns)
+	record, err := scanRevisionRows(records, read, aliases, columns, "")
 	if err != nil {
 		return RowRevision{}, err
 	}
 	if !SourceAccessStillCurrent(ctx) {
 		return RowRevision{}, errUnavailableSourceTable
 	}
-	if err := tx.Commit(); err != nil {
+	if err := databaseCommit(ctx, tx); err != nil {
 		return RowRevision{}, err
 	}
 	return record, nil
 }
 
-func (s *gstate) readWarehouseRevision(ctx context.Context, root qcode.Select, history string, historyArgs []any, revision string, aliases []string, columns []sdata.DBColumn) (RowRevision, error) {
+func (s *gstate) readWarehouseRevision(ctx context.Context, root qcode.Select, history string, historyArgs []any, read revisionRead, aliases []string, columns []sdata.DBColumn) (RowRevision, error) {
 	if root.PartitionFilterRequired != "" {
 		return RowRevision{}, errors.New(root.PartitionFilterRequired)
 	}
@@ -160,11 +186,11 @@ func (s *gstate) readWarehouseRevision(ctx context.Context, root qcode.Select, h
 	// Positional warehouse binds follow SQL order. Both the authorized
 	// point read and the history lookup use the same statement snapshot.
 	query := "SELECT (" + strings.TrimSuffix(strings.TrimSpace(visible), ";") + ") AS gj_visible, gj_history.* FROM (" + history + ") gj_history"
-	rows, err := db.db.QueryContext(ctx, query, append(args, historyArgs...)...)
+	rows, err := databaseQuery(ctx, db.db, query, append(args, historyArgs...)...)
 	if err != nil {
 		return RowRevision{}, err
 	}
-	revisionRow, err := scanRevisionRows(rows, revision, aliases, columns, root.FieldName)
+	revisionRow, err := scanRevisionRows(rows, read, aliases, columns, root.FieldName)
 	if err != nil {
 		return RowRevision{}, err
 	}
@@ -177,7 +203,7 @@ func (s *gstate) readWarehouseRevision(ctx context.Context, root qcode.Select, h
 // Read the private history column in the same projection and from the same
 // row as the authorized selection. Only the requested snapshot fields can
 // leave this method; the original query cannot address the private column.
-func (s *gstate) readEmbeddedRowRevision(ctx context.Context, root qcode.Select, shape, scope, revision string, columns []sdata.DBColumn, aliases []string) (RowRevision, error) {
+func (s *gstate) readEmbeddedRowRevision(ctx context.Context, root qcode.Select, shape, scope string, read revisionRead, columns []sdata.DBColumn, aliases []string) (RowRevision, error) {
 	if root.SkipRender != qcode.SkipTypeNone {
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
@@ -209,10 +235,10 @@ func (s *gstate) readEmbeddedRowRevision(ctx context.Context, root qcode.Select,
 	if err := json.Unmarshal(rows[root.FieldName][0][rowHistoryColumn], &body); err != nil || body == "" {
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
-	return projectEmbeddedRevision([]byte(body), shape, scope, revision, columns, aliases)
+	return projectEmbeddedHistory([]byte(body), shape, scope, read, columns, aliases)
 }
 
-func projectEmbeddedRevision(body []byte, shape, scope, revision string, columns []sdata.DBColumn, aliases []string) (RowRevision, error) {
+func projectEmbeddedHistory(body []byte, shape, scope string, read revisionRead, columns []sdata.DBColumn, aliases []string) (RowRevision, error) {
 	var entries map[string]rowRevisionEntry
 	if err := json.Unmarshal(body, &entries); err != nil {
 		return RowRevision{}, fmt.Errorf("invalid revision history: %w", err)
@@ -225,6 +251,22 @@ func projectEmbeddedRevision(body []byte, shape, scope, revision string, columns
 			}
 		}
 		return json.Marshal(visible)
+	}
+	revision := read.revision
+	if revision == "" {
+		var latest revisionAtCandidates
+		for id, entry := range entries {
+			if entry.Shape != shape || entry.Scope != scope || entry.At.IsZero() || entry.At.After(read.at) || len(entry.After) == 0 {
+				continue
+			}
+			after, err := project(entry.After)
+			if err != nil {
+				return RowRevision{}, err
+			}
+			at := entry.At.UTC()
+			latest.add(RowRevision{Revision: id, Previous: entry.Previous, After: after, At: &at})
+		}
+		return latest.result()
 	}
 	if entry, ok := entries[revision]; ok && entry.Shape == shape && entry.Scope == scope {
 		before, err := project(entry.Before)
@@ -254,7 +296,7 @@ func projectEmbeddedRevision(body []byte, shape, scope, revision string, columns
 	return RowRevision{Revision: revision, After: before}, nil
 }
 
-func (s *gstate) readMongoRowRevision(ctx context.Context, root qcode.Select, shape, scope, revision string, columns []sdata.DBColumn, aliases []string) (RowRevision, error) {
+func (s *gstate) readMongoRowRevision(ctx context.Context, root qcode.Select, shape, scope string, read revisionRead, columns []sdata.DBColumn, aliases []string) (RowRevision, error) {
 	if root.SkipRender != qcode.SkipTypeNone {
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
@@ -283,7 +325,18 @@ func (s *gstate) readMongoRowRevision(ctx context.Context, root qcode.Select, sh
 	}
 	defer conn.Close()
 	var historyJSON []byte
-	err = conn.Raw(func(raw any) error {
+	err = databaseRaw(ctx, conn, func(raw any) error {
+		if read.revision == "" {
+			reader, ok := raw.(interface {
+				ReadDocumentRevisionAt(context.Context, string, []any, string, string, time.Time) ([]byte, error)
+			})
+			if !ok {
+				return ErrRevisionHistoryUnavailable
+			}
+			var err error
+			historyJSON, err = reader.ReadDocumentRevisionAt(ctx, query, args, shape, scope, read.at)
+			return err
+		}
 		reader, ok := raw.(interface {
 			ReadDocumentRevision(context.Context, string, []any, string, string, string) ([]byte, error)
 		})
@@ -291,7 +344,7 @@ func (s *gstate) readMongoRowRevision(ctx context.Context, root qcode.Select, sh
 			return ErrRevisionHistoryUnavailable
 		}
 		var err error
-		historyJSON, err = reader.ReadDocumentRevision(ctx, query, args, shape, scope, revision)
+		historyJSON, err = reader.ReadDocumentRevision(ctx, query, args, shape, scope, read.revision)
 		return err
 	})
 	if err != nil {
@@ -300,7 +353,7 @@ func (s *gstate) readMongoRowRevision(ctx context.Context, root qcode.Select, sh
 	if len(historyJSON) == 0 || !SourceAccessStillCurrent(ctx) {
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
-	return projectEmbeddedRevision(historyJSON, shape, scope, revision, columns, aliases)
+	return projectEmbeddedHistory(historyJSON, shape, scope, read, columns, aliases)
 }
 
 func (g *GraphJin) prepareRevisionSelection(ctx context.Context, query string, vars json.RawMessage, rc *RequestConfig) (*gstate, qcode.Select, error) {
@@ -353,16 +406,15 @@ func pointRowPresent(data []byte, name string) bool {
 	return len(row) > 0 && row[0] == '{'
 }
 
-func scanRowRevision(rows *sql.Rows, revision string, keys []string, columns []sdata.DBColumn) (RowRevision, error) {
-	return scanRevisionRows(rows, revision, keys, columns, "")
-}
-
-func scanRevisionRows(rows *sql.Rows, revision string, keys []string, columns []sdata.DBColumn, visibleRoot string) (RowRevision, error) {
+func scanRevisionRows(rows *sql.Rows, read revisionRead, keys []string, columns []sdata.DBColumn, visibleRoot string) (RowRevision, error) {
 	defer rows.Close()
+	revision := read.revision
+	var latest revisionAtCandidates
 	var nextBefore json.RawMessage
 	result := RowRevision{Revision: revision}
 	for rows.Next() {
 		var change, phase string
+		var timestamp any
 		var previous sql.NullString
 		values := make([]any, len(keys))
 		var visible []byte
@@ -370,7 +422,12 @@ func scanRevisionRows(rows *sql.Rows, revision string, keys []string, columns []
 		if visibleRoot != "" {
 			targets = append(targets, &visible)
 		}
-		targets = append(targets, &change, &previous, &phase)
+		targets = append(targets, &change, &previous)
+		if revision == "" {
+			targets = append(targets, &timestamp)
+		} else {
+			targets = append(targets, &phase)
+		}
 		for i := range values {
 			targets = append(targets, &values[i])
 		}
@@ -379,6 +436,17 @@ func scanRevisionRows(rows *sql.Rows, revision string, keys []string, columns []
 		}
 		if visibleRoot != "" && !pointRowPresent(visible, visibleRoot) {
 			return RowRevision{}, ErrRevisionHistoryUnavailable
+		}
+		var at time.Time
+		if revision == "" {
+			var err error
+			at, err = parseRevisionTimestamp(timestamp)
+			if err != nil {
+				return RowRevision{}, err
+			}
+			if at.After(read.at) || at.Before(latest.at) {
+				continue
+			}
 		}
 		row := make(map[string]any, len(keys))
 		for i, key := range keys {
@@ -399,6 +467,8 @@ func scanRevisionRows(rows *sql.Rows, revision string, keys []string, columns []
 			return RowRevision{}, err
 		}
 		switch {
+		case revision == "":
+			latest.add(RowRevision{Revision: change, Previous: previous.String, After: data, At: &at})
 		case change == revision && phase == "after":
 			result.After, result.Previous = data, previous.String
 		case change == revision && phase == "before":
@@ -413,6 +483,9 @@ func scanRevisionRows(rows *sql.Rows, revision string, keys []string, columns []
 	if err := rows.Err(); err != nil {
 		return RowRevision{}, err
 	}
+	if revision == "" {
+		return latest.result()
+	}
 	if len(result.After) == 0 {
 		result.After = nextBefore
 	}
@@ -420,4 +493,73 @@ func scanRevisionRows(rows *sql.Rows, revision string, keys []string, columns []
 		return RowRevision{}, ErrRevisionHistoryUnavailable
 	}
 	return result, nil
+}
+
+func parseRevisionTimestamp(value any) (time.Time, error) {
+	var input string
+	switch value := value.(type) {
+	case time.Time:
+		return value.UTC(), nil
+	case string:
+		input = value
+	case []byte:
+		input = string(value)
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05 -07:00", "2006-01-02 15:04:05"} {
+		if at, err := time.Parse(layout, input); err == nil {
+			return at.UTC(), nil
+		}
+	}
+	return time.Time{}, errors.New("invalid audit snapshot timestamp")
+}
+
+type revisionAtCandidates struct {
+	at        time.Time
+	rows      map[string]RowRevision
+	duplicate bool
+}
+
+func (c *revisionAtCandidates) add(row RowRevision) {
+	if c.rows == nil || row.At.After(c.at) {
+		c.at, c.rows, c.duplicate = *row.At, make(map[string]RowRevision), false
+	} else if row.At.Before(c.at) {
+		return
+	}
+	if _, exists := c.rows[row.Revision]; exists {
+		c.duplicate = true
+	}
+	c.rows[row.Revision] = row
+}
+
+func (c *revisionAtCandidates) result() (RowRevision, error) {
+	if len(c.rows) == 0 || c.duplicate {
+		return RowRevision{}, ErrRevisionHistoryUnavailable
+	}
+	// A database timestamp can have only one-second precision. Break ties
+	// by following predecessor tokens, never by arbitrary token ordering.
+	predecessors := make(map[string]bool, len(c.rows))
+	for _, row := range c.rows {
+		predecessors[row.Previous] = true
+	}
+	var latest RowRevision
+	for key, row := range c.rows {
+		if !predecessors[key] {
+			if latest.Revision != "" {
+				return RowRevision{}, ErrRevisionHistoryUnavailable
+			}
+			latest = row
+		}
+	}
+	key := latest.Revision
+	for range len(c.rows) {
+		row, ok := c.rows[key]
+		if !ok {
+			return RowRevision{}, ErrRevisionHistoryUnavailable
+		}
+		key = row.Previous
+	}
+	if _, cycle := c.rows[key]; cycle {
+		return RowRevision{}, ErrRevisionHistoryUnavailable
+	}
+	return latest, nil
 }

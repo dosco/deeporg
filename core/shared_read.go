@@ -174,9 +174,14 @@ func (db *dbContext) baseRelation(ctx context.Context, t sdata.DBTable) bool {
 }
 
 func (db *dbContext) baseRelationIn(ctx context.Context, t sdata.DBTable, tx *sql.Tx) bool {
-	query := db.db.QueryRowContext
+	var executor interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	} = db.db
 	if tx != nil {
-		query = tx.QueryRowContext
+		executor = tx
+	}
+	query := func(ctx context.Context, statement string, args ...any) rowScanner {
+		return databaseQueryRow(ctx, executor, statement, args...)
 	}
 	var one int
 	switch db.dbtype {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
@@ -260,6 +261,15 @@ func TestCoreDataFeaturesSQL(t *testing.T) {
 	if err != nil || view.Extensions == nil || view.Extensions.History == nil || !strings.Contains(string(view.Extensions.History.After), "old title") {
 		t.Fatalf("fluent history %+v %v", view, err)
 	}
+	past := gql.From("feature_revisions").ByID(1).Select("title", "note")
+	latest, err := past.HistoryAt(time.Now().UTC().Add(time.Minute)).Run(ctx, gj)
+	if err != nil || latest.Extensions == nil || latest.Extensions.History == nil || latest.Extensions.History.At == nil ||
+		!matchResultHas(t, latest, `"title":"new title"`, `"note":"old note"`) {
+		t.Fatalf("audit snapshot %+v: %v", latest, err)
+	}
+	if _, err := past.HistoryAt(time.Unix(0, 0)).Run(ctx, gj); !errors.Is(err, core.ErrRevisionHistoryUnavailable) {
+		t.Fatalf("unrecorded point returned history: %v", err)
+	}
 	editNote := row.Update(gql.Values{"note": "merged"})
 	if _, err := editNote.MergeFrom("start", []string{"title", "note"}).Run(ctx, gj); !errors.Is(err, core.ErrRevisionConflict) {
 		t.Fatalf("dependent field merge %v", err)
@@ -267,6 +277,14 @@ func TestCoreDataFeaturesSQL(t *testing.T) {
 	merged, err := editNote.MergeFrom("start").Run(ctx, gj)
 	if err != nil || !matchResultHas(t, merged, `"title":"new title"`, `"note":"merged"`) {
 		t.Fatalf("merge %+v: %v", merged, err)
+	}
+	if kind == "sqlite" {
+		exec("UPDATE _gj_revision_feature_revisions SET gj_at='2026-01-01 00:00:00' WHERE gj_previous='start'")
+		exec("UPDATE _gj_revision_feature_revisions SET gj_at='2026-02-01 00:00:00' WHERE gj_previous<>'start'")
+		previous, err := past.HistoryAt("2026-01-15T00:00:00Z").Run(ctx, gj)
+		if err != nil || !matchResultHas(t, previous, `"title":"new title"`, `"note":"old note"`) {
+			t.Fatalf("historical projection returned the current edit: %+v, %v", previous, err)
+		}
 	}
 	const once = `mutation Save @receipt(key:$key) {feature_jobs(id:1,update:{note:"once"},require_one:true){id}}`
 	for _, replay := range []bool{false, true} {

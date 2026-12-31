@@ -434,6 +434,7 @@ func graphQLHelpTopicRoutes() []HelpRoute {
 		{Need: "GraphJin query DSL, directives, aggregates, analytics, pagination", For: "query", FirstCall: `graphql_help(for: "query")`, DetailQuery: `query_catalog(id: "help:query")`},
 		{Need: "where operators and filter validation", For: "filters", FirstCall: `graphql_help(for: "filters")`, DetailQuery: `query_catalog(id: "help:filters")`},
 		{Need: "insert, update, upsert, delete, nested writes, preview/apply patterns", For: "mutations", FirstCall: `graphql_help(for: "mutations")`, DetailQuery: `query_catalog(id: "help:mutations")`},
+		{Need: "computed filters, audit snapshots, database budgets, and compensating actions", For: "data_operations", FirstCall: `graphql_help(for: "data_operations")`, DetailQuery: `query_catalog(id: "help:data_operations")`},
 		{Need: "saved queries and variable contracts", For: "saved_queries", FirstCall: `graphql_help(for: "saved_queries")`, DetailQuery: `query_catalog(id: "help:saved_queries")`},
 		{Need: "reusable GraphQL fragments", For: "fragments", FirstCall: `graphql_help(for: "fragments")`, DetailQuery: `query_catalog(id: "help:fragments")`},
 		{Need: "workflow discovery, variables, execution policy", For: "workflows", FirstCall: `graphql_help(for: "workflows")`, DetailQuery: `query_catalog(id: "help:workflows")`},
@@ -450,12 +451,13 @@ func graphQLHelpTopicRoutesFor(topic string) []HelpRoute {
 	if topic == "discovery" || topic == "mcp_tools" {
 		return graphQLHelpTopicRoutes()
 	}
+	var routes []HelpRoute
 	for _, route := range graphQLHelpTopicRoutes() {
-		if route.For == topic {
-			return []HelpRoute{route}
+		if route.For == topic || route.For == "data_operations" && (topic == "query" || topic == "filters" || topic == "mutations") {
+			routes = append(routes, route)
 		}
 	}
-	return nil
+	return routes
 }
 
 func graphQLHelpToolReplacements() []ToolReplaces {
@@ -501,6 +503,9 @@ func graphQLHelpReplacementsFor(topic string) []ToolReplaces {
 }
 
 func (s graphQLHelpSpec) catalogQuery() catalogGraphQLQuery {
+	if s.For == "data_operations" {
+		return catalogGraphQLQuery{ID: "help:data_operations", Limit: 1}
+	}
 	limit := s.Limit
 	if limit <= 0 {
 		limit = 25
@@ -553,6 +558,7 @@ var graphQLHelpTopicOrder = []string{
 	"query",
 	"filters",
 	"mutations",
+	"data_operations",
 	"saved_queries",
 	"fragments",
 	"workflows",
@@ -600,6 +606,7 @@ func graphQLHelpTopics() []string {
 
 func graphQLHelpSpecFor(topic string) (graphQLHelpSpec, bool) {
 	specs := map[string]graphQLHelpSpec{
+		"data_operations":  helpSpec("data_operations", "Read the GraphJin Core data operations guide.", "reusable data operations", []string{"help", "directive", "query_pattern"}, `query_catalog(id: "help:data_operations")`, nil),
 		"discovery":        helpSpec("discovery", "Start here when search intent is unclear. Goal-driven work should start with query_catalog(search: \"<user instruction>\").", "catalog discovery schema workflow query security mcp tools legacy", []string{"help", "entrypoint", "capability", "system_capability"}, `query_catalog(search: "<user instruction>")`, []string{`graphql_help(for: "discovery")`, `query_catalog(id: "help:mcp_tools")`, `query_catalog(where: { kind: { eq: "table" } })`}),
 		"mcp_tools":        helpSpec("mcp_tools", "Learn the tiny MCP surface and how removed legacy discovery tools map into catalog/help rows.", "mcp tools legacy discovery get_query_syntax get_catalog_card get_js_runtime_api fix_query_error", []string{"help", "capability", "system_capability", "entrypoint"}, `query_catalog(id: "help:mcp_tools")`, []string{`graphql_help(for: "query")`, `query_catalog(id: "help:query")`, `query_catalog(where: { kind: { in: ["capability", "system_capability"] } })`}),
 		"catalog":          helpSpec("catalog", "Use gj_catalog/query_catalog for discovery and query_catalog(id) for full item evidence.", "catalog detail evidence examples edges safety", []string{"help", "entrypoint", "capability", "system_capability"}, `query_catalog(id: "help:catalog")`, []string{`query_catalog(search: "join orders customers", where: { kind: { eq: "relationship" } })`}),

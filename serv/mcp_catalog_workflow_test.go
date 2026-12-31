@@ -151,6 +151,13 @@ func TestGraphQLHelpTopicsUseCatalogGraphQL(t *testing.T) {
 			foundHelp := false
 			for _, row := range out.CatalogRows {
 				if row.ID == wantID {
+					if topic == "data_operations" {
+						details, err := catalogCardDetails(row)
+						if err != nil || len(details) != 1 || !strings.HasPrefix(details[0].Content, "# Reusable data operations") ||
+							!strings.Contains(details[0].Content, "## Database guarantees") {
+							t.Fatalf("expected the full Core guide in MCP: %v", err)
+						}
+					}
 					foundHelp = true
 					break
 				}

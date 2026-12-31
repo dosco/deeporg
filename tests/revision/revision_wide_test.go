@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/dosco/graphjin/cassandradriver"
@@ -146,6 +147,10 @@ func TestWideRevisionUpdates(t *testing.T) {
 			snapshot, err := a.ReadRowRevision(ctx, point, nil, nil, first)
 			if err != nil || string(snapshot.Before) != `{"val":"old"}` || string(snapshot.After) != `{"val":"win"}` || snapshot.Previous != "start" {
 				t.Fatalf("revision snapshot %+v: %v", snapshot, err)
+			}
+			timed, err := a.ReadRowRevisionAt(ctx, `query {items(id:1){val}}`, nil, nil, time.Now().UTC().Add(time.Minute))
+			if err != nil || timed.Revision != first || string(timed.After) != `{"val":"win"}` {
+				t.Fatalf("timed revision snapshot %+v: %v", timed, err)
 			}
 			checkRevisionDirectives(t, ctx, a, "items", first, "start")
 			if _, err := a.MergeRow(ctx, point, nil, nil, "start", []byte(`{"val":"conflict"}`)); !errors.Is(err, core.ErrRevisionConflict) {

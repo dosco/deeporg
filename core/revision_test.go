@@ -7,9 +7,25 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
+
+func TestAuditSnapshotsWithEqualTimestamps(t *testing.T) {
+	at := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	var snapshots revisionAtCandidates
+	snapshots.add(RowRevision{Revision: "earlier-sort", Previous: "later-sort", At: &at})
+	snapshots.add(RowRevision{Revision: "later-sort", Previous: "base", At: &at})
+	got, err := snapshots.result()
+	if err != nil || got.Revision != "earlier-sort" {
+		t.Fatalf("same-time audit reconstruction: %+v %v", got, err)
+	}
+	snapshots.add(RowRevision{Revision: "branch", Previous: "later-sort", At: &at})
+	if _, err := snapshots.result(); !errors.Is(err, ErrRevisionHistoryUnavailable) {
+		t.Fatalf("ambiguous same-time audit history: %v", err)
+	}
+}
 
 func TestRevisionAccountScope(t *testing.T) {
 	if id, err := revisionAccountScope(t.Context()); err != nil || id != "" {

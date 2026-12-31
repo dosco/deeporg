@@ -277,6 +277,9 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 	if r.operation != qcode.QTSubscription {
 		return nil, errors.New("subscription: not a subscription query")
 	}
+	if databaseBudgetFrom(c) != nil {
+		return nil, errors.New("database call budgets apply to finite operations, not subscriptions")
+	}
 
 	// transactions not supported with subscriptions
 	if r.requestconfig != nil && r.requestconfig.Tx != nil {

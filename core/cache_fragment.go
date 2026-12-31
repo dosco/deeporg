@@ -61,7 +61,7 @@ func (s *gstate) fragmentCacheGet(
 		return nil, false
 	}
 	s.fragmentHits.Add(1)
-	if isStale && refresh != nil {
+	if isStale && refresh != nil && databaseBudgetFrom(ctx) == nil {
 		if refresher, ok := s.gj.responseCache.(SWRRefresherWithOptions); ok {
 			refresher.SubmitRefreshWithOptions(key, refresh)
 		} else if refresher, ok := s.gj.responseCache.(SWRRefresher); ok {
@@ -401,13 +401,13 @@ func selectSignature(sel *qcode.Select) string {
 
 func scanJSONRow(ctx context.Context, dbType string, conn *sql.Conn, tx *sql.Tx, query string, args []interface{}) ([]byte, error) {
 	var data []byte
-	var row *sql.Row
+	var row rowScanner
 	if tx != nil {
-		row = tx.QueryRowContext(ctx, query, args...)
+		row = databaseQueryRow(ctx, tx, query, args...)
 		return data, row.Scan(&data)
 	}
 	err := retryOperationForDB(ctx, dbType, func() error {
-		row = conn.QueryRowContext(ctx, query, args...)
+		row = databaseQueryRow(ctx, conn, query, args...)
 		return row.Scan(&data)
 	})
 	return data, err

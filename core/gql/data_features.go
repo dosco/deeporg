@@ -29,6 +29,12 @@ func (q Query) History(revision any) Query {
 	return q.OperationDirective("history", Arg("revision", Bind(revision)))
 }
 
+// HistoryAt returns the latest audit snapshot at or before an RFC3339 instant
+// as the query result. A time.Time value is serialized as RFC3339 by Bind.
+func (q Query) HistoryAt(instant any) Query {
+	return q.OperationDirective("history", Arg("as_of", Bind(instant)))
+}
+
 // Receipt commits a mutation with an authenticated retry key. Check
 // Result.Extensions.Receipt.Replay before using the returned data.
 func (q Query) Receipt(key any) Query {
@@ -118,12 +124,21 @@ func (q Query) Recoverable(coordinator string, key any) Query {
 // Budget bounds the number of roots and sets a deadline. Pass zero for an
 // omitted limit. A deadline may leave a nontransactional write ambiguous.
 func (q Query) Budget(maxRoots, timeoutMS int) Query {
+	return q.BudgetWithDatabaseCalls(maxRoots, timeoutMS, 0)
+}
+
+// BudgetWithDatabaseCalls bounds roots, the deadline and database dispatches.
+// Pass zero for each omitted limit.
+func (q Query) BudgetWithDatabaseCalls(maxRoots, timeoutMS, maxCalls int) Query {
 	var args []Argument
 	if maxRoots != 0 {
 		args = append(args, Arg("max_roots", maxRoots))
 	}
 	if timeoutMS != 0 {
 		args = append(args, Arg("timeout_ms", timeoutMS))
+	}
+	if maxCalls != 0 {
+		args = append(args, Arg("max_db_calls", maxCalls))
 	}
 	return q.OperationDirective("budget", args...)
 }

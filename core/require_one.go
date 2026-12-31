@@ -135,7 +135,7 @@ func (s *gstate) bindMatchCandidate(ctx context.Context, conn matchRowReader, bi
 	if err != nil {
 		return err
 	}
-	rows, err := conn.QueryContext(ctx, query, args...)
+	rows, err := databaseQuery(ctx, conn, query, args...)
 	if err != nil {
 		return err
 	}
@@ -219,7 +219,7 @@ func (s *gstate) executeMatch(ctx context.Context) (err error) {
 	if owned != nil {
 		return s.applyMatchStatements(ctx, db, owned, plan, bindings)
 	}
-	tx, err := db.db.BeginTx(ctx, matchTransactionOptions(db.dbtype))
+	tx, err := databaseBegin(ctx, db.db, matchTransactionOptions(db.dbtype))
 	if err != nil {
 		return err
 	}
@@ -255,7 +255,7 @@ func (s *gstate) applyMatchStatements(ctx context.Context, db *dbContext, tx *sq
 		// The SELECT holds a table metadata lock through commit. A storage
 		// engine change cannot invalidate this check before the write.
 		var engine string
-		err := tx.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", m.Ti.SQLSchema(), m.Ti.SQLName()).Scan(&engine)
+		err := databaseQueryRow(ctx, tx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", m.Ti.SQLSchema(), m.Ti.SQLName()).Scan(&engine)
 		if err != nil || !strings.EqualFold(engine, "InnoDB") {
 			return errors.New("require_one needs an InnoDB table")
 		}
@@ -271,11 +271,11 @@ func (s *gstate) applyMatchStatements(ctx context.Context, db *dbContext, tx *sq
 	var raw []byte
 	restore := qc.SoftDelete != nil && qc.SoftDelete.Restore
 	if m.Type == qcode.MTDelete && !restore {
-		if err := tx.QueryRowContext(ctx, readSQL, readArgs...).Scan(&raw); err != nil {
+		if err := databaseQueryRow(ctx, tx, readSQL, readArgs...).Scan(&raw); err != nil {
 			return err
 		}
 	}
-	result, err := tx.ExecContext(ctx, writeSQL, writeArgs...)
+	result, err := databaseExec(ctx, tx, writeSQL, writeArgs...)
 	if err != nil {
 		return err
 	}
@@ -292,7 +292,7 @@ func (s *gstate) applyMatchStatements(ctx context.Context, db *dbContext, tx *sq
 			return err
 		}
 		var stillMatches int
-		if err := tx.QueryRowContext(ctx, query, args...).Scan(&stillMatches); err != nil {
+		if err := databaseQueryRow(ctx, tx, query, args...).Scan(&stillMatches); err != nil {
 			return err
 		}
 		if stillMatches != 1 {
@@ -300,7 +300,7 @@ func (s *gstate) applyMatchStatements(ctx context.Context, db *dbContext, tx *sq
 		}
 	}
 	if m.Type == qcode.MTUpdate || restore {
-		if err := tx.QueryRowContext(ctx, readSQL, readArgs...).Scan(&raw); err != nil {
+		if err := databaseQueryRow(ctx, tx, readSQL, readArgs...).Scan(&raw); err != nil {
 			return err
 		}
 	}

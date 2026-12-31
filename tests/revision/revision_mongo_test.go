@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/mongodriver"
@@ -138,6 +139,12 @@ func mongoContract(t *testing.T, uri string, standalone bool) {
 	if err != nil || !strings.Contains(string(history.After), "win") || history.Previous != "start" {
 		t.Fatalf("MongoDB history: %+v, %v", history, err)
 	}
+	point := `query {items(id:1){val}}`
+	at := time.Now().UTC().Add(time.Minute)
+	snapshot, err := a.ReadRowRevisionAt(ctx, point, nil, nil, at)
+	if err != nil || snapshot.Revision != first || !strings.Contains(string(snapshot.After), "win") {
+		t.Fatalf("MongoDB timed history: %+v, %v", snapshot, err)
+	}
 	checkRevisionDirectives(t, ctx, a, "items", first, "start")
 	if _, err := a.MergeRow(ctx, selection, nil, nil, history.Previous, []byte(`{"val":"stale value"}`)); !errors.Is(err, core.ErrRevisionConflict) {
 		t.Fatalf("MongoDB stale merge: %v", err)
@@ -157,6 +164,9 @@ func mongoContract(t *testing.T, uri string, standalone bool) {
 	foreign := context.WithValue(ctx, core.IdentityVarsKey, map[string]any{"account_id": "account-a"})
 	if _, err := a.ReadRowRevision(foreign, selection, nil, nil, first); !errors.Is(err, core.ErrRevisionHistoryUnavailable) {
 		t.Fatalf("read another account's history: %v", err)
+	}
+	if _, err := a.ReadRowRevisionAt(foreign, point, nil, nil, at); !errors.Is(err, core.ErrRevisionHistoryUnavailable) {
+		t.Fatalf("read another account's timed history: %v", err)
 	}
 	vars, _ := json.Marshal(map[string]string{"r": second})
 	if _, err := b.GraphQL(foreign, `mutation {items(id:1,undo:$r){val}}`, vars, nil); !errors.Is(err, core.ErrRevisionConflict) {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -57,6 +58,9 @@ func retryOperationWithPolicy(c context.Context, policy retryPolicy, fn func() e
 
 		if err = fn(); err == nil {
 			return nil
+		}
+		if errors.Is(err, ErrDatabaseCallBudgetExceeded) {
+			return err
 		}
 
 		if policy.shouldRetry != nil && !policy.shouldRetry(err) {

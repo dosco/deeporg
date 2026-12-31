@@ -30,7 +30,7 @@ func (s *gstate) executeMongoMatch(ctx context.Context, bindings map[string]any)
 	defer conn.Close()
 
 	var standalone bool
-	err = conn.Raw(func(raw any) error {
+	err = databaseRaw(ctx, conn, func(raw any) error {
 		topology, ok := raw.(interface {
 			StandaloneRevisions(context.Context) (bool, error)
 		})
@@ -61,7 +61,7 @@ func (s *gstate) executeMongoMatch(ctx context.Context, bindings map[string]any)
 		}
 		return s.applyMongoMatch(ctx, conn, bindings, true)
 	} else {
-		tx, err := conn.BeginTx(ctx, nil)
+		tx, err := databaseBegin(ctx, conn, nil)
 		if err != nil {
 			return err
 		}
@@ -69,7 +69,7 @@ func (s *gstate) executeMongoMatch(ctx context.Context, bindings map[string]any)
 		if err := s.applyMongoMatch(ctx, tx, bindings, false); err != nil {
 			return err
 		}
-		err = tx.Commit()
+		err = databaseCommit(ctx, tx)
 		s.trackCacheWrite(ctx, db.name, qc)()
 		if err != nil {
 			s.data, s.dhash = nil, [32]byte{}
@@ -85,7 +85,7 @@ func (s *gstate) bindMongoCandidate(ctx context.Context, exec matchConnection, b
 		return err
 	}
 	var candidates []byte
-	if err := exec.QueryRowContext(ctx, find, args...).Scan(&candidates); err != nil {
+	if err := databaseQueryRow(ctx, exec, find, args...).Scan(&candidates); err != nil {
 		return err
 	}
 	var matched struct {
@@ -115,7 +115,7 @@ func (s *gstate) bindMongoCandidate(ctx context.Context, exec matchConnection, b
 }
 
 func mongoDocumentImageSupported(ctx context.Context, conn *sql.Conn) (supported bool, err error) {
-	err = conn.Raw(func(raw any) error {
+	err = databaseRaw(ctx, conn, func(raw any) error {
 		driver, ok := raw.(interface {
 			DocumentMatchImageSupported(context.Context) (bool, error)
 		})
@@ -149,7 +149,7 @@ func (s *gstate) applyStandaloneMongoMatch(ctx context.Context, conn *sql.Conn, 
 	var data []byte
 	var applied bool
 	before := qc.SType == qcode.QTDelete && (qc.SoftDelete == nil || !qc.SoftDelete.Restore)
-	err = conn.Raw(func(raw any) error {
+	err = databaseRaw(ctx, conn, func(raw any) error {
 		driver, ok := raw.(interface {
 			ApplyDocumentMatch(context.Context, string, []any, string, []any, bool) ([]byte, bool, error)
 		})
@@ -191,11 +191,11 @@ func (s *gstate) applyMongoMatch(ctx context.Context, exec matchConnection, bind
 	var raw []byte
 	restore := qc.SoftDelete != nil && qc.SoftDelete.Restore
 	if m.Type == qcode.MTDelete && !restore {
-		if err := exec.QueryRowContext(ctx, read, readArgs...).Scan(&raw); err != nil {
+		if err := databaseQueryRow(ctx, exec, read, readArgs...).Scan(&raw); err != nil {
 			return err
 		}
 	}
-	result, err := exec.ExecContext(ctx, write, writeArgs...)
+	result, err := databaseExec(ctx, exec, write, writeArgs...)
 	if err != nil {
 		if standalone {
 			s.trackCacheWrite(ctx, db.name, qc)()
@@ -213,7 +213,7 @@ func (s *gstate) applyMongoMatch(ctx context.Context, exec matchConnection, bind
 		s.trackCacheWrite(ctx, db.name, qc)()
 	}
 	if m.Type == qcode.MTUpdate || restore {
-		if err := exec.QueryRowContext(ctx, read, readArgs...).Scan(&raw); err != nil {
+		if err := databaseQueryRow(ctx, exec, read, readArgs...).Scan(&raw); err != nil {
 			return err
 		}
 	}
@@ -312,7 +312,7 @@ func (s *gstate) executeCassandraMatch(ctx context.Context) (err error) {
 	defer conn.Close()
 	var raw []byte
 	if plan.ReadBefore != nil {
-		if err := conn.QueryRowContext(ctx, read, args...).Scan(&raw); err != nil {
+		if err := databaseQueryRow(ctx, conn, read, args...).Scan(&raw); err != nil {
 			return err
 		}
 		if err := s.guardCassandraPreimage(ctx, plan.ReadBefore, raw, key, compare); err != nil {
@@ -323,7 +323,7 @@ func (s *gstate) executeCassandraMatch(ctx context.Context) (err error) {
 		return errUnavailableSourceTable
 	}
 	attempted := false
-	err = conn.Raw(func(raw any) error {
+	err = databaseRaw(ctx, conn, func(raw any) error {
 		driver, ok := raw.(revisionRowConn)
 		if !ok {
 			return errors.New("Cassandra driver does not implement conditional row writes")
@@ -358,7 +358,7 @@ func (s *gstate) executeCassandraMatch(ctx context.Context) (err error) {
 		return err
 	}
 	if plan.ReadBefore == nil {
-		if err := conn.QueryRowContext(ctx, read, args...).Scan(&raw); err != nil {
+		if err := databaseQueryRow(ctx, conn, read, args...).Scan(&raw); err != nil {
 			return err
 		}
 	}

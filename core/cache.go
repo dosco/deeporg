@@ -62,7 +62,7 @@ func runCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Conte
 	if rollback {
 		return tx.Rollback()
 	}
-	err := tx.Commit()
+	err := databaseCommit(ctx, tx)
 	pending.mu.Lock()
 	defer pending.mu.Unlock()
 	for _, invalidate := range pending.writes {

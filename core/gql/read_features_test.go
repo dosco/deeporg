@@ -3,6 +3,7 @@ package gql_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,28 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
+
+func TestDatabaseBudgetRollsBackGuardedMutation(t *testing.T) {
+	engine, db, ctx := fixture(t)
+	update := gql.From("orders").ByID(1).Require(gql.Eq("status", "new"))
+	mutation := update.Update(gql.Values{"status": "closed"}).Returning("id")
+	limited, err := core.WithDatabaseCallBudget(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := mutation.BudgetWithDatabaseCalls(1, 0, 100).Run(limited, engine)
+	if !errors.Is(err, core.ErrDatabaseCallBudgetExceeded) || response == nil || len(response.Errors) != 1 ||
+		response.Errors[0].Extensions["code"] != "DATABASE_CALL_BUDGET_EXCEEDED" {
+		t.Fatalf("parent budget was not enforced: %+v %v", response, err)
+	}
+	var status string
+	if err := db.QueryRow("SELECT status FROM orders WHERE id=1").Scan(&status); err != nil || status != "new" {
+		t.Fatalf("budgeted mutation left status %q: %v", status, err)
+	}
+	if _, err := mutation.BudgetWithDatabaseCalls(1, 0, 100).Run(ctx, engine); err != nil {
+		t.Fatalf("guarded mutation with adequate budget: %v", err)
+	}
+}
 
 func TestTemporalAndComputed(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
@@ -40,7 +63,8 @@ func TestTemporalAndComputed(t *testing.T) {
 	limited := core.WithRequestAccess(context.WithValue(t.Context(), core.UserIDKey, 1), core.RequestAccess{
 		Role: "limited", Sources: map[string]bool{"main": false},
 	})
-	for _, query := range []string{`query { ledger { id total } }`, `query { ledger(as_of: 10) { id } }`} {
+	for _, query := range []string{`query { ledger { id total } }`, `query { ledger(as_of: 10) { id } }`,
+		`query { ledger(where: {total: {gt: 10}}) { id } }`} {
 		if _, err := engine.GraphQL(limited, query, nil, nil); err == nil {
 			t.Errorf("restricted caller read a hidden column through %s", query)
 		}
@@ -68,6 +92,14 @@ func TestTemporalAndComputed(t *testing.T) {
 		if err != nil || string(r.Data) != tc.want {
 			t.Fatalf("at %d got %+v, want %s: %v", tc.at, r, tc.want, err)
 		}
+	}
+	filtered, err := gql.From("ledger").Select("id").
+		Where(gql.Gte("total", gql.Bind(20)), gql.Lt("total", 21)).Run(t.Context(), engine)
+	if err != nil || string(filtered.Data) != `{"ledger":[{"id":2}]}` {
+		t.Fatalf("computed filter: %+v, %v", filtered, err)
+	}
+	if _, err := engine.GraphQL(t.Context(), `query { ledger(where: {total: {like: "20"}}) { id } }`, nil, nil); err == nil {
+		t.Fatal("computed filter accepted a text operator")
 	}
 }
 

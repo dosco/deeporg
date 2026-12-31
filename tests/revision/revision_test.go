@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/tests/v4/hostedemu"
@@ -223,6 +224,11 @@ func TestRevisionUpdates(t *testing.T) {
 	audit, err := a.ReadRowRevision(ctx, selection, nil, nil, rev)
 	if err != nil || !strings.Contains(string(audit.Before), "initial") || !strings.Contains(string(audit.After), val) {
 		t.Fatalf("read current audit: %+v, %v", audit, err)
+	}
+	point := "query { " + name + "(id:1) { val } }"
+	snapshot, err := a.ReadRowRevisionAt(ctx, point, nil, nil, time.Now().UTC().Add(time.Minute))
+	if err != nil || snapshot.Revision != rev || snapshot.At == nil || !strings.Contains(string(snapshot.After), val) {
+		t.Fatalf("read timed audit: %+v, %v", snapshot, err)
 	}
 	checkRevisionDirectives(t, ctx, a, name, rev, "initial-revision")
 	if _, err := a.MergeRow(ctx, selection, nil, nil, "initial-revision", []byte(`{"val":"stale addition"}`)); !errors.Is(err, core.ErrRevisionConflict) {

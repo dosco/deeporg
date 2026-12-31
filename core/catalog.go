@@ -2,12 +2,16 @@ package core
 
 import (
 	"context"
+	_ "embed"
 	"sort"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4/internal/catalog"
 	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
+
+//go:embed DATA_OPERATIONS.md
+var dataOperationsGuide string
 
 type CatalogSnapshot catalog.Snapshot
 type CatalogCard = catalog.Card
@@ -152,6 +156,7 @@ func CatalogSourceRevisions(md *MetadataSnapshot, conf *Config, opts CatalogBuil
 }
 
 func catalogBuildOptionsFromConfig(conf *Config, opts CatalogBuildOptions) CatalogBuildOptions {
+	opts.DataOperationsGuide = dataOperationsGuide
 	if conf != nil && len(opts.Sources) == 0 {
 		opts.Sources = catalogSourcesFromConfig(conf)
 	}

@@ -105,3 +105,25 @@ func (co *Compiler) compileComputed(sel *Select, name string, args []graph.Arg) 
 	return Function{Name: name, Func: sdata.DBFunction{Type: "numeric"},
 		Args: []Arg{{Type: ArgTypeExpr, Expr: expr}}}, true, err
 }
+
+func (ast *aexpst) computedField(table sdata.DBTable, name string) bool {
+	if !ast.computed {
+		return false
+	}
+	_, ok := ast.co.c.Computed[[2]string{table.Schema, table.Name}][name]
+	return ok
+}
+
+func validateComputedComparison(ex *Exp) error {
+	switch ex.Op {
+	case OpIsNull, OpIsNotNull:
+		if ex.Right.ValType == ValBool {
+			return nil
+		}
+	case OpEquals, OpNotEquals, OpGreaterThan, OpGreaterOrEquals, OpLesserThan, OpLesserOrEquals:
+		if ex.CastType == "" && (ex.Right.ValType == ValNum || ex.Right.ValType == ValVar) {
+			return nil
+		}
+	}
+	return fmt.Errorf("computed field %q requires a numeric comparison or a null check", ex.Left.Col.Name)
+}

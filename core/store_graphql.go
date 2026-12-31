@@ -129,7 +129,7 @@ func (s StoreStatement) Row(ctx context.Context, db interface {
 	if err != nil {
 		return storeScannerError{err}
 	}
-	return db.QueryRowContext(ctx, s.query, v...)
+	return databaseQueryRow(ctx, db, s.query, v...)
 }
 func (s StoreStatement) Query(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -138,7 +138,7 @@ func (s StoreStatement) Query(ctx context.Context, db interface {
 	if err != nil {
 		return nil, err
 	}
-	return db.QueryContext(ctx, s.query, v...)
+	return databaseQuery(ctx, db, s.query, v...)
 }
 
 type storeExecer = interface {
@@ -150,7 +150,7 @@ func (s StoreStatement) Exec(ctx context.Context, db storeExecer, args ...any) (
 	if err != nil {
 		return nil, err
 	}
-	return db.ExecContext(ctx, s.query, v...)
+	return databaseExec(ctx, db, s.query, v...)
 }
 
 // ExecRevision runs a trusted single-row update. The document must match the

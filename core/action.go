@@ -22,6 +22,9 @@ type Action struct {
 	Document    Document
 	Variables   json.RawMessage
 	Checks      []MutationCheck
+	// Compensations maps each root alias of a recoverable action to a guarded
+	// mutation on that root's source. The mutations use the action inputs.
+	Compensations map[string]CompensatingMutation
 }
 
 type registeredAction struct {
@@ -39,6 +42,11 @@ func OptionSetActions(actions ...Action) Option {
 		snapshot[i].Arguments = slices.Clone(snapshot[i].Arguments)
 		snapshot[i].Checks = slices.Clone(snapshot[i].Checks)
 		snapshot[i].Variables = slices.Clone(snapshot[i].Variables)
+		snapshot[i].Compensations = maps.Clone(snapshot[i].Compensations)
+		for name, undo := range snapshot[i].Compensations {
+			undo.Variables = slices.Clone(undo.Variables)
+			snapshot[i].Compensations[name] = undo
+		}
 	}
 	return func(e *graphjinEngine) error {
 		if e.actions == nil {
@@ -59,11 +67,13 @@ func OptionSetActions(actions ...Action) Option {
 					return fmt.Errorf("action %q variables: %w", spec.Name, err)
 				}
 			}
-			isAtomic := false
+			isAtomic, recoverable := false, false
 			for _, dir := range op.Directives {
 				switch dir.Name {
 				case "atomic":
 					isAtomic = true
+				case "recover":
+					recoverable = true
 				case "action":
 					return fmt.Errorf("action %q cannot invoke another action", spec.Name)
 				}
@@ -74,8 +84,11 @@ func OptionSetActions(actions ...Action) Option {
 					roots++
 				}
 			}
-			if roots == 0 || roots > 1 && !isAtomic {
-				return fmt.Errorf("action %q requires @atomic for multiple roots", spec.Name)
+			if roots == 0 || roots > 1 && !isAtomic && !recoverable {
+				return fmt.Errorf("action %q requires @atomic or @recover for multiple roots", spec.Name)
+			}
+			if err := validateCompensations(spec, op, recoverable, roots); err != nil {
+				return err
 			}
 			if err := validateActionChecks(spec, isAtomic); err != nil {
 				return fmt.Errorf("action %q: %w", spec.Name, err)
@@ -170,6 +183,9 @@ func (s *gstate) runAction(ctx context.Context, maxRoots int) error {
 	}
 	if action.transition != nil {
 		ctx = context.WithValue(ctx, stateTransitionKey{}, action.transition)
+	}
+	if len(action.spec.Compensations) != 0 {
+		ctx = context.WithValue(ctx, actionCompensationsKey{}, action.spec.Compensations)
 	}
 	res, err := s.gj.queryWithResult(ctx, req)
 	s.dataExtensions = res.Extensions

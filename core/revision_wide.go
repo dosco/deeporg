@@ -184,7 +184,7 @@ func (s *gstate) executeRowRevision(ctx context.Context, seen, next, scope strin
 	if keepLog {
 		cols = append(cols, rowHistoryColumn)
 	}
-	err = conn.Raw(func(rawConn any) error {
+	err = databaseRaw(ctx, conn, func(rawConn any) error {
 		d, ok := rawConn.(revisionRowConn)
 		if !ok {
 			return errors.New("database driver does not implement conditional row writes")
@@ -313,7 +313,7 @@ func (s *gstate) executeRowRevision(ctx context.Context, seen, next, scope strin
 		return err
 	}
 	var data []byte
-	if err := conn.QueryRowContext(ctx, step.SQL, ar.values...).Scan(&data); err != nil {
+	if err := databaseQueryRow(ctx, conn, step.SQL, ar.values...).Scan(&data); err != nil {
 		return err
 	}
 	s.data, s.dhash, err = encryptResultFragment(data, s.gj.printFormat, s.gj.encryptionKey)

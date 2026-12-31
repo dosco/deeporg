@@ -943,6 +943,9 @@ func (s *gstate) execute(c context.Context) (err error) {
 	parts := dialect.SplitQuery(cs.st.sql)
 
 	if len(parts) > 1 {
+		if databaseBudgetFrom(c) != nil && s.r.operation == qcode.QTMutation && s.tx() == nil {
+			return errors.New("database call budgets require a transaction for multi-statement mutations")
+		}
 		conn, openErr := s.openSQLConnection(c)
 		if openErr != nil {
 			return openErr
@@ -1172,10 +1175,10 @@ func (s *gstate) executeScript(
 				var rows *sql.Rows
 				var err1 error
 				if tx != nil {
-					rows, err1 = tx.QueryContext(c1, stmt, stmtArgs...)
+					rows, err1 = databaseQuery(c1, tx, stmt, stmtArgs...)
 				} else {
 					err1 = retryOperationForDB(c1, dbType, func() (err2 error) {
-						rows, err2 = conn.QueryContext(c1, stmt, stmtArgs...)
+						rows, err2 = databaseQuery(c1, conn, stmt, stmtArgs...)
 						return
 					})
 				}
@@ -1226,21 +1229,21 @@ func (s *gstate) executeScript(
 						insertSQL := ib.String()
 
 						if tx != nil {
-							_, err = tx.ExecContext(c1, insertSQL)
+							_, err = databaseExec(c1, tx, insertSQL)
 						} else {
-							_, err = conn.ExecContext(c1, insertSQL)
+							_, err = databaseExec(c1, conn, insertSQL)
 						}
 					}
 				}
 			} else if isReturning || isSelect {
 				// Statement returns data (e.g. INSERT ... RETURNING or SELECT ...)
-				var row *sql.Row
+				var row rowScanner
 				if tx != nil {
-					row = tx.QueryRowContext(c1, stmt, stmtArgs...)
+					row = databaseQueryRow(c1, tx, stmt, stmtArgs...)
 					err = row.Scan(&data)
 				} else {
 					err = retryOperationForDB(c1, dbType, func() (err1 error) {
-						row = conn.QueryRowContext(c1, stmt, stmtArgs...)
+						row = databaseQueryRow(c1, conn, stmt, stmtArgs...)
 						return row.Scan(&data)
 					})
 				}
@@ -1248,10 +1251,10 @@ func (s *gstate) executeScript(
 			} else {
 				// Intermediate statement: Use Exec
 				if tx != nil {
-					_, err = tx.ExecContext(c1, stmt, stmtArgs...)
+					_, err = databaseExec(c1, tx, stmt, stmtArgs...)
 				} else {
 					err = retryOperationForDB(c1, dbType, func() (err1 error) {
-						_, err1 = conn.ExecContext(c1, stmt, stmtArgs...)
+						_, err1 = databaseExec(c1, conn, stmt, stmtArgs...)
 						return
 					})
 				}
@@ -1349,10 +1352,10 @@ func (s *gstate) setLocalUserID(c context.Context, conn *sql.Conn) error {
 		id = strconv.FormatInt(v, 10)
 	}
 	if tx := s.tx(); tx != nil {
-		_, err := tx.ExecContext(c, q, id)
+		_, err := databaseExec(c, tx, q, id)
 		return err
 	}
-	_, err := conn.ExecContext(c, q, id)
+	_, err := databaseExec(c, conn, q, id)
 	return err
 }
 

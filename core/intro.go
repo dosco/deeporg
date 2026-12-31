@@ -937,6 +937,27 @@ func (in *Introspection) addWhereType(table sdata.DBTable, ft *FullType) {
 			Type:        newTypeRef("", ft, nil),
 		})
 	}
+	if in.compiler != nil && in.schema.DBType() != "cassandra" && in.schema.DBType() != "mongodb" && in.schema.DBType() != "clickhouse" {
+		var role string
+		if in.metadata != nil {
+			role = in.metadata.role
+		}
+		fields := in.compiler.ComputedFields(table.Schema, table.Name, role)
+		if len(fields) != 0 {
+			computed := FullType{Kind: "INPUT_OBJECT", Name: "ComputedNumericExpression"}
+			for _, op := range []string{"eq", "neq", "gt", "gte", "lt", "lte"} {
+				computed.InputFields = append(computed.InputFields, InputValue{Name: op, Type: newTypeRef("", "Float", nil)})
+			}
+			computed.InputFields = append(computed.InputFields, InputValue{Name: "is_null", Type: newTypeRef("", "Boolean", nil)})
+			in.addType(computed)
+			for _, name := range fields {
+				ty.InputFields = append(ty.InputFields, InputValue{
+					Name: in.getName(name), Description: "Computed numeric field for read filters.",
+					Type: newTypeRef("", computed.Name, nil),
+				})
+			}
+		}
+	}
 	in.addType(ty)
 	ft.addArg("where", newTypeRef("", ty.Name, nil))
 }

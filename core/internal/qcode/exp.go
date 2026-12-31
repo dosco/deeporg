@@ -18,6 +18,7 @@ type aexpst struct {
 	ti       sdata.DBTable
 	edge     string
 	savePath bool
+	computed bool
 }
 
 type aexp struct {
@@ -33,7 +34,7 @@ func (co *Compiler) compileBaseExpNode(edge string,
 	node *graph.Node,
 	savePath bool,
 ) (*Exp, bool, error) {
-	return co.compileExpNode(edge, ti, st, node, savePath, -1)
+	return co.compileExpNode(edge, ti, st, node, savePath, -1, false)
 }
 
 func (co *Compiler) compileExpNode(
@@ -43,6 +44,7 @@ func (co *Compiler) compileExpNode(
 	node *graph.Node,
 	savePath bool,
 	selID int32,
+	computed bool,
 ) (*Exp, bool, error) {
 	if node == nil || len(node.Children) == 0 {
 		return nil, false, errors.New("invalid argument value")
@@ -56,6 +58,7 @@ func (co *Compiler) compileExpNode(
 		ti:       ti,
 		edge:     edge,
 		savePath: savePath,
+		computed: computed,
 	}
 
 	var root *Exp
@@ -179,7 +182,8 @@ func (ast *aexpst) parseNode(av aexp, node *graph.Node, selID int32) (*Exp, erro
 			// Several operators on a column are an implicit AND. Compile each
 			// through the single-operator path so type checks, references, and
 			// authorization retain the same behavior as an explicit AND.
-			if _, err := av.ti.GetColumn(ast.co.ParseName(name)); err == nil {
+			column := ast.co.ParseName(name)
+			if _, err := av.ti.GetColumn(column); err == nil || ast.computedField(av.ti, column) {
 				for _, child := range node.Children {
 					if ok, _ := ast.isOperator(child.Name); !ok {
 						return nil, fmt.Errorf("[Where] unknown operator: %s", child.Name)
@@ -955,6 +959,16 @@ func (ast *aexpst) processColumn(av aexp, ex *Exp, node *graph.Node, selID int32
 
 	col, err := av.ti.GetColumn(nn)
 	if err != nil {
+		if ast.computedField(av.ti, nn) {
+			projection, _, err := ast.co.compileComputed(&Select{Ti: av.ti}, nn, nil)
+			if err != nil {
+				return false, err
+			}
+			ex.Left.ID = selID
+			ex.LeftExpr = projection.Args[0].Expr
+			ex.Left.Col = sdata.DBColumn{Name: nn, Type: "numeric", Table: av.ti.Name, Schema: av.ti.Schema}
+			return true, nil
+		}
 		// Check if this might be a JSON path using underscore syntax (e.g., metadata_foo)
 		if strings.Contains(nn, "_") {
 			parts := strings.SplitN(nn, "_", 2)
@@ -1135,7 +1149,7 @@ func (ast *aexpst) processNestedTable(av aexp, ex *Exp, node *graph.Node) (bool,
 	// being misinterpreted as relationship joins when they match a table name.
 	if node.Name != "" {
 		nn := ast.co.ParseName(node.Name)
-		if _, colErr := ti.GetColumn(nn); colErr == nil {
+		if _, colErr := ti.GetColumn(nn); colErr == nil || ast.computedField(ti, nn) {
 			return false, nil
 		}
 	}
@@ -1165,7 +1179,7 @@ func (ast *aexpst) processNestedTable(av aexp, ex *Exp, node *graph.Node) (bool,
 		// from being resolved as joins to salesterritory when used in nested
 		// WHERE filters like: { salesorderheader: { territoryid: { eq: 1 } } }
 		if prevTable, findErr := ast.co.s.Find(prevSchema, prev); findErr == nil {
-			if _, colErr := prevTable.GetColumn(curr); colErr == nil {
+			if _, colErr := prevTable.GetColumn(curr); colErr == nil || ast.computedField(prevTable, curr) {
 				break
 			}
 		}

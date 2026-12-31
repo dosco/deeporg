@@ -18,6 +18,7 @@ type Snapshot struct {
 }
 
 type BuildOptions struct {
+	DataOperationsGuide    string       `json:"-"`
 	Sources                []Source     `json:"sources,omitempty"`
 	Workflows              []Workflow   `json:"workflows,omitempty"`
 	Fragments              []Fragment   `json:"fragments,omitempty"`

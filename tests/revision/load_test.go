@@ -112,6 +112,18 @@ func TestMutationDriverLoad(t *testing.T) {
 						actions = append(actions, checked)
 					}
 				}
+				for left, a := range sources {
+					for _, b := range sources[left+1:] {
+						if !hasActionChecks(a.kind) || !hasActionChecks(b.kind) {
+							continue
+						}
+						action, err := stressCompensationAction(a, b, keys)
+						if err != nil {
+							t.Fatal(err)
+						}
+						actions = append(actions, action)
+					}
+				}
 				conf := serv.CachingConfig{TTL: 900}
 				var cache serv.ResponseCache
 				var err error
@@ -424,6 +436,16 @@ func stressEdits(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, g
 		if hasComputed(s.kind) && !jsonFieldMatches(obj[s.nodes], "next_id", 2.0) {
 			t.Fatalf("computed result: %s", result.Data)
 		}
+		if hasComputed(s.kind) {
+			for _, threshold := range []int{2, 3} {
+				filtered := gql.From(s.nodes).ByID(1).Select("id").Where(gql.Gte("next_id", gql.Bind(threshold)))
+				got, err := filtered.Run(ctx, engines[1])
+				if err != nil || json.Unmarshal(got.Data, &obj) != nil ||
+					(threshold == 2) != jsonFieldMatches(obj[s.nodes], "id", 1.0) {
+					t.Fatalf("%s computed filter for %d: %+v %v", s.kind, threshold, got, err)
+				}
+			}
+		}
 		// The upper bound is exclusive. A plan that silently drops as_of
 		// would also return the expected row in the positive case above.
 		expired, err := gql.From(s.nodes).Where(gql.Eq("id", 1)).Select("id").AsOf(100).Run(ctx, engines[1])
@@ -666,7 +688,52 @@ func stressPair(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, ge
 	read(nil, false, true)
 	read(fresh, false, true)
 	checkCache(true)
+	budgeted := gql.Roots(
+		gql.From(a.nodes).Database(a.kind).As("left").ByID(b.index*keys+2).Select("id"),
+		gql.From(b.nodes).Database(b.kind).As("right").ByID(a.index*keys+2).Select("id"),
+	).Fresh()
+	if _, err := budgeted.BudgetWithDatabaseCalls(0, 0, 1).Run(ctx, engines[0]); !errors.Is(err, core.ErrDatabaseCallBudgetExceeded) {
+		t.Fatalf("one-call budget accepted two sources: %v", err)
+	}
+	if res, err := budgeted.BudgetWithDatabaseCalls(0, 0, 2).Run(ctx, engines[1]); err != nil || len(res.Data) == 0 {
+		t.Fatalf("two-call budget rejected two sources: %+v %v", res, err)
+	}
 	stressRecovery(t, ctx, engines, generation, a, b, keys)
+	if hasActionChecks(a.kind) && hasActionChecks(b.kind) {
+		stressCompensation(t, ctx, engines, generation, a, b, keys)
+	}
+}
+
+func stressCompensationAction(a, b loadSource, keys int) (core.Action, error) {
+	left := gql.From(a.nodes).Database(a.kind).ByID(b.index*keys + 2)
+	right := gql.From(b.nodes).Database(b.kind).ByID(a.index*keys + 2)
+	forward := gql.Roots(
+		left.As("reserve").Require(gql.Eq("val", "recovered")).Update(gql.Values{"val": "reserved"}).Returning("id"),
+		right.As("complete").Require(gql.Eq("val", "impossible")).Update(gql.Values{"val": "completed"}).Returning("id"),
+	).Recoverable(a.kind, gql.Param("key"))
+	return gql.CompensatingAction("compensate"+a.kind+b.kind, forward, map[string]gql.Query{
+		"reserve":  left.Require(gql.Eq("val", "reserved")).Update(gql.Values{"val": "recovered"}).Returning("id"),
+		"complete": right.Require(gql.Eq("val", "completed")).Update(gql.Values{"val": "recovered"}).Returning("id"),
+	}, "key")
+}
+
+func stressCompensation(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, generation *sync.RWMutex, a, b loadSource, keys int) {
+	t.Helper()
+	generation.Lock()
+	defer generation.Unlock()
+	for i, engine := range engines {
+		res, err := gql.Call(ctx, engine, "compensate"+a.kind+b.kind, gql.Vars{"key": "compensation:" + a.kind + ":" + b.kind})
+		if !errors.Is(err, core.ErrMatchCount) || res.Extensions == nil || len(res.Extensions.ChangeSetWrites) != 2 ||
+			res.Extensions.ChangeSetWrites[0].Compensation != core.SourceWriteApplied || res.Extensions.ChangeSetWrites[0].CompensationReplay != (i == 1) {
+			t.Fatalf("compensation replay=%t: %+v %v", i == 1, res, err)
+		}
+	}
+	left := gql.From(a.nodes).Database(a.kind).ByID(b.index*keys + 2).Select("val").Fresh()
+	res, err := left.Run(ctx, engines[1])
+	var data map[string]json.RawMessage
+	if err != nil || json.Unmarshal(res.Data, &data) != nil || !jsonFieldMatches(data[a.nodes], "val", "recovered") {
+		t.Fatalf("compensated row: %+v %v", res, err)
+	}
 }
 
 func stressRecovery(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, generation *sync.RWMutex, a, b loadSource, keys int) {

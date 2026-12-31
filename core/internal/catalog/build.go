@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -259,10 +260,24 @@ var helpTopics = []helpTopic{
 }
 
 func addHelp(out *Snapshot, opts BuildOptions) {
-	for _, topic := range helpTopics {
+	topics := helpTopics
+	if opts.DataOperationsGuide != "" {
+		topics = append(slices.Clip(topics), helpTopic{
+			Key: "data_operations", Title: "GraphJin Core data operations",
+			Summary:  "Use computed filters, audit snapshots, database call budgets, and compensating actions.",
+			Guide:    opts.DataOperationsGuide,
+			Search:   "reusable data operations audit history computed fields filtering budgets compensation recovery",
+			Kinds:    []string{"directive", "query_pattern", "mutation_pattern"},
+			Examples: []string{`query_catalog(id: "help:data_operations")`}, Next: []string{"query_catalog"},
+		})
+	}
+	for _, topic := range topics {
 		cardID := "help:" + topic.Key
 		queryJSON := helpQueryJSON(topic)
 		guide := helpGuide(topic)
+		if topic.Key == "data_operations" {
+			guide = topic.Guide
+		}
 		safety := topic.Safety
 		if safety == nil {
 			safety = map[string]any{"read_only": true, "catalog_backed": true}
