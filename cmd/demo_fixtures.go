@@ -136,6 +136,27 @@ default_limit: 50
 agent:
   display_currency: USD
 
+goal_planning:
+  actions:
+    - name: raiseOpenTicketToHigh
+      source: app
+      table: support_tickets
+      description: Raise an open ticket from normal to high severity.
+      require: {status: open, severity: normal}
+      set: {severity: high}
+    - name: raiseOpenTicketToUrgent
+      source: app
+      table: support_tickets
+      description: Raise an open ticket from high to urgent severity.
+      require: {status: open, severity: high}
+      set: {severity: urgent}
+    - name: flagAccountChurnRisk
+      source: app
+      table: accounts
+      description: Flag an active account for churn review.
+      require: {status: active}
+      set: {status: churn_risk}
+
 artifacts:
   locked: ["runbook"]
 

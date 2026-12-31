@@ -624,6 +624,99 @@
 			"type": "object",
 			"description": "Configuration for a database function"
 		},
+		"GoalActionConfig": {
+			"properties": {
+				"source": {
+					"type": "string"
+				},
+				"schema": {
+					"type": "string"
+				},
+				"table": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"description": {
+					"type": "string"
+				},
+				"require": {
+					"type": "object"
+				},
+				"set": {
+					"type": "object"
+				},
+				"cost": {
+					"type": "integer"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
+		},
+		"GoalPlanningConfig": {
+			"properties": {
+				"actions": {
+					"items": {
+						"$ref": "#/$defs/GoalActionConfig"
+					},
+					"type": "array"
+				},
+				"state_machines": {
+					"items": {
+						"$ref": "#/$defs/GoalStateMachineConfig"
+					},
+					"type": "array"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
+		},
+		"GoalStateMachineConfig": {
+			"properties": {
+				"source": {
+					"type": "string"
+				},
+				"schema": {
+					"type": "string"
+				},
+				"table": {
+					"type": "string"
+				},
+				"column": {
+					"type": "string"
+				},
+				"initial": {
+					"type": "string"
+				},
+				"transitions": {
+					"items": {
+						"$ref": "#/$defs/GoalTransitionConfig"
+					},
+					"type": "array"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
+		},
+		"GoalTransitionConfig": {
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"cost": {
+					"type": "integer"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
+		},
 		"IdentityConfig": {
 			"properties": {
 				"user_id_claim": {
@@ -2482,6 +2575,11 @@
 			"$ref": "#/$defs/AgentConfig",
 			"title": "GraphJin Agent Configuration",
 			"description": "Server-side GraphJin discovery/answer agent configuration"
+		},
+		"goal_planning": {
+			"$ref": "#/$defs/GoalPlanningConfig",
+			"title": "Goal Planning",
+			"description": "Installation-owned actions for desired-state planning on connected SQL sources."
 		},
 		"review_routes": {
 			"items": {

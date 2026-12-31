@@ -188,8 +188,8 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	verified, _ := ctx.Value(verifiedProposalKey{}).(bool)
 	goal, _ := args["propose_goal"].(bool)
 	if goal {
-		if verified || doc != nil || r.conf.ReadOnly || gjagent.ContainsMutationOperation(query) {
-			return nil, nil, errors.New("a goal proposal requires an interactive goal query and write access")
+		if r.conf.ReadOnly || !s.approvalsEnabled() || doc != nil && !strings.HasPrefix(id, documentApprovalPrefix) || gjagent.ContainsMutationOperation(query) {
+			return nil, nil, errors.New("a goal proposal requires a goal query, write access and owner approval")
 		}
 		if _, err := core.GoalTargets(query); err != nil {
 			return nil, nil, err
@@ -197,7 +197,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		ctx = withAgentCaller(ctx)
 		actions = []string{gjagent.CapabilityActionDataUpdate}
 	}
-	if verified {
+	if verified && !goal {
 		dataChange := len(actions) == 1 && (actions[0] == gjagent.CapabilityActionDataUpdate ||
 			actions[0] == gjagent.CapabilityActionDataInsert || actions[0] == gjagent.CapabilityActionDataDelete)
 		if doc != nil || !dataChange || len(gjagent.MutationRootFields(query)) != 1 {
@@ -257,6 +257,12 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		}
 		if len(plan.Steps) == 0 {
 			return map[string]any{"data": map[string]any{"goal": plan}}, nil, nil
+		}
+		origin := runOriginFrom(ctx).Origin
+		if verified || origin == approvalOriginRoutine || origin == approvalOriginContinuation {
+			if !s.goalEvidenceCurrent(ctx, namespace, plan, proofFrom(ctx)) {
+				return nil, nil, gjagent.ErrProposalEvidence
+			}
 		}
 		database, table = plan.Steps[0].Source, plan.Steps[0].Table
 	} else if watchChange {
@@ -331,7 +337,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		}
 	}
 
-	if doc != nil && (len(resultRows(out)) != 1 || intFromAny(preview["rows"]) != 1 || !core.SourceAccessStillCurrent(ctx)) {
+	if doc != nil && (!core.SourceAccessStillCurrent(ctx) || !goal && (len(resultRows(out)) != 1 || intFromAny(preview["rows"]) != 1)) {
 		return nil, nil, errDocumentAccess
 	}
 	summary := approvalSummary(actions, table, preview)
@@ -351,6 +357,15 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	expires := now.Add(s.approvalTTL())
 	actionsJSON, _ := json.Marshal(actions)
 	details := map[string]any{"text": summary, "table": table, "database": database, "actions": actions}
+	if goal {
+		if taskID, _ := ctx.Value(goalTaskKey{}).(string); taskID != "" {
+			pin, err := s.currentGoalTask(ctx, ownerID, accountID, taskID)
+			if err != nil {
+				return nil, nil, err
+			}
+			details["task"] = goalTaskBinding{ID: taskID, Pin: pin}
+		}
+	}
 	if digest != "" {
 		details["target_digest"] = digest
 	}
@@ -774,7 +789,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, fmt.Errorf("deciding an approval needs a signed-in user")
 	}
 	decision = strings.ToLower(strings.TrimSpace(decision))
-	resume := decision == "resume" && strings.HasPrefix(id, goalApprovalPrefix)
+	resume := decision == "resume"
 	if decision != "approve" && decision != "reject" && !resume {
 		return nil, fmt.Errorf("gj_approval requires approve, reject or resume for an interrupted goal")
 	}
@@ -785,7 +800,11 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if row == nil || stringMapValue(row, "id") != id || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
 		return nil, errApprovalNotFound
 	}
+	goal := isGoalApproval(row)
 	if resume {
+		if !goal {
+			return nil, fmt.Errorf("only an interrupted goal can be resumed")
+		}
 		if stringMapValue(row, "status") != approvalStatusApproved {
 			return nil, errApprovalDecided
 		}
@@ -803,11 +822,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
 		return s.decideConnector(ctx, row, decision)
 	}
-	goal := strings.HasPrefix(id, goalApprovalPrefix)
-	if goal && (isAgentCaller(ctx) || !s.approvalsEnabled() || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
-		return nil, errApprovalNotFound
-	}
-	if strings.HasPrefix(id, documentApprovalPrefix) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
+	if (goal || isDocumentApproval(id)) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
 		return nil, errApprovalNotFound
 	}
 	if strings.HasPrefix(id, maintenanceApprovalPrefix) {
@@ -823,7 +838,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		}
 		return settled, err
 	}
-	if strings.HasPrefix(id, documentApprovalPrefix) {
+	if isDocumentApproval(id) {
 		if err := s.checkDocumentApproval(ctx, row); err != nil {
 			return nil, err
 		}
@@ -845,6 +860,12 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	execCtx = withAgentCaller(execCtx)
 	if goal {
+		if binding := goalTaskFromApproval(row); binding.ID != "" {
+			pin, err := s.currentGoalTask(execCtx, ownerID, workAccountID(ctx), binding.ID)
+			if err != nil || pin != binding.Pin {
+				return nil, errApprovalStale
+			}
+		}
 		if err := s.goalPermitted(execCtx); err != nil {
 			return nil, err
 		}
@@ -953,7 +974,7 @@ func (s *graphjinService) claimApproval(ctx context.Context, row map[string]any)
 
 func (s *graphjinService) transitionApproval(ctx context.Context, row map[string]any, change approvalChange) (map[string]any, error) {
 	id := stringMapValue(row, "id")
-	bound := strings.HasPrefix(id, documentApprovalPrefix) || strings.HasPrefix(id, connectorApprovalPrefix)
+	bound := isDocumentApproval(id) || strings.HasPrefix(id, connectorApprovalPrefix)
 	final := change.status != approvalStatusApproved
 	pending := 0
 	if final && !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && change.status != approvalStatusExpired {

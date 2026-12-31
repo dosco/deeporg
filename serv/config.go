@@ -129,6 +129,9 @@ type Serv struct {
 	// Server-side GraphJin discovery/answer agent configuration
 	Agent AgentConfig `mapstructure:"agent" jsonschema:"title=GraphJin Agent Configuration"`
 
+	// Installation-owned actions for desired-state planning on connected SQL sources.
+	GoalPlanning GoalPlanningConfig `mapstructure:"goal_planning" json:"goal_planning" jsonschema:"title=Goal Planning"`
+
 	// Verified reviewer groups for the shared Inbox.
 	ReviewRoutes []ReviewRoute `mapstructure:"review_routes" jsonschema:"title=Human review destinations"`
 
@@ -671,6 +674,9 @@ func NewConfig(config, format string) (*Config, error) {
 		return nil, err
 	}
 	applyRuntimeModeDefaults(c)
+	if _, err := c.goalPlanningOptions(); err != nil {
+		return nil, err
+	}
 	if err := normalizeAgentConfig(c); err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +17,11 @@ import (
 )
 
 const documentApprovalPrefix = "apr_doc_"
+const legacyGoalDocumentApprovalPrefix = goalApprovalPrefix + "doc_"
+
+func isDocumentApproval(id string) bool {
+	return strings.HasPrefix(id, documentApprovalPrefix) || strings.HasPrefix(id, legacyGoalDocumentApprovalPrefix)
+}
 
 type documentSubmission struct {
 	Block     string         `json:"block"`
@@ -66,6 +72,12 @@ func (s *graphjinService) documentFormTarget(ctx context.Context, table string) 
 	}
 	target.Table = table
 	target.Key = schema.PrimaryKey
+	if s.approvalsEnabled() && s.conf().MCP.AllowMutations {
+		actions, _ := s.gj().Actions(ctx)
+		target.Goal = slices.ContainsFunc(actions, func(a core.ActionInfo) bool {
+			return len(a.Targets) == 1 && a.Targets[0] == (core.ActionTarget{Source: db, Schema: schema.Schema, Table: table})
+		})
+	}
 	for _, c := range schema.Columns {
 		if !c.Array {
 			target.Columns = append(target.Columns, c.Name)
@@ -119,7 +131,7 @@ func (s *graphjinService) checkDocumentForm(ctx context.Context, f gjagent.Docum
 		return target, errDocumentAccess
 	}
 	action := gjagent.CapabilityActionDataInsert
-	if f.Operation == "update" {
+	if f.Operation != "insert" {
 		action = gjagent.CapabilityActionDataUpdate
 	}
 	profile := s.agentCapabilityProfile(ctx)
@@ -140,7 +152,7 @@ type formAccess struct {
 func (s *graphjinService) documentFormContract(ctx context.Context, ns string, v documentView, sub *documentSubmission) (formAccess, error) {
 	var out formAccess
 	for _, b := range v.Document.Blocks {
-		if b.ID != sub.Block || b.Form == nil || b.Form.Operation != "update" {
+		if b.ID != sub.Block || b.Form == nil || b.Form.Operation == "insert" {
 			continue
 		}
 		f := *b.Form
@@ -206,10 +218,28 @@ func (s *graphjinService) documentMutation(ctx context.Context, v documentView, 
 		}
 		vars := map[string]any{"form_fields": fields}
 		ref := documentActionRef{v.Access.Grant, v.Document.DocumentRef, block}
-		q := gql.From(f.Table).Named("Form_" + documentHash(ref)[:24])
-		if f.Operation == "update" {
+		name := "Form_" + documentHash(ref)[:24]
+		q := gql.From(f.Table)
+		if f.Operation != "insert" {
 			vars["form_key"] = fields[t.Key]
 			delete(fields, t.Key)
+			if f.Operation == "goal" {
+				goal := gql.Goal(q.Database(s.gj().DefaultDatabase()).ByID(gql.Param("form_key")).Want(gql.Values(fields))).Named(name)
+				doc, raw, err := goal.Build(gql.Vars(vars))
+				if err != nil {
+					return "", nil, err
+				}
+				var bound map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &bound); err != nil {
+					return "", nil, err
+				}
+				for key, value := range bound {
+					if _, exists := vars[key]; !exists {
+						vars[key] = value
+					}
+				}
+				return doc.String(), vars, nil
+			}
 			q = q.Where(gql.Eq(t.Key, gql.Param("form_key"))).Update(gql.Param("form_fields"))
 		} else {
 			q = q.Insert(gql.Param("form_fields"))
@@ -220,7 +250,7 @@ func (s *graphjinService) documentMutation(ctx context.Context, v documentView, 
 				returns = append(returns, field.Column)
 			}
 		}
-		doc, _, err := q.Returning(returns...).Build(gql.Vars(vars))
+		doc, _, err := q.Named(name).Returning(returns...).Build(gql.Vars(vars))
 		if err != nil {
 			return "", nil, err
 		}
@@ -239,14 +269,14 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 	if !ok {
 		return empty, errDocumentAccess
 	}
-	id := documentApprovalPrefix + documentHash(workAccountID(ctx), owner, ns, sub.RequestID)
+	request := documentHash(workAccountID(ctx), owner, ns, sub.RequestID)
 	// Coalesce duplicate deliveries before preview. In particular, two SQLite
 	// rollback transactions can block each other. Each waiter must still
 	// reauthorize and compare the payload after waking. The unique approval
 	// row below also protects against retries across replicas and restarts.
 	done := make(chan struct{})
 	for {
-		other, loaded := s.documentSubmissions.LoadOrStore(id, done)
+		other, loaded := s.documentSubmissions.LoadOrStore(request, done)
 		if !loaded {
 			break
 		}
@@ -257,7 +287,7 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 		}
 	}
 	defer func() {
-		s.documentSubmissions.Delete(id)
+		s.documentSubmissions.Delete(request)
 		close(done)
 	}()
 	v, err := s.loadDocument(ctx, ns, c.DocumentRef)
@@ -272,9 +302,16 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 	if err != nil {
 		return empty, err
 	}
+	_, goalErr := core.GoalTargets(query)
+	goal := goalErr == nil
+	id := documentApprovalPrefix + request
 	raw, _ := json.Marshal(vars)
 	lookup := func() (documentActionReceipt, bool, error) {
 		row, err := s.approvalRow(ctx, id)
+		if err == nil && row == nil {
+			// A goal submitted by an earlier build keeps its existing decision.
+			row, err = s.approvalRow(ctx, legacyGoalDocumentApprovalPrefix+request)
+		}
 		if err != nil || row == nil {
 			return empty, false, err
 		}
@@ -294,7 +331,7 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 			return empty, false, errDocumentConflict
 		}
 		status := approvalStatus(row, time.Now())
-		return documentActionReceipt{ref, owner, status, stringMapValue(row, "decided_by"), gjagent.Approval{ID: id, Hash: hash, Query: query, Variables: vars, Summary: summary.Text, Preview: preview, Status: status, ExpiresAt: stringMapValue(row, "expires_at")}}, true, nil
+		return documentActionReceipt{ref, owner, status, stringMapValue(row, "decided_by"), gjagent.Approval{ID: stringMapValue(row, "id"), Hash: hash, Query: query, Variables: vars, Summary: summary.Text, Preview: preview, Result: approvalPublicResult(row), Status: status, ExpiresAt: stringMapValue(row, "expires_at")}}, true, nil
 	}
 	if r, found, err := lookup(); found || err != nil {
 		return r, err
@@ -310,13 +347,27 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 		return empty, err
 	}
 	ctx = withRunOrigin(withRunThread(ctx, "", ""), runOrigin{Origin: "document"})
-	_, _, submitErr := rt.(*serviceAgentRuntime).proposeBoundWrite(ctx, map[string]any{"query": query, "variables": vars, "namespace": ns}, id, &ref)
+	out, _, submitErr := rt.(*serviceAgentRuntime).proposeBoundWrite(ctx, map[string]any{"query": query, "variables": vars, "namespace": ns, "propose_goal": goal}, id, &ref)
 	// The approval primary key arbitrates concurrent deliveries and retries.
 	if r, found, err := lookup(); found || err != nil {
 		return r, err
 	}
 	if submitErr != nil {
 		return empty, submitErr
+	}
+	if result, ok := out.(map[string]any); ok && goal {
+		if data, ok := result["data"].(map[string]any); ok {
+			if plan, ok := data["goal"].(core.GoalPlan); ok {
+				switch plan.Status {
+				case "found":
+					return documentActionReceipt{documentActionRef: ref, Actor: owner, Status: "satisfied"}, nil
+				case "impossible":
+					return empty, errors.New("no permitted action sequence reaches the requested state")
+				default:
+					return empty, fmt.Errorf("goal planning stopped with status %s", plan.Status)
+				}
+			}
+		}
 	}
 	return empty, errors.New("the form submission could not be previewed")
 }

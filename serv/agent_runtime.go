@@ -204,6 +204,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	// The lead is an agent too: what it reads and writes through the store,
 	// and every question it delegates, runs as an agent's request.
 	ctx = withAgentCaller(ctx)
+	if req.TaskID != "" {
+		ctx = context.WithValue(ctx, goalTaskKey{}, req.TaskID)
+	}
 	if r.service != nil {
 		if err := r.service.ensureOperating(ctx, &req); err != nil {
 			return gjagent.Response{}, err
@@ -334,6 +337,7 @@ type agentCatalogResult struct {
 	Facets      map[string]int               `json:"facets,omitempty"`
 	Retrieval   *catalogRetrievalMetadata    `json:"retrieval,omitempty"`
 	Coverage    []agentCatalogCoverageGroup  `json:"coverage,omitempty"`
+	Actions     []core.ActionInfo            `json:"actions,omitempty"`
 	Next        any                          `json:"next,omitempty"`
 }
 
@@ -455,6 +459,9 @@ func (r *serviceAgentRuntime) queryCatalogSnapshot(ctx context.Context, snap *co
 		if err != nil {
 			return nil, err
 		}
+		if err := r.addCatalogActions(ctx, &detail); err != nil {
+			return nil, err
+		}
 		return r.service.catalogDefinitions(ctx, snap, detail)
 	}
 	if _, exists := args["ids"]; exists {
@@ -525,6 +532,31 @@ func (r *serviceAgentRuntime) queryCatalogSnapshot(ctx context.Context, snap *co
 		Retrieval:   retrievalPtr,
 		Next:        agentCatalogNextForQuery(q, result.Cards),
 	}, nil
+}
+
+func (r *serviceAgentRuntime) addCatalogActions(ctx context.Context, detail *agentCatalogResult) error {
+	tables := make(map[core.ActionTarget]bool)
+	for _, card := range detail.Cards {
+		if card.Kind == "table" {
+			tables[core.ActionTarget{Source: card.DatabaseName, Schema: card.SchemaName, Table: card.TableName}] = true
+		}
+	}
+	if r.conf.ReadOnly || !r.service.conf().MCP.AllowMutations || len(tables) == 0 {
+		return nil
+	}
+	actions, err := r.service.gj().Actions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, action := range actions {
+		for _, target := range action.Targets {
+			if tables[target] {
+				detail.Actions = append(detail.Actions, action)
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // agentCatalogCoverageNext turns the visible, already-filtered coverage union

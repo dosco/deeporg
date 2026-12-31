@@ -47,6 +47,7 @@ type Approval struct {
 	// Preview is what the write would change, from a dry run that was rolled
 	// back; Preview["available"] is false when the source cannot dry-run.
 	Preview   map[string]any `json:"preview,omitempty"`
+	Result    any            `json:"result,omitempty"`
 	ExpiresAt string         `json:"expires_at,omitempty"`
 	// Status is empty while the write waits for the user. A configured
 	// autonomy rule can decide it at once: "executed" (it ran; the proposal's

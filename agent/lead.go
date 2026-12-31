@@ -214,6 +214,8 @@ Skills include built-in guides and the user's preferred ways of doing recurring 
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. If the user explicitly asks to propose a data change for approval or verify its effect, call ask_graphjin with mode "propose" and a single precise change. Include its intended measurable outcome and time window in the question. This mode requires approval and a database check. Never retry a refused proposal as a direct write. A pending approval is not an outcome. When the service has scheduled verification, do not schedule another check-back for the same measurement. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
 
+const leadDesiredStateRules = `When a user wants specific business records to reach a state through permitted steps, describe the desired state and ask the data agent to plan from the current records and registered actions. Preserve the affected records, final values and required order. Use investigate mode for preview requests. Follow this turn's rules for changes when asking to hold a plan for approval. If the route is impossible, report that result. Core verifies the visible row state after execution. A linked task still uses its saved verification query on closure.`
+
 // leadUnattendedChangeRules are the rules for a turn nobody is watching that
 // may propose a change: a routine's, a check-back's, or the turn after one of
 // their changes was turned down.
@@ -247,8 +249,8 @@ If the request is ambiguous in a way the data cannot settle, ask the user one sh
 Reply concisely in GitHub-flavored markdown; use a table for multi-row results.`
 
 const (
-	leadInstructions           = leadInstructionsHead + "\n" + leadChangeRules + "\n" + leadInstructionsTail
-	leadUnattendedInstructions = leadInstructionsHead + "\n" + leadUnattendedChangeRules + "\n" + leadInstructionsTail
+	leadInstructions           = leadInstructionsHead + "\n" + leadChangeRules + "\n" + leadDesiredStateRules + "\n" + leadInstructionsTail
+	leadUnattendedInstructions = leadInstructionsHead + "\n" + leadUnattendedChangeRules + "\n" + leadDesiredStateRules + "\n" + leadInstructionsTail
 )
 
 const leadSignatureFields = `instruction:string "The user's message.",

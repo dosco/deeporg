@@ -24,6 +24,8 @@ type Root struct {
 	// alias when there is one).
 	Name string
 	Key  string
+	// Schema is the literal schema override on this root.
+	Schema string
 	// Limit is the literal limit, or -1 when the root sets none.
 	Limit int
 	// OrderBy lists the ordered fields in the order written.
@@ -84,6 +86,11 @@ func Inspect(query string) (Shape, error) {
 		root := Root{Name: f.Name, Key: f.Name, Limit: -1}
 		if f.Alias != "" {
 			root.Key = f.Alias
+		}
+		for _, d := range f.Directives {
+			if d.Name == "schema" && len(d.Args) == 1 && d.Args[0].Val.Type == graph.NodeStr {
+				root.Schema = d.Args[0].Val.Val
+			}
 		}
 		for _, arg := range f.Args {
 			switch arg.Name {

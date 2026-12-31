@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap"
 )
@@ -85,7 +87,24 @@ func bootPlainDemo(t *testing.T, project string, overrides ...string) string {
 // accounts rows together with the raw body, which carries any error.
 func queryDemoAccountHealth(t *testing.T, baseURL, query string) ([]demoAccountHealthRow, string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"query": query})
+	raw := queryPlainDemo(t, baseURL, map[string]any{"query": query})
+	var decoded struct {
+		Data struct {
+			Accounts []demoAccountHealthRow `json:"accounts"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("undecodable response: %s", raw)
+	}
+	return decoded.Data.Accounts, string(raw)
+}
+
+func queryPlainDemo(t *testing.T, baseURL string, args map[string]any) []byte {
+	t.Helper()
+	body, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request, err := http.NewRequest(http.MethodPost, baseURL+"/api/v1/graphql", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -101,15 +120,47 @@ func queryDemoAccountHealth(t *testing.T, baseURL, query string) ([]demoAccountH
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded struct {
+	return raw
+}
+
+func TestGoalPlainSaaSDemo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("embedded service integration")
+	}
+	project := t.TempDir()
+	if err := extractDefaultDemo(project); err != nil {
+		t.Fatal(err)
+	}
+	url := bootPlainDemo(t, project)
+	doc, vars, err := gql.Goal(
+		gql.From("support_tickets").As("alreadyUrgent").ByID(1).Want(gql.Values{"severity": "urgent"}),
+		gql.From("support_tickets").As("fromNormal").ByID(3).Want(gql.Values{"severity": "urgent"}),
+	).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := queryPlainDemo(t, url, map[string]any{"query": doc.String(), "variables": vars})
+	var result struct {
 		Data struct {
-			Accounts []demoAccountHealthRow `json:"accounts"`
+			Goal core.GoalPlan `json:"goal"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatalf("undecodable response: %s", raw)
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("undecodable goal preview: %s", raw)
 	}
-	return decoded.Data.Accounts, string(raw)
+	p := result.Data.Goal
+	if p.Status != "found" || p.Cost != 2 || len(p.Steps) != 2 ||
+		p.Steps[0].Action != "raiseOpenTicketToHigh" || p.Steps[1].Action != "raiseOpenTicketToUrgent" ||
+		p.Steps[0].Target != "fromNormal" || p.Steps[1].Target != "fromNormal" {
+		t.Fatalf("unexpected SaaS ticket route: %s", raw)
+	}
+	doc, vars, err = gql.From("support_tickets").ByID(3).Select("severity").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := queryPlainDemo(t, url, map[string]any{"query": doc.String(), "variables": vars}); !bytes.Contains(got, []byte(`"severity":"normal"`)) {
+		t.Fatalf("preview changed the ticket: %s", got)
+	}
 }
 
 // TestPlainDemoServesAccountHealthAPI pins that a demo booted outside the eval

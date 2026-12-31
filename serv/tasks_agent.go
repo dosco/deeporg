@@ -65,6 +65,9 @@ func (s *graphjinService) resolveAgentTaskContext(ctx context.Context, req *gjag
 	})
 	warm := make([]gjagent.Turn, 0, 1+len(rows)+len(req.History))
 	warm = append(warm, gjagent.Turn{Role: "user", Content: "Declared task goal: " + warmStart.Goal})
+	if jsonMapString(task, "verify_json") != "" {
+		warm = append(warm, gjagent.Turn{Role: "assistant", Content: "This task has a saved verification check. When asked to change business rows toward the task's desired state, propose the registered action route when applicable. Completing a plan does not prove the task outcome. The normal task closure runs the saved check."})
+	}
 	for _, row := range rows {
 		origin := stringMapValue(row, "origin")
 		role := "assistant"

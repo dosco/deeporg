@@ -1284,7 +1284,7 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 			field("query", "string", "GraphJin GraphQL query or mutation.", false),
 			field("variables", "json", "Optional variables object.", true),
 			field("namespace", "string", "Optional namespace override.", true),
-			field("propose_goal", "boolean", "For a desired row state, inspect each target then use query @goal with id and want. See graphql_help({id:\"language:directive.goal\"}). Set true only to hold the whole route for human approval. Omit to plan without writing. Never report a proposed step as applied.", true),
+			field("propose_goal", "boolean", "Use @goal when the user wants a specific state for existing rows and the route depends on registered actions. Inspect each table detail and its actions, then preview query @goal with id and want. See graphql_help({id:\"language:directive.goal\"}). Set true to hold a found route for human approval. Report already satisfied, impossible or limited plans accurately. Use a reviewed mutation for a specified direct edit, a named action for a specified operation, and an atomic change set for all-or-nothing writes. Never bypass an impossible goal by changing the same state directly.", true),
 			field("expect", "json", "Optional, for a data change: what it should achieve, so GraphJin can check later whether it worked. {query: a read query that measures it, path: dot path to one number in its result, op: gte|lte|eq|increase|decrease, value: number, within_hours: number}. increase and decrease compare with the number before the change.", true),
 		},
 		func(args map[string]ax.Value) (ax.Value, error) {

@@ -16,6 +16,20 @@ import (
 
 const goalApprovalPrefix = "apr_goal_"
 
+// Document submissions share one request-ID namespace. Recognize their plan
+// by the server-generated query, which the approval hash binds to the decision.
+func isGoalApproval(row map[string]any) bool {
+	id := stringMapValue(row, "id")
+	if strings.HasPrefix(id, goalApprovalPrefix) {
+		return true
+	}
+	if !strings.HasPrefix(id, documentApprovalPrefix) || strings.HasPrefix(id, maintenanceApprovalPrefix) {
+		return false
+	}
+	_, err := core.GoalTargets(stringMapValue(row, "query"))
+	return err == nil
+}
+
 // OptionSetGoalPlanning registers application actions and state machines with
 // Core on startup and reload. Pass nil for definitions already registered.
 func OptionSetGoalPlanning(actions []core.Action, machines []core.StateMachine, costs map[string]int) Option {
@@ -90,7 +104,7 @@ func goalOutcome(result core.GoalExecution, err error) (string, string, string) 
 }
 
 func goalFailureMessage(row map[string]any) string {
-	if strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) && stringMapValue(row, "status") == approvalStatusFailed {
+	if isGoalApproval(row) && stringMapValue(row, "status") == approvalStatusFailed {
 		return stringMapValue(row, "error")
 	}
 	return ""
@@ -102,7 +116,7 @@ func goalFailureMessage(row map[string]any) string {
 const goalAttemptLease = time.Minute
 
 func goalResumeAfter(row map[string]any) (time.Time, bool) {
-	if !strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) || stringMapValue(row, "status") != approvalStatusApproved || stringMapValue(row, "result_json") == "" {
+	if !isGoalApproval(row) || stringMapValue(row, "status") != approvalStatusApproved || stringMapValue(row, "result_json") == "" {
 		return time.Time{}, false
 	}
 	claimed, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "decided_at"))
@@ -110,7 +124,7 @@ func goalResumeAfter(row map[string]any) (time.Time, bool) {
 }
 
 func approvalPublicResult(row map[string]any) any {
-	if strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) && stringMapValue(row, "status") == approvalStatusApproved {
+	if isGoalApproval(row) && stringMapValue(row, "status") == approvalStatusApproved {
 		after, ok := goalResumeAfter(row)
 		if !ok {
 			return nil
@@ -259,6 +273,7 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 func (s *graphjinService) settleGoal(ctx context.Context, row map[string]any, change approvalChange) (map[string]any, error) {
 	settled, err := s.transitionApproval(ctx, row, change)
 	if err == nil && change.status != approvalStatusExpired {
+		s.recordTaskGoal(context.WithoutCancel(ctx), row, change)
 		id := stringMapValue(row, "id")
 		if change.status == approvalStatusExecuted {
 			s.scheduleOutcomeCheck(ctx, id)

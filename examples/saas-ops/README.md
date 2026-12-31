@@ -110,6 +110,23 @@ For live routing and reviewer tests against synthetic data, run
 `scripts/agent-review-eval.sh` from the repo root. See the
 [live evaluation setup](../../AGENTIC.md#live-review-evaluations).
 
+## Plan a ticket escalation
+
+With a signed-in identity that can update the demo source, ask the lead
+“Plan how to make tickets 1 and 2 urgent while they are open.”
+Ticket 1 already has urgent severity. The plan raises ticket 2 from high
+to urgent. To test a two-step route, ask for ticket 3 to reach urgent.
+It starts at normal and moves through high. Then ask “Hold the escalation
+for ticket 3 for my approval and check within an hour that it is urgent.”
+Open **Reviews** to see and approve the route. If a ticket's state changes
+before approval, review a fresh plan.
+
+Use “Plan to flag Harborlight Systems as at risk” to try the guarded
+account action. The demo changes the account's risk flag. The payment
+provider and support notifications are separate workflows.
+See [goal planning](../../docs/GOAL-PLANNING.md) for action configuration,
+document forms, and watch routines.
+
 ## Smoke suite
 
 ```bash
