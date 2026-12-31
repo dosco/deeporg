@@ -10,21 +10,33 @@ import (
 
 const catalogModelRevision = "catalog-v3"
 
+// Hash the published fields once. The private lesson fields themselves
+// would marshal to an empty JSON object.
+var languageUsageRevision = func() string {
+	guides := make(map[string]Guide, len(languageFeatures))
+	for _, f := range languageFeatures {
+		id := "language:" + f.ID
+		guides[id] = guideIndex[id].guide
+	}
+	return hashJSON(guides)
+}()
+
 func SourceRevisions(snapshot *MetadataSnapshot, conf any, opts BuildOptions) map[string]string {
 	if snapshot == nil {
 		snapshot = &MetadataSnapshot{}
 	}
 	opts = normalizeBuildOptions(opts)
 	revisions := map[string]string{
-		"catalog":       hashJSON(catalogModelRevision),
-		"schema":        hashJSON(snapshot),
-		"config":        hashJSON(ConfigFingerprint(conf)),
-		"sources":       hashJSON(opts.Sources),
-		"language":      hashJSON(languageFeatures),
-		"tools":         hashJSON(map[string]any{"known": opts.EnabledToolsKnown, "enabled": opts.EnabledTools}),
-		"workflows":     hashJSON(opts.Workflows),
-		"fragments":     hashJSON(opts.Fragments),
-		"saved_queries": hashJSON(opts.SavedQueries),
+		"catalog":        hashJSON(catalogModelRevision),
+		"schema":         hashJSON(snapshot),
+		"config":         hashJSON(ConfigFingerprint(conf)),
+		"sources":        hashJSON(opts.Sources),
+		"language":       hashJSON(languageFeatures),
+		"language:usage": languageUsageRevision,
+		"tools":          hashJSON(map[string]any{"known": opts.EnabledToolsKnown, "enabled": opts.EnabledTools}),
+		"workflows":      hashJSON(opts.Workflows),
+		"fragments":      hashJSON(opts.Fragments),
+		"saved_queries":  hashJSON(opts.SavedQueries),
 	}
 	if opts.DataOperationsGuide != "" {
 		revisions["guide:data_operations"] = hashJSON(opts.DataOperationsGuide)

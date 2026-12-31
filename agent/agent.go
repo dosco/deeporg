@@ -1254,8 +1254,12 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 	}
 	helpTopics := catalogToolTopics(req.Capabilities)
 	tools := []ax.Tool{
-		a.tool("graphql_help", "Get GraphJin "+helpTopics.summary+" guidance from the catalog-backed help surface.",
-			[]ax.Field{field("for", "string", "Help topic such as "+helpTopics.topics+".", false)},
+		a.tool("graphql_help", "Get GraphJin "+helpTopics.summary+" guidance. "+core.GuidePrompt,
+			[]ax.Field{
+				field("for", "string", "Help topic such as "+helpTopics.topics+". Use only one argument.", true),
+				field("search", "string", "Find Core guides by task or syntax.", true),
+				field("id", "string", "Open a guide returned by search.", true),
+			},
 			func(args map[string]ax.Value) (ax.Value, error) {
 				return a.call(ctx, req.Namespace, args, rt.GraphQLHelp)
 			}),
@@ -2228,6 +2232,9 @@ func newCoreRuntime(gj *core.GraphJin, config Config) *coreRuntime {
 }
 
 func (r *coreRuntime) GraphQLHelp(ctx context.Context, args map[string]any) (any, error) {
+	if guide, err := GuideHelp(args); err != nil || guide != nil {
+		return guide, err
+	}
 	topic := strings.ToLower(strings.TrimSpace(stringArg(args, "for")))
 	if topic == "" {
 		topic = "discovery"

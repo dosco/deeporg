@@ -367,6 +367,9 @@ func (r *serviceAgentRuntime) graphQLHelp(ctx context.Context, args map[string]a
 	if err := r.requireCatalogAccess(ctx); err != nil {
 		return nil, err
 	}
+	if guide, err := gjagent.GuideHelp(args); err != nil || guide != nil {
+		return guide, err
+	}
 	topic := strings.ToLower(stringArg(args, "for"))
 	if topic == "" {
 		topic = "discovery"

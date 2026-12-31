@@ -73,13 +73,14 @@ type CatalogQueryResult struct {
 }
 
 type GraphQLHelpResult struct {
-	For                   string                `json:"for"`
-	Summary               string                `json:"summary"`
+	*gjagent.GuideResult
+	For                   string                `json:"for,omitempty"`
+	Summary               string                `json:"summary,omitempty"`
 	Bootstrap             []string              `json:"bootstrap,omitempty"`
 	TopicRoutes           []HelpRoute           `json:"topic_routes,omitempty"`
 	ReplacesTools         []ToolReplaces        `json:"replaces_tools,omitempty"`
-	RecommendedFirstQuery string                `json:"recommended_first_query"`
-	GraphQLQuery          string                `json:"graphql_query"`
+	RecommendedFirstQuery string                `json:"recommended_first_query,omitempty"`
+	GraphQLQuery          string                `json:"graphql_query,omitempty"`
 	GraphQLVariables      map[string]any        `json:"graphql_variables"`
 	CatalogRows           []CatalogItem         `json:"catalog_rows"`
 	Examples              []string              `json:"examples,omitempty"`
@@ -106,10 +107,11 @@ func (ms *mcpServer) registerCatalogTools() {
 		"graphql_help",
 		mcp.WithDescription(graphQLHelpToolDescription(graphQLHelpTopics())),
 		mcp.WithString("for",
-			mcp.Required(),
-			mcp.Description("Help topic. Start with discovery when unsure."),
+			mcp.Description("Help topic. Supply one of for, search or id."),
 			mcp.Enum(graphQLHelpTopics()...),
 		),
+		mcp.WithString("search", mcp.Description("Find Core guides by task or syntax.")),
+		mcp.WithString("id", mcp.Description("Open a guide returned by search.")),
 		mcp.WithOutputSchema[GraphQLHelpResult](),
 	), ms.handleGraphQLHelp)
 	// Register the tool whenever the catalog exists for somebody. The server
@@ -179,7 +181,7 @@ func graphQLHelpToolDescription(topics []string) string {
 	if !slices.Contains(topics, "config") {
 		legacy = "get_query_syntax, get_mutation_syntax, get_catalog_card, get_js_runtime_api"
 	}
-	return "Read-only bootstrap helper for GraphJin MCP. For goal-driven work, first call query_catalog(search: \"<user instruction>\"); use graphql_help(for: \"discovery\") when the user intent is unclear or catalog search is not useful. Valid for values: " +
+	return core.GuidePrompt + " Read-only bootstrap helper for GraphJin MCP. For goal-driven work, first call query_catalog(search: \"<user instruction>\"); use graphql_help(for: \"discovery\") when the user intent is unclear or catalog search is not useful. Valid for values: " +
 		strings.Join(topics, ", ") +
 		". Replaces legacy MCP discovery prompts/tools such as " + legacy + ", fix_query_error, saved-query discovery, fragment discovery, table/schema discovery, and relationship exploration by querying gj_catalog help rows. Returns bootstrap steps, topic_routes, replaces_tools, catalog rows, examples, safety notes, next guidance, and the exact internal gj_catalog GraphQL query."
 }
@@ -356,6 +358,18 @@ func firstConfigRecipe(rows []CatalogItem) (CatalogItem, bool) {
 func (ms *mcpServer) handleGraphQLHelp(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx = ms.effectiveContext(ctx)
 	args := req.GetArguments()
+	if guide, err := gjagent.GuideHelp(args); err != nil || guide != nil {
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if !ms.rootVisibleForContext(ctx, "gj_catalog") || !core.SourceAccessStillCurrent(ctx) {
+			return mcp.NewToolResultError("catalog help is unavailable"), nil
+		}
+		return ms.toolResultJSON("graphql_help", args, GraphQLHelpResult{
+			GuideResult:      guide,
+			GraphQLVariables: map[string]any{}, CatalogRows: []CatalogItem{},
+		})
+	}
 	helpFor := strings.ToLower(strings.TrimSpace(stringArg(args, "for")))
 	topics := ms.graphQLHelpTopicsFor(ctx)
 	spec, ok := graphQLHelpSpecFor(helpFor)
@@ -444,6 +458,10 @@ func graphQLHelpTopicRoutes() []HelpRoute {
 		{Need: "agentic runtime health, recent structured events, stale schema, disconnected DBs, degraded Redis, reload or discovery problems", For: "runtime", FirstCall: `graphql_help(for: "runtime")`, DetailQuery: `query_catalog(id: "help:runtime")`},
 		{Need: "code/source intelligence and safe preview/apply edit flows", For: "code", FirstCall: `graphql_help(for: "code")`, DetailQuery: `query_catalog(id: "help:code")`},
 		{Need: "GraphJin error repair hints", For: "errors", FirstCall: `graphql_help(for: "errors")`, DetailQuery: `query_catalog(id: "help:errors")`},
+		{Need: "saved artifacts", For: "artifacts", FirstCall: `graphql_help(for: "artifacts")`, DetailQuery: `query_catalog(id: "help:artifacts")`},
+		{Need: "declared tasks and their trail", For: "tasks", FirstCall: `graphql_help(for: "tasks")`, DetailQuery: `query_catalog(id: "help:tasks")`},
+		{Need: "watches and their event inbox", For: "watches", FirstCall: `graphql_help(for: "watches")`, DetailQuery: `query_catalog(id: "help:watches")`},
+		{Need: "blocked agent responses", For: "refusals", FirstCall: `graphql_help(for: "refusals")`, DetailQuery: `query_catalog(id: "help:refusals")`},
 	}
 }
 

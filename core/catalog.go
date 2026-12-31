@@ -39,6 +39,25 @@ func LanguageFeatures() []CatalogFeature {
 	return catalog.LanguageFeatures()
 }
 
+// Guide and GuideSummary document public syntax independently of any engine.
+type Guide = catalog.Guide
+type GuideSummary = catalog.GuideSummary
+type GuideArgument = catalog.GuideArgument
+type GuideExample = catalog.GuideExample
+
+// SearchGuides matches a task, syntax or ID. An empty search lists guides.
+// A nonpositive limit returns all matches. Results contain no schema evidence.
+func SearchGuides(search string, limit int) []GuideSummary {
+	return catalog.SearchGuides(search, limit)
+}
+
+// LookupGuide resolves a SearchGuides result. Use Guide.Markdown for text
+// clients or the structured fields for tool responses.
+func LookupGuide(id string) (Guide, bool) { return catalog.LookupGuide(id) }
+
+// GuidePrompt is the shared, fixed-size discovery hint for model clients.
+const GuidePrompt = `For syntax and worked examples, use graphql_help({search:"rolling average"}) with your task, then graphql_help({id:"language:directive.moving"}) with a returned ID. Check the caller's catalog for actual fields and actions.`
+
 // CatalogHiddenTablesFor lists the tables the caller in ctx may not read, in
 // the form CatalogBuildOptions.HiddenTables takes. Passing them to a catalog
 // build leaves those tables out of the caller's catalog, as a query on one
