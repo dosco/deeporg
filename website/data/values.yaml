@@ -53,3 +53,8 @@ values:
     title: "An open engine underneath"
     line: "How a question becomes one database query, in an Apache 2.0 engine you can also use without the agent."
     href: /why/open-engine/
+  - id: blueprints
+    index: "11"
+    title: "DeepORG Blueprints (design preview)"
+    line: "See how two companies could use the same team of bots with different data and permissions."
+    href: /blueprints/

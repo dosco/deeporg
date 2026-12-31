@@ -19,6 +19,8 @@ A **skill** is a set of instructions you can reuse. In **User → Skills**, writ
 
 You can pin up to eight skills and add up to four questions to help people start a chat. Dash can still find other skills you have access to.
 
+In the [DeepORG Blueprints preview](/blueprints/), see how Dash could work with a Finance bot and how another team could reuse their way of working.
+
 {{< endband >}}
 
 {{< band label="In a chat" title="Can I ask another bot just once?" >}}

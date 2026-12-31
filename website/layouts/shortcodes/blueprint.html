@@ -1,0 +1,60 @@
+{{- if .Page.IsHome -}}
+<section id="blueprints" class="dx-value" aria-labelledby="blueprints-title">
+  <div class="dx-value-copy">
+    <p class="dx-kicker"><b>DeepORG Blueprints</b><i></i><span>Design preview</span></p>
+    <h2 id="blueprints-title">What if you could share how a team works?</h2>
+    <p>A Blueprint would bring together a team’s bots, skills, goals and checks. Another company could use it in its own DeepORG installation, connect its systems and decide what each bot can do.</p>
+    <div class="dx-links"><a class="dx-more" href="/blueprints/">Try the shipping example</a></div>
+  </div>
+  <div class="dx-value-art">
+    <a class="dx-art-link" href="/blueprints/" aria-label="Explore the order fulfillment Blueprint">
+      <div class="bp-sheet bp-plan">
+        <div class="bp-heading"><div><span>Example Blueprint</span><strong>Order fulfillment</strong></div>
+          <div class="bp-agents" aria-hidden="true">{{ partial "bot-pixel.html" (dict "name" "Penny") }}{{ partial "bot-pixel.html" (dict "name" "Dash") }}</div>
+        </div>
+        <ol class="bp-steps">
+          <li><span><b>Penny checks payment.</b> Finance shares a yes or no with Shipping.</span></li>
+          <li><span><b>Dash requests approval.</b> The warehouse lead decides whether to release the order.</span></li>
+          <li><span><b>Dash checks for a pickup scan.</b> A missed pickup goes back to the lead.</span></li>
+        </ol>
+      </div>
+    </a>
+  </div>
+</section>
+{{- else -}}
+<header class="why-hero">
+  <div class="why-hero-inner">
+    <div>
+      <p class="dx-kicker"><a href="/why/">Why DeepORG</a><i></i><b>Design preview</b></p>
+      <h1>{{ .Page.Title }}</h1>
+      <p class="why-lede">Imagine you could take the way a team runs shipping or collects overdue invoices and share it with another company. A Blueprint would package the bots, their skills, the goals they work toward and the tests that show they’re doing the job.</p>
+      <p class="why-lede">Try the same shipping Blueprint at two warehouses. The order is packed. Change the payment status or the warehouse to see what Dash can do next.</p>
+      <div class="dx-links"><a class="dx-more" href="#today">What you can use today</a></div>
+    </div>
+    <div class="bp-sheet bp-demo" data-pagefind-ignore>
+      <div class="bp-heading"><div><span>Sample order #1042</span><strong>Can this order ship?</strong></div>{{ partial "bot-pixel.html" (dict "name" "Dash") }}</div>
+      <fieldset>
+        <legend>What do we know about payment?</legend>
+        <div class="bp-options">
+          <label><input type="radio" name="invoice" value="missing">No link</label>
+          <label><input type="radio" name="invoice" value="unpaid">Unpaid</label>
+          <label><input type="radio" name="invoice" value="paid" checked>Paid</label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>What can Dash do here?</legend>
+        <div class="bp-options">
+          <label><input type="radio" name="warehouse" value="portland" checked><span>Portland<small>Propose a release</small></span></label>
+          <label><input type="radio" name="warehouse" value="leeds"><span>Leeds<small>Report only</small></span></label>
+        </div>
+      </fieldset>
+      <div class="bp-answer" aria-live="polite" aria-atomic="true">
+        <div class="bp-missing"><strong>Which invoice belongs to this order?</strong>A matching number alone can’t prove it’s the right invoice. I’d ask the order owner for the link.</div>
+        <div class="bp-unpaid"><strong>Wait for payment.</strong>The order is packed, but the invoice is unpaid. I’d check again when the payment status changes.</div>
+        <div class="bp-paid bp-portland"><strong>Ask for approval to release the order.</strong>It’s packed and paid for. I’d send the release to the warehouse lead for approval, then check for a pickup scan.</div>
+        <div class="bp-paid bp-leeds"><strong>Tell the shipping team it’s ready.</strong>Finance confirmed payment. I can report that the order is ready. The shipping team handles the release.</div>
+      </div>
+    </div>
+  </div>
+</header>
+{{- end -}}

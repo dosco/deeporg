@@ -42,6 +42,10 @@
       {{ $sharing := resources.Get "css/share-preview.css" | minify | fingerprint }}
       <link rel="stylesheet" href="{{ $sharing.RelPermalink }}">
     {{ end }}
+    {{ if .HasShortcode "blueprint" }}
+      {{ $blueprints := resources.Get "css/blueprints.css" | minify | fingerprint }}
+      <link rel="stylesheet" href="{{ $blueprints.RelPermalink }}">
+    {{ end }}
     <script src="{{ "js/site.js" | relURL }}?v={{ $assetVersion }}" defer></script>
     <link rel="icon" href="{{ "favicon.svg" | relURL }}?v={{ $assetVersion }}" type="image/svg+xml">
     <link rel="icon" href="{{ "favicon.ico" | relURL }}?v={{ $assetVersion }}" sizes="16x16 32x32 48x48">
