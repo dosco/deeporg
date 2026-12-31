@@ -749,6 +749,7 @@ func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
 	}
 	newID, hash = stringMapValue(replacement, "id"), stringMapValue(replacement, "hash")
 
+	db.SetMaxOpenConns(4)
 	start := make(chan struct{})
 	decisions := make(chan error, 2)
 	for range 2 {
