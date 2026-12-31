@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,21 +70,15 @@ func (s *graphjinService) goalPermitted(ctx context.Context) error {
 	return s.approvalStillPermitted(ctx, map[string]any{"actions": string(actions)})
 }
 
-func (s *graphjinService) applyGoalApproval(ctx context.Context, row map[string]any) (string, string, string) {
-	expiry, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "expires_at"))
-	if err != nil || !time.Now().Before(expiry) {
-		return approvalStatusExpired, "", ""
-	}
-	ctx, cancel := context.WithDeadline(ctx, expiry)
-	defer cancel()
-	ctx = core.WithGoalTransactionScope(ctx, withAccessTx)
-	result, err := s.gj().ApplyReviewedGoal(ctx, stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json")), goalRequestConfig(stringMapValue(row, "namespace")), approvalDigest(row))
+func goalOutcome(result core.GoalExecution, err error) (string, string, string) {
 	raw, _ := json.Marshal(result)
 	if err != nil {
 		message := fmt.Sprintf("Stopped after %d confirmed steps. ", len(result.Completed))
 		switch {
 		case result.Unconfirmed != nil:
 			message += "The last commit is unconfirmed. Check the source before taking further action."
+		case errors.Is(err, context.DeadlineExceeded):
+			message += "The execution window closed. Earlier changes remain committed. Review a new plan before continuing."
 		case errors.Is(err, core.ErrReviewedDataChanged) && result.Replan != nil:
 			message += "The reviewed route changed. A fresh plan is in the result and needs its own review."
 		default:
@@ -99,4 +94,176 @@ func goalFailureMessage(row map[string]any) string {
 		return stringMapValue(row, "error")
 	}
 	return ""
+}
+
+// A crashed process leaves an approved goal with a durable run in result_json.
+// Use the existing guarded approval timestamp as an attempt lease. Retry of
+// the store claim is safe. A new route always requires a separate approval.
+const goalAttemptLease = time.Minute
+
+func goalResumeAfter(row map[string]any) (time.Time, bool) {
+	if !strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) || stringMapValue(row, "status") != approvalStatusApproved || stringMapValue(row, "result_json") == "" {
+		return time.Time{}, false
+	}
+	claimed, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "decided_at"))
+	return claimed.Add(goalAttemptLease), err == nil
+}
+
+func approvalPublicResult(row map[string]any) any {
+	if strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) && stringMapValue(row, "status") == approvalStatusApproved {
+		after, ok := goalResumeAfter(row)
+		if !ok {
+			return nil
+		}
+		return map[string]any{"resumeAfter": after.Format(time.RFC3339Nano)}
+	}
+	return parseJSONValue(stringMapValue(row, "result_json"))
+}
+
+// The installation already has a private receipt adapter for transactional
+// agent writes. Goal proofs use a distinct key space and are kept for the
+// lifetime of the approval. SQL Server uses Core's mutation receipt table.
+func (s *graphjinService) goalReceipts(ctx context.Context, db *sql.DB, source, kind string, prepare bool) (core.GoalReceipts, error) {
+	if chatReceiptTable(kind) == "" {
+		return core.GoalReceipts{}, nil
+	}
+	var access chatReceiptAccess
+	var err error
+	if prepare {
+		access, err = s.ensureChatReceiptTable(ctx, db, source, kind)
+	} else {
+		access, err = inspectChatReceiptTable(ctx, db, kind)
+	}
+	if err != nil {
+		return core.GoalReceipts{}, err
+	}
+	if !access.readable || !access.updatable || prepare && !access.writable {
+		return core.GoalReceipts{}, core.ErrGoalRecovery
+	}
+	lookup := storeStatement(kind, defaultStoreSchema, privateReadReceipt)
+	return core.GoalReceipts{
+		Insert: func(ctx context.Context, tx *sql.Tx, id, proof string) error {
+			_, err := storeStatement(kind, defaultStoreSchema, privateWriteReceipt).Exec(ctx, tx, id, proof, storeNow())
+			return err
+		},
+		Read: func(ctx context.Context, id string) (string, error) {
+			var got, proof string
+			if err := lookup.Row(ctx, db, id).Scan(&got, &proof); err != nil {
+				return "", err
+			}
+			if got != id {
+				return "", core.ErrGoalRecovery
+			}
+			return proof, nil
+		},
+		Advance: func(ctx context.Context, tx *sql.Tx, id, prior, next string) error {
+			if err := advanceChatReceipt(ctx, tx, kind, id, prior, next); err != nil {
+				return err
+			}
+			var got, proof string
+			if err := lookup.Row(ctx, tx, id).Scan(&got, &proof); err != nil {
+				return err
+			}
+			if got != id || proof != next {
+				return core.ErrGoalRecovery
+			}
+			return nil
+		},
+	}, nil
+}
+
+func (s *graphjinService) goalContext(ctx context.Context) context.Context {
+	return core.WithGoalReceipts(core.WithGoalTransactionScope(ctx, withAccessTx), s.goalReceipts)
+}
+
+func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row map[string]any, resume bool) (map[string]any, error) {
+	id := stringMapValue(row, "id")
+	expiry, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "expires_at"))
+	if err != nil {
+		return nil, errApprovalStale
+	}
+	query, vars := stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json"))
+	rc := goalRequestConfig(stringMapValue(row, "namespace"))
+	execCtx = s.goalContext(execCtx)
+	var run core.GoalRun
+	claim := approvalChange{from: approvalStatusPending, status: approvalStatusApproved}
+	if resume {
+		claim.prior = stringMapValue(row, "decided_at")
+		after, ok := goalResumeAfter(row)
+		if !ok || time.Now().Before(after) {
+			return nil, errApprovalDecided
+		}
+		claim.from = approvalStatusApproved
+		claim.result = stringMapValue(row, "result_json")
+		if json.Unmarshal([]byte(claim.result), &run) != nil || run.ID != id || run.Fingerprint != approvalDigest(row) {
+			return nil, core.ErrGoalRecovery
+		}
+	} else {
+		prepare, cancel := context.WithDeadline(execCtx, expiry)
+		defer cancel()
+		run, err = s.gj().PrepareGoalRun(prepare, query, vars, rc, approvalDigest(row), id)
+		if errors.Is(err, core.ErrReviewedDataChanged) {
+			result := core.GoalExecution{Completed: []core.GoalStep{}}
+			if fresh, e := s.gj().PlanGoal(prepare, query, vars, rc); e == nil {
+				result.Replan = &fresh
+			}
+			status, raw, msg := goalOutcome(result, err)
+			return s.settleGoal(ctx, row, approvalChange{from: approvalStatusPending, status: status, result: raw, message: msg})
+		}
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(run)
+		if err != nil {
+			return nil, err
+		}
+		claim.result = string(raw)
+	}
+	claimed := time.Now().UTC()
+	claim.claimed = claimed.Format(time.RFC3339Nano)
+	if _, err := s.transitionApproval(ctx, row, claim); err != nil {
+		return nil, err
+	}
+	// The authorization or lease may expire while another writer holds a lock.
+	limit := claimed.Add(goalAttemptLease)
+	if !time.Now().Before(limit) {
+		return nil, errApprovalDecided
+	}
+	expired := !time.Now().Before(expiry)
+	if !expired && expiry.Before(limit) {
+		limit = expiry
+	}
+	attempt, cancel := context.WithDeadline(execCtx, limit)
+	defer cancel()
+	var result core.GoalExecution
+	if expired {
+		result, err = s.gj().InspectGoalRun(attempt, query, vars, rc, run)
+	} else {
+		result, err = s.gj().ResumeGoal(attempt, query, vars, rc, run)
+	}
+	// Preserve the durable ticket until the ambiguous result can be read
+	// from its original destination. No handler guesses or resends a write.
+	if result.Unconfirmed != nil || errors.Is(err, core.ErrGoalRecovery) || attempt.Err() != nil {
+		return nil, fmt.Errorf("%w. Check the original approval and resume it after %s", core.ErrGoalRecovery, claimed.Add(goalAttemptLease).Format(time.RFC3339Nano))
+	}
+	if expired && err == nil && !result.Verified {
+		if len(result.Completed) == 0 {
+			return s.settleGoal(ctx, row, approvalChange{from: approvalStatusApproved, status: approvalStatusExpired, prior: claim.claimed})
+		}
+		err = context.DeadlineExceeded
+	}
+	status, raw, msg := goalOutcome(result, err)
+	return s.settleGoal(ctx, row, approvalChange{from: approvalStatusApproved, status: status, prior: claim.claimed, result: raw, message: msg})
+}
+
+func (s *graphjinService) settleGoal(ctx context.Context, row map[string]any, change approvalChange) (map[string]any, error) {
+	settled, err := s.transitionApproval(ctx, row, change)
+	if err == nil && change.status != approvalStatusExpired {
+		id := stringMapValue(row, "id")
+		if change.status == approvalStatusExecuted {
+			s.scheduleOutcomeCheck(ctx, id)
+		}
+		s.continueAfterDecision(ctx, id)
+	}
+	return settled, err
 }

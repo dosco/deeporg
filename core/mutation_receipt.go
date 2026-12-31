@@ -153,8 +153,9 @@ func receiptHash(payload []byte) string {
 }
 
 type mutationReceiptCommands struct {
-	claim  func(context.Context, *sql.Tx, string, string) error
-	lookup func(context.Context, *sql.DB, string) (string, error)
+	advance func(context.Context, *sql.Tx, string, string, string) error
+	claim   func(context.Context, *sql.Tx, string, string) error
+	lookup  func(context.Context, *sql.DB, string) (string, error)
 }
 
 func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationReceiptCommands, error) {
@@ -211,6 +212,25 @@ func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationRecei
 	store := NewStoreCompiler(db.dbtype, plans)
 	insert := store.Prepare(`mutation { _graphjin_mutation_receipts(insert: {receipt_id: $v1, request_hash: $v2}) { affected_rows } }`)
 	lookup := store.Prepare(`query { _graphjin_mutation_receipts(where: {receipt_id: {eq: $v1}}) { request_hash } }`)
+	commands.advance = func(ctx context.Context, tx *sql.Tx, id, prior, next string) error {
+		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+			if err := requireInnoDB(ctx, tx, table); err != nil {
+				return err
+			}
+		}
+		step := store.Prepare(`mutation { _graphjin_mutation_receipts(where:{receipt_id:{eq:$v2},request_hash:{exact:$v3}},update:{request_hash:$v1}) { affected_rows } }`)
+		if err := step.ExecRevision(ctx, tx, next, id, prior); err != nil {
+			return err
+		}
+		var proof string
+		if err := lookup.Row(ctx, tx, id).Scan(&proof); err != nil {
+			return err
+		}
+		if proof != next {
+			return ErrGoalRecovery
+		}
+		return nil
+	}
 	commands.claim = func(ctx context.Context, tx *sql.Tx, id, request string) error {
 		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
 			if err := requireInnoDB(ctx, tx, table); err != nil {

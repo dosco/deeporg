@@ -19,6 +19,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
 | Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
+| [Resume an interrupted goal](#recover-an-interrupted-goal) | Owner decision on the original approval | `PrepareGoalRun`, `ResumeGoal`, `InspectGoalRun` |
 | Supply a custom resource model or transition allowlist | Go only | `plan.Solve`, `plan.StateRoute` |
 
 ## Find an example by task
@@ -129,6 +130,37 @@ Core recomputes the route, rechecks the modeled rows between steps and verifies 
 
 **Inspect the result even on error.** `Completed` lists confirmed commits. A later failure leaves those commits in place. `Verified` confirms the final read. If evidence changes, Core returns `core.ErrReviewedDataChanged` and recomputes `Replan` when the targets remain readable. Show that route for a new decision. If `Unconfirmed` is set, reconcile the database before taking further action. Never automatically replay a step. Use an atomic change set for an all-or-nothing operation on one source, or a receipt-backed recoverable change set for a fixed sequence requiring durable recovery.
 
+### Recover an interrupted goal
+
+Suppose the order was paid, the service stopped and the package still needs to be packed. The order's current status alone cannot tell you whether this approval caused the payment. Each write source keeps a receipt indicating the last step this run committed there. Core compares all receipts with the approved sequence. If only the payment committed, it can run the packing step. If both committed and only the response was lost, it checks the final state without writing again.
+
+For a Go host that needs restart recovery, choose this path when the owner accepts the plan. Provision the private table returned by `core.MutationReceiptDDL(kind)` in each write source before starting the engine. Use transactional tables, including InnoDB on MySQL and MariaDB. A trusted host can adapt an existing private table with `core.WithGoalReceipts`. Give the service permission to read, insert and conditionally update receipts. Keep these tables private and retain their rows while recovery is possible.
+
+```go
+// The caller has authorized this exact review. ctx includes its deadline.
+run, err := engine.PrepareGoalRun(ctx, stored.Query, stored.Variables, rc,
+    stored.Fingerprint, stored.ID)
+if err != nil { return err }
+
+// This application method atomically claims the pending approval and
+// saves the JSON-encoded core.GoalRun. Only the winner may continue.
+if err := approvals.ClaimWithRun(ctx, stored.ID, run); err != nil { return err }
+result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, run)
+```
+
+Use a unique, stable approval ID. Preparation revalidates the original review and reserves private receipt rows without running any business actions. A lost claim may leave unused reservations. Keep the run in trusted storage alongside the exact request and grant. Never accept a run from a client. A plain `ApplyReviewedGoal` execution has no recovery receipts and cannot be converted after the fact.
+
+After a restart, serialize attempts and reauthorize the owner, original caller and account grant. Load the stored run and call `ResumeGoal` with the same inputs and the original deadline. Each step advances its receipt in the same transaction as the update and postcondition check. Inspect the outcome even on error.
+
+| Outcome | Host action |
+| --- | --- |
+| `Verified` | Record success. `Completed` includes confirmed steps from earlier attempts. |
+| `ErrReviewedDataChanged` with a confirmed prefix | Show the completed steps. A changed row, action or route requires a new review. Core never applies `Replan` automatically. |
+| `ErrGoalRecovery` or `Unconfirmed` | Keep the run. Check grants, source availability and receipts. An empty result here gives no evidence about prior commits. Never replace a missing receipt or repeat an action by hand. |
+| Approval expired | Call `engine.InspectGoalRun(ctx, stored.Query, stored.Variables, rc, stored.Run)` with a fresh read deadline. It reports prior commits without starting another step. |
+
+Each source that receives a write must have its original receipt. A prerequisite on a source with no writes has no receipt to identify that source, so a reload requires a fresh review. The host must protect receipts against tampering and restore related databases consistently. Steps on different sources commit independently. Recovery neither reverses earlier steps nor retries external calls.
+
 ### Use the worker
 
 After discovering each target with `query_catalog`, the worker can call `graphql_help(id: "language:directive.goal")` for examples. For a preview it uses the usual `execute_graphql` call with the goal query and variables. When the user requests a change, it can submit the same query with `propose_goal: true`. This example requests approval to ship one order.
@@ -141,13 +173,15 @@ await execute_graphql({
 })
 ```
 
-The service requires update access, enabled mutations, a writable worker, an artifact store and required write approvals. A proposal holds every step for the owner in one review. The worker cannot approve it. Autonomy rules never apply a goal automatically. A rejected or expired decision starts no steps. The stored result includes the committed prefix and any replacement plan. A process interruption after the claim can leave the outcome unresolved. Check the affected rows before authorizing more work.
+The service requires update access, enabled mutations, a writable worker, an artifact store and required write approvals. A proposal holds every step for the owner in one review. The worker cannot approve it. Autonomy rules never apply a goal automatically. A rejected or expired decision starts no steps. The stored result includes the committed prefix and any replacement plan. If execution stops after the claim, the owner can open **Reviews** or the original chat card after the one-minute attempt window. Choose **Resume plan** to check receipts and run the remaining approved steps. Once the approval expires, **Check committed steps** can only reconcile existing commits. The worker cannot resume the plan.
+
+For API clients, read `GET /api/v1/agent/approvals/{id}`. An interrupted goal stays `approved` and exposes `result.resumeAfter`. After that time, the owner can send `{"decision":"resume","hash":"<original approval hash>"}` to `POST /api/v1/agent/approvals/{id}`, or update `gj_approval` with `decision: "resume"` and the same `expected_hash`. If the response is lost, read the original approval again. Never propose a second goal to recover the first.
 
 In the console, check the ordered steps, full row IDs, costs, required values and changes before approving. The review displays each value as a JSON literal, so `"42"` and `42` stay distinct. After a failure, check the confirmed steps and resolve any uncertain commit before proposing a new plan.
 
 ### Verify the contract
 
-Run `go test ./core/plan ./core/gql ./core ./agent ./serv -run 'Test(Goal|Guide|Solve|Fulfillment)'` for registered actions, example coverage, permissions, cross-source execution, stale data, rollback and human review. Run `go test ./tests/revision -run '^TestGoalSQL$'` on SQLite or set `GJ_REVISION_DB` and `GJ_REVISION_DSN` for a disposable SQL database. The dialect test creates a temporary fixture table, checks isolation across accounts and removes the table.
+Run `go test ./core/plan ./core/gql ./core ./agent ./serv -run 'Test(Goal|Guide|Solve|Fulfillment)'` for registered actions, example coverage, permissions, cross-source execution, stale data, rollback and human review. Run `go test ./tests/revision -run '^TestGoalSQL$'` on SQLite or set `GJ_REVISION_DB` and `GJ_REVISION_DSN` for a disposable SQL database. The dialect test creates a temporary fixture table, checks isolation across accounts, interrupts a three-step execution and verifies recovery. Use a disposable database because the test creates and drops the private receipt table as well as the fixture.
 
 ## Plan a sequence of actions
 

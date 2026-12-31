@@ -3,8 +3,54 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApprovalCard } from "./ApprovalCard";
+import { decideApproval, fetchApproval } from "@/services/agent";
+
+vi.mock("@/services/agent", () => ({ decideApproval: vi.fn(), fetchApproval: vi.fn() }));
 
 afterEach(cleanup);
+
+const approved = {
+  id: "apr_goal_interrupted", hash: "reviewed", status: "approved",
+  result: { resumeAfter: "2000-01-01T00:00:00Z" },
+  expires_at: "2100-01-01T00:00:00Z",
+  preview: { kind: "goal", cost: "1", steps: [{
+    source: "main", table: "orders", id: "42", action: "ship", cost: "1",
+    before: { status: '"paid"' }, after: { status: '"shipped"' },
+  }] },
+};
+
+it.each([[false, "Resume plan"], [true, "Check committed steps"]])("recovers through the owner review with expired=%s", async (expired, label) => {
+  const decide = vi.fn(async () => ({ status: "executed", result: { completed: approved.preview.steps } }));
+  const approval = expired ? { ...approved, expires_at: "2001-01-01T00:00:00Z" } : approved;
+  render(<ApprovalCard approval={approval} onDecision={decide} />);
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+  if (expired) expect(screen.getByText(/No further changes/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: label }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("resume");
+  expect(screen.getByText("Committed")).toBeVisible();
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+});
+
+it("does not offer a takeover while the current attempt is live", () => {
+  render(<ApprovalCard approval={{ ...approved, result: { resumeAfter: approved.expires_at } }} onDecision={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent("current attempt");
+  expect(screen.queryByRole("button", { name: "Resume plan" })).toBeNull();
+});
+
+it("rechecks a lost approval response and waits for the owner before resuming", async () => {
+  fetchApproval.mockResolvedValueOnce({ status: "pending" }).mockResolvedValueOnce(approved);
+  decideApproval.mockRejectedValueOnce(new Error("lost response")).mockResolvedValueOnce({
+    status: "executed", result: { completed: approved.preview.steps },
+  });
+  render(<ApprovalCard approval={{ ...approved, status: undefined, result: null }} account="ours" />);
+  await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  const resume = await screen.findByRole("button", { name: "Resume plan" });
+  expect(decideApproval).toHaveBeenCalledExactlyOnceWith(approved.id, "approve", approved.hash, "ours");
+  await userEvent.click(resume);
+  expect(decideApproval).toHaveBeenLastCalledWith(approved.id, "resume", approved.hash, "ours");
+  expect(await screen.findByText("Committed")).toBeVisible();
+});
 
 it("shows every step and distinguishes confirmed commits from an uncertain result", async () => {
   const steps = Array.from({ length: 4 }, (_, i) => ({

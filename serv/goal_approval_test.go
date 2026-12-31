@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,11 +18,15 @@ const userGoal = `query @goal { users(id: $id, want: {name: "Grace"}) }`
 
 func goalApprovalService(t *testing.T) (*graphjinService, *serviceAgentRuntime) {
 	t.Helper()
-	path := createSQLiteDBFile(t, "goals.sqlite3", true)
+	return goalApprovalServiceAt(t, createSQLiteDBFile(t, "goals.sqlite3", true), filepath.Join(t.TempDir(), "config"))
+}
+
+func goalApprovalServiceAt(t *testing.T, path, dir string) (*graphjinService, *serviceAgentRuntime) {
+	t.Helper()
 	conf := &Config{Core: core.Config{Sources: []core.SourceConfig{{Name: "main", Kind: "database", Type: "sqlite", Default: true, Path: path,
 		Access: core.SourceAccessConfig{Read: "public", Write: "authenticated"}, Capabilities: map[string]bool{sourcecap.KeyDataWrite: true}}},
 		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "main"}},
-		Serv: Serv{DataDir: filepath.Join(t.TempDir(), "config"), MCP: MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true}}}
+		Serv: Serv{DataDir: dir, MCP: MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true}}}
 	allowAgenticGraphJinConfigWrite(conf)
 	conf.Agent.WriteApproval = gjagent.WriteApprovalRequired
 	machine := core.StateMachine{Source: "main", Table: "users", Column: "name", Initial: "Ada", Transitions: []core.StateTransition{
@@ -267,5 +272,285 @@ func TestGoalServiceWorkerPreviewAndGuards(t *testing.T) {
 	}
 	if entries := configApprovalRows(t, svc, ctx); len(entries) != 0 {
 		t.Fatalf("invalid proposal generated approvals %v", entries)
+	}
+}
+
+// GJ_TEST_CHAT_DB selects the real installation dialect. Verify the private
+// adapter separately from Core's standard mutation receipt table.
+func TestGoalServiceReceipts(t *testing.T) {
+	server, db := migrationDB(t)
+	db.SetMaxOpenConns(1)
+	s := &graphjinService{}
+	ctx := t.Context()
+	store, err := s.goalReceipts(ctx, db, "sales", server.kind, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, prior, next := hashString("run"), hashString("reserved"), hashString("committed")
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := store.Insert(ctx, tx, id, prior); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = s.goalReceipts(ctx, db, "sales", server.kind, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance := func(commit bool) error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := store.Advance(ctx, tx, id, prior, next); err != nil {
+			return err
+		}
+		if commit {
+			return tx.Commit()
+		}
+		return tx.Rollback()
+	}
+	for _, commit := range []bool{false, true} {
+		if err := advance(commit); err != nil {
+			t.Fatal(err)
+		}
+		want := prior
+		if commit {
+			want = next
+		}
+		if proof, err := store.Read(ctx, id); err != nil || proof != want {
+			t.Fatalf("proof %q after commit=%t: %v", proof, commit, err)
+		}
+	}
+	if err := advance(true); err == nil {
+		t.Fatal("accepted a superseded proof")
+	}
+}
+
+func TestGoalApprovalRecovery(t *testing.T) {
+	for _, mode := range []string{"restart", "reviews", "HTTP", "GraphQL", "lost settlement", "expired", "expired after commit", "changed", "competing", "missing receipt", "missing target"} {
+		t.Run(mode, func(t *testing.T) {
+			path := createSQLiteDBFile(t, "restart.db", true)
+			dir := filepath.Join(t.TempDir(), "config")
+			ctx, cancel := context.WithTimeout(approvalUserCtx("user_1"), 15*time.Second)
+			defer cancel()
+			var id, hash, oldClaim string
+			// Close the service, including its pool and registered actions,
+			// after the source commit and before approval settlement.
+			if !t.Run("first process", func(t *testing.T) {
+				s, rt := goalApprovalServiceAt(t, path, dir)
+				db := s.dbs()["main"]
+				db.SetMaxOpenConns(1)
+				if _, err := db.Exec(`CREATE TABLE applied(name TEXT); CREATE TRIGGER count_goal AFTER UPDATE ON users BEGIN INSERT INTO applied VALUES(NEW.name); END`); err != nil {
+					t.Fatal(err)
+				}
+				_, ap, err := rt.ProposeWrite(withAgentCaller(ctx), map[string]any{"query": userGoal, "variables": map[string]any{"id": 1}, "propose_goal": true})
+				if err != nil || ap == nil {
+					t.Fatalf("propose %+v %v", ap, err)
+				}
+				id, hash = ap.ID, ap.Hash
+				if mode == "lost settlement" || mode == "expired after commit" {
+					if _, err := db.Exec(`CREATE TRIGGER block_settlement BEFORE UPDATE ON _graphjin_approvals WHEN NEW.status='executed' BEGIN SELECT RAISE(ABORT,'lost settlement'); END`); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := s.decideApproval(ctx, id, "approve", hash); err == nil {
+						t.Fatal("settlement unexpectedly succeeded")
+					}
+					if _, err := db.Exec("DROP TRIGGER block_settlement"); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					row, err := s.approvalRow(ctx, id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					exec := s.goalContext(withAgentCaller(ctx))
+					vars := json.RawMessage(stringMapValue(row, "variables_json"))
+					run, err := s.gj().PrepareGoalRun(exec, userGoal, vars, goalRequestConfig(""), approvalDigest(row), id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, err := json.Marshal(run)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusApproved, result: string(raw)}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := db.Exec(`CREATE TRIGGER stop_goal BEFORE UPDATE ON users WHEN NEW.name='Grace' BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
+						t.Fatal(err)
+					}
+					got, err := s.gj().ResumeGoal(exec, userGoal, vars, goalRequestConfig(""), run)
+					if err == nil || len(got.Completed) != 1 {
+						t.Fatalf("partial %+v %v", got, err)
+					}
+					if _, err := db.Exec("DROP TRIGGER stop_goal"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				row, err := s.approvalRow(ctx, id)
+				if err != nil || row["status"] != approvalStatusApproved {
+					t.Fatalf("claim %+v: %v", row, err)
+				}
+				visible := mapFromAny(approvalAPIRow(row, time.Now())["result"])
+				if visible["resumeAfter"] == nil || len(visible) != 1 {
+					t.Fatalf("exposed ticket: %v", visible)
+				}
+				if _, err := s.decideApproval(ctx, id, "resume", hash); err == nil {
+					t.Fatal("took over live lease")
+				}
+				if items, err := s.nativeReviews(ctx, "", "approval_"+id); err != nil || len(items) != 0 {
+					t.Fatalf("offered a live goal for recovery: %v %v", items, err)
+				}
+				oldClaim = time.Now().UTC().Add(-2 * goalAttemptLease).Format(time.RFC3339Nano)
+				if _, err := db.Exec("UPDATE _graphjin_approvals SET decided_at=? WHERE id=?", oldClaim, id); err != nil {
+					t.Fatal(err)
+				}
+			}) {
+				return
+			}
+			s, _ := goalApprovalServiceAt(t, path, dir)
+			db := s.dbs()["main"]
+			db.SetMaxOpenConns(1)
+			for _, c := range []context.Context{withAgentCaller(ctx), approvalUserCtx("user_2")} {
+				if _, err := s.decideApproval(c, id, "resume", hash); err == nil {
+					t.Fatal("wrong actor resumed goal")
+				}
+			}
+			if _, err := s.decideApproval(ctx, id, "resume", "wrong"); err == nil {
+				t.Fatal("wrong hash accepted")
+			}
+			s.conf().Agent.ReadOnly = true
+			if _, err := s.decideApproval(ctx, id, "resume", hash); err == nil {
+				t.Fatal("revoked permission ignored")
+			}
+			s.conf().Agent.ReadOnly = false
+			if mode == "expired" || mode == "expired after commit" {
+				if _, err := db.Exec("UPDATE _graphjin_approvals SET expires_at=? WHERE id=?", storeNow(), id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "changed" {
+				if _, err := db.Exec("UPDATE users SET name='Ada' WHERE id=1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "missing target" {
+				if _, err := db.Exec("DELETE FROM users WHERE id=1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "missing receipt" {
+				if _, err := db.Exec("DELETE FROM _graphjin_chat_receipts"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := 1
+			if mode == "competing" {
+				count = 2
+			}
+			results := make(chan error, count)
+			for i := 0; i < count; i++ {
+				switch mode {
+				case "HTTP":
+					hs := &HttpService{}
+					hs.Store(s)
+					h := hs.AgentApprovals(nil, nil)
+					url := routeAgentApprovals + "/" + id
+					read := shareRequest(h, ctx, url, "")
+					if read.Code != 200 || !strings.Contains(read.Body.String(), "resumeAfter") || strings.Contains(read.Body.String(), "fingerprint") {
+						t.Fatalf("unexpected approval %d %s", read.Code, read.Body)
+					}
+					res := shareRequest(h, ctx, url, jsonText(map[string]string{"decision": "resume", "hash": hash}))
+					if res.Code != 200 || !strings.Contains(res.Body.String(), approvalStatusExecuted) {
+						t.Fatalf("HTTP resume %d %s", res.Code, res.Body)
+					}
+					results <- nil
+				case "GraphQL":
+					const resume = `mutation Resume($id: String!, $hash: String!) { gj_approval(where: {id: {eq: $id}}, update: {decision: "resume", expected_hash: $hash}) { id status } }`
+					vars, _ := json.Marshal(map[string]string{"id": id, "hash": hash})
+					res, err := s.gj().GraphQL(ctx, resume, vars, nil)
+					if err != nil || !strings.Contains(string(res.Data), approvalStatusExecuted) {
+						t.Fatalf("GraphQL resume %v %v", res, err)
+					}
+					results <- nil
+				case "reviews":
+					items, err := s.nativeReviews(ctx, "", "approval_"+id)
+					if err != nil || len(items) != 1 || strings.Join(items[0]["actions"].([]string), ",") != "resume" {
+						t.Fatalf("missing review: %v %v", items, err)
+					}
+					cmd := reviewCommand{ID: "approval_" + id, Action: "resume", Version: hash}
+					out, err := s.reviewDecision(ctx, "", cmd)
+					if err != nil || mapFromAny(out["detail"])["result"] == nil {
+						t.Fatalf("review failed: %v %v", out, err)
+					}
+					results <- err
+				default:
+					go func() { _, err := s.decideApproval(ctx, id, "resume", hash); results <- err }()
+				}
+			}
+			var success int
+			var last error
+			for i := 0; i < count; i++ {
+				if err := <-results; err == nil {
+					success++
+				} else {
+					last = err
+				}
+			}
+			row, err := s.approvalRow(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var changes string
+			if err := db.QueryRow("SELECT group_concat(name,',') FROM (SELECT name FROM applied ORDER BY rowid)").Scan(&changes); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "missing receipt" || mode == "missing target" {
+				if success != 0 || !errors.Is(last, core.ErrGoalRecovery) || changes != "Mary" || row["status"] != approvalStatusApproved {
+					t.Fatalf("missing proof: %d %s %v %v", success, changes, row["status"], last)
+				}
+				if _, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusApproved, status: approvalStatusExecuted, prior: oldClaim}); !errors.Is(err, errApprovalDecided) {
+					t.Fatalf("superseded attempt settled: %v", err)
+				}
+				if row, err := s.approvalRow(ctx, id); err != nil || row["status"] != approvalStatusApproved || stringMapValue(row, "result_json") == "" {
+					t.Fatalf("lost recovery state: %v %v", row["status"], err)
+				}
+				return
+			}
+			if success != 1 {
+				t.Fatalf("resume count %d: %v", success, last)
+			}
+			var result core.GoalExecution
+			if err := json.Unmarshal([]byte(stringMapValue(row, "result_json")), &result); err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "expired", "changed":
+				want := "Mary"
+				if mode == "changed" {
+					want = "Mary,Ada"
+					if result.Replan == nil {
+						t.Fatal("no fresh proposal")
+					}
+				}
+				if row["status"] != approvalStatusFailed || changes != want || len(result.Completed) != 1 || result.Verified {
+					t.Fatalf("unsafe continuation %s %+v", changes, result)
+				}
+			default:
+				if row["status"] != approvalStatusExecuted || changes != "Mary,Grace" || len(result.Completed) != 2 || !result.Verified {
+					t.Fatalf("recovery %s %+v", changes, result)
+				}
+			}
+			if _, err := s.decideApproval(ctx, id, "resume", hash); err == nil {
+				t.Fatal("resumed a settled goal")
+			}
+		})
 	}
 }

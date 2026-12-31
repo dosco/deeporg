@@ -221,18 +221,18 @@
             "type": "string"
           },
           "preview": {
-            "description": "Rows from a dry run that was rolled back, or {available: false, reason}."
+            "description": "Rows from a rolled back dry run, ordered goal steps or the reason a preview is unavailable."
           },
           "profile": {
             "description": "The bot the run used, if any.",
             "type": "string"
           },
           "query": {
-            "description": "The exact mutation that runs on approval.",
+            "description": "The reviewed mutation or goal query.",
             "type": "string"
           },
           "result": {
-            "description": "The write's result once executed."
+            "description": "An approved goal exposes resumeAfter in RFC 3339 format. A settled goal reports confirmed steps and verification. Other writes return their execution result."
           },
           "run_id": {
             "description": "The run that proposed it, if any.",
@@ -241,6 +241,7 @@
           "status": {
             "enum": [
               "pending",
+              "approved",
               "executed",
               "failed",
               "rejected",
@@ -4965,7 +4966,7 @@
         }
       ],
       "post": {
-        "description": "Approving runs exactly the stored query and variables, once, as the caller. The hash must match the one in the approval.",
+        "description": "Use the original approval hash. Only the owner may resume an approved goal after result.resumeAfter. An expired goal can only report prior commits.",
         "operationId": "decideAgentApproval",
         "requestBody": {
           "content": {
@@ -4975,7 +4976,8 @@
                   "decision": {
                     "enum": [
                       "approve",
-                      "reject"
+                      "reject",
+                      "resume"
                     ],
                     "type": "string"
                   },
@@ -5003,7 +5005,7 @@
                 }
               }
             },
-            "description": "The decided approval; status is executed, failed or rejected."
+            "description": "The approval status is executed, failed, rejected or expired."
           },
           "404": {
             "content": {
@@ -5041,7 +5043,7 @@
                 }
               }
             },
-            "description": "Already decided, expired, or the hash does not match."
+            "description": "The decision is stale, the attempt is still active or progress could not be confirmed."
           },
           "422": {
             "content": {
@@ -5063,7 +5065,7 @@
             "description": "The decision could not be applied."
           }
         },
-        "summary": "Approve or reject a held write",
+        "summary": "Decide a held write or resume an interrupted goal",
         "tags": [
           "agent"
         ]

@@ -75,6 +75,9 @@ contracts() {
   local db=$1 dsn=$2 run log cache url
   run='CoreDataFeaturesSQL|RequireOneSQL|RevisionUpdates'
   case "$db" in
+    sqlite|postgres|mysql|mariadb|mssql) run="$run|GoalSQL" ;;
+  esac
+  case "$db" in
     postgres) run="$run|CoreFeaturesMixedSources" ;;
     bigquery|redshift|snowflake) run="$run|WarehouseMutationJournals" ;;
     native) run='RequireOneCassandra|RequireOneClickHouseFailsClosed|WideRevisionUpdates|RequireOneMongo|MongoRevisionUpdates|MongoMutationJournals' ;;

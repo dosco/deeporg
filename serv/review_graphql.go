@@ -175,14 +175,22 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 	}
 	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionRead) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionUpdate) {
 		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).
-			Where(gql.Eq("owner_id", user), gql.Eq("status", "pending")))
+			Where(gql.Eq("owner_id", user), gql.In("status", []string{approvalStatusPending, approvalStatusApproved})))
 		if err != nil {
 			return nil, err
 		}
 		now := time.Now().UTC()
 		for _, r := range rows {
-			if stringMapValue(r, "owner_id") != user || stringMapValue(r, "account_id") != account || stringMapValue(r, "namespace") != ns || approvalStatus(r, now) != approvalStatusPending {
+			if stringMapValue(r, "owner_id") != user || stringMapValue(r, "account_id") != account || stringMapValue(r, "namespace") != ns {
 				continue
+			}
+			actions := []string{"approve", "reject"}
+			if approvalStatus(r, now) != approvalStatusPending {
+				after, ok := goalResumeAfter(r)
+				if !ok || now.Before(after) || isAgentCaller(ctx) {
+					continue
+				}
+				actions = []string{"resume"}
 			}
 			kind := "write"
 			if isConfigApproval(r) {
@@ -195,7 +203,7 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 			delete(a, "owner_id")
 			delete(a, "delegated_by")
 			delete(a, "decided_by")
-			add(kind, "approval_"+stringMapValue(r, "id"), stringMapValue(r, "hash"), approvalSummaryText(r), a, "approve", "reject")
+			add(kind, "approval_"+stringMapValue(r, "id"), stringMapValue(r, "hash"), approvalSummaryText(r), a, actions...)
 		}
 	}
 	if (id == "" || strings.HasPrefix(id, "metric_")) && s.metricsEnabled(ctx) && s.reviewAllowed(ctx, systemActionUpdate) {
@@ -295,6 +303,9 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 		out := map[string]any{"status": row["status"], "outcome": row["outcome"]}
 		if strings.HasPrefix(stringMapValue(row, "id"), connectorApprovalPrefix) {
 			out["error"] = row["error"]
+		}
+		if strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) {
+			out["error"], out["result"] = row["error"], row["result"]
 		}
 		result = out
 	case "metric":

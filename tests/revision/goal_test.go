@@ -49,6 +49,14 @@ func TestGoalSQL(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO " + name + " (id, phase, note, account_id) VALUES (1,'open','todo','ours'),(2,'open','todo','theirs')"); err != nil {
 		t.Fatal(err)
 	}
+	receiptDDL, err := core.MutationReceiptDDL(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(receiptDDL); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP TABLE _graphjin_mutation_receipts")
 	ctx := context.WithValue(t.Context(), core.UserIDKey, "alex")
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]any{"account_id": "ours"})
 	cfg := core.Config{Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: kind, Default: true, Access: core.SourceAccessConfig{Read: "account", Write: "account"}}}}
@@ -59,7 +67,8 @@ func TestGoalSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := core.NewGraphJin(&cfg, db, core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetStateMachines(machine), core.OptionSetActions(note))
+	g, err := core.NewGraphJin(&cfg, db, core.OptionSetDBSchemaWatcherDisabled(true),
+		core.OptionSetResponseCache(testCaches(t)()), core.OptionSetStateMachines(machine), core.OptionSetActions(note))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,5 +95,57 @@ func TestGoalSQL(t *testing.T) {
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE (id=1 AND phase='complete' AND note='done') OR (id=2 AND phase='open' AND note='todo')").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("stored outcome %d %v", count, err)
+	}
+
+	// The first transaction commits, then execution is interrupted while
+	// entering the next step. Reuse the exact approval on all five drivers.
+	if _, err := db.Exec("UPDATE " + name + " SET phase='open', note='todo' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	run, err := g.PrepareGoalRun(ctx, doc.String(), vars, nil, p.Fingerprint, "run-"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted, stop := context.WithCancel(ctx)
+	defer stop()
+	calls := 0
+	interrupted = core.WithGoalTransactionScope(interrupted, func(c context.Context, _ *sql.DB, _ *sql.Tx) context.Context {
+		calls++
+		if calls == 2 {
+			stop()
+		}
+		return c
+	})
+	partial, err := g.ResumeGoal(interrupted, doc.String(), vars, nil, run)
+	if err == nil || len(partial.Completed) != 1 || partial.Verified {
+		t.Fatalf("interrupted %+v: %v", partial, err)
+	}
+	observed, err := g.InspectGoalRun(ctx, doc.String(), vars, nil, run)
+	if err != nil || len(observed.Completed) != 1 || observed.Verified {
+		t.Fatalf("inspect %+v: %v", observed, err)
+	}
+	for i := 0; i < 2; i++ {
+		resumed, err := g.ResumeGoal(ctx, doc.String(), vars, nil, run)
+		if err != nil || len(resumed.Completed) != 3 || !resumed.Verified {
+			t.Fatalf("resume %d %+v: %v", i, resumed, err)
+		}
+	}
+	if kind == "mysql" || kind == "mariadb" {
+		if _, err := db.Exec("UPDATE " + name + " SET phase='open', note='todo' WHERE id=1"); err != nil {
+			t.Fatal(err)
+		}
+		run, err := g.PrepareGoalRun(ctx, doc.String(), vars, nil, p.Fingerprint, "nontransactional-"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("ALTER TABLE " + name + " ENGINE=MyISAM"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := g.ResumeGoal(ctx, doc.String(), vars, nil, run); err == nil || len(got.Completed) > 0 {
+			t.Fatalf("nontransactional goal %+v: %v", got, err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE phase='open'").Scan(&count); err != nil || count != 2 {
+			t.Fatalf("nontransactional write %d %v", count, err)
+		}
 	}
 }

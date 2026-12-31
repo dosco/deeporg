@@ -143,3 +143,110 @@ func (f *failedCommitConnector) ExecContext(ctx context.Context, query string, _
 	f.recovery = query == "ROLLBACK" && ctx.Err() == nil
 	return nil, errors.New("recovery failed")
 }
+
+// Like go-mssqldb, this driver uses the BEGIN context to read the
+// ROLLBACK response and advertises support for session reset.
+type sqlServerRollbackConn struct {
+	failedCommitConnector
+	rolledBack  chan struct{}
+	beginCtx    context.Context
+	cancelBegin context.CancelFunc
+	rollbackErr error
+	committed   bool
+}
+
+func (c *sqlServerRollbackConn) Connect(context.Context) (driver.Conn, error) { return c, nil }
+func (c *sqlServerRollbackConn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, error) {
+	c.beginCtx = ctx
+	if c.cancelBegin != nil {
+		c.cancelBegin()
+	}
+	return c, nil
+}
+func (c *sqlServerRollbackConn) ResetSession(context.Context) error { return nil }
+func (c *sqlServerRollbackConn) IsValid() bool                      { return true }
+func (c *sqlServerRollbackConn) Commit() error {
+	c.committed = true
+	return c.commitErr
+}
+func (c *sqlServerRollbackConn) Rollback() error {
+	if err := c.beginCtx.Err(); err != nil {
+		c.rollbackErr = err
+	}
+	close(c.rolledBack)
+	return c.rollbackErr
+}
+
+func TestSQLServerTransactionCleanup(t *testing.T) {
+	for _, mode := range []string{"cancel during begin", "cancel", "cancel before commit", "commit budget", "rollback error", "commit error", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			c := &sqlServerRollbackConn{rolledBack: make(chan struct{})}
+			pool := sql.OpenDB(c)
+			defer pool.Close()
+			pool.SetMaxOpenConns(1)
+			db := dbContext{dbtype: "mssql", db: pool}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var want error
+			wantCalls := 1
+			switch mode {
+			case "cancel during begin":
+				c.cancelBegin = cancel
+				wantCalls = 0
+				want = context.Canceled
+			case "commit budget":
+				var err error
+				ctx, err = WithDatabaseCallBudget(ctx, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = ErrDatabaseCallBudgetExceeded
+			case "commit error":
+				want = errors.New("lost commit response")
+				c.commitErr = want
+			case "rollback error":
+				want = errors.New("stop before commit")
+				c.rollbackErr = errors.New("lost rollback response")
+			case "cancel", "cancel before commit":
+				want = context.Canceled
+			}
+			calls := 0
+			unknown, err := db.runWriteTransaction(ctx, nil, func(callCtx context.Context, _ *sql.Tx) error {
+				calls++
+				switch mode {
+				case "cancel":
+					// Cancellation must trigger rollback even if the
+					// callback has not returned yet.
+					cancel()
+					select {
+					case <-c.rolledBack:
+					case <-time.After(3 * time.Second):
+						t.Fatal("transaction did not roll back")
+					}
+					return callCtx.Err()
+				case "cancel before commit":
+					cancel()
+				case "rollback error":
+					return want
+				}
+				return nil
+			})
+			if calls != wantCalls || !errors.Is(err, want) || unknown != (mode == "commit error") {
+				t.Fatalf("attempts=%d err=%v unknown=%v", calls, err, unknown)
+			}
+			stats := pool.Stats()
+			healthy := mode != "rollback error" && mode != "commit error"
+			if !c.committed {
+				select {
+				case <-c.rolledBack:
+				default:
+					t.Fatal("returned before rollback finished")
+				}
+			}
+			if c.committed != (mode == "commit error" || mode == "success") ||
+				stats.InUse != 0 || (stats.Idle == 1) != healthy || c.recovery || errors.Is(c.rollbackErr, context.Canceled) {
+				t.Fatalf("pool=%+v commit=%v rollback=%v SQL rollback=%v", stats, c.committed, c.rollbackErr, c.recovery)
+			}
+		})
+	}
+}

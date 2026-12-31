@@ -17,7 +17,7 @@ import (
 
 const editDraft = `mutation { drafts(id:1,if_revision:"start",update:{title:"new"}){id revision} }`
 
-func sqliteCommitEngine(t *testing.T, ctx context.Context, db *sql.DB) *core.GraphJin {
+func sqliteCommitEngine(t *testing.T, ctx context.Context, db *sql.DB, opts ...core.Option) *core.GraphJin {
 	t.Helper()
 	receiptDDL, err := core.MutationReceiptDDL("sqlite")
 	if err != nil {
@@ -40,7 +40,7 @@ func sqliteCommitEngine(t *testing.T, ctx context.Context, db *sql.DB) *core.Gra
 	gj, err := core.NewGraphJin(&core.Config{
 		Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "authenticated", Write: "authenticated"}}},
 		Tables:  []core.Table{{Name: "drafts", Source: "app", Revision: &core.RevisionPolicy{Column: "revision", HistoryColumns: []string{"title"}}}},
-	}, db, core.OptionSetDBSchemaWatcherDisabled(true))
+	}, db, append(opts, core.OptionSetDBSchemaWatcherDisabled(true))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func sqliteCommitEngine(t *testing.T, ctx context.Context, db *sql.DB) *core.Gra
 // Limit the writer pool to one connection so the next borrower exposes a leak.
 func TestSQLiteCommitCleanup(t *testing.T) {
 	const change = `mutation { jobs(id:1,update:{note:"done"},require_one:true){id note} }`
-	for _, name := range []string{"receipt", "recovery manifest", "review", "revision", "revision budget", "migration"} {
+	for _, name := range []string{"receipt", "goal", "recovery manifest", "review", "revision", "revision budget", "migration"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), core.UserIDKey, "tester"), 10*time.Second)
 			defer cancel()
@@ -69,9 +69,33 @@ func TestSQLiteCommitCleanup(t *testing.T) {
 				return db
 			}
 			db, reader := open(), open()
-			gj := sqliteCommitEngine(t, ctx, db)
+			var opts []core.Option
+			if name == "goal" {
+				opts = append(opts, core.OptionSetStateMachines(core.StateMachine{Source: "app", Table: "jobs", Column: "note", Initial: "open",
+					Transitions: []core.StateTransition{{Name: "finishJob", From: "open", To: "done"}}}))
+			}
+			gj := sqliteCommitEngine(t, ctx, db, opts...)
+			wantReceipts := 0
 			var attempt func(context.Context) error
 			switch name {
+			case "goal":
+				const goal = `query @goal {jobs(id:1,want:{note:"done"})}`
+				plan, err := gj.PlanGoal(ctx, goal, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				run, err := gj.PrepareGoalRun(ctx, goal, nil, nil, plan.Fingerprint, "failed-commit")
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantReceipts = 1 // reservation only
+				attempt = func(ctx context.Context) error {
+					res, err := gj.ResumeGoal(ctx, goal, nil, nil, run)
+					if res.Unconfirmed != nil || (err == nil) != res.Verified || res.Verified != (len(res.Completed) == 1) {
+						t.Fatalf("goal after commit %+v: %v", res, err)
+					}
+					return err
+				}
 			case "receipt":
 				attempt = func(ctx context.Context) error {
 					_, receipt, err := gj.GraphQLWithReceipt(ctx, "key", change, nil, nil)
@@ -146,7 +170,7 @@ func TestSQLiteCommitCleanup(t *testing.T) {
 				FROM jobs,drafts`).Scan(&note, &title, &revision, &receipts, &history, &added); err != nil {
 				t.Fatal(err)
 			}
-			if note != "open" || title != "old" || revision != "start" || receipts != 0 || history != 0 || added != 0 {
+			if note != "open" || title != "old" || revision != "start" || receipts != wantReceipts || history != 0 || added != 0 {
 				t.Fatalf("pooled connection leaked note=%s title=%s revision=%s receipts=%d history=%d added=%d", note, title, revision, receipts, history, added)
 			}
 			if err := attempt(ctx); err != nil {

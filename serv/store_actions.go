@@ -38,10 +38,13 @@ func (s *graphjinService) storeOperationOptions() []core.Option {
 		}))
 	}
 	if s.threadsEnabled() || s.approvalsEnabled() {
+		for _, to := range []string{approvalStatusApproved, approvalStatusExecuted, approvalStatusFailed, approvalStatusExpired} {
+			opts = append(opts, core.OptionSetAction(s.approvalAction(source, approvalMove{approvalStatusApproved, to}, false, true)))
+		}
 		for _, move := range approvalMoves {
-			opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, false)))
+			opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, false, false)))
 			if move.from == approvalStatusApproved && (move.to == approvalStatusExecuted || move.to == approvalStatusFailed) {
-				opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, true)))
+				opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, true, false)))
 			}
 		}
 	}
@@ -115,11 +118,18 @@ func (m approvalMove) action(activity bool) string {
 
 var activityFields = []string{"id", "account_id", "actor", "capability_id", "scope", "connection", "event"}
 
-func (s *graphjinService) approvalAction(source string, move approvalMove, activity bool) (core.Action, error) {
+func (s *graphjinService) approvalAction(source string, move approvalMove, activity, fenced bool) (core.Action, error) {
 	params := []string{"id", "hash", "owner", "account", "decided", "result", "message", "pending"}
+	name := move.action(activity)
+	terms := []gql.Predicate{gql.Eq("status", move.from), gql.Eq("hash", gql.Param("hash")),
+		gql.Eq("owner_id", gql.Param("owner")), gql.Eq("account_id", gql.Param("account"))}
+	if fenced {
+		name += "_goal"
+		params = append(params, "prior")
+		terms = append(terms, gql.Eq("decided_at", gql.Param("prior")))
+	}
 	write := s.storeQuery("approvals", "id").Database(source).ByID(gql.Param("id")).
-		Require(gql.Eq("status", move.from), gql.Eq("hash", gql.Param("hash")),
-			gql.Eq("owner_id", gql.Param("owner")), gql.Eq("account_id", gql.Param("account"))).
+		Require(terms...).
 		Update(gql.Values{
 			"status": move.to, "decided_at": gql.Param("decided"), "result_json": gql.Param("result"),
 			"error": gql.Param("message"), "continuation_pending": gql.Param("pending"),
@@ -143,7 +153,7 @@ func (s *graphjinService) approvalAction(source string, move approvalMove, activ
 		}
 		checks = append(checks, check)
 	}
-	action, err := gql.Action(move.action(activity), write, params...)
+	action, err := gql.Action(name, write, params...)
 	action.ReservedRole = graphjinInternalStoreRole
 	action.Checks = checks
 	return action, err

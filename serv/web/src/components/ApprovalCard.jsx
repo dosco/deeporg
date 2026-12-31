@@ -6,12 +6,16 @@ import { cn } from "@/lib/utils";
 import { decideApproval, fetchApproval } from "@/services/agent";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 
-// ApprovalCard is a write the agent held for the user. The exact query runs
-// only on Approve, once; the card reads the approval's current state, so a
-// reloaded thread never offers a decision that was already made.
+// Load a goal's current approval before offering any action. An interrupted
+// goal can resume only through that same approval.
 export function ApprovalCard({ approval, account, onDecided, onDecision }) {
-  const [state, setState] = React.useState({ status: "pending", error: "", result: null, outcome: null });
+  const goal = approval.preview?.kind === "goal" || approval.id?.startsWith("apr_goal_");
+  const [state, setState] = React.useState(() => ({
+    status: approval.status || (goal && !onDecision ? "loading" : "pending"),
+    error: approval.error || "", result: approval.result || null, outcome: approval.outcome || null,
+  }));
   const [deciding, setDeciding] = React.useState("");
+  const [refresh, reload] = React.useReducer(n => n + 1, 0);
 
   React.useEffect(() => {
     if (onDecision) return;
@@ -19,14 +23,29 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
     fetchApproval(approval.id, account)
       .then((row) => {
         if (!cancelled && row?.status) {
-          setState({ status: row.status, error: row.error || "", result: row.result || null, outcome: row.outcome || null });
+          setState(current => ({
+            status: row.status, result: row.result || null, outcome: row.outcome || null,
+            error: row.error || (row.status === "pending" && goal ? current.error : ""),
+          }));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled && goal) setState({ status: "unavailable" });
+      });
     return () => {
       cancelled = true;
     };
-  }, [approval.id, account, onDecision]);
+  }, [approval.id, account, onDecision, goal, refresh]);
+
+  const resumeAfter = goal && state.status === "approved" && state.result?.resumeAfter;
+  React.useEffect(() => {
+    if (!resumeAfter || onDecision) return;
+    // The active attempt may have finished since the card was opened.
+    const delay = Date.parse(resumeAfter) - Date.now();
+    if (!(delay > 0)) return;
+    const id = setTimeout(reload, delay + 50);
+    return () => clearTimeout(id);
+  }, [resumeAfter, onDecision]);
 
   async function decide(decision) {
     setDeciding(decision);
@@ -35,7 +54,11 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null });
       await onDecided?.();
     } catch (error) {
-      setState((current) => ({ ...current, error: error.message || "The decision failed." }));
+      setState((current) => ({ ...current, status: goal && !onDecision ? "loading" : current.status,
+        error: error.message || "The decision failed." }));
+      // A lost response can follow a successful claim. Read the approval
+      // again before offering another decision. Never retry the POST.
+      if (goal && !onDecision) reload();
     } finally {
       setDeciding("");
     }
@@ -46,7 +69,6 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
   if (preview.kind==="document") return <DocumentApproval key={JSON.stringify([account,approval.id,approval.hash])}
     approval={approval} account={account} decide={decide} deciding={deciding} state={state} />;
   const external = preview.kind === "mcp";
-  const goal = preview.kind === "goal" || approval.id?.startsWith("apr_goal_");
   const steps = goal && Array.isArray(preview.steps) ? preview.steps : [];
   const identity = { installation: "Shared across all accounts", account: "Shared in this account", personal: "Your own connection" }[preview.connection];
   const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];
@@ -91,7 +113,14 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
         <p className="font-medium">Exact arguments</p>
         <pre dir="ltr" className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3">{preview.arguments?.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"))}</pre>
       </div> : <GraphQLBlock value={approval.query} />}
-      {pending ? (
+      {goal && state.status === "loading" ? (
+        <p role="status">Checking progress…</p>
+      ) : goal && state.status === "unavailable" ? (
+        <Button type="button" variant="quiet" onClick={reload}>Check approval again</Button>
+      ) : resumeAfter ? (
+        <GoalRecovery after={resumeAfter} expiry={approval.expires_at}
+          busy={Boolean(deciding)} error={state.error} resume={() => decide("resume")} />
+      ) : pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="split-pill">
             <Button type="button" variant="ghost" className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length)} onClick={() => decide("approve")}>
@@ -114,6 +143,33 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       )}
       {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}
     </section>
+  );
+}
+
+function GoalRecovery({ after, expiry, busy, error, resume }) {
+  const [now, setNow] = React.useState(Date.now);
+  const ready = Date.parse(after);
+  const expires = Date.parse(expiry);
+  React.useEffect(() => {
+    const next = Math.min(...[ready, expires].filter(t => t > now));
+    if (!Number.isFinite(next)) return;
+    const id = setTimeout(() => setNow(Date.now()), Math.min(2147483647, Math.max(1, next - Date.now())));
+    return () => clearTimeout(id);
+  }, [ready, expires, now]);
+  if (!(now >= ready)) {
+    return <p role="status" className="text-xs text-muted-foreground">Approved. The current attempt may still be running. You can check progress after {formatApprovalTime(after)}.</p>;
+  }
+  const expired = now >= expires;
+  return (
+    <div className="grid justify-items-start gap-2">
+      <p className="text-xs text-muted-foreground">{expired
+        ? "Approval expired. Check which steps committed. No further changes will run."
+        : "Execution may have stopped. Resuming checks the recorded commits and runs only the remaining approved steps."}</p>
+      <Button type="button" disabled={busy} onClick={resume}>
+        {busy ? "Checking progress…" : expired ? "Check committed steps" : "Resume plan"}
+      </Button>
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
   );
 }
 
