@@ -774,8 +774,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, fmt.Errorf("deciding an approval needs a signed-in user")
 	}
 	decision = strings.ToLower(strings.TrimSpace(decision))
-	if decision != "approve" && decision != "reject" {
-		return nil, fmt.Errorf("gj_approval decision must be approve or reject")
+	resume := decision == "resume" && strings.HasPrefix(id, goalApprovalPrefix)
+	if decision != "approve" && decision != "reject" && !resume {
+		return nil, fmt.Errorf("gj_approval requires approve, reject or resume for an interrupted goal")
 	}
 	row, err := s.approvalRow(ctx, id)
 	if err != nil {
@@ -784,7 +785,11 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if row == nil || stringMapValue(row, "id") != id || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
 		return nil, errApprovalNotFound
 	}
-	if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
+	if resume {
+		if stringMapValue(row, "status") != approvalStatusApproved {
+			return nil, errApprovalDecided
+		}
+	} else if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
 		if status == approvalStatusExpired {
 			_, _ = s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusExpired})
 		}
@@ -849,13 +854,14 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			return nil, err
 		}
 	}
+	if goal {
+		return s.decideGoalApproval(ctx, execCtx, row, resume)
+	}
 	if err := s.claimApproval(ctx, row); err != nil {
 		return nil, err
 	}
 	status, resultJSON, errText := approvalStatusExecuted, "", ""
-	if goal {
-		status, resultJSON, errText = s.applyGoalApproval(execCtx, row)
-	} else if configChange {
+	if configChange {
 		// Applied as the approving admin, not as the agent.
 		status, resultJSON, errText = s.applyConfigApproval(ctx, row)
 	} else {
@@ -918,6 +924,9 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 }
 
 type approvalChange struct {
+	// For goal execution, compare the previous claim timestamp so a
+	// superseded handler cannot settle a later attempt.
+	prior, claimed  string
 	from, status    string
 	result, message string
 	activity        []any
@@ -955,6 +964,9 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 	}
 	owner, account := stringMapValue(row, "owner_id"), stringMapValue(row, "account_id")
 	now := storeNow()
+	if change.claimed != "" {
+		now = change.claimed
+	}
 	message := truncateUTF8(change.message, 4096)
 	move := approvalMove{change.from, change.status}
 	args := gql.Vars{"id": id, "hash": stringMapValue(row, "hash"), "owner": owner, "account": account,
@@ -977,7 +989,12 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 		// The deadline bounds retries even if a connection has a busy handler.
 		limit = 0
 	}
-	err := s.runStoreActionWithLimit(ctx, move.action(change.activity != nil), args, limit)
+	name := move.action(change.activity != nil)
+	if change.prior != "" {
+		name += "_goal"
+		args["prior"] = change.prior
+	}
+	err := s.runStoreActionWithLimit(ctx, name, args, limit)
 	if errors.Is(err, core.ErrMatchCount) {
 		return nil, errApprovalDecided
 	}
@@ -1211,7 +1228,7 @@ func approvalContinuationInstruction(row map[string]any) string {
 func (s *graphjinService) approvalContinuationContext(ctx context.Context, row map[string]any) map[string]any {
 	approval := map[string]any{
 		"id": row["id"], "status": row["status"], "summary": approvalSummaryText(row),
-		"result": parseJSONValue(stringMapValue(row, "result_json")), "error": row["error"],
+		"result": approvalPublicResult(row), "error": row["error"],
 	}
 	out := map[string]any{"_approval": approval}
 	if eventID := stringMapValue(row, "event_id"); eventID != "" {
@@ -1273,7 +1290,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 		"query": row["query"], "variables": variables, "namespace": row["namespace"],
 		"summary": summary, "preview": parseJSONValue(stringMapValue(row, "preview_json")),
 		"hash": row["hash"], "status": approvalStatus(row, now),
-		"result": parseJSONValue(stringMapValue(row, "result_json")), "error": row["error"],
+		"result": approvalPublicResult(row), "error": row["error"],
 		"created_at": row["created_at"], "expires_at": row["expires_at"], "decided_at": row["decided_at"],
 		"owner_id": row["owner_id"],
 		"origin":   row["origin"], "watch_id": row["watch_id"], "event_id": row["event_id"], "profile": row["profile"],
@@ -1402,7 +1419,7 @@ func (h approvalControlPlane) ExecuteManagedMutation(ctx context.Context, req co
 //
 //	GET  /api/v1/agent/approvals       the caller's approvals, newest first
 //	GET  /api/v1/agent/approvals/{id}  one approval
-//	POST /api/v1/agent/approvals/{id}  decide it: {"decision": "approve"|"reject", "hash": "..."}
+//	POST /api/v1/agent/approvals/{id}  decide it: {"decision": "approve"|"reject"|"resume", "hash": "..."}
 func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Handler {
 	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
@@ -1441,7 +1458,7 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 				Hash     string `json:"hash"`
 			}
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\", \"hash\": \"...\"}"})
+				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\", \"hash\": \"...\"}"})
 				return
 			}
 			row, err := s.decideApproval(ctx, id, body.Decision, body.Hash)
@@ -1458,7 +1475,7 @@ func writeApprovalResult(w http.ResponseWriter, data any, err error) {
 		writeJSONStatus(w, http.StatusOK, data)
 	case errors.Is(err, errApprovalNotFound):
 		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": err.Error()})
-	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided):
+	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, core.ErrGoalRecovery):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": err.Error()})
 	default:
 		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})

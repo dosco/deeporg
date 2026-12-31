@@ -14,7 +14,22 @@ proposal, err := engine.PlanGoal(ctx, doc.String(), vars, nil)`},
     rc, stored.Fingerprint)`}},
 		Outcome: "Inspect result.Completed even on error. Verified means fresh reads matched the expected final state. If Replan is present, show the new route for review.",
 		Limits:  []string{"The host must authorize and claim the approval once. A fingerprint carries no permission. Never replay an unconfirmed step. Each step has a separate transaction."},
-		Related: []string{"language:directive.goal", "go:planning", "go:state_route"},
+		Related: []string{"language:directive.goal", "go:recover_goal", "go:planning", "go:state_route"},
+	},
+	{
+		GuideSummary: GuideSummary{"go:recover_goal", "Resume an interrupted goal", "Recover an approved route after a crash without repeating committed steps."},
+		Language:     "go", Summary: "Provision MutationReceiptDDL on each write source. Prepare a run after the owner agrees. Store it privately in the same transaction that claims the approval. Authorize and serialize every attempt.",
+		Examples: []GuideExample{
+			{Code: `run, err := engine.PrepareGoalRun(ctx, stored.Query, stored.Variables, rc,
+    stored.Fingerprint, stored.ID)
+if err != nil { return err }
+if err := approvals.ClaimWithRun(ctx, stored.ID, run); err != nil { return err }
+result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, run)`},
+			{Code: `result, err := engine.InspectGoalRun(ctx, stored.Query, stored.Variables, rc, stored.Run)`},
+		},
+		Outcome: "Completed lists confirmed steps, including earlier attempts. InspectGoalRun never runs a step. Verified requires a fresh final read.",
+		Limits:  []string{"ClaimWithRun is an application callback. Supply the original caller, namespace and approval deadline. After expiry use inspection only.", "Keep the run on ErrGoalRecovery or an uncertain commit. Never create missing receipts. A changed plan needs a new review."},
+		Related: []string{"go:review_goal", "language:directive.goal", "language:directive.recover"},
 	},
 	{
 		GuideSummary: GuideSummary{"go:planning", "Deterministic goal planning", "Choose the cheapest sequence of allowed actions to reach a goal without making any writes."},

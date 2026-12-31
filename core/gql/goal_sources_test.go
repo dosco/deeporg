@@ -12,7 +12,7 @@ import (
 )
 
 func TestGoalAcrossSources(t *testing.T) {
-	for _, mode := range []string{"success", "rejected second write", "concurrent change", "hidden", "read only", "same connection"} {
+	for _, mode := range []string{"success", "recover", "read dependency", "rejected second write", "concurrent change", "hidden", "read only", "same connection"} {
 		t.Run(mode, func(t *testing.T) {
 			dbs := map[string]*sql.DB{}
 			var sources []core.SourceConfig
@@ -31,10 +31,24 @@ func TestGoalAcrossSources(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if mode == "read dependency" && source == "east" {
+					if _, err := db.Exec("UPDATE orders SET status='paid'"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "recover" || mode == "read dependency" && source == "west" {
+					ddl, err := core.MutationReceiptDDL("sqlite")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := db.Exec(ddl); err != nil {
+						t.Fatal(err)
+					}
+				}
 				dbs[source] = db
 				sources = append(sources, core.SourceConfig{Name: source, Kind: "database", Type: "sqlite", Default: source == "east", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated"}})
 			}
-			if mode == "rejected second write" {
+			if mode == "rejected second write" || mode == "recover" {
 				if _, err := dbs["west"].Exec(`CREATE TRIGGER block BEFORE UPDATE ON packages BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
 					t.Fatal(err)
 				}
@@ -76,6 +90,23 @@ func TestGoalAcrossSources(t *testing.T) {
 			query := `query @goal { box:packages(id:1,want:{status:"packed"},after:"purchase") @database(name:"west")
                 purchase:orders(id:1,want:{status:"paid"}) @database(name:"east") }`
 			p, err := engine.PlanGoal(ctx, query, nil, nil)
+			if mode == "read dependency" {
+				if err != nil || len(p.Steps) != 1 {
+					t.Fatalf("prerequisite %+v %v", p, err)
+				}
+				run, err := engine.PrepareGoalRun(ctx, query, nil, nil, p.Fingerprint, "prerequisite")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := engine.Reload(); err != nil {
+					t.Fatal(err)
+				}
+				got, err := engine.ResumeGoal(ctx, query, nil, nil, run)
+				if !errors.Is(err, core.ErrReviewedDataChanged) || len(got.Completed) != 0 || got.Replan == nil {
+					t.Fatalf("unproven prerequisite after reload %+v %v", got, err)
+				}
+				return
+			}
 			if mode == "hidden" {
 				if err == nil || len(p.Steps) != 0 {
 					t.Fatalf("disclosure %+v %v", p, err)
@@ -99,7 +130,37 @@ func TestGoalAcrossSources(t *testing.T) {
 				}
 				return context.WithValue(c, scopeKey{}, tx)
 			})
-			result, err := engine.ApplyReviewedGoal(ctx, query, nil, nil, p.Fingerprint)
+			var result core.GoalExecution
+			if mode == "recover" {
+				run, e := engine.PrepareGoalRun(ctx, query, nil, nil, p.Fingerprint, "two-sources")
+				if e != nil {
+					t.Fatal(e)
+				}
+				var initial string
+				if e := dbs["east"].QueryRow("SELECT request_hash FROM _graphjin_mutation_receipts").Scan(&initial); e != nil {
+					t.Fatal(e)
+				}
+				if partial, e := engine.ResumeGoal(ctx, query, nil, nil, run); e == nil || len(partial.Completed) != 1 || partial.Completed[0].Source != "east" {
+					t.Fatalf("first attempt %+v: %v", partial, e)
+				}
+				if _, e := dbs["west"].Exec("DROP TRIGGER block"); e != nil {
+					t.Fatal(e)
+				}
+				if _, e := dbs["east"].Exec("CREATE TRIGGER no_replay BEFORE UPDATE ON orders BEGIN SELECT RAISE(ABORT,'replayed'); END"); e != nil {
+					t.Fatal(e)
+				}
+				result, err = engine.ResumeGoal(ctx, query, nil, nil, run)
+				// A restore of one database alone would imply that step two
+				// committed before step one. Matching business rows are insufficient.
+				if _, e := dbs["east"].Exec("UPDATE _graphjin_mutation_receipts SET request_hash=?", initial); e != nil {
+					t.Fatal(e)
+				}
+				if gap, e := engine.ResumeGoal(ctx, query, nil, nil, run); !errors.Is(e, core.ErrGoalRecovery) || len(gap.Completed) != 0 {
+					t.Fatalf("inconsistent proofs %+v: %v", gap, e)
+				}
+			} else {
+				result, err = engine.ApplyReviewedGoal(ctx, query, nil, nil, p.Fingerprint)
+			}
 			var east, west string
 			if e := dbs["east"].QueryRow("SELECT status FROM orders").Scan(&east); e != nil {
 				t.Fatal(e)

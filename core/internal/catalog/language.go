@@ -97,7 +97,7 @@ var languageFeatures = []Feature{
   box: packages(id:$package, want:{status:"packed"}, after:"purchase") @database(name:"west")
 }`,
 		},
-		CommonMistakes: []string{"Use one keyed row per root with no selection set. Omit after for independent goals. A plan never authorizes a write.", "Only registered, visible updates with modeled scalar assignments and equality guards participate. An impossible result is relative to those actions. A limited search is inconclusive."},
+		CommonMistakes: []string{"Use one keyed row per root with no selection set. Omit after for independent goals. A plan never authorizes a write.", "Only registered, visible updates with modeled scalar assignments and equality guards participate. An impossible result is relative to those actions. A limited search is inconclusive.", "After an interruption, direct the owner to the original approval in Reviews. Never resubmit the goal or replay a step."},
 		DialectSupport: "Use SQLite, PostgreSQL, MySQL, MariaDB or SQL Server with transactional tables. Each approved step commits separately.",
 	},
 	{

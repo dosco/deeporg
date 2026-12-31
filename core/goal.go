@@ -269,6 +269,17 @@ func (s *gstate) goalModel(ctx context.Context) (goalModel, error) {
 	return m, nil
 }
 
+func (db *dbContext) supportsGoals() bool {
+	if db == nil || db.db == nil || db.nano != nil || db.schema == nil {
+		return false
+	}
+	switch db.dbtype {
+	case "sqlite", "postgres", "mysql", "mariadb", "mssql":
+		return true
+	}
+	return false
+}
+
 func (s *gstate) goalTarget(f graph.Field, vis metadataVisibility) (*goalRow, error) {
 	if f.ParentID != -1 || len(f.Children) != 0 || f.Type != 0 || !graph.ValidName(f.Name) {
 		return nil, errors.New("goals require flat table roots with id and want, without a selection")
@@ -282,12 +293,7 @@ func (s *gstate) goalTarget(f graph.Field, vis metadataVisibility) (*goalRow, er
 		return nil, errGoalRow
 	}
 	db, ok := s.gj.GetDatabase(source)
-	if !ok || db.db == nil || db.nano != nil || db.schema == nil || !SourceAccessAllowed(vis.ctx, source, false) {
-		return nil, errGoalRow
-	}
-	switch db.dbtype {
-	case "sqlite", "postgres", "mysql", "mariadb", "mssql":
-	default:
+	if !ok || !db.supportsGoals() || !SourceAccessAllowed(vis.ctx, source, false) {
 		return nil, errGoalRow
 	}
 	table, err := db.schema.Find(schema, f.Name)
