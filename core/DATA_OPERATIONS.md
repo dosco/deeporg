@@ -80,6 +80,63 @@ With variables `{"id":481}`, a new order and the configuration above, `data.goal
 | `limited` | Search stopped at a limit. Narrow the goal. Feasibility is unknown. |
 | Error | Check the caller's access, target, variables, deadline and database budget. An invisible row cannot be used for planning. |
 
+The optional `reason` in `data.goal` explains a failed search without listing hidden actions or policies.
+
+| Status | Reason | Next check |
+| --- | --- | --- |
+| `impossible` | `no_eligible_action` | At least one unsatisfied target has no relevant, permitted action left. Check its source, key, registered assignments and any exclusions from a repaired run. |
+| `impossible` | `unreachable` | The available actions cannot reach the requested values from the current state. Check their guards and intermediate transitions. |
+| `limited` | `state_limit` or `step_limit` | The search exhausted its state budget or the chosen route exceeded the step limit. Narrow the request. |
+
+A failed search never supplies a partial route or review fingerprint. A direct edit to the same field may violate the intended workflow. Ask the owner to check the rules when no route is available.
+
+### Reuse a raw or fluent preview
+
+Suppose a shipping screen previews different orders as the operator changes the selection. Reuse one prepared document. Each run reads today's row with the current caller's permissions, and the operator can see a new route if another person has already taken a step.
+
+A raw query can bind a single desired field. Run the following with `{"id":481,"state":"shipped"}`.
+
+```graphql
+query Preview @goal @budget(max_roots: 1, timeout_ms: 5000, max_db_calls: 40) {
+  orders(id: $id, want: {status: $state})
+}
+```
+
+The Go builder creates the same request shape. Supply request values to `Run`. Fixed values become separate bound variables.
+
+```go
+q := gql.Goal(gql.From("orders").ByID(gql.Param("id")).
+    Want(gql.Values{"status": gql.Param("state")})).
+    Named("Preview").BudgetWithDatabaseCalls(1, 5000, 40)
+prepared, err := q.Prepare(ctx, engine)
+if err != nil { return err }
+inputs := gql.Vars{"id": 481, "state": "shipped"}
+res, err := prepared.Run(ctx, inputs)
+if err != nil { return err }
+var data struct{ Goal core.GoalPlan }
+if err := json.Unmarshal(res.Data, &data); err != nil { return err }
+// Display data.Goal.Status, Reason, Steps and Cost.
+```
+
+For a form that can request different columns on each submission, bind the entire object. Keep the same query across calls.
+
+```go
+const text = "query Preview @goal { orders(id:$id, want:$changes) }"
+prepared, err := gql.Prepare(ctx, engine, text)
+if err != nil { return err }
+res, err := prepared.Run(ctx, gql.Vars{
+    "id": 481, "changes": gql.Values{"status": "shipped"},
+})
+```
+
+Use `.Want(gql.Param("changes"))` for the fluent equivalent. Mix fixed and varying fields with `.Want(gql.Values{"priority": "high", "status": gql.Param("state")})`. Keep parameters at the top level of the object. Ordinary values are captured when building the query. If the action set cannot produce all required changes, the goal is impossible.
+
+**Preparation and execution.** Preparation checks the document and the caller's visible targets without reading business rows. Values supplied through variables, including the columns inside a bound object, are checked when the request runs. A missing row, revoked source, invalid field, duplicate physical row or cyclic dependency can still fail at execution. Each run resolves the current engine, permissions, namespace, inputs, action definitions and database budget. Concurrent callers can share a prepared document. Avoid reusing a result between callers. Goals reject a caller-owned transaction or request-config variable overrides. Only `@budget` can accompany `@goal`. The operation name `IntrospectionQuery` is reserved.
+
+**Discovery.** For a raw document, call `core.ParseDocument(text)`. For a fluent document, use `doc, vars, err := q.Build(inputs)`. Pass either document to `engine.ResolveGoalTargets(ctx, doc)` to get the resolved source, schema and table for every root in document order. Inspect details for each qualified table, even if two sources use the same table name. The older `core.GoalTargets(text)` returns only bare names. For offline syntax checks use `core.ValidateGoalDocument(doc, nil)`. It can also check known bindings supplied as a map of JSON values. Neither metadata nor validation authorizes a write.
+
+For the lower-level prepared API use `engine.Prepare(ctx, doc)`, then `prepared.Run(ctx, vars, rc)` with JSON variables. To review a proposal, save the **exact** document text, variables and namespace used to produce its fingerprint. An equivalent reformatted query or different variable names can produce a different fingerprint. See [review and apply](#review-apply-and-replan).
+
 ### What Core can infer
 
 A registered action can also be an ordinary keyed update. This example can participate in a plan for a different table.
@@ -94,6 +151,26 @@ Check the error and register `pack` with `core.OptionSetActions(pack)`. Core rea
 
 Core skips actions with unknown arguments, arbitrary patch variables, multi-root writes, action checks, nested writes, unsupported guards or other presets. It never guesses the effect of an insert, delete, custom function, trigger, API call or external provider. Only register actions for planning where all effects are transactional and the modeled columns capture what matters. A matching visible projection cannot prove an unobserved side effect. Keep business invariants in mutation guards and database constraints.
 
+An existing action written with a primary-key filter can participate too. For a table whose sole primary key is `code`, the following two alternatives register the same guarded effect. Choose one definition. The action key can be a variable or a fixed scalar.
+
+```graphql
+mutation Pack {
+  packages(where: {code: {eq: $key}}, require: {status: {eq: "ready"}},
+           require_one: true, update: {status: "packed"}) { code }
+}
+```
+
+Parse that text with `core.ParseDocument` and register `core.Action{Name: "pack", Document: doc, Arguments: []string{"key"}}` using `core.OptionSetActions`. The equivalent fluent action uses the same key and guard.
+
+```go
+pack, err := gql.Action("pack", gql.From("packages").
+    Where(gql.Eq("code", gql.Param("key"))).
+    Require(gql.Eq("status", "ready")).RequireOne().
+    Update(gql.Values{"status": "packed"}).Returning("code"), "key")
+```
+
+Keep the goal itself keyed with `packages(id: $key, want: {status: "packed"})` or `.ByID(gql.Param("key"))`. Core checks that the action filter and the compiled mutation both constrain the actual primary key to the requested value. The filter must be exactly one equality. A non-key column named `id`, a list, a range, an extra term or a combined `id` and `where` is ineligible. Express additional stored-value conditions in `require`. Core still checks the caller's write permissions and verifies each postcondition in the step transaction.
+
 ### Coordinate several targets
 
 ```graphql
@@ -104,6 +181,19 @@ query Dispatch @goal @budget(max_roots: 2, max_db_calls: 80, timeout_ms: 5000) {
 ```
 
 Register the order machine on `east` and `pack` on `west`. Supply both keys, for example `{"order":481,"package":12}`. `after` means the referenced row must satisfy its goal before acting on this row. Omit it for independent targets. Supply any business ordering explicitly. Core cannot infer that payment must precede packing from a foreign key alone.
+
+The fluent form can refer to the prerequisite by alias even if the dependent root appears first.
+
+```go
+purchase := gql.From("orders").As("purchase").Database("east").
+    ByID(gql.Param("order")).Want(gql.Values{"status": "paid"})
+box := gql.From("packages").As("box").Database("west").
+    ByID(gql.Param("package")).Want(gql.Values{"status": "packed"})
+dispatch := gql.Goal(box.After("purchase"), purchase).
+    Named("Dispatch").BudgetWithDatabaseCalls(2, 5000, 80)
+```
+
+**Compatibility.** In a goal, `.After("purchase")` now emits the literal `after: "purchase"`. If your previous code supplied an alias through a variable, write `.After(gql.Param("parent"))` for `after: $parent` and pass `{"parent":"purchase"}` alongside the keys. Cursor reads still treat `.After("cursor")` as the variable `$cursor`. Existing saved documents retain their original bindings.
 
 Core solves one row at a time. Each eligible action changes just that row, and the only modeled cross-row condition is an acyclic `after` requirement. Any valid solution must pay at least the minimum cost for each row. Finishing those minimum-cost routes in prerequisite order achieves that total. Core skips satisfied targets, chooses the alphabetically first ready alias, and finishes it before selecting another. A prerequisite that is already satisfied needs no write. If the business requires shared stock, capacity or a cross-row invariant, model those constraints explicitly with the resource planner or enforce them in a transactional action.
 

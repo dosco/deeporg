@@ -17,6 +17,8 @@ func TestGuideSearch(t *testing.T) {
 		"retry a lost write":         "language:directive.receipt",
 		"@goal":                      "language:directive.goal",
 		"query @goal across sources": "language:directive.goal",
+		"prepare a goal query":       "go:prepare_goal",
+		"ResolveGoalTargets":         "go:prepare_goal",
 		"ApplyReviewedGoal":          "go:review_goal",
 		"ResumeGoal":                 "go:recover_goal",
 		"PlanGoalRepair":             "go:repair_goal",

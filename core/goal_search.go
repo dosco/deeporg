@@ -45,8 +45,20 @@ func (m *goalModel) solve(ctx context.Context) error {
 		return err
 	}
 	m.plan = GoalPlan{Status: result.Status, States: result.States, Cost: result.Cost, Steps: []GoalStep{}}
+	// Explain only the permitted search space. Never enumerate rejected
+	// actions, hidden columns or policy details in a plan.
+	switch result.Status {
+	case planner.Impossible:
+		m.plan.Reason = "unreachable"
+		if slices.ContainsFunc(parts, func(p planner.Component) bool { return len(p.Actions) == 0 }) {
+			m.plan.Reason = "no_eligible_action"
+		}
+	case planner.Limited:
+		m.plan.Reason = "state_limit"
+	}
 	if len(result.Actions) > maxGoalSteps {
 		m.plan.Status, m.plan.Cost = planner.Limited, 0
+		m.plan.Reason = "step_limit"
 		return nil
 	}
 	projected := map[*goalRow]goalValues{}

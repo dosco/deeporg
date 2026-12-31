@@ -13,8 +13,9 @@ import (
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
-// PreparedQuery reuses a read's compiled statement. It is safe for concurrent
-// use. Each execution resolves identity, access, variables and transaction anew.
+// PreparedQuery reuses a read's compiled statement or a validated goal
+// document. It is safe for concurrent use. Each run resolves the caller,
+// access and variables anew. Goals always plan against fresh data.
 type PreparedQuery struct {
 	engine     *GraphJin
 	doc        Document
@@ -30,7 +31,8 @@ type preparedRead struct {
 	st        stmt
 }
 
-// Prepare compiles a read for the current caller without executing the read.
+// Prepare compiles a read or validates the visible targets of a goal.
+// Preparing @goal never reads target rows or stores a route or fingerprint.
 // A role change or schema reload causes a fresh compilation on the next Run.
 func (g *GraphJin) Prepare(ctx context.Context, doc Document) (*PreparedQuery, error) {
 	gj, err := g.getEngine()
@@ -50,8 +52,15 @@ func (g *GraphJin) Prepare(ctx context.Context, doc Document) (*PreparedQuery, e
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.dataDirectives(); err != nil {
+	d, err := s.dataDirectives()
+	if err != nil {
 		return nil, err
+	}
+	if d.goal {
+		if _, err := s.prepareGoal(ctx, d); err != nil {
+			return nil, err
+		}
+		return p, nil
 	}
 	if err := s.routeOperation(); err != nil {
 		return nil, err

@@ -168,7 +168,7 @@ func (s *gstate) inferGoalAction(ctx context.Context, r *goalRow, vis metadataVi
 	args := map[string]*graph.Node{}
 	for _, arg := range f.Args {
 		switch arg.Name {
-		case "id", "require", "require_one", "update":
+		case "id", "where", "require", "require_one", "update":
 		default:
 			return nil
 		}
@@ -178,6 +178,12 @@ func (s *gstate) inferGoalAction(ctx context.Context, r *goalRow, vis metadataVi
 		args[arg.Name] = arg.Val
 	}
 	id, patch := args["id"], args["update"]
+	if where := args["where"]; where != nil {
+		if id != nil {
+			return nil
+		}
+		id = goalWhereKey(where, r.table.PrimaryCols[0].Name)
+	}
 	if id == nil || patch == nil {
 		return nil
 	}
@@ -267,6 +273,9 @@ func (s *gstate) inferGoalAction(ctx context.Context, r *goalRow, vis metadataVi
 	if m.Type != qcode.MTUpdate || m.Ti.Name != r.table.Name || m.Ti.Schema != r.table.Schema || len(m.RCols) != 0 {
 		return nil
 	}
+	if args["where"] != nil && !probe.goalKeyMatches(ctx, qc.Selects[0].Where.Exp, r) {
+		return nil
+	}
 	writes := 0
 	for _, col := range m.Cols {
 		name := col.Col.Name
@@ -302,6 +311,45 @@ func (s *gstate) inferGoalAction(ctx context.Context, r *goalRow, vis metadataVi
 		return nil
 	}
 	return a
+}
+
+// A where clause can supply the action's key only when it consists entirely
+// of {primaryKey: {eq: value}}. Keep any business guards in require. Inspect
+// the children, including duplicates, before binding public action arguments.
+func goalWhereKey(where *graph.Node, pk string) *graph.Node {
+	if where.Type != graph.NodeObj || len(where.Children) != 1 {
+		return nil
+	}
+	col := where.Children[0]
+	if col.Name != pk || col.Type != graph.NodeObj || len(col.Children) != 1 {
+		return nil
+	}
+	eq := col.Children[0]
+	if eq.Name != "eq" {
+		return nil
+	}
+	switch eq.Type {
+	case graph.NodeVar, graph.NodeStr, graph.NodeNum:
+		return eq
+	}
+	return nil
+}
+
+// The compiled predicate must still constrain the same key. Policies can
+// add conjuncts. An equality inside an OR, join or expression proves nothing
+// about the set of rows written by the entire update.
+func (s *gstate) goalKeyMatches(ctx context.Context, ex *qcode.Exp, r *goalRow) bool {
+	if ex == nil || len(ex.Joins) != 0 {
+		return false
+	}
+	if ex.Op == qcode.OpAnd {
+		return slices.ContainsFunc(ex.Children, func(c *qcode.Exp) bool { return s.goalKeyMatches(ctx, c, r) })
+	}
+	if ex.LeftExpr != nil || ex.Left.Col.Name != r.table.PrimaryCols[0].Name {
+		return false
+	}
+	match := make(map[string]string, 1)
+	return s.rowEqualityFilter(ctx, ex, r.table.Name, match) == nil && match[ex.Left.Col.Name] == string(r.id)
 }
 
 // Only positive conjunctions of exact guards can be evaluated on projected

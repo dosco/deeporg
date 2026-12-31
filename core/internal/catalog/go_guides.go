@@ -4,6 +4,25 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
+		GuideSummary: GuideSummary{"go:prepare_goal", "Prepare a goal query", "Reuse a raw or fluent goal with different inputs, current access and fresh row values."},
+		Language:     "go", Summary: "Prepare checks the document and its visible targets. ResolveGoalTargets returns source, schema and table in request order. Each Run builds a new read-only plan. Use a literal alias with After or pass a Param for a variable.",
+		Examples: []GuideExample{
+			{Code: `q := gql.Goal(gql.From("orders").ByID(gql.Param("id")).
+    Want(gql.Values{"status": gql.Param("state")}))
+prepared, err := q.Prepare(ctx, engine)
+if err != nil { return err }
+result, err := prepared.Run(ctx, gql.Vars{"id": 481, "state": "shipped"})`},
+			{Code: `doc, err := core.ParseDocument("query @goal { orders(id:$id, want:$changes) }")
+if err != nil { return err }
+targets, err := engine.ResolveGoalTargets(ctx, doc)
+if err != nil { return err }
+prepared, err := engine.Prepare(ctx, doc)`, Variables: []byte(`{"id":481,"changes":{"status":"shipped"}}`)},
+		},
+		Outcome: "Read data.goal on every run. A route can change between calls. Keep the exact input document, variables and fingerprint if a reviewer selects a proposal.",
+		Limits:  []string{"Do not execute a proposal directly or reuse an earlier caller's plan. A prepared goal cannot join a transaction. Pass all unbound variables at execution."},
+		Related: []string{"language:directive.goal", "go:review_goal", "go:recover_goal"},
+	},
+	{
 		GuideSummary: GuideSummary{"go:review_goal", "Review and apply a goal", "Require human approval for a complete sequence of registered updates."},
 		Language:     "go", Summary: "Preview the original query with PlanGoal. Persist the exact inputs, review scope, expiration and returned fingerprint. Apply only from a trusted decision handler.",
 		Examples: []GuideExample{{Code: `doc, vars, err := gql.Goal(gql.From("orders").ByID(481).
@@ -14,7 +33,7 @@ proposal, err := engine.PlanGoal(ctx, doc.String(), vars, nil)`},
     rc, stored.Fingerprint)`}},
 		Outcome: "Inspect result.Completed even on error. Verified means fresh reads matched the expected final state. If Replan is present, show the new route for review.",
 		Limits:  []string{"The host must authorize and claim the approval once. A fingerprint carries no permission. Never replay an unconfirmed step. Each step has a separate transaction."},
-		Related: []string{"language:directive.goal", "go:recover_goal", "go:planning", "go:state_route"},
+		Related: []string{"language:directive.goal", "go:prepare_goal", "go:recover_goal", "go:planning", "go:state_route"},
 	},
 	{
 		GuideSummary: GuideSummary{"go:recover_goal", "Resume an interrupted goal", "Recover an approved route after a crash without repeating committed steps."},
@@ -32,7 +51,7 @@ result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, run)`}
 		Related: []string{"go:review_goal", "go:repair_goal", "language:directive.goal", "language:directive.recover"},
 	},
 	{
-		GuideSummary: GuideSummary{"go:repair_goal", "Repair a stale goal", "Compare a revised route with the uncommitted steps of a receipt-backed approval after the data changes."},
+		GuideSummary: GuideSummary{"go:repair_goal", "Repair a stale goal", "Compare the remaining steps after a change and use PrepareGoalRepair for the new approval."},
 		Language:     "go", Summary: "PlanGoalRepair verifies the original receipts and proposes the cheapest remaining route that excludes committed actions on the same target. Show the changes to the owner. PrepareGoalRepair requires a separate approval.",
 		Examples: []GuideExample{
 			{Code: `repair, err := engine.PlanGoalRepair(ctx, stored.Query, stored.Variables,

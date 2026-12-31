@@ -14,7 +14,8 @@ type Prepared struct {
 	bound map[string]json.RawMessage
 }
 
-// Prepare compiles a handwritten GraphQL query once.
+// Prepare compiles a handwritten read or validates an @goal document.
+// Each goal execution plans afresh with the current caller and variables.
 func Prepare(ctx context.Context, engine *core.GraphJin, query string) (*Prepared, error) {
 	doc, err := core.ParseDocument(query)
 	if err != nil {
@@ -27,7 +28,8 @@ func Prepare(ctx context.Context, engine *core.GraphJin, query string) (*Prepare
 	return &Prepared{plan: plan}, nil
 }
 
-// Prepare compiles a built read without rendering and reparsing GraphQL.
+// Prepare compiles a built read or validates a goal without reparsing GraphQL.
+// Goal execution uses fresh rows and never applies a plan.
 func (q Query) Prepare(ctx context.Context, engine *core.GraphJin) (*Prepared, error) {
 	doc, bound, err := q.build()
 	if err != nil {

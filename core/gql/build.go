@@ -21,6 +21,7 @@ type builder struct {
 	values              map[string]json.RawMessage
 	err                 error
 	predicates          int
+	goal                bool
 }
 
 // Build returns a reusable document and its separate JSON variables. The
@@ -65,6 +66,7 @@ func (q Query) buildOperation(rowMutation bool) (core.Document, map[string]json.
 	}
 	b.writeDefaults(op.defaults)
 	b.op.Directives = b.directives(op.dirs)
+	b.goal = slices.ContainsFunc(b.op.Directives, func(d graph.Directive) bool { return d.Name == "goal" })
 	b.text.WriteString(" { ")
 	b.selection(q, -1, false)
 	ordered := false
@@ -91,7 +93,13 @@ func (q Query) buildOperation(rowMutation bool) (core.Document, map[string]json.
 		b.text.Write(fr.Value)
 	}
 	b.op.Query = b.text.Bytes()
-	return graph.NewDocument(b.op), b.values, nil
+	doc := graph.NewDocument(b.op)
+	if b.goal {
+		if err := core.ValidateGoalDocument(doc, b.values); err != nil {
+			return core.Document{}, nil, err
+		}
+	}
+	return doc, b.values, nil
 }
 
 const variablePrefix = "_gjv"
@@ -297,7 +305,7 @@ func (b *builder) selection(q Query, parent int32, member bool) {
 		return
 	}
 	keyed := slices.ContainsFunc(q.args, func(arg Argument) bool { return arg.name == "id" })
-	goal := parent == -1 && slices.ContainsFunc(b.op.Directives, func(d graph.Directive) bool { return d.Name == "goal" })
+	goal := parent == -1 && b.goal
 	switch {
 	case q.err != nil:
 		b.err = q.err

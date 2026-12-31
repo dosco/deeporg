@@ -234,7 +234,7 @@ func TestGoalLimitedRouteAndTieBreak(t *testing.T) {
 	}
 	g, _, ctx := fixture(t, core.OptionSetStateMachines(machine))
 	p, err := g.PlanGoal(ctx, `query @goal {orders(id:1,want:{status:"phase33"})}`, nil, nil)
-	if err != nil || p.Status != "limited" || len(p.Steps) != 0 || p.Fingerprint != "" {
+	if err != nil || p.Status != "limited" || p.Reason != "step_limit" || len(p.Steps) != 0 || p.Fingerprint != "" {
 		t.Fatalf("limit %+v %v", p, err)
 	}
 	tie, _, ctx := fixture(t, core.OptionSetStateMachines(goalMachine()), core.OptionSetGoalCosts(map[string]int{"express": 2}))

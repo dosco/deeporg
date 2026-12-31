@@ -13,7 +13,6 @@ import (
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/planner"
-	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
@@ -21,6 +20,7 @@ import (
 // never a credential. Only a trusted host can decide to apply a reviewed plan.
 type GoalPlan struct {
 	Status      string     `json:"status"`
+	Reason      string     `json:"reason,omitempty"` // broad cause for impossible or limited plans
 	Cost        int        `json:"cost"`
 	States      int        `json:"states"`
 	Steps       []GoalStep `json:"steps"`
@@ -68,22 +68,20 @@ const (
 var errGoalRow = errors.New("goal requires a visible SQL row with readable scalar fields")
 var errGoalSize = errors.New("goal exceeds the row, field or action limit")
 
-// GoalTargets lists requested root tables for client-side discovery checks.
-// It performs no authorization. PlanGoal validates the document and inputs.
+// GoalTargets lists bare table names for existing clients. It performs
+// no authorization. Use ResolveGoalTargets for source-aware discovery.
 func GoalTargets(query string) ([]string, error) {
 	doc, err := ParseDocument(query)
 	if err != nil {
 		return nil, err
 	}
-	op := graph.Unwrap(doc)
-	if !doc.IsQuery() || !slices.ContainsFunc(op.Directives, func(d graph.Directive) bool { return d.Name == "goal" }) {
-		return nil, errors.New("expected a query with @goal")
+	if err := ValidateGoalDocument(doc, nil); err != nil {
+		return nil, err
 	}
-	var names []string
-	for _, f := range op.Fields {
-		if f.ParentID == -1 {
-			names = append(names, f.Name)
-		}
+	fields := graph.Unwrap(doc).Fields
+	names := make([]string, len(fields))
+	for i, f := range fields {
+		names[i] = f.Name
 	}
 	return names, nil
 }
@@ -147,23 +145,26 @@ func (g *GraphJin) goalRequest(ctx context.Context, query string, vars json.RawM
 	if err != nil {
 		return nil, ctx, nil, err
 	}
-	if !d.goal || req.operation != qcode.QTQuery || req.name == "IntrospectionQuery" {
+	if !d.goal {
 		return nil, ctx, nil, errors.New("expected a query with @goal")
 	}
-	if d.maxRoots > 0 && len(req.document.Fields) > d.maxRoots {
-		return nil, ctx, nil, errors.New("goal exceeds @budget max_roots")
-	}
+	ctx, cancel, err := d.goalContext(ctx)
+	return &s, ctx, cancel, err
+}
+
+func (d dataDirectives) goalContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	var err error
 	if d.maxDatabaseCalls > 0 {
 		ctx, err = WithDatabaseCallBudget(ctx, d.maxDatabaseCalls)
 		if err != nil {
-			return nil, ctx, nil, err
+			return ctx, nil, err
 		}
 	}
 	cancel := context.CancelFunc(func() {})
 	if d.timeoutMS > 0 {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(d.timeoutMS)*time.Millisecond)
 	}
-	return &s, ctx, cancel, nil
+	return ctx, cancel, nil
 }
 
 func (s *gstate) runGoal(ctx context.Context) error {
@@ -197,30 +198,9 @@ func (s *gstate) goalModelFor(ctx context.Context, excluded []string) (goalModel
 		return m, err
 	}
 	vis := metadataVisibility{s.gj, ctx, s.role, true}
-	fields := s.r.document.Fields
-	if len(fields) == 0 || len(fields) > maxGoalRows {
-		return m, errGoalSize
-	}
-	byName := map[string]*goalRow{}
-	for _, f := range fields {
-		row, err := s.goalTarget(f, vis)
-		if err != nil {
-			return m, err
-		}
-		if byName[row.name] != nil {
-			return m, errors.New("use unique goal aliases")
-		}
-		byName[row.name] = row
-		m.rows = append(m.rows, row)
-	}
-	for _, r := range m.rows {
-		seen := map[string]bool{}
-		for p := r; p.after != ""; p = byName[p.after] {
-			if seen[p.name] || byName[p.after] == nil {
-				return m, errors.New("goal after requires an acyclic reference to another target")
-			}
-			seen[p.name] = true
-		}
+	m.rows, err = s.goalRows(&vis, false)
+	if err != nil {
+		return m, err
 	}
 	visible := s.gj.visibleActions(ctx, vis)
 	var count, columns int
@@ -284,76 +264,6 @@ func (db *dbContext) supportsGoals() bool {
 	return false
 }
 
-func (s *gstate) goalTarget(f graph.Field, vis metadataVisibility) (*goalRow, error) {
-	if f.ParentID != -1 || len(f.Children) != 0 || f.Type != 0 || !graph.ValidName(f.Name) {
-		return nil, errors.New("goals require flat table roots with id and want, without a selection")
-	}
-	r := &goalRow{name: f.Alias}
-	if r.name == "" {
-		r.name = f.Name
-	}
-	source, schema, ok := s.goalLocation(f)
-	if !ok {
-		return nil, errGoalRow
-	}
-	db, ok := s.gj.GetDatabase(source)
-	if !ok || !db.supportsGoals() || !SourceAccessAllowed(vis.ctx, source, false) {
-		return nil, errGoalRow
-	}
-	table, err := db.schema.Find(schema, f.Name)
-	if err != nil || table.Name != f.Name || schema != "" && table.Schema != schema || table.Type != "" || len(table.PrimaryCols) != 1 || !vis.table(source, table) ||
-		!vis.column(source, table, table.PrimaryCols[0]) || strings.HasPrefix(strings.ToLower(f.Name), "gj_") {
-		return nil, errGoalRow
-	}
-	if h := s.gj.managedMutationHandlers[source]; h != nil && slices.ContainsFunc(h.ManagedMutationTables(), func(t string) bool { return strings.EqualFold(t, f.Name) }) {
-		return nil, errGoalRow
-	}
-	r.db, r.table = db, table
-	if !r.readable(vis, table.PrimaryCols[0].Name) {
-		return nil, errGoalRow
-	}
-	seen := map[string]bool{}
-	for _, arg := range f.Args {
-		if seen[arg.Name] {
-			return nil, errors.New("duplicate goal argument")
-		}
-		seen[arg.Name] = true
-		value, err := s.actionValue(arg.Val, false)
-		if err != nil {
-			return nil, err
-		}
-		switch arg.Name {
-		case "id":
-			r.id = goalScalar(value)
-			if len(r.id) == 0 || string(r.id) == "true" || string(r.id) == "false" {
-				return nil, errGoalRow
-			}
-		case "want":
-			if json.Unmarshal(value, &r.want) != nil || len(r.want) == 0 || len(r.want) > maxGoalFields {
-				return nil, errors.New("want requires a nonempty scalar object")
-			}
-			for field, v := range r.want {
-				if !r.readable(vis, field) || field == table.PrimaryCols[0].Name {
-					return nil, errGoalRow
-				}
-				if r.want[field] = goalScalar(v); r.want[field] == nil {
-					return nil, errors.New("want requires non-null scalar values")
-				}
-			}
-		case "after":
-			if json.Unmarshal(value, &r.after) != nil || !graph.ValidName(r.after) {
-				return nil, errors.New("after requires one target alias")
-			}
-		default:
-			return nil, errors.New("goal accepts only id, want and after")
-		}
-	}
-	if r.id == nil || len(r.want) == 0 {
-		return nil, errors.New("goal requires id and want")
-	}
-	return r, nil
-}
-
 func (s *gstate) goalLocation(f graph.Field) (string, string, bool) {
 	var source, schema string
 	for _, d := range f.Directives {
@@ -369,7 +279,7 @@ func (s *gstate) goalLocation(f graph.Field) (string, string, bool) {
 			return "", "", false
 		}
 	}
-	if source == "" {
+	if source == "" && s.gj != nil {
 		source = s.rootDatabase(f.Name)
 	}
 	return source, schema, true

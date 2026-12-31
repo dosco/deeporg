@@ -92,6 +92,11 @@ func (b *builder) literal(value any, depth int, defaults bool) *graph.Node {
 	}
 	n := &graph.Node{}
 	switch v := value.(type) {
+	case afterName:
+		if b.goal {
+			return &graph.Node{Type: graph.NodeStr, Val: string(v)}
+		}
+		return b.variable(bind(Param(v)))
 	case parsedLiteral:
 		return v.node
 	case invalidRowArgument:
