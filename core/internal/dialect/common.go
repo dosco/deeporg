@@ -31,3 +31,21 @@ func RenderStandardArithOp(op qcode.ExpOp) (string, error) {
 	}
 	return "", fmt.Errorf("not an arithmetic op: %s", op)
 }
+
+// The wide-column drivers need physical column names for cursor and
+// relationship lookups. Apply output names only after those lookups finish.
+// Include identity mappings when the same column is selected twice.
+func outputColumns(sel *qcode.Select) map[string]string {
+	for _, f := range sel.Fields {
+		if f.Type == qcode.FieldTypeCol && f.FieldName != f.Col.Name {
+			out := make(map[string]string, len(sel.Fields))
+			for _, field := range sel.Fields {
+				if field.Type == qcode.FieldTypeCol {
+					out[field.FieldName] = field.Col.Name
+				}
+			}
+			return out
+		}
+	}
+	return nil
+}

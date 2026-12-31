@@ -147,6 +147,9 @@ func (q *QueryDSL) SubstituteParams(args []any) error {
 		paramMap[fmt.Sprintf("$%d", i+1)] = arg
 	}
 
+	if q.Operation == "revisionUpdate" {
+		q.Options = substituteInMap(q.Options, paramMap)
+	}
 	// Substitute in pipeline
 	for i, stage := range q.Pipeline {
 		q.Pipeline[i] = substituteInMap(stage, paramMap)

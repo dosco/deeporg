@@ -39,6 +39,18 @@ type dir struct {
 }
 
 var dirTypes []dir = []dir{
+	{name: "budget", desc: "Limit document roots or apply an execution deadline.", locs: []string{LOC_QUERY, LOC_MUTATION}, args: []dirArg{{"max_roots", "Maximum roots in this document", "Int"}, {"timeout_ms", "Execution timeout in milliseconds", "Int"}}},
+	{name: "recover", desc: "Commit mutation roots with durable receipts and resume partially applied operations.", locs: []string{LOC_MUTATION}, args: []dirArg{{"key", "Application retry key", "String"}, {"coordinator", "Source for the recovery manifest", "String"}}},
+	{name: "contract", desc: "Describe the data policies for one currently visible row by id.", locs: []string{LOC_QUERY}},
+	{name: "explain", desc: "Return a caller-authorized plan without executing the operation.", locs: []string{LOC_QUERY, LOC_MUTATION}},
+	{name: "action", desc: "Invoke one named mutation registered by the embedding application.", locs: []string{LOC_MUTATION}},
+	{name: "atomic", desc: "Commit all mutation roots in order in one source transaction.", locs: []string{LOC_MUTATION}},
+	{name: "database", desc: "Route a root to the named source.", locs: []string{LOC_FIELD}, args: []dirArg{{"name", "Literal source name", "String"}}},
+	{name: "fresh", desc: "Bypass response cache reads and fills.", locs: []string{LOC_QUERY}},
+	{name: "permissions", desc: "Include current write permissions for one visible row by id.", locs: []string{LOC_QUERY}},
+	{name: "history", desc: "Include authorized snapshots of recorded fields for one row by id.", locs: []string{LOC_QUERY}, args: []dirArg{{"revision", "Recorded revision token", "String"}}},
+	{name: "receipt", desc: "Commit with an authenticated retry key on a provisioned source.", locs: []string{LOC_MUTATION}, args: []dirArg{{"key", "Application retry key", "String"}}},
+	{name: "merge", desc: "Merge a patch if the selected fields it depends on are unchanged.", locs: []string{LOC_MUTATION}, args: []dirArg{{"base", "Starting revision", "String"}, {"groups", "Optional lists of dependent field names", "JSON"}}},
 	{
 		name: "cacheControl",
 		desc: "Set the cache-control header to be passed back with the query result",

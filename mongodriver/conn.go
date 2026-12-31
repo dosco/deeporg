@@ -2,16 +2,21 @@ package mongodriver
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 )
 
 // Conn implements driver.Conn for MongoDB.
 type Conn struct {
-	db     *mongo.Database
-	client *mongo.Client
+	db      *mongo.Database
+	client  *mongo.Client
+	session *mongo.Session
 }
 
 // Prepare returns a prepared statement.
@@ -44,11 +49,16 @@ func (c *Conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 	if err != nil {
 		return nil, fmt.Errorf("mongodriver: start session: %w", err)
 	}
-	if err := session.StartTransaction(); err != nil {
+	transactionOptions := options.Transaction()
+	if opts.Isolation == driver.IsolationLevel(sql.LevelSnapshot) {
+		transactionOptions.SetReadConcern(readconcern.Snapshot()).SetWriteConcern(writeconcern.Majority())
+	}
+	if err := session.StartTransaction(transactionOptions); err != nil {
 		session.EndSession(ctx)
 		return nil, fmt.Errorf("mongodriver: start transaction: %w", err)
 	}
-	return &Tx{session: session, ctx: ctx}, nil
+	c.session = session
+	return &Tx{session: session, ctx: ctx, conn: c}, nil
 }
 
 // QueryContext executes a query and returns rows.
@@ -73,6 +83,9 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	}
 
 	// Execute based on operation
+	if c.session != nil {
+		ctx = mongo.NewSessionContext(ctx, c.session)
+	}
 	return c.executeQuery(ctx, q)
 }
 
@@ -98,6 +111,9 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.Name
 	}
 
 	// Execute based on operation
+	if c.session != nil {
+		ctx = mongo.NewSessionContext(ctx, c.session)
+	}
 	return c.executeExec(ctx, q)
 }
 
@@ -118,7 +134,7 @@ func (c *Conn) executeQuery(ctx context.Context, q *QueryDSL) (driver.Rows, erro
 		return c.introspectColumns(ctx, q)
 	case OpIntrospectFuncs:
 		return c.introspectFunctions(ctx, q)
-	case OpAggregate:
+	case OpAggregate, "mutationEventPage":
 		return c.executeAggregate(ctx, q)
 	case OpMultiAggregate:
 		return c.executeMultiAggregate(ctx, q)
@@ -160,6 +176,8 @@ func (c *Conn) executeExec(ctx context.Context, q *QueryDSL) (driver.Result, err
 		return c.executeInsertMany(ctx, q)
 	case OpUpdateOne:
 		return c.executeUpdateOne(ctx, q)
+	case "revisionUpdate":
+		return c.revisionUpdate(ctx, q)
 	case OpUpdateMany:
 		return c.executeUpdateMany(ctx, q)
 	case OpDeleteOne:
@@ -173,6 +191,7 @@ func (c *Conn) executeExec(ctx context.Context, q *QueryDSL) (driver.Result, err
 
 // Tx implements driver.Tx for MongoDB transactions.
 type Tx struct {
+	conn    *Conn
 	session *mongo.Session
 	ctx     context.Context
 }
@@ -180,12 +199,14 @@ type Tx struct {
 // Commit commits the transaction.
 func (t *Tx) Commit() error {
 	defer t.session.EndSession(t.ctx)
+	defer func() { t.conn.session = nil }()
 	return t.session.CommitTransaction(t.ctx)
 }
 
 // Rollback aborts the transaction.
 func (t *Tx) Rollback() error {
 	defer t.session.EndSession(t.ctx)
+	defer func() { t.conn.session = nil }()
 	return t.session.AbortTransaction(t.ctx)
 }
 

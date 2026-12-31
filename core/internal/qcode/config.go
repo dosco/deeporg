@@ -2,16 +2,28 @@ package qcode
 
 import "strings"
 
+// RevisionPolicy is indexed by the physical schema and table in each source.
+type RevisionPolicy struct {
+	Shape          string
+	Column         string
+	HistoryColumns []string
+}
+
 type Config struct {
-	Vars            map[string]string
-	TConfig         map[string]TConfig
-	DefaultBlock    bool
-	DefaultLimit    int
-	DisableAgg      bool
-	DisableFuncs    bool
-	EnableCamelcase bool
-	DBSchema        string
-	Validators      map[string]Validator
+	Computed           map[[2]string]map[string]string
+	Temporal           map[[2]string]TemporalPolicy
+	Revisions          map[[2]string]RevisionPolicy
+	WritePreconditions map[[2]string]WritePreconditions
+	SoftDeletes        map[[2]string]SoftDeletePolicy
+	Vars               map[string]string
+	TConfig            map[string]TConfig
+	DefaultBlock       bool
+	DefaultLimit       int
+	DisableAgg         bool
+	DisableFuncs       bool
+	EnableCamelcase    bool
+	DBSchema           string
+	Validators         map[string]Validator
 
 	// EnableCacheTracking injects __gj_id fields with primary keys for cache row tracking
 	EnableCacheTracking bool
@@ -26,6 +38,11 @@ type Config struct {
 	HideUnreadableTables bool
 
 	defTrv trval
+}
+
+type WritePreconditions struct {
+	Update string `mapstructure:"update" json:"update,omitempty" yaml:"update,omitempty"`
+	Delete string `mapstructure:"delete" json:"delete,omitempty" yaml:"delete,omitempty"`
 }
 
 type TConfig struct {
@@ -130,6 +147,17 @@ func (co *Compiler) AddRole(role, schema, table string, trc TRConfig) error {
 	}
 
 	trv := trval{role: role, set: true}
+
+	policy := co.c.WritePreconditions[[2]string{ti.Schema, ti.Name}]
+	if policy.Update != "" {
+		trc.Update.Filters = append(append([]string(nil), trc.Update.Filters...), policy.Update)
+		// An upsert can take an insert or an update path. An insert has no
+		// prior row, and conflict branches do not all support the predicate.
+		trc.Upsert.Block = true
+	}
+	if policy.Delete != "" {
+		trc.Delete.Filters = append(append([]string(nil), trc.Delete.Filters...), policy.Delete)
+	}
 
 	// query config
 	trv.query.fil, trv.query.filNU, err = compileFilter(co.s, ti, trc.Query.Filters, false)

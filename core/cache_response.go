@@ -212,6 +212,21 @@ func escapeCachePart(s string) string {
 	return url.QueryEscape(s)
 }
 
+// Decode the original number tokens so neighboring 64-bit primary keys
+// have distinct dependencies even above the exact range of float64.
+func decodeJSONObject(data []byte) (map[string]any, error) {
+	var result map[string]any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&result); err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(data[dec.InputOffset():])) != 0 {
+		return nil, fmt.Errorf("trailing data after JSON object")
+	}
+	return result, nil
+}
+
 // ProcessForCache extracts row references and strips __gj_id from response.
 // Returns the cleaned response and list of (table, row_id) pairs.
 func (rp *ResponseProcessor) ProcessForCache(data []byte) (cleaned []byte, refs []RowRef, err error) {
@@ -223,8 +238,8 @@ func (rp *ResponseProcessor) ProcessForCache(data []byte) (cleaned []byte, refs 
 	}
 
 	// Parse JSON response
-	var result map[string]interface{}
-	if err = json.Unmarshal(data, &result); err != nil {
+	result, err := decodeJSONObject(data)
+	if err != nil {
 		return data, nil, err
 	}
 
@@ -385,8 +400,8 @@ func ExtractMutationRefs(qc *qcode.QCode, data []byte) []RowRef {
 		return nil
 	}
 
-	var result map[string]interface{}
-	if err := json.Unmarshal(data, &result); err != nil {
+	result, err := decodeJSONObject(data)
+	if err != nil {
 		return nil
 	}
 

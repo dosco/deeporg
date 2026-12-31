@@ -633,12 +633,15 @@ func (c *RedisCache) isAvailable() bool {
 }
 
 func (c *RedisCache) handleError(err error) {
-	// A request that ended or exhausted its cache budget says nothing about
-	// the next caller's connection. Failed invalidations still queue for retry.
-	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		c.available.Store(false)
-		c.lastCheck.Store(time.Now().Unix())
+	// go-redis applies the request deadline to the socket. An in-flight
+	// read can return os.ErrDeadlineExceeded before the context fires.
+	// Keep the next caller eligible. Failed invalidations still queue for retry.
+	if err == nil || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return
 	}
+	c.available.Store(false)
+	c.lastCheck.Store(time.Now().Unix())
 }
 
 func (c *RedisCache) maybeRetryConnection() {

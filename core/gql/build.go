@@ -67,11 +67,15 @@ func (q Query) buildOperation(rowMutation bool) (core.Document, map[string]json.
 	b.op.Directives = b.directives(op.dirs)
 	b.text.WriteString(" { ")
 	b.selection(q, -1, false)
+	ordered := false
+	for _, directive := range b.op.Directives {
+		ordered = ordered || directive.Name == "atomic" || directive.Name == "recover"
+	}
 	for _, root := range op.roots {
 		if b.err != nil {
 			break
 		}
-		if root.action != q.action {
+		if root.action != q.action && (!ordered || root.action == "" || q.action == "") {
 			b.err = fmt.Errorf("roots must all be reads or use the same mutation action")
 			break
 		}
@@ -220,6 +224,10 @@ func (b *builder) arguments(q Query) []graph.Arg {
 		where := b.predicate(Predicate{op: "and", group: q.where})
 		args = append(args, graph.Arg{Name: "where", Val: object("", where)})
 	}
+	if len(q.require) != 0 {
+		requirement := b.predicate(Predicate{op: "and", group: q.require})
+		args = append(args, graph.Arg{Name: "require", Val: object("", requirement)})
+	}
 	if len(q.order) != 0 {
 		cols := make([]*graph.Node, 0, len(q.order))
 		for _, o := range q.order {
@@ -235,8 +243,8 @@ func (b *builder) arguments(q Query) []graph.Arg {
 	}
 	switch q.action {
 	case "":
-	case "delete":
-		args = append(args, graph.Arg{Name: "delete", Val: &graph.Node{Type: graph.NodeBool, Val: "true"}})
+	case "delete", "restore":
+		args = append(args, graph.Arg{Name: q.action, Val: &graph.Node{Type: graph.NodeBool, Val: "true"}})
 	default:
 		var input *graph.Node
 		if q.bindings == nil {
@@ -281,13 +289,14 @@ func (b *builder) field(name, alias string, args []graph.Arg, dirs []directive) 
 }
 
 func (q Query) hasArguments() bool {
-	return len(q.args)+len(q.where)+len(q.order) != 0 || q.limit != nil || q.offset != nil
+	return len(q.args)+len(q.where)+len(q.require)+len(q.order) != 0 || q.limit != nil || q.offset != nil
 }
 
 func (b *builder) selection(q Query, parent int32, member bool) {
 	if b.err != nil {
 		return
 	}
+	keyed := slices.ContainsFunc(q.args, func(arg Argument) bool { return arg.name == "id" })
 	switch {
 	case q.err != nil:
 		b.err = q.err
@@ -301,10 +310,12 @@ func (b *builder) selection(q Query, parent int32, member bool) {
 		b.err = fmt.Errorf("inline fragments inherit the relationship's arguments")
 	case parent != -1 && q.action != "":
 		b.err = fmt.Errorf("nested selections cannot perform mutations")
-	case q.action == "insert" && len(q.where) != 0:
+	case q.action == "insert" && (len(q.where) != 0 || keyed):
 		b.err = fmt.Errorf("insert does not accept a filter")
-	case (q.action == "update" || q.action == "upsert" || q.action == "delete") && len(q.where) == 0:
+	case (q.action == "update" || q.action == "upsert" || q.action == "delete" || q.action == "restore" || q.action == "undo") && len(q.where) == 0 && !keyed:
 		b.err = fmt.Errorf("%s requires a filter", q.action)
+	case len(q.require) != 0 && q.action != "update" && q.action != "delete" && q.action != "restore":
+		b.err = fmt.Errorf("require applies to an update, delete or restore")
 	case q.cursor && q.action != "":
 		b.err = fmt.Errorf("mutations cannot return a cursor")
 	}

@@ -69,12 +69,21 @@ func (b *CacheKeyBuilder) Build(
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// Keep source-bound results and review proofs tied to the same trusted
+// identity inputs, including logins with identical IDs at different providers.
+func requestIdentity(ctx context.Context) [6]any {
+	return [6]any{
+		ctx.Value(UserIDKey), ctx.Value(IdentityVarsKey), ctx.Value(IdentityRolesKey),
+		ctx.Value(UserIDProviderKey), ctx.Value(UserIDRawKey), ctx.Value(UserRoleKey),
+	}
+}
+
 // The same login may hold different grants in different accounts. Use
 // the trusted values used by source filters, including the membership
 // instance. An identity we cannot encode must never reuse a shared entry.
 func writeCacheIdentity(h hash.Hash, ctx context.Context) bool {
-	scope := [3]any{ctx.Value(UserIDKey), ctx.Value(IdentityVarsKey), ctx.Value(IdentityRolesKey)}
-	if scope[0] == nil && scope[1] == nil && scope[2] == nil {
+	scope := requestIdentity(ctx)
+	if scope == [6]any{} {
 		return true
 	}
 	data, err := json.Marshal(scope)

@@ -8,11 +8,13 @@ require (
 	github.com/dosco/graphjin/cassandradriver v0.0.0
 	github.com/dosco/graphjin/clickhousedriver v0.0.0
 	github.com/dosco/graphjin/core/v4 v4.0.20
+	github.com/dosco/graphjin/hostedemu v0.0.0
 	github.com/dosco/graphjin/mongodriver v0.0.0
 	github.com/dosco/graphjin/serv/v4 v4.0.20
 	github.com/duckdb/duckdb-go/v2 v2.10502.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/gocql/gocql v1.7.0
+	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/lib/pq v1.12.3
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/microsoft/go-mssqldb v1.9.6
@@ -54,6 +56,7 @@ replace (
 	github.com/dosco/graphjin/clickhousedriver => ../clickhousedriver
 	github.com/dosco/graphjin/codesql => ../codesql
 	github.com/dosco/graphjin/core/v4 => ../core
+	github.com/dosco/graphjin/hostedemu => ../hostedemu
 	github.com/dosco/graphjin/mongodriver => ../mongodriver
 	github.com/dosco/graphjin/plugin/otel/v4 => ../plugin/otel
 	github.com/dosco/graphjin/serv/v4 => ../serv
@@ -170,7 +173,6 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.27.1 // indirect
 	github.com/gsterjov/go-libsecret v0.0.0-20161001094733-a6f4afe4910c // indirect
 	github.com/hailocab/go-hostpool v0.0.0-20160125115350-e80d13ce29ed // indirect
-	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/invopop/jsonschema v0.13.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

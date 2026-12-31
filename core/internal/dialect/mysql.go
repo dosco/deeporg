@@ -1034,29 +1034,8 @@ func (d *MySQLDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n i
 	d.Quote(ctx, "t")
 }
 
-// RenderSetSessionVar renders the SQL to set a session variable in MySQL
-func (d *MySQLDialect) RenderSetSessionVar(ctx Context, name, value string) bool {
-	ctx.WriteString(`SET @`)
-	ctx.WriteString(name) // MySQL variables usually don't have quotes or have specific quoting. @name is standard.
-	// But name like "user.id" might need to be `user.id`.
-	// For now, assume strict naming or handle `.` replacement if needed?
-	// Postgres uses "user.id". MySQL uses @`user.id`?
-	// Let's rely on standard quoting if likely.
-	// Actually, `user.id` is not valid MySQL variable name usually unless quoted?
-	// `SET @'user.id' = ...` ?
-	// Standard MySQL user defined vars are `@var_name`.
-	// GraphJin core uses `user.id` which fits Postgres specialized GUCs.
-	// For MySQL we might map `user.id` to `@user_id` or just use what is passed if compatible.
-	// But let's just quote the name if it contains dots.
-	// Or just quote it always with backticks.
-	// `SET @"user.id" = ...`
-	// Wait, MySQL user variables are `@var_name`.
-	// Quoting after @: `@`identifier``
-	ctx.WriteString(name)
-	ctx.WriteString(` = '`)
-	ctx.WriteString(value)
-	ctx.WriteString(`'`)
-	return true
+func (d *MySQLDialect) SessionUserIDSQL() string {
+	return "SET @`user.id` = ?"
 }
 
 // Helper to join path for MySQL

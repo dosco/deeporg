@@ -85,13 +85,13 @@ func (d *OracleDialect) RenderJSONRoot(ctx Context, sel *qcode.Select) {
 func (d *OracleDialect) RenderJSONSelect(ctx Context, sel *qcode.Select) {
 	ctx.WriteString(`SELECT JSON_OBJECT(`)
 	ctx.RenderJSONFields(sel)
-	ctx.WriteString(`) `)
+	ctx.WriteString(` RETURNING CLOB) `)
 }
 
 func (d *OracleDialect) RenderJSONPlural(ctx Context, sel *qcode.Select) {
 	ctx.WriteString(`COALESCE(JSON_ARRAYAGG(`)
 	ctx.Quote("__sj_" + strconv.Itoa(int(sel.ID)))
-	ctx.WriteString(`.json), '[]')`)
+	ctx.WriteString(`.json FORMAT JSON RETURNING CLOB), TO_CLOB('[]'))`)
 }
 
 func (d *OracleDialect) RenderJSONField(ctx Context, fieldName string, tableAlias string, colName string, isNull bool, isJSON bool) {
@@ -1071,13 +1071,8 @@ func (d *OracleDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n 
 	ctx.Quote("t")
 }
 
-func (d *OracleDialect) RenderSetSessionVar(ctx Context, name, value string) bool {
-	ctx.WriteString(`DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', '`)
-	ctx.WriteString(name)
-	ctx.WriteString(`', '`)
-	ctx.WriteString(value)
-	ctx.WriteString(`')`)
-	return true
+func (d *OracleDialect) SessionUserIDSQL() string {
+	return "BEGIN DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'user.id', :1); END;"
 }
 
 func (d *OracleDialect) RenderArray(ctx Context, items []string) {
@@ -1675,7 +1670,8 @@ func (d *OracleDialect) RenderJSONNullCursorField(ctx Context, fieldName string)
 }
 
 func (d *OracleDialect) RenderJSONRootSuffix(ctx Context) {
-	// Oracle doesn't need any suffix
+	// Both the aggregate and its enclosing object default to VARCHAR2(4000).
+	ctx.WriteString(` RETURNING CLOB`)
 }
 
 // Array Operations

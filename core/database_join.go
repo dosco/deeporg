@@ -7,441 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
-	"github.com/dosco/graphjin/core/v4/internal/jsn"
 	"github.com/dosco/graphjin/core/v4/internal/psql"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
-	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
-
-// execDatabaseJoins fetches data from other databases for cross-database relationships.
-// This is similar to execRemoteJoin but for in-process database calls rather than HTTP.
-func (s *gstate) execDatabaseJoins(c context.Context) (err error) {
-	// Find fields that need cross-database joins
-	fids, sfmap, err := s.databaseJoinFieldIds()
-	if err != nil {
-		return
-	}
-
-	if len(fids) == 0 {
-		return nil
-	}
-
-	// Extract the parent IDs from the result data
-	from := jsn.Get(s.data, fids)
-	if len(from) == 0 {
-		return nil // No IDs to join on
-	}
-
-	// Execute queries against target databases and get replacement data
-	to, err := s.resolveDatabaseJoins(c, from, sfmap)
-	if err != nil {
-		return
-	}
-
-	// Replace placeholders in the result with actual data
-	var ob bytes.Buffer
-	if err = jsn.Replace(&ob, s.data, from, to); err != nil {
-		return
-	}
-	s.data = ob.Bytes()
-	return
-}
-
-// resolveDatabaseJoins executes queries against target databases for cross-DB relationships.
-func (s *gstate) resolveDatabaseJoins(
-	ctx context.Context,
-	from []jsn.Field,
-	sfmap map[string]*qcode.Select,
-) ([]jsn.Field, error) {
-	selects := s.cs.st.qc.Selects
-
-	// Replacement data for the marked insertion points
-	to := make([]jsn.Field, len(from))
-
-	var wg sync.WaitGroup
-	wg.Add(len(from))
-
-	var cerr error
-	var cerrMutex sync.Mutex
-	audits := s.audit.joins(s.cs.st.qc)
-
-	for i, id := range from {
-		// Use the json key to find the related Select object
-		sel, ok := sfmap[string(id.Key)]
-		if !ok {
-			return nil, fmt.Errorf("invalid database join field key")
-		}
-		p := selects[sel.ParentID]
-
-		// Get the target database context
-		targetDB := sel.Database
-		if targetDB == "" {
-			targetDB = sel.Ti.Database
-		}
-
-		dbCtx, ok := s.gj.databases[targetDB]
-		if !ok {
-			return nil, fmt.Errorf("database not found: %s", targetDB)
-		}
-
-		// Extract parent ID value. Keep the raw JSON token around so a string
-		// primary key like "null" is not confused with a JSON null.
-		rawIDVal := bytes.TrimSpace(id.Value)
-		idVal := jsn.Value(rawIDVal)
-
-		go func(n int, idVal, rawIDVal []byte, sel *qcode.Select, dbCtx *dbContext, parentTable string) {
-			defer wg.Done()
-
-			// Handle null/empty parent IDs gracefully
-			if len(idVal) == 0 || bytes.Equal(rawIDVal, []byte("null")) {
-				to[n] = jsn.Field{Key: []byte(sel.FieldName), Value: []byte("null")}
-				return
-			}
-
-			ctx1, span := s.gj.spanStart(ctx, "Execute Database Join")
-			if span.IsRecording() {
-				span.SetAttributesString(
-					StringAttr{"join.database", dbCtx.name},
-					StringAttr{"join.table", sel.Table},
-					StringAttr{"join.parent_table", parentTable},
-				)
-			}
-
-			b, err := s.executeDatabaseJoinQuery(ctx1, dbCtx, sel, idVal, audits.slot(sel))
-			if err != nil {
-				cerrMutex.Lock()
-				cerr = fmt.Errorf("database join %s.%s: %w", dbCtx.name, sel.Table, err)
-				spanErr := cerr
-				cerrMutex.Unlock()
-				span.Error(spanErr)
-			}
-			span.End()
-
-			if err != nil {
-				return
-			}
-
-			// Unwrap root JSON object: {"orders": [...]} -> [...]
-			b = jsn.Strip(b, [][]byte{[]byte(sel.Table)})
-
-			to[n] = jsn.Field{Key: []byte(sel.FieldName), Value: b}
-		}(i, idVal, rawIDVal, sel, dbCtx, p.Table)
-	}
-
-	wg.Wait()
-	audits.merge(s.audit)
-	return to, cerr
-}
-
-// executeDatabaseJoinQuery executes a query against a target database for a cross-DB join.
-// It builds a GraphQL sub-query for the child table filtered by the parent ID,
-// compiles it using the target database's compilers, and executes it.
-func (s *gstate) executeDatabaseJoinQuery(
-	ctx context.Context,
-	dbCtx *dbContext,
-	sel *qcode.Select,
-	parentID []byte,
-	audit *auditJoin,
-) ([]byte, error) {
-	selects := s.cs.st.qc.Selects
-
-	// Build a GraphQL sub-query for the child table
-	fkCol := sel.Rel.Left.Col
-	subQuery := buildChildGraphQLQuery(sel, selects, fkCol, parentID)
-
-	// Compile QCode using the target database's compiler
-	qc, err := dbCtx.qcodeCompiler.Compile(subQuery, nil, s.role, s.r.namespace)
-	if err != nil {
-		return nil, fmt.Errorf("qcode compile failed: %w", err)
-	}
-
-	if err := s.gj.checkRequestSources(ctx, dbCtx.name, qc); err != nil {
-		return nil, err
-	}
-
-	if dbCtx.nano != nil {
-		raw, err := s.renderNanoDBQuery(ctx, dbCtx, qc)
-		audit.database(s.cs.st.qc, qc, sel, dbCtx, false, err)
-		if err == nil && len(raw) == 0 {
-			if sel.Singular {
-				raw = []byte(`{"` + sel.Table + `": null}`)
-			} else {
-				raw = []byte(`{"` + sel.Table + `": []}`)
-			}
-		}
-		return raw, err
-	}
-
-	// Compile to SQL using the target database's SQL compiler
-	var sqlBuf bytes.Buffer
-	md, err := dbCtx.psqlCompiler.Compile(&sqlBuf, qc)
-	if err != nil {
-		return nil, fmt.Errorf("sql compile failed: %w", err)
-	}
-
-	// Get a connection from the target database pool
-	conn, err := dbCtx.db.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
-	}
-	defer conn.Close() //nolint:errcheck
-
-	// Build argument list
-	args, err := s.gj.argList(ctx, md, nil, s.r.requestconfig, false, dbCtx.psqlCompiler)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build args: %w", err)
-	}
-
-	// Execute the query
-	var data []byte
-	querySQL, queryArgs, err := prepareQueryArgsForDB(dbCtx.dbtype, sqlBuf.String(), args.values)
-	if err != nil {
-		return nil, fmt.Errorf("failed to prepare query args: %w", err)
-	}
-
-	cacheKey := s.dbFragmentKey(ctx, fragmentKindDBJoin, dbCtx.name, querySQL, queryArgs, qc)
-	produce := func(c context.Context, useConn *sql.Conn) ([]byte, error) {
-		raw, err := scanJSONRow(c, dbCtx.dbtype, useConn, nil, querySQL, queryArgs)
-		if err == sql.ErrNoRows {
-			if sel.Singular {
-				raw = []byte(`{"` + sel.Table + `": null}`)
-			} else {
-				raw = []byte(`{"` + sel.Table + `": []}`)
-			}
-		} else if err != nil {
-			return nil, fmt.Errorf("query execution failed: %w", err)
-		}
-		return raw, nil
-	}
-
-	if cached, ok := s.fragmentCacheGet(ctx, cacheKey, func() ([]byte, []RowRef, CacheEntryOptions, error) {
-		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), swrRefreshTimeout)
-		defer cancel()
-		refreshConn, err := dbCtx.db.Conn(c)
-		if err != nil {
-			return nil, nil, CacheEntryOptions{}, err
-		}
-		defer refreshConn.Close() //nolint:errcheck
-		data, err := produce(c, refreshConn)
-		if err != nil {
-			return nil, nil, CacheEntryOptions{}, err
-		}
-		cachedData, refs, err := s.processDBFragmentForCache(dbCtx.name, qc, data)
-		return cachedData, refs, CacheEntryOptions{}, err
-	}); ok {
-		audit.database(s.cs.st.qc, qc, sel, dbCtx, true, nil)
-		return cached, nil
-	}
-
-	fillCtx := s.beginFragmentFill(ctx, cacheKey)
-	start := time.Now()
-	data, err = produce(ctx, conn)
-	audit.database(s.cs.st.qc, qc, sel, dbCtx, false, err)
-	if err != nil {
-		return nil, err
-	}
-	if cachedData, refs, perr := s.processDBFragmentForCache(dbCtx.name, qc, data); perr == nil {
-		s.fragmentCacheSet(fillCtx, cacheKey, cachedData, refs, start, CacheEntryOptions{})
-	}
-
-	return data, nil
-}
-
-// buildChildGraphQLQuery constructs a GraphQL query for a cross-database child table.
-// For example: query { orders(where: {user_id: {eq: 42}}) { id total items { name qty } } }
-func buildChildGraphQLQuery(sel *qcode.Select, selects []qcode.Select, fkCol sdata.DBColumn, parentID []byte) []byte {
-	var buf bytes.Buffer
-
-	buf.WriteString("query { ")
-	buf.WriteString(sel.Table)
-
-	// Add WHERE filter on the FK column matching the parent ID
-	buf.WriteString("(where: {")
-	buf.WriteString(fkCol.Name)
-	buf.WriteString(": {eq: ")
-	writeGraphQLLiteral(&buf, fkCol, parentID)
-	buf.WriteString("}})")
-
-	// Write the requested fields
-	buf.WriteString(" { ")
-	writeSelectFields(&buf, sel, selects)
-	buf.WriteString(" }")
-
-	buf.WriteString(" }")
-	return buf.Bytes()
-}
-
-func writeGraphQLLiteral(buf *bytes.Buffer, col sdata.DBColumn, val []byte) {
-	s := strings.TrimSpace(string(val))
-	if s == "" {
-		buf.WriteString("null")
-		return
-	}
-
-	if isGraphQLStringColumnType(col.Type) {
-		writeGraphQLStringLiteral(buf, s)
-		return
-	}
-
-	if isJSONStringLiteral(s) || isBareGraphQLLiteral(s) {
-		buf.WriteString(s)
-		return
-	}
-
-	writeGraphQLStringLiteral(buf, s)
-}
-
-func writeGraphQLStringLiteral(buf *bytes.Buffer, s string) {
-	if isJSONStringLiteral(s) {
-		buf.WriteString(s)
-		return
-	}
-
-	b, err := json.Marshal(s)
-	if err != nil {
-		buf.WriteString("null")
-		return
-	}
-	buf.Write(b)
-}
-
-func isJSONStringLiteral(s string) bool {
-	if len(s) < 2 || s[0] != '"' {
-		return false
-	}
-
-	var v string
-	return json.Unmarshal([]byte(s), &v) == nil
-}
-
-func isBareGraphQLLiteral(s string) bool {
-	switch s {
-	case "null", "true", "false":
-		return true
-	}
-
-	return isGraphQLNumberLiteral(s)
-}
-
-func isGraphQLNumberLiteral(s string) bool {
-	if s == "" || strings.HasPrefix(s, "+") {
-		return false
-	}
-
-	for i, r := range s {
-		switch {
-		case r >= '0' && r <= '9':
-		case i == 0 && r == '-':
-		case r == '.' || r == 'e' || r == 'E' || r == '+':
-		default:
-			return false
-		}
-	}
-
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
-}
-
-func isGraphQLStringColumnType(typ string) bool {
-	t := strings.ToLower(strings.TrimSpace(typ))
-	if i := strings.IndexByte(t, '('); i >= 0 {
-		t = strings.TrimSpace(t[:i])
-	}
-
-	switch t {
-	case "text", "varchar", "char", "character", "character varying",
-		"uuid", "uniqueidentifier", "citext", "bpchar", "clob", "nclob",
-		"date", "time", "timetz", "timestamp", "timestamptz", "datetime",
-		"json", "jsonb", "xml",
-		"string":
-		return true
-	}
-
-	return strings.HasPrefix(t, "varchar") ||
-		strings.HasPrefix(t, "nvarchar") ||
-		strings.HasPrefix(t, "char") ||
-		strings.HasPrefix(t, "nchar") ||
-		strings.HasPrefix(t, "text") ||
-		strings.HasPrefix(t, "ntext") ||
-		strings.HasSuffix(t, "text") ||
-		strings.HasPrefix(t, "time") ||
-		strings.HasPrefix(t, "timestamp") ||
-		strings.HasPrefix(t, "datetime")
-}
-
-// writeSelectFields writes the field list for a Select, recursing into children.
-func writeSelectFields(buf *bytes.Buffer, sel *qcode.Select, selects []qcode.Select) {
-	first := true
-	for _, f := range sel.Fields {
-		if !first {
-			buf.WriteString(" ")
-		}
-		first = false
-		writeDatabaseJoinFieldName(buf, &f)
-	}
-
-	// Recurse into child selects (nested relationships within the same target DB)
-	for _, cid := range sel.Children {
-		csel := &selects[cid]
-		// Skip independent cross-database join children. When the parent is
-		// already a database-join select, its children are passthrough fields for
-		// the target database subquery and must be preserved.
-		if sel.SkipRender != qcode.SkipTypeDatabaseJoin &&
-			(csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeRemote) {
-			continue
-		}
-		if !first {
-			buf.WriteString(" ")
-		}
-		first = false
-		writeDatabaseJoinFieldName(buf, &csel.Field)
-		buf.WriteString(" { ")
-		writeSelectFields(buf, csel, selects)
-		buf.WriteString(" }")
-	}
-}
-
-func writeDatabaseJoinFieldName(buf *bytes.Buffer, field *qcode.Field) {
-	buf.WriteString(field.FieldName)
-	if field.SourceName != "" {
-		buf.WriteString(": ")
-		buf.WriteString(field.SourceName)
-	}
-}
-
-// databaseJoinFieldIds finds fields that require cross-database joins.
-func (s *gstate) databaseJoinFieldIds() ([][]byte, map[string]*qcode.Select, error) {
-	if s.cs == nil || s.cs.st.qc == nil {
-		return nil, nil, nil
-	}
-
-	selects := s.cs.st.qc.Selects
-
-	// List of keys to extract from the db json response
-	fm := make([][]byte, 0)
-
-	// Mapping between extracted key and Select object
-	sm := make(map[string]*qcode.Select)
-
-	for i, sel := range selects {
-		if sel.SkipRender != qcode.SkipTypeDatabaseJoin {
-			continue
-		}
-
-		// The placeholder field name that was inserted during SQL generation
-		placeholderKey := fmt.Sprintf("__%s_db_join", sel.FieldName)
-		fm = append(fm, []byte(placeholderKey))
-		sm[placeholderKey] = &selects[i]
-	}
-
-	return fm, sm, nil
-}
 
 // countDatabaseJoins returns the number of cross-database joins in a QCode.
 func countDatabaseJoins(qc *qcode.QCode) int32 {
@@ -495,9 +68,8 @@ func (s *gstate) groupSelectsByDatabase() []dbGroup {
 type dbResult struct {
 	database       string
 	data           json.RawMessage
-	fragmentHits   int64
-	fragmentMisses int64
-	applied        bool
+	writeStatus    SourceWriteStatus
+	responseFailed bool
 	err            error
 }
 
@@ -560,12 +132,12 @@ func (gj *graphjinEngine) isMultiDB() bool {
 // databaseOperation keeps directives, variables and expanded fragments intact.
 // Fields arrive parent first. Rebuild the indices for each database without
 // serializing the tree or modifying the request shared by parallel readers.
-func (s *gstate) databaseOperation(roots []string) (*graph.Operation, error) {
+func (s *gstate) databaseOperation(roots []int32) (*graph.Operation, error) {
 	op, err := s.parsedOperation()
 	if err != nil {
 		return nil, err
 	}
-	allowed := make(map[string]bool, len(roots))
+	allowed := make(map[int32]bool, len(roots))
 	for _, root := range roots {
 		allowed[root] = true
 	}
@@ -575,7 +147,7 @@ func (s *gstate) databaseOperation(roots []string) (*graph.Operation, error) {
 	for i, field := range op.Fields {
 		ids[i] = -1
 		if field.ParentID == -1 {
-			if !allowed[field.Name] {
+			if !allowed[int32(i)] {
 				continue
 			}
 		} else {
@@ -600,9 +172,10 @@ type databaseRoots struct {
 	dbName string
 	dbCtx  *dbContext
 	qc     *qcode.QCode
-	vars   map[string]json.RawMessage
 	sql    string
 	md     psql.Metadata
+	parts  []string
+	values []any
 }
 
 func (s *gstate) authorizeParallelRoots(c context.Context) error {
@@ -637,6 +210,19 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 	}
 	sort.Strings(names)
 
+	// Scope names in the outcome to sources available to the caller.
+	if s.r.operation == qcode.QTMutation {
+		for _, name := range names {
+			if HasSourceAccessRestriction(c) && !SourceAccessAllowed(c, name, true) {
+				break
+			}
+			s.sourceWrites = append(s.sourceWrites, SourceWriteOutcome{Source: name, Status: SourceWriteNotRun})
+		}
+		if len(s.sourceWrites) != len(names) {
+			s.sourceWrites = nil
+		}
+	}
+
 	states := make([]gstate, len(names))
 	plans := make([]*databaseRoots, len(names))
 	for i, name := range names {
@@ -656,6 +242,15 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 		if err := s.systemRootsMixedError(names); err != nil {
 			return err
 		}
+		// Once split by database the compiler cannot see alias collisions
+		// between roots. Reject those before either source commits.
+		op, err := s.parsedOperation()
+		if err != nil {
+			return err
+		}
+		if err := qcode.CheckDuplicateSelections(op); err != nil {
+			return err
+		}
 		for i, name := range names {
 			plan, err := states[i].planDatabaseRoots(c, name, s.dbGroups[name])
 			if err != nil {
@@ -663,8 +258,20 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			}
 			plans[i] = plan
 		}
+		for i, plan := range plans {
+			if err := states[i].bindDatabaseRoots(c, plan); err != nil {
+				s.verrs = states[i].verrs
+				return fmt.Errorf("database %s: %w", plan.dbName, err)
+			}
+		}
+		// Do this once for the whole group after all binding callbacks,
+		// before any source is allowed to commit independently.
+		if !s.trustedReservedRole && !SourceAccessStillCurrent(c) {
+			return fmt.Errorf("account source access changed before mutation")
+		}
 	}
 
+	write := s.r.operation == qcode.QTMutation
 	var wg sync.WaitGroup
 	results := make([]dbResult, len(names))
 
@@ -673,6 +280,7 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 		go func(idx int, db string) {
 			defer wg.Done()
 			rootState := &states[idx]
+			rootState.writeStatus = SourceWriteNotRun
 
 			ctx1, span := s.gj.spanStart(c, "Execute Parallel Root")
 			span.SetAttributesString(StringAttr{"query.database", db})
@@ -683,14 +291,17 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			plan := plans[idx]
 			if plan == nil {
 				plan, err = rootState.planDatabaseRoots(ctx1, db, s.dbGroups[db])
+				if err == nil {
+					err = rootState.bindDatabaseRoots(ctx1, plan)
+				}
 			}
 			if err == nil {
 				data, err = rootState.runDatabaseRoots(ctx1, plan)
 			}
-			applied := err == nil && s.r.operation == qcode.QTMutation
-			if err == nil {
-				// Release the root's connection before taking a connection
-				// from another pool. Parallel roots can join each other.
+			responseFailed := err != nil && rootState.writeStatus == SourceWriteApplied
+			if err == nil && !write {
+				// The root's connection has been released. Parallel roots can
+				// now join each other even when pools have one connection.
 				data, err = rootState.resolveDatabaseRootJoins(ctx1, plan.qc, data)
 			}
 			if err != nil {
@@ -700,15 +311,29 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			results[idx] = dbResult{
 				database:       db,
 				data:           data,
-				fragmentHits:   rootState.fragmentHits.Load(),
-				fragmentMisses: rootState.fragmentMisses.Load(),
-				applied:        applied,
+				writeStatus:    rootState.writeStatus,
+				responseFailed: responseFailed,
 				err:            err,
 			}
 		}(i, name)
 	}
 
 	wg.Wait()
+	if write {
+		// Hydrate response joins after all dispatched writes finish. A join
+		// can read a row changed by another root in this same operation.
+		for i := range results {
+			if results[i].err != nil {
+				continue
+			}
+			wg.Go(func() {
+				rootState, result := &states[i], &results[i]
+				result.data, result.err = rootState.resolveDatabaseRootJoins(c, plans[i].qc, result.data)
+				result.responseFailed = result.err != nil
+			})
+		}
+		wg.Wait()
+	}
 	if s.audit != nil {
 		for i := range states {
 			a := states[i].audit
@@ -716,15 +341,16 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			s.audit.Partial = s.audit.Partial || a.Partial || (len(a.Fragments) == 0 && results[i].err == nil)
 		}
 	}
-	for _, result := range results {
-		if result.fragmentHits != 0 {
-			s.fragmentHits.Add(result.fragmentHits)
-		}
-		if result.fragmentMisses != 0 {
-			s.fragmentMisses.Add(result.fragmentMisses)
-		}
+	for i := range states {
+		s.fragmentHits.Add(states[i].fragmentHits.Load())
+		s.fragmentMisses.Add(states[i].fragmentMisses.Load())
 	}
-	if s.r.operation == qcode.QTMutation {
+	for i := range s.sourceWrites {
+		s.sourceWrites[i].Status = results[i].writeStatus
+		s.sourceWrites[i].ResponseFailed = results[i].responseFailed
+	}
+
+	if write {
 		if err := partlyAppliedMutationError(results); err != nil {
 			return err
 		}
@@ -738,7 +364,7 @@ func partlyAppliedMutationError(results []dbResult) error {
 	var failed *dbResult
 	var applied []string
 	for i := range results {
-		if results[i].applied {
+		if results[i].writeStatus == SourceWriteApplied {
 			applied = append(applied, results[i].database)
 		}
 		if failed == nil && results[i].err != nil {
@@ -755,10 +381,10 @@ func partlyAppliedMutationError(results []dbResult) error {
 // planDatabaseRoots builds a sub-query for the specified root fields and
 // compiles it with the target database's compilers. It makes every refusal
 // that can be made without the database, and sends the database nothing.
-func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootFields []string) (*databaseRoots, error) {
+func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootFields []int32) (*databaseRoots, error) {
 	dbCtx, ok := s.gj.GetDatabase(dbName)
-	if !ok {
-		return nil, fmt.Errorf("database not found: %s", dbName)
+	if !ok || dbCtx.qcodeCompiler == nil || (dbCtx.nano == nil && dbCtx.psqlCompiler == nil) {
+		return nil, fmt.Errorf("database %s has no initialized schema", dbName)
 	}
 
 	// Block mutations on read-only databases (absolute, independent of roles)
@@ -770,10 +396,15 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 
 	if s.r.prepared != nil {
 		if st, ok := s.preparedRead(dbName, dbCtx.qcodeCompiler, dbCtx.psqlCompiler); ok {
+			if st.qc.Revision != nil {
+				return nil, errCrossDatabaseTx
+			}
 			if err := s.gj.checkRequestSources(ctx, dbName, st.qc); err != nil {
 				return nil, err
 			}
-			return &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: st.qc, md: st.md, sql: st.sql, vars: s.vmap}, nil
+			var err error
+			s.databaseJoins, err = s.planDatabaseJoins(ctx, st.qc)
+			return &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: st.qc, md: st.md, sql: st.sql}, err
 		}
 	}
 	// Build a sub-query with only this database's root fields
@@ -793,6 +424,10 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 	qc, err := dbCtx.qcodeCompiler.CompileOperation(subQuery, vars, s.role, s.r.namespace)
 	if err != nil {
 		return nil, fmt.Errorf("qcode compile failed for %s: %w", dbName, err)
+	}
+
+	if qc.Revision != nil || qc.RequireOne {
+		return nil, errCrossDatabaseTx
 	}
 
 	// A read-only table is read-only whichever databases the rest of the
@@ -817,7 +452,14 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 	if err := s.gj.checkRequestSources(ctx, dbName, qc); err != nil {
 		return nil, err
 	}
-	plan := &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: qc, vars: s.vmap}
+	if err := s.gj.checkStateWrites(ctx, dbName, qc, s.vmap); err != nil {
+		return nil, err
+	}
+	s.databaseJoins, err = s.planDatabaseJoins(ctx, qc)
+	if err != nil {
+		return nil, err
+	}
+	plan := &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: qc}
 	if dbCtx.nano == nil {
 		var sqlBuf bytes.Buffer
 		if plan.md, err = dbCtx.psqlCompiler.Compile(&sqlBuf, qc); err != nil {
@@ -831,10 +473,39 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 	return plan, nil
 }
 
-// runDatabaseRoots executes what planDatabaseRoots compiled.
+// Bind only at execution, after Prepare. For writes, finish every source's
+// validation and resolve all request variables before dispatching any root.
+func (s *gstate) bindDatabaseRoots(ctx context.Context, plan *databaseRoots) error {
+	qc := plan.qc
+	s.applyDefaultVars(qc.Vars)
+	if err := s.validateDatabaseInputs(qc); err != nil {
+		return err
+	}
+	if err := s.databaseJoins.bind(ctx, s); err != nil {
+		return err
+	}
+	if plan.dbCtx.nano != nil {
+		return nil
+	}
+	pc := plan.dbCtx.psqlCompiler
+	args, err := s.gj.argList(ctx, plan.md, s.vmap, s.r.requestconfig, false, pc)
+	if err != nil {
+		return fmt.Errorf("failed to build args for %s: %w", plan.dbName, err)
+	}
+	plan.parts = pc.GetDialect().SplitQuery(plan.sql)
+	plan.values = args.values
+	if len(plan.parts) <= 1 {
+		plan.sql, plan.values, err = prepareQueryArgsForDB(plan.dbCtx.dbtype, plan.sql, plan.values)
+		if err != nil {
+			return fmt.Errorf("failed to prepare query args for %s: %w", plan.dbName, err)
+		}
+	}
+	return nil
+}
+
+// runDatabaseRoots executes the bound request.
 func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (json.RawMessage, error) {
 	dbName, dbCtx, qc := plan.dbName, plan.dbCtx, plan.qc
-	db, psqlCompiler := dbCtx.db, dbCtx.psqlCompiler
 
 	if dbCtx.nano != nil {
 		raw, err := s.renderNanoDBQuery(ctx, dbCtx, qc)
@@ -849,18 +520,12 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		return encrypted, nil
 	}
 
-	// Build argument list
-	args, err := s.gj.argList(ctx, plan.md, plan.vars, s.r.requestconfig, false, psqlCompiler)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build args for %s: %w", dbName, err)
-	}
-
 	// A script runs one statement at a time, as it does for a request that
 	// names one database. Handing the whole script to the driver as a single
 	// string is what executeScript exists to prevent: it left a statement open
 	// on a pooled connection, and with it a table lock nothing could release.
-	if parts := psqlCompiler.GetDialect().SplitQuery(plan.sql); len(parts) > 1 {
-		conn, err := db.Conn(ctx)
+	if parts := plan.parts; len(parts) > 1 {
+		conn, err := s.openSQLConnection(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get connection for %s: %w", dbName, err)
 		}
@@ -870,8 +535,16 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 			s.gj.sqliteConflictGetMu.Lock()
 			defer s.gj.sqliteConflictGetMu.Unlock()
 		}
-		raw, err := s.executeScript(ctx, conn, nil, dbCtx.dbtype, parts, args.values, qc)
+		if qc.Type == qcode.QTMutation {
+			s.writeStatus = SourceWriteUnknown
+		}
+		raw, err := s.executeScript(ctx, conn, nil, dbCtx.dbtype, parts, plan.values, qc)
+		if qc.Type == qcode.QTMutation && err == nil {
+			s.writeStatus = SourceWriteApplied
+		}
 		if err == sql.ErrNoRows {
+			// An empty intermediate result stops the script before later
+			// writes. Preserve the empty response and the uncertain outcome.
 			return json.RawMessage(`{}`), nil
 		}
 		if err != nil {
@@ -886,14 +559,17 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 
 	// Execute query
 	var data []byte
-	querySQL, queryArgs, err := prepareQueryArgsForDB(dbCtx.dbtype, plan.sql, args.values)
-	if err != nil {
-		return nil, fmt.Errorf("failed to prepare query args for %s: %w", dbName, err)
-	}
+	querySQL, queryArgs := plan.sql, plan.values
 
 	cacheKey := s.dbFragmentKey(ctx, fragmentKindDBRoot, dbName, querySQL, queryArgs, qc)
 	produce := func(c context.Context, useConn *sql.Conn) ([]byte, error) {
+		if qc.Type == qcode.QTMutation {
+			s.writeStatus = SourceWriteUnknown
+		}
 		raw, err := scanJSONRow(c, dbCtx.dbtype, useConn, nil, querySQL, queryArgs)
+		if qc.Type == qcode.QTMutation && (err == nil || err == sql.ErrNoRows) {
+			s.writeStatus = SourceWriteApplied
+		}
 		if err == sql.ErrNoRows {
 			return json.RawMessage(`{}`), nil
 		}
@@ -910,7 +586,7 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 	if cached, ok := s.fragmentCacheGet(ctx, cacheKey, func() ([]byte, []RowRef, CacheEntryOptions, error) {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), swrRefreshTimeout)
 		defer cancel()
-		refreshConn, err := db.Conn(c)
+		refreshConn, err := s.openSQLConnection(c)
 		if err != nil {
 			return nil, nil, CacheEntryOptions{}, err
 		}
@@ -926,7 +602,7 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		return cached, nil
 	}
 
-	conn, err := db.Conn(ctx)
+	conn, err := s.openSQLConnection(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get connection for %s: %w", dbName, err)
 	}

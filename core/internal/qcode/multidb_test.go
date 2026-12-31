@@ -1,9 +1,9 @@
 package qcode
 
 import (
-	"fmt"
 	"testing"
 
+	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
@@ -153,67 +153,39 @@ func TestSelectTiDatabaseField(t *testing.T) {
 	}
 }
 
-// TestAddRelColumnsForDatabaseJoin verifies that addRelColumns handles
-// RelDatabaseJoin correctly: adds a placeholder field to the parent select,
-// sets SkipRender to SkipTypeDatabaseJoin, and sets the Database field.
-func TestAddRelColumnsForDatabaseJoin(t *testing.T) {
-	// Create a minimal compiler (addRelColumns doesn't use the compiler's fields)
-	co := &Compiler{}
-
-	// Set up parent and child selects
-	parentSel := Select{
-		Field:  Field{ID: 0, FieldName: "users"},
-		Table:  "users",
-		Fields: []Field{},
-		BCols:  []Column{},
+func TestCompileDatabaseJoinPreservesSelection(t *testing.T) {
+	op, err := graph.Parse([]byte(`query Orders {
+		users { reserved: id buyer: orders(where: {total: {gt: $minimum}}, limit: 2) { key: id lines { sku } } }
+	}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	childSel := Select{
-		Field:  Field{ID: 1, ParentID: 0, FieldName: "orders"},
-		Table:  "orders",
-		Ti:     sdata.DBTable{Name: "orders", Database: "analytics"},
-		Fields: []Field{},
-		BCols:  []Column{},
+	qc := &QCode{Selects: []Select{{Fields: []Field{{FieldName: "__gj_db_join_1"}}}}}
+	sel := Select{
+		Field: Field{ID: 1, ParentID: 0, FieldName: "buyer"},
+		Table: "orders",
+		Ti:    sdata.DBTable{Name: "orders", Database: "analytics"},
 		Rel: sdata.DBRel{
-			Type: sdata.RelDatabaseJoin,
-			Right: sdata.DBRelRight{
-				Col: sdata.DBColumn{Name: "user_id", Table: "users", Schema: "public"},
-			},
+			Type:  sdata.RelDatabaseJoin,
+			Left:  sdata.DBRelLeft{Col: sdata.DBColumn{Name: "id"}},
+			Right: sdata.DBRelRight{Col: sdata.DBColumn{Name: "order_id"}},
 		},
 	}
-
-	qc := &QCode{
-		Selects: []Select{parentSel, childSel},
+	if err := (&Compiler{}).compileDatabaseJoin(qc, &op, &sel, op.Fields[2]); err != nil {
+		t.Fatal(err)
 	}
-
-	err := co.addRelColumns(qc, &qc.Selects[1], qc.Selects[1].Rel)
-	if err != nil {
-		t.Fatalf("addRelColumns() error: %v", err)
+	if sel.DatabaseJoin.Marker != "__gj_db_join_1_" || qc.Selects[0].Fields[1].Col.Name != "order_id" ||
+		sel.Database != "analytics" || sel.SkipRender != SkipTypeDatabaseJoin {
+		t.Fatalf("join selector %+v, parent fields %+v", sel, qc.Selects[0].Fields)
 	}
-
-	// Verify parent select got a placeholder field with the right name
-	expectedPlaceholder := fmt.Sprintf("__%s_db_join", "orders")
-	foundPlaceholder := false
-	for _, f := range qc.Selects[0].Fields {
-		if f.FieldName == expectedPlaceholder {
-			foundPlaceholder = true
-			if f.Col.Name != "user_id" {
-				t.Errorf("placeholder field Col.Name = %q, want %q", f.Col.Name, "user_id")
-			}
-			break
-		}
+	fields := sel.DatabaseJoin.Operation.Fields
+	if len(fields) != 4 || fields[0].Alias != "buyer" || len(fields[0].Args) != 3 ||
+		fields[0].Args[0].Val.Children[0].Children[0].Val != "minimum" ||
+		fields[0].Args[2].Val.Children[0].Children[0].Val != DatabaseJoinBinding ||
+		fields[1].Alias != "key" || fields[3].Name != "sku" || fields[3].ParentID != 2 {
+		t.Fatalf("child plan lost part of the selection: %+v", fields)
 	}
-	if !foundPlaceholder {
-		t.Errorf("parent select missing placeholder field %q; fields: %v",
-			expectedPlaceholder, qc.Selects[0].Fields)
-	}
-
-	// Verify child select has SkipRender set to SkipTypeDatabaseJoin
-	if qc.Selects[1].SkipRender != SkipTypeDatabaseJoin {
-		t.Errorf("child SkipRender = %v, want %v", qc.Selects[1].SkipRender, SkipTypeDatabaseJoin)
-	}
-
-	// Verify child select has Database set
-	if qc.Selects[1].Database != "analytics" {
-		t.Errorf("child Database = %q, want %q", qc.Selects[1].Database, "analytics")
+	if len(op.Fields[2].Args) != 2 {
+		t.Fatal("compiling the join modified the original AST")
 	}
 }

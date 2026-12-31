@@ -45,6 +45,73 @@ func cloneFeatures(in []Feature) []Feature {
 
 var languageFeatures = []Feature{
 	{
+		ID: "directive.contract", Kind: "directive", Name: "@contract", Scope: "query",
+		Summary:  "Include a visible row's permission flags and configured data policies in extensions.contract.",
+		Examples: []string{`query Edit @contract { orders(id: $id) { id status } }`},
+	},
+	{
+		ID: "directive.explain", Kind: "directive", Name: "@explain", Scope: "operation",
+		Summary:  "Compile and authorize a query or mutation, then return extensions.plan without executing roots.",
+		Examples: []string{`query Orders @explain { orders { id } }`},
+	},
+	{
+		ID: "directive.budget", Kind: "directive", Name: "@budget", Scope: "operation",
+		Summary:   "Reject an operation with too many roots or set a deadline in milliseconds.",
+		Arguments: []FeatureArg{{Name: "max_roots", Type: "integer"}, {Name: "timeout_ms", Type: "integer"}},
+		Examples:  []string{`query Orders @budget(max_roots: 1, timeout_ms: 500) { orders { id } }`},
+	},
+	{
+		ID: "directive.recover", Kind: "directive", Name: "@recover", Scope: "mutation",
+		Summary:   "Commit roots with durable receipts. Replay the identical operation to resume. The coordinator and every write source require provisioned receipt storage.",
+		Arguments: []FeatureArg{{Name: "key", Type: "string", Required: true}, {Name: "coordinator", Type: "string", Required: true}},
+		Examples:  []string{`mutation Close @recover(key: $key, coordinator: "east") { a: orders(id: 1, require_one: true, update: {status:"closed"}) @database(name: "east") { id } b: orders(id: 2, require_one: true, update: {status:"closed"}) @database(name: "west") { id } }`},
+	},
+	{
+		ID: "selector.as_of", Kind: "selector_arg", Name: "as_of", Scope: "query",
+		Summary:  "Select intervals containing a point on a table with a configured validity range.",
+		Examples: []string{`query Past { ledger(as_of: $instant) { id } }`},
+	},
+	{
+		ID: "directive.action", Kind: "directive", Name: "@action", Scope: "mutation",
+		Summary:  "Invoke one registered action with its declared arguments. The registered mutation determines its result and runs with the caller's permissions.",
+		Examples: []string{`mutation Ship @action { shipOrder(id: $id) }`},
+	},
+	{
+		ID: "directive.atomic", Kind: "directive", Name: "@atomic", Scope: "mutation",
+		Summary:  "Run mutation roots in document order in one source transaction. Rolls back all roots on failure. Requires a transactional source and local tables.",
+		Examples: []string{`mutation Close @atomic { first: orders(id: 1, require_one: true, update: {status: "closed"}) { id } second: orders(id: 2, require_one: true, update: {status: "closed"}) { id } }`},
+	},
+	{
+		ID: "directive.fresh", Kind: "directive", Name: "@fresh", Scope: "query",
+		Summary: "Bypass data cache reads and fills for this query, including joined sources.",
+
+		Examples: []string{`query Latest @fresh { orders(id: $id) { id status } }`},
+	},
+	{
+		ID: "directive.permissions", Kind: "directive", Name: "@permissions", Scope: "query",
+		Summary: "Return the current row and extensions.permissions for one flat read by id. The mutation checks permissions again.",
+
+		Examples: []string{`query Access @permissions { orders(id: $id) { id status } }`},
+	},
+	{
+		ID: "directive.history", Kind: "directive", Name: "@history", Scope: "query",
+		Summary:   "Read one visible row by id and return its selected recorded fields at a revision in extensions.history. Requires configured history.",
+		Arguments: []FeatureArg{{Name: "revision", Type: "string", Required: true}},
+		Examples:  []string{`query History @history(revision: $seen) { items(id: $id) { id title revision } }`},
+	},
+	{
+		ID: "directive.merge", Kind: "directive", Name: "@merge", Scope: "mutation",
+		Summary:   "Merge if selected edited fields and their dependent groups are unchanged since base. Requires revision history. On conflict resolve the fields in errors[].extensions.fields.",
+		Arguments: []FeatureArg{{Name: "base", Type: "string", Required: true}, {Name: "groups", Type: "[[string]]", Summary: "Lists of fields to compare together."}},
+		Examples:  []string{`mutation Merge @merge(base: $seen) { items(id: $id, update: $patch) { id title revision } }`},
+	},
+	{
+		ID: "directive.receipt", Kind: "directive", Name: "@receipt", Scope: "mutation",
+		Summary:   "Use a provisioned single-source receipt store. Retry with the same authenticated identity, key, document and variables. A replay returns extensions.receipt without the original data.",
+		Arguments: []FeatureArg{{Name: "key", Type: "string", Required: true}},
+		Examples:  []string{`mutation Save @receipt(key: $key) { orders(id: $id, require_one: true, update: $patch) { id } }`},
+	},
+	{
 		ID:      "directive.object",
 		Kind:    "directive",
 		Name:    "@object",
@@ -84,10 +151,10 @@ var languageFeatures = []Feature{
 		ID:        "directive.database",
 		Kind:      "directive",
 		Name:      "@database",
-		Scope:     "schema",
-		Summary:   "Assign a GraphQL schema type/table to a named configured database.",
+		Scope:     "schema_or_selector",
+		Summary:   "Route a root read or write to a named source with a literal name. Give same-named roots distinct aliases. A nested selector must follow the configured relationship. In a schema definition this assigns the table to its source.",
 		Arguments: []FeatureArg{{Name: "name", Type: "string", Required: true}},
-		Examples:  []string{`type users @database(name: "warehouse") { id: ID! }`},
+		Examples:  []string{`query { east: orders @database(name: "east") { id } west: orders @database(name: "west") { id } }`, `type users @database(name: "warehouse") { id: ID! }`},
 	},
 	{
 		ID:      "directive.include",
@@ -336,6 +403,46 @@ var languageFeatures = []Feature{
 			`mutation { users(insert: { email: "a@example.com" }) { id email } }`,
 			`mutation { users(id: $id, update: { name: "Ada" }) { id name } }`,
 		},
+	},
+	{
+		ID:      "mutation.require",
+		Kind:    "mutation_pattern",
+		Name:    "require / require_one",
+		Scope:   "mutation",
+		Summary: "Require exactly one eligible row for an update or delete. Add require with an inline where filter to check stored values in the same write.",
+		Arguments: []FeatureArg{
+			{Name: "require", Type: "where input", Summary: "A condition combined with the id or where selector and the configured write rules."},
+			{Name: "require_one", Type: "boolean", Summary: "Set to true to require exactly one row without adding a condition."},
+		},
+		Examples: []string{
+			`mutation { orders(id: $id, require: {status: {eq: $expected}}, update: {status: "shipped"}) { id status } }`,
+		},
+		DialectSupport: "ClickHouse rejects this check. Cassandra requires a complete key and standalone MongoDB requires an exact scalar ID. Keep the guard if a request fails.",
+	},
+	{
+		ID:      "mutation.revision",
+		Kind:    "mutation_pattern",
+		Name:    "if_revision / undo",
+		Scope:   "mutation",
+		Summary: "On a revision-enabled table, read the token and supply it for a single keyed update. Undo uses the current token and requires recorded history. Both operations return a new revision when selected. On conflict reread and reconcile.",
+		Arguments: []FeatureArg{
+			{Name: "if_revision", Type: "string", Summary: "Revision from the row that was edited."},
+			{Name: "undo", Type: "string", Summary: "Revision produced by the edit to reverse."},
+		},
+		Examples: []string{
+			`mutation { items(id: $id, if_revision: $seen, update: $patch) { id revision } }`,
+			`mutation { items(id: $id, undo: $seen) { id revision } }`,
+		},
+	},
+	{
+		ID:             "mutation.restore",
+		Kind:           "mutation_pattern",
+		Name:           "soft delete / restore",
+		Scope:          "mutation",
+		Summary:        "On a table with a soft delete policy, delete hides the row and restore makes it visible again. Both require delete permission. Verify the policy before deleting.",
+		Arguments:      []FeatureArg{{Name: "restore", Type: "boolean", Summary: "Use true with the archived row's key."}},
+		Examples:       []string{`mutation { items(id: $id, restore: true) { id } }`},
+		DialectSupport: "Separate from revision history. ClickHouse does not support this policy.",
 	},
 	{
 		ID:      "mutation.insert_conflict_get",

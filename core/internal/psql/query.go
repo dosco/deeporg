@@ -206,6 +206,12 @@ func (co *Compiler) Compile(w *bytes.Buffer, qc *qcode.QCode) (Metadata, error) 
 		err = co.CompileQuery(w, qc, &md)
 
 	case qcode.QTMutation:
+		if qc.RequireOne {
+			return md, fmt.Errorf("require_one needs a guarded mutation plan")
+		}
+		if qc.Revision != nil {
+			return md, fmt.Errorf("revision update requires a transactional revision plan")
+		}
 		err = co.compileMutation(w, qc, &md)
 
 	default:
@@ -215,29 +221,6 @@ func (co *Compiler) Compile(w *bytes.Buffer, qc *qcode.QCode) (Metadata, error) 
 	// md.ct = qc.Schema.DBType()
 
 	return md, err
-}
-
-func (co *Compiler) RenderSetSessionVar(name, value string) string {
-	var w bytes.Buffer
-	// Provide a minimal Context implementation over bytes.Buffer
-	ctx := &compilerContext{
-		w: &w,
-		// minimal context, methods not used by RenderSetSessionVar should be safe or not called
-	}
-	// We need 'WriteString' which compilerContext has via *bytes.Buffer?
-	// No, compilerContext has w *bytes.Buffer. It needs to implement Context interface.
-	// compilerContext DOES implement Context (implicitly via methods in other files? or we need to ensure it).
-	// Let's check if compilerContext implements Context.
-	// It has `w *bytes.Buffer`.
-	// Dialect expects `Context` interface: WriteString, Quote, etc.
-	// `compilerContext` in `query.go` (and probably `common.go` which I missed reading fully but saw `dialect/common.go` earlier failure)
-	// usually implements these.
-	// I should create a temporary context safe for this.
-
-	if co.dialect.RenderSetSessionVar(ctx, name, value) {
-		return w.String()
-	}
-	return ""
 }
 
 func (co *Compiler) CompileQuery(

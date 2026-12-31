@@ -40,9 +40,12 @@ type chDSL struct {
 }
 
 type chNode struct {
-	Database    string        `json:"database,omitempty"`
-	Table       string        `json:"table"`
-	Columns     []string      `json:"columns"`
+	Database string   `json:"database,omitempty"`
+	Table    string   `json:"table"`
+	Columns  []string `json:"columns"`
+
+	Outputs map[string]string `json:"outputs,omitempty"`
+
 	Filters     []chFilter    `json:"filters,omitempty"`
 	OrderBy     []chOrder     `json:"order_by,omitempty"`
 	Limit       int           `json:"limit,omitempty"`
@@ -208,6 +211,7 @@ func (b *chBuilder) buildNode(qc *qcode.QCode, sel *qcode.Select) (*chNode, erro
 		FieldName: sel.FieldName,
 		Singular:  sel.Singular,
 	}
+	n.Outputs = outputColumns(sel)
 	if sel.Typename {
 		n.Typename = sel.Table
 	}
@@ -757,6 +761,7 @@ func (b *chBuilder) buildMutReturning(qc *qcode.QCode, m *qcode.Mutate) *chNode 
 	sel := selectForMutate(qc, m)
 	rn := &chNode{Database: m.Ti.Schema, Table: m.Ti.Name, Singular: true}
 	if sel != nil {
+		rn.Outputs = outputColumns(sel)
 		rn.FieldName = sel.FieldName
 		rn.Singular = sel.Singular
 		for _, f := range sel.Fields {

@@ -68,6 +68,7 @@ type Reply struct {
 	PendingPolls int   // times the job reports "still running" before finishing
 	Block        bool  // the job never finishes; results wait for the client to give up
 	DMLRows      int64 // numDmlAffectedRows
+	SessionID    string
 	Fail         *Failure
 }
 
@@ -361,6 +362,9 @@ func (f *Server) resultPage(job *fakeJob, offset int, int64Timestamps bool, kind
 	}
 	if rep.DMLRows != 0 {
 		out["numDmlAffectedRows"] = strconv.FormatInt(rep.DMLRows, 10)
+	}
+	if rep.SessionID != "" {
+		out["sessionInfo"] = map[string]string{"sessionId": rep.SessionID}
 	}
 	return out
 }

@@ -76,13 +76,26 @@ var storeDefault = regexp.MustCompile(`(?i)^(true|false|null|current_timestamp|-
 
 // CompileStoreSchema is the shared compiler entry for parsed and built definitions.
 func CompileStoreSchema(kind, schema string, parsed graph.Schema) ([]StoreTableDDL, error) {
+	return compileStoreSchema(kind, schema, parsed, false)
+}
+
+func compileMutationStoreDDL(kind string, ddl string) ([]StoreTableDDL, error) {
+	parsed, err := graph.ParseSchema([]byte(ddl))
+	if err != nil {
+		return nil, err
+	}
+	return compileStoreSchema(kind, "", parsed, true)
+}
+
+func compileStoreSchema(kind, schema string, parsed graph.Schema, mutationStore bool) ([]StoreTableDDL, error) {
 	d := getDDLDialect(kind)
 	if d == nil {
 		return nil, fmt.Errorf("unsupported store dialect %q", kind)
 	}
 	mysql := d.Name() == "mysql" || d.Name() == "mariadb"
 	pg := d.Name() == "postgresql"
-	if !pg && !mysql && d.Name() != "sqlite" {
+	extra := mutationStore && (d.Name() == "mssql" || d.Name() == "oracle")
+	if !pg && !mysql && d.Name() != "sqlite" && !extra {
 		return nil, fmt.Errorf("unsupported store dialect %q", kind)
 	}
 	delim := d.QuoteIdentifier("")[:1]
@@ -180,7 +193,7 @@ func CompileStoreSchema(kind, schema string, parsed graph.Schema) ([]StoreTableD
 					def = ""
 				}
 			}
-			if typ == "boolean" {
+			if typ == "boolean" && !extra {
 				sqlType = "BOOLEAN"
 			}
 			if d.Name() == "sqlite" {
@@ -302,7 +315,11 @@ func CompileStoreSchema(kind, schema string, parsed graph.Schema) ([]StoreTableD
 		}
 		plan.Physical = physical
 		plan.ti = sdata.NewDBTable(schema, physical, "table", cols)
-		plan.Create = "CREATE TABLE IF NOT EXISTS " + plan.Qualified + " (\n" + strings.Join(body, ",\n") + "\n)"
+		create := "CREATE TABLE IF NOT EXISTS "
+		if extra {
+			create = "CREATE TABLE "
+		}
+		plan.Create = create + plan.Qualified + " (\n" + strings.Join(body, ",\n") + "\n)"
 		if mysql {
 			plan.Create += " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
 		}

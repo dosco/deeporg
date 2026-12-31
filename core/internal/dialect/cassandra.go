@@ -45,6 +45,7 @@ type casNode struct {
 	Keyspace        string            `json:"keyspace,omitempty"`
 	Table           string            `json:"table"`
 	Columns         []string          `json:"columns"`
+	Outputs         map[string]string `json:"outputs,omitempty"`
 	Filters         []casFilter       `json:"filters,omitempty"`
 	OrderBy         []casOrder        `json:"order_by,omitempty"`
 	Limit           int               `json:"limit,omitempty"`
@@ -95,6 +96,7 @@ type casMutation struct {
 	IfNotExists    bool              `json:"if_not_exists,omitempty"`
 	IfExists       bool              `json:"if_exists,omitempty"`
 	RawInput       string            `json:"raw_input,omitempty"` // param holding the input JSON document
+	ArchiveColumn  string            `json:"archive_column,omitempty"`
 	Returning      *casNode          `json:"returning,omitempty"`
 }
 
@@ -191,6 +193,7 @@ func (b *casBuilder) buildNode(qc *qcode.QCode, sel *qcode.Select) (*casNode, er
 		ClusteringOrder: sel.Ti.ClusteringOrder,
 		ColumnTypes:     columnTypes(sel.Ti),
 	}
+	n.Outputs = outputColumns(sel)
 	if sel.Typename {
 		n.Typename = sel.Table
 	}
@@ -435,6 +438,10 @@ func (b *casBuilder) buildMutation(qc *qcode.QCode, m *qcode.Mutate) (*casMutati
 
 	switch typ {
 	case "insert", "upsert":
+		if m.ArchiveColumn != "" {
+			mut.ArchiveColumn = m.ArchiveColumn
+			mut.Set = append(mut.Set, casAssign{Col: m.ArchiveColumn, Value: false})
+		}
 		if jsonInput {
 			mut.RawInput = b.param(Param{Name: qc.ActionVar, Type: "json"})
 		} else {
@@ -514,6 +521,7 @@ func (b *casBuilder) buildReturning(qc *qcode.QCode, m *qcode.Mutate) *casNode {
 		ColumnTypes:    columnTypes(m.Ti),
 	}
 	if sel != nil {
+		rn.Outputs = outputColumns(sel)
 		rn.FieldName = sel.FieldName
 		rn.Singular = sel.Singular
 		for _, f := range sel.Fields {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -108,16 +109,18 @@ func (d *drv) Open(string) (driver.Conn, error) {
 }
 
 type state struct {
-	conf    Config
-	adapter Adapter
-	catalog any
-	session Session
-	mu      sync.Mutex
-	qidMu   sync.Mutex // serializes query-id-producing execs + their capture
-	seq     int64
-	file    *os.File
-	duck    *sql.DB
-	duckErr error
+	snowflakeWriter chan struct{} // DuckDB serializes warehouse writers while other sessions read committed data
+	writeLocks      sync.Map      // BigQuery table name -> owning transaction
+	conf            Config
+	adapter         Adapter
+	catalog         any
+	session         Session
+	mu              sync.Mutex
+	qidMu           sync.Mutex // serializes query-id-producing execs + their capture
+	seq             int64
+	file            *os.File
+	duck            *sql.DB
+	duckErr         error
 }
 
 func newState(conf Config, adapter Adapter) (*state, error) {
@@ -173,6 +176,13 @@ func newState(conf Config, adapter Adapter) (*state, error) {
 	}
 	if conf.Backend == BackendDuckDB {
 		st.duck, st.duckErr = openDuckDB(seedSQL, catalog, adapter, conf.DBPath)
+		if st.duckErr == nil && adapter.Name() == "snowflake" {
+			st.snowflakeWriter = make(chan struct{}, 1)
+			st.duck.SetMaxOpenConns(8)
+		}
+		if st.duckErr == nil && adapter.Name() == "bigquery" {
+			st.duck.SetMaxOpenConns(8) // concurrent jobs have independent snapshots
+		}
 		if st.duckErr != nil && conf.Fallback == FallbackStrict {
 			_ = st.close()
 			return nil, st.duckErr
@@ -197,7 +207,12 @@ func (s *state) close() error {
 }
 
 type conn struct {
-	state *state
+	snowflakeTxCtx   context.Context
+	pendingSnowflake *sql.TxOptions
+	holdsWriter      bool
+	lockedTables     []string
+	active           *sql.Tx
+	state            *state
 	// lastQueryID models Snowflake's per-session LAST_QUERY_ID(): real Snowflake
 	// scopes it per connection, so the shared _gj_sf_session table cannot be
 	// trusted under concurrent discovery. Captured per connection right after a
@@ -225,10 +240,35 @@ func (c *conn) Prepare(query string) (driver.Stmt, error) {
 
 func (c *conn) Close() error { return nil }
 
-func (c *conn) Begin() (driver.Tx, error) { return tx{}, nil }
+func (c *conn) Begin() (driver.Tx, error) { return c.BeginTx(context.Background(), driver.TxOptions{}) }
 
-func (c *conn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
-	return tx{}, nil
+func (c *conn) BeginTx(ctx context.Context, options driver.TxOptions) (driver.Tx, error) {
+	if c.active != nil || c.pendingSnowflake != nil {
+		return nil, fmt.Errorf("transaction already active")
+	}
+	if c.state.conf.Backend == BackendDuckDB {
+		if c.state.duckErr != nil {
+			return nil, c.state.duckErr
+		}
+		opts := &sql.TxOptions{Isolation: sql.IsolationLevel(options.Isolation), ReadOnly: options.ReadOnly}
+		if c.state.adapter.Name() == "bigquery" && opts.Isolation == sql.LevelSnapshot {
+			// BigQuery transactions and DuckDB's default both use snapshot reads.
+			opts.Isolation = sql.LevelDefault
+		}
+		if c.state.snowflakeWriter != nil {
+			// Before this transaction writes, each statement sees the latest
+			// commit. Delay opening DuckDB's snapshot until the first write.
+			c.snowflakeTxCtx = ctx
+			c.pendingSnowflake = opts
+			return &tx{conn: c}, nil
+		}
+		tx, err := c.state.duck.BeginTx(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		c.active = tx
+	}
+	return &tx{conn: c}, nil
 }
 
 func (c *conn) Ping(context.Context) error { return nil }
@@ -237,6 +277,43 @@ func (c *conn) CheckNamedValue(*driver.NamedValue) error { return nil }
 
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	phase := c.state.adapter.ClassifyPhase(query)
+	if gate := c.state.snowflakeWriter; gate != nil && phase != "discovery" {
+		if isDDL(query) && (c.active != nil || c.pendingSnowflake != nil) {
+			// Snowflake commits preceding DML before executing a DDL statement.
+			if err := (&tx{conn: c}).Commit(); err != nil {
+				return nil, err
+			}
+		}
+		if !c.holdsWriter {
+			select {
+			case gate <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if opts := c.pendingSnowflake; opts != nil {
+				x, err := c.state.duck.BeginTx(c.snowflakeTxCtx, opts)
+				if err != nil {
+					<-gate
+					return nil, err
+				}
+				c.active = x
+				c.pendingSnowflake = nil
+				c.holdsWriter = true
+			} else {
+				defer func() { <-gate }()
+			}
+		}
+	}
+	if c.active != nil {
+		ctx = context.WithValue(ctx, emulatorTxKey{}, c.active)
+	} else if c.pendingSnowflake != nil {
+		ctx = context.WithValue(ctx, emulatorTxKey{}, true) // disable placeholder fallback for transactional reads
+	}
+	if c.active != nil && c.state.adapter.Name() == "bigquery" {
+		if err := c.lockBigQueryMutation(query); err != nil {
+			return nil, err
+		}
+	}
 
 	// For query-id-producing execs (Snowflake SHOW), hold qidMu across the exec
 	// and the per-connection id capture so a concurrent connection's SHOW can't
@@ -249,6 +326,13 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 	}
 
 	res, result, trace, err := c.state.exec(ctx, phase, query, args)
+	// DuckDB also detects a conflict when a writer already committed
+	// after this transaction took its snapshot and released the table lock.
+	if err != nil && c.active != nil && c.state.adapter.Name() == "bigquery" && strings.HasPrefix(err.Error(), "TransactionContext Error: Conflict on ") {
+		if table := bigQueryWriteTable(query); table != "" {
+			err = c.abortBigQueryWrite(table)
+		}
+	}
 	c.state.capture("exec", phase, query, args, result, err, trace)
 	if err != nil {
 		return nil, err
@@ -260,8 +344,16 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 }
 
 func (c *conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.active != nil {
+		ctx = context.WithValue(ctx, emulatorTxKey{}, c.active)
+	} else if c.pendingSnowflake != nil {
+		ctx = context.WithValue(ctx, emulatorTxKey{}, true) // disable placeholder fallback for transactional reads
+	}
 	phase := c.state.adapter.ClassifyPhase(query)
 
+	if c.state.adapter.Name() == "bigquery" && strings.HasPrefix(strings.TrimSpace(query), "DECLARE ") {
+		return c.transactionScript(ctx, query, args)
+	}
 	// Serve LAST_QUERY_ID() from this connection's captured id rather than the
 	// shared session table, matching real Snowflake's per-session semantics.
 	if tracker, ok := c.state.adapter.(QueryIDTracker); ok && tracker.IsQueryIDQuery(query) {
@@ -280,12 +372,12 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 
 // captureQueryID reads the current session query id into this connection's
 // per-connection slot. Called under state.qidMu right after a producing exec.
-func (c *conn) captureQueryID(ctx context.Context, sql string) {
-	if sql == "" || c.state.duck == nil {
+func (c *conn) captureQueryID(ctx context.Context, query string) {
+	if query == "" || c.state.duck == nil {
 		return
 	}
 	var qid string
-	if err := c.state.duck.QueryRowContext(ctx, sql).Scan(&qid); err == nil {
+	if err := c.state.executor(ctx).QueryRowContext(ctx, query).Scan(&qid); err == nil {
 		c.lastQueryID = qid
 	}
 }
@@ -307,10 +399,50 @@ func (s *stmt) Query(args []driver.Value) (driver.Rows, error) {
 	return s.conn.QueryContext(context.Background(), s.query, valuesToNamed(args))
 }
 
-type tx struct{}
+type tx struct{ conn *conn }
 
-func (tx) Commit() error   { return nil }
-func (tx) Rollback() error { return nil }
+func (t *tx) release() {
+	c := t.conn
+	c.unlockTables()
+	c.pendingSnowflake = nil
+	c.snowflakeTxCtx = nil
+	if c.holdsWriter {
+		<-c.state.snowflakeWriter
+		c.holdsWriter = false
+	}
+}
+func (t *tx) Commit() error {
+	defer t.release()
+	x := t.conn.active
+	t.conn.active = nil
+	if x == nil {
+		return nil
+	}
+	return x.Commit()
+}
+func (t *tx) Rollback() error {
+	defer t.release()
+	x := t.conn.active
+	t.conn.active = nil
+	if x == nil {
+		return nil
+	}
+	return x.Rollback()
+}
+
+type emulatorTxKey struct{}
+type sqlExecutor interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (s *state) executor(ctx context.Context) sqlExecutor {
+	if tx, _ := ctx.Value(emulatorTxKey{}).(*sql.Tx); tx != nil {
+		return tx
+	}
+	return s.duck
+}
 
 type resultInfo int64
 
@@ -381,16 +513,16 @@ func (s *state) execBackend(ctx context.Context, phase, query string, args []dri
 	trace.TranslatedArgs = translatedArgs
 	if err != nil {
 		trace.TranslationError = err
-		return s.fallbackExec(trace, err)
+		return s.fallbackExec(ctx, trace, err)
 	}
 	if s.duckErr != nil {
 		trace.ExecutionError = s.duckErr
-		return s.fallbackExec(trace, s.duckErr)
+		return s.fallbackExec(ctx, trace, s.duckErr)
 	}
 	if s.duck == nil {
 		err := fmt.Errorf("duckdb backend is not initialized")
 		trace.ExecutionError = err
-		return s.fallbackExec(trace, err)
+		return s.fallbackExec(ctx, trace, err)
 	}
 	var affected int64 = 1
 	for i, stmt := range translated {
@@ -402,10 +534,18 @@ func (s *state) execBackend(ctx context.Context, phase, query string, args []dri
 		if i != 0 {
 			stmtArgs = nil
 		}
-		res, err := s.duck.ExecContext(ctx, stmt, sqlArgs(stmtArgs)...)
+		if kind := s.adapter.Name(); kind == "snowflake" || kind == "bigquery" || kind == "redshift" {
+			stmt = informationalKeys(stmt)
+		}
+		var res sql.Result
+		if tx, _ := ctx.Value(emulatorTxKey{}).(*sql.Tx); tx != nil && s.adapter.Name() == "snowflake" {
+			res, err = snowflakeTransactionExec(ctx, tx, stmt, sqlArgs(stmtArgs))
+		} else {
+			res, err = s.executor(ctx).ExecContext(ctx, stmt, sqlArgs(stmtArgs)...)
+		}
 		if err != nil {
 			trace.ExecutionError = err
-			return s.fallbackExec(trace, err)
+			return s.fallbackExec(ctx, trace, err)
 		}
 		if rows, err := res.RowsAffected(); err == nil {
 			affected = rows
@@ -413,16 +553,57 @@ func (s *state) execBackend(ctx context.Context, phase, query string, args []dri
 	}
 	if phase != "discovery" && isDDL(query) {
 		if mutator, ok := s.session.(CatalogMutator); ok {
-			mutator.ApplyDDL(query)
+			definition, err := s.catalogDefinition(ctx, query, translated)
+			if err != nil {
+				trace.ExecutionError = err
+				return s.fallbackExec(ctx, trace, err)
+			}
+			mutator.ApplyDDL(definition)
 		}
 		if refresher, ok := s.adapter.(MetadataRefresher); ok {
 			if err := s.refreshMetadata(ctx, refresher); err != nil {
 				trace.ExecutionError = err
-				return s.fallbackExec(trace, err)
+				return s.fallbackExec(ctx, trace, err)
 			}
 		}
 	}
 	return resultInfo(affected), "ok", trace, nil
+}
+
+var selectTableDDL = regexp.MustCompile("(?is)^\\s*CREATE(?: OR REPLACE)? TABLE (?:IF NOT EXISTS )?((?:[\\w.]+|\"[^\"]+\"|`[^`]+`)+)\\s+AS\\s+SELECT\\b")
+
+// CTAS gets its column definition from the materialized result. The catalog
+// adapter's CREATE TABLE parser expects explicit columns.
+func (s *state) catalogDefinition(ctx context.Context, query string, translated []string) (string, error) {
+	logical := selectTableDDL.FindStringSubmatch(query)
+	if len(logical) == 0 || len(translated) != 1 {
+		return query, nil
+	}
+	physical := selectTableDDL.FindStringSubmatch(translated[0])
+	if len(physical) == 0 {
+		return query, nil
+	}
+	name := strings.Trim(physical[1], "\"`")
+	rows, err := s.executor(ctx).QueryContext(ctx, `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND lower(table_name) = lower(?) ORDER BY ordinal_position`, name)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var columns []string
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			return "", err
+		}
+		columns = append(columns, `"`+strings.ReplaceAll(name, `"`, `""`)+`" `+typ)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(columns) == 0 {
+		return query, nil
+	}
+	return "CREATE TABLE " + logical[1] + " (" + strings.Join(columns, ", ") + ")", nil
 }
 
 func (s *state) refreshMetadata(ctx context.Context, refresher MetadataRefresher) error {
@@ -438,7 +619,7 @@ func (s *state) refreshMetadata(ctx context.Context, refresher MetadataRefresher
 		if stmt == "" {
 			continue
 		}
-		if _, err := s.duck.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.executor(ctx).ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("duckdb metadata refresh: %w\nSQL: %s", err, stmt)
 		}
 	}
@@ -462,27 +643,27 @@ func (s *state) queryBackend(ctx context.Context, phase, query string, args []dr
 	trace.TranslatedArgs = translatedArgs
 	if err != nil {
 		trace.TranslationError = err
-		return s.fallbackQuery(query, trace, err)
+		return s.fallbackQuery(ctx, query, trace, err)
 	}
 	if s.duckErr != nil {
 		trace.ExecutionError = s.duckErr
-		return s.fallbackQuery(query, trace, s.duckErr)
+		return s.fallbackQuery(ctx, query, trace, s.duckErr)
 	}
 	if s.duck == nil {
 		err := fmt.Errorf("duckdb backend is not initialized")
 		trace.ExecutionError = err
-		return s.fallbackQuery(query, trace, err)
+		return s.fallbackQuery(ctx, query, trace, err)
 	}
-	sqlRows, err := s.duck.QueryContext(ctx, translated, sqlArgs(translatedArgs)...)
+	sqlRows, err := s.executor(ctx).QueryContext(ctx, translated, sqlArgs(translatedArgs)...)
 	if err != nil {
 		trace.ExecutionError = err
-		return s.fallbackQuery(query, trace, err)
+		return s.fallbackQuery(ctx, query, trace, err)
 	}
 	defer sqlRows.Close()
 	r, result, err := driverRowsFromSQLRows(sqlRows)
 	if err != nil {
 		trace.ExecutionError = err
-		return s.fallbackQuery(query, trace, err)
+		return s.fallbackQuery(ctx, query, trace, err)
 	}
 	return r, result, trace, nil
 }
@@ -511,15 +692,15 @@ func (s *state) translateExecSQL(phase, query string, args []driver.NamedValue) 
 	}
 }
 
-func (s *state) fallbackExec(trace backendTrace, err error) (driver.Result, string, backendTrace, error) {
-	if s.conf.Fallback == FallbackStrict {
+func (s *state) fallbackExec(ctx context.Context, trace backendTrace, err error) (driver.Result, string, backendTrace, error) {
+	if s.conf.Fallback == FallbackStrict || ctx.Value(emulatorTxKey{}) != nil {
 		return nil, "", trace, err
 	}
 	return resultInfo(1), "ok", trace, nil
 }
 
-func (s *state) fallbackQuery(query string, trace backendTrace, err error) (*Rows, string, backendTrace, error) {
-	if s.conf.Fallback == FallbackStrict {
+func (s *state) fallbackQuery(ctx context.Context, query string, trace backendTrace, err error) (*Rows, string, backendTrace, error) {
+	if s.conf.Fallback == FallbackStrict || ctx.Value(emulatorTxKey{}) != nil {
 		return nil, "", trace, err
 	}
 	r, result, placeholderErr := s.session.PlaceholderQuery(query)

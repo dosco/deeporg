@@ -4,6 +4,14 @@ Import `github.com/dosco/graphjin/core/v4`. DeepORG manages sign-in, membership,
 
 The server resolves `gjsecret://` references in a private connector configuration. The Go compiler accepts an in-memory configuration and open connections. Embedded applications must supply their own credentials. The compiler never looks up a reference in an installation database or expands environment variables inside OpenAPI settings.
 
+## Choosing a data feature
+
+Use the [GraphQL and fluent API guide](../core/DATA_FEATURES.md) to pick a write guard, review an edit, recover a retry, serve cached reads or synchronize a list. It includes [database limits](../core/DATA_FEATURES.md#database-guarantees) and a [runnable SQLite example](../tests/revision/example_data_features_test.go).
+
+For a coding agent, `deeporg mcp add codex` or `deeporg mcp add claude` configures the MCP connection and installs the bundled skills in the project. Use `all` for both clients or `--global` for the home directory. To install only the core guidance, copy [graphjin-core/SKILL.md](../cmd/tmpl/skills/graphjin-core/SKILL.md) to `.codex/skills/graphjin-core/SKILL.md` or `.claude/skills/graphjin-core/SKILL.md` in the project.
+
+Run the [data feature stress test](../core/DATA_FEATURES.md#stress-testing-data-features) when changing caching, transaction handling or cross-source execution. The guide covers all 12 mutation drivers, 66 cross-source pairs, both caches and a separate workload for the four installation databases.
+
 ## Verifying HTTP requests
 
 If you embed the HTTP middleware, use a verified request context or configure `jwt` authentication. The JWT provider can be `generic` (the default), `auth0`, `firebase` or `jwks`. Unknown provider names fail at initialization. Each verified JWT needs a nonblank string subject. An empty auth type relies on the embedding application to authenticate the request. Never copy identity from client-supplied headers into the context.

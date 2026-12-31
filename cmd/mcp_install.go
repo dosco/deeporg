@@ -78,7 +78,8 @@ func mcpAddCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "add [client] [server-url]",
 		Short: "Add DeepORG to Claude Code or OpenAI Codex",
-		Long: `Add DeepORG to an MCP-capable AI client.
+		Long: `Add DeepORG to an MCP-capable AI client. Also install the GraphJin core,
+environment and evaluation skills for the selected client and scope.
 
 Defaults:
   client: codex
@@ -622,7 +623,7 @@ type evalSkillInstallResult struct {
 //go:embed tmpl/skills
 var tmpl embed.FS
 
-var installedSkills = []string{"graphjin-eval", "graphjin-env"}
+var installedSkills = []string{"graphjin-eval", "graphjin-env", "graphjin-core"}
 
 func installGraphJinEvalSkills(opts mcpInstallOptions) []evalSkillInstallResult {
 	var results []evalSkillInstallResult
@@ -687,7 +688,7 @@ func printEvalSkillInstallResults(w io.Writer, results []evalSkillInstallResult)
 	if len(results) == 0 {
 		return
 	}
-	fmt.Fprintln(w, "DeepORG Eval skill")
+	fmt.Fprintln(w, "DeepORG coding skills")
 	for _, result := range results {
 		if result.Installed {
 			fmt.Fprintf(w, "  %s: installed %s\n", result.Client, result.Path)

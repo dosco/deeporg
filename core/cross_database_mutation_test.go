@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -223,6 +226,81 @@ func TestCrossDatabaseMutationSaysWhatWasApplied(t *testing.T) {
 	}
 }
 
+func TestCrossDatabaseWriteOutcomeSurvivesFailedResponseJoin(t *testing.T) {
+	e := newCrossDatabaseEngine(t, func(c *Config) {
+		c.Tables = []Table{{Name: "tickets", Source: "app",
+			Columns: []Column{{Name: "id", ForeignKey: "ledger:main.notes.id"}},
+		}}
+	}, OptionSetDBSchemaWatcherDisabled(true))
+	// Keep compiler metadata from discovery while making the target unavailable
+	// at execution time. The app can commit even though the response join fails.
+	if _, err := e.ledger.Exec("DROP TABLE notes"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.gj.GraphQL(mutationContext(t), `mutation {
+		tickets(id:1,update:{status:"resolved"}) { notes { body } }
+		notes(id:1,update:{body:"closed"}) { id }
+	}`, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "database join") || e.ticketStatus(t, 1) != "resolved" {
+		t.Fatalf("write status or join failure lost: %v", err)
+	}
+	want := []SourceWriteOutcome{
+		{Source: "app", Status: SourceWriteApplied, ResponseFailed: true},
+		{Source: "ledger", Status: SourceWriteUnknown},
+	}
+	if res.Extensions == nil || !slices.Equal(res.Extensions.SourceWrites, want) {
+		t.Fatalf("outcomes %+v, want %+v", res.Extensions, want)
+	}
+	data, err := json.Marshal(res)
+	if err != nil || !strings.Contains(string(data), `"sourceWrites":[{"source":"app","status":"applied","responseFailed":true},{"source":"ledger","status":"unknown"}]`) {
+		t.Fatalf("wire outcomes %s: %v", data, err)
+	}
+}
+
+func TestCrossDatabaseJoinFailureOmitsUnresolvedData(t *testing.T) {
+	e := newCrossDatabaseEngine(t, func(c *Config) {
+		c.Tables = []Table{{Name: "tickets", Source: "app",
+			Columns: []Column{{Name: "id", ForeignKey: "ledger:main.notes.id"}},
+		}}
+	}, OptionSetDBSchemaWatcherDisabled(true))
+	if _, err := e.ledger.Exec("DROP TABLE notes"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.gj.GraphQL(mutationContext(t), `query {
+		tickets { status notes { body } }
+	}`, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "database join") {
+		t.Fatalf("wanted a join error, got %v", err)
+	}
+	if len(res.Data) != 0 {
+		t.Fatalf("failed join exposed the unhydrated parent result: %s", res.Data)
+	}
+}
+
+func TestCrossDatabaseWriteOutcomeWhenScriptStopsAtEmptySelect(t *testing.T) {
+	e := newCrossDatabaseEngine(t, nil)
+	engine, err := e.gj.getEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, _ := engine.GetDatabase("app")
+	state := gstate{gj: engine, database: "app", writeStatus: SourceWriteNotRun}
+	plan := databaseRoots{
+		dbName: "app", dbCtx: db, qc: &qcode.QCode{Type: qcode.QTMutation},
+		sql: "SELECT status FROM tickets WHERE id = 0; UPDATE tickets SET status = 'resolved' WHERE id = 1;",
+	}
+	if err := state.bindDatabaseRoots(mutationContext(t), &plan); err != nil {
+		t.Fatal(err)
+	}
+	data, err := state.runDatabaseRoots(mutationContext(t), &plan)
+	if err != nil || string(data) != "{}" || e.ticketStatus(t, 1) != "open" {
+		t.Fatalf("expected the empty select to stop the script: data=%s err=%v", data, err)
+	}
+	if state.writeStatus != SourceWriteUnknown {
+		t.Fatalf("script reported %q without completing its writes", state.writeStatus)
+	}
+}
+
 // notesControlPlane stands in for the service's control plane: it owns the
 // ledger's notes table, as the service owns gj_task_entry, and counts the
 // writes that reach it.
@@ -311,8 +389,12 @@ func TestAccountSourceAccessChecksEveryRootBeforeWriting(t *testing.T) {
 		t.Fatalf("introspection exposed denied source: %v", err)
 	}
 	readLedger := WithRequestAccess(user, RequestAccess{Sources: map[string]bool{"app": true, "ledger": false}})
-	if _, err := e.gj.GraphQL(readLedger, crossDatabaseWrite, nil, nil); err == nil {
+	res, err := e.gj.GraphQL(readLedger, crossDatabaseWrite, nil, nil)
+	if err == nil {
 		t.Fatal("a read-only source accepted a write")
+	}
+	if res.Extensions != nil {
+		t.Fatalf("the refused write exposed source outcomes: %+v", res.Extensions)
 	}
 	if e.ticketStatus(t, 1) != "open" || e.noteCount(t) != 1 {
 		t.Fatal("the approved half ran before the denied half was checked")
@@ -346,5 +428,254 @@ func TestCrossDatabaseOperationsEnforceDelegatedIdentityRole(t *testing.T) {
 	res, err := e.gj.GraphQL(delegated, query, nil, nil)
 	if err != nil || res.Role() != "operator" || !strings.Contains(string(res.Data), "notes") {
 		t.Fatalf("compiler denied a delegated cross-database read: %+v, %v", res, err)
+	}
+}
+
+func newJoinedTicketEngine(t *testing.T) crossDatabaseEngine {
+	t.Helper()
+	return newCrossDatabaseEngine(t, func(c *Config) {
+		c.Tables = []Table{{Name: "tickets", Source: "app",
+			Columns: []Column{{Name: "id", ForeignKey: "ledger:main.notes.id"}}}}
+	}, OptionSetDBSchemaWatcherDisabled(true))
+}
+
+func TestCrossDatabaseWritePreflight(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, want string
+		singleRoot        bool
+	}{
+		{"root variable", `mutation {
+			tickets(id:1,update:{status:"changed"}){id}
+			notes(id:$missing,update:{body:"changed"}){id}
+		}`, "missing", false},
+		{"nested variable", `mutation {
+			tickets(id:1,update:{status:"changed"}){notes(where:{body:{eq:$missing}}){id}}
+		}`, "missing", true},
+		{"nested variable with second write", `mutation {
+			tickets(id:1,update:{status:"changed"}){notes(where:{body:{eq:$missing}}){id}}
+			notes(id:1,update:{body:"changed"}){id}
+		}`, "missing", false},
+		{"duplicate response key", `mutation {
+			dup:tickets(id:1,update:{status:"changed"}){id}
+			dup:notes(id:1,update:{body:"changed"}){id}
+		}`, "selected twice", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newJoinedTicketEngine(t)
+			for _, rc := range []*RequestConfig{nil, {}} {
+				res, err := e.gj.GraphQL(mutationContext(t), tc.query, nil, rc)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("wanted %q before dispatch, got %v", tc.want, err)
+				}
+				want := []SourceWriteOutcome{{Source: "app", Status: SourceWriteNotRun}}
+				if !tc.singleRoot {
+					want = append(want, SourceWriteOutcome{Source: "ledger", Status: SourceWriteNotRun})
+				}
+				if res.Extensions == nil || !slices.Equal(res.Extensions.SourceWrites, want) {
+					t.Fatalf("preflight reported dispatched writes: %+v", res.Extensions)
+				}
+				var note string
+				if err := e.ledger.QueryRow("SELECT body FROM notes WHERE id=1").Scan(&note); err != nil || note != "first" || e.ticketStatus(t, 1) != "open" {
+					t.Fatalf("a refused operation changed its targets: note=%q, err=%v", note, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCrossDatabaseSubscriptionRequiresQuerySync(t *testing.T) {
+	e := newJoinedTicketEngine(t)
+	for _, query := range []string{
+		`subscription {tickets{id notes{body}}}`,
+		`subscription {tickets{id} notes{body}}`,
+	} {
+		member, err := e.gj.Subscribe(mutationContext(t), query, nil, nil)
+		if member != nil {
+			member.Unsubscribe()
+		}
+		if member != nil || err == nil || !strings.Contains(err.Error(), "WatchQueryChanges") {
+			t.Errorf("subscription %s returned a raw poller or unexpected error: %v", query, err)
+		}
+	}
+}
+
+func TestPreparedDatabaseJoinBindsOncePerRun(t *testing.T) {
+	e := newJoinedTicketEngine(t)
+	ctx := mutationContext(t)
+	doc, err := ParseDocument(`query Joined {
+		tickets(order_by:{id:asc}){ id notes(where:{body:{eq:$body}}){body} }
+		notes(id:1){id}
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.gj.Prepare(ctx, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"first", "unmatched", "first"} {
+		var calls atomic.Int32
+		rc := &RequestConfig{Vars: map[string]any{"body": func() string { calls.Add(1); return body }}}
+		result, err := plan.Run(ctx, nil, rc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls.Load() != 1 || strings.Contains(string(result.Data), `"body":"first"`) != (body == "first") {
+			t.Fatalf("bound %q %d times, got %s", body, calls.Load(), result.Data)
+		}
+	}
+}
+
+func TestCrossDatabaseHashTracksChildEdits(t *testing.T) {
+	e := newJoinedTicketEngine(t)
+	ctx := mutationContext(t)
+	for _, query := range []string{
+		`query Joined { tickets(id:1) { id notes { body } } }`,
+		`query Both { tickets(id:1) { id } notes(id:1) { body } }`,
+	} {
+		read := func() *Result {
+			t.Helper()
+			res, err := e.gj.GraphQL(ctx, query, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+		before := read()
+		if _, err := e.ledger.Exec("UPDATE notes SET body = body || '!' WHERE id = 1"); err != nil {
+			t.Fatal(err)
+		}
+		after := read()
+		if string(before.Data) == string(after.Data) || before.Hash == after.Hash || after.Hash != read().Hash {
+			t.Errorf("response hash failed to track source change: %s (%x) -> %s (%x)", before.Data, before.Hash, after.Data, after.Hash)
+		}
+	}
+}
+
+func TestCrossDatabaseSingleWriteWithResponseJoin(t *testing.T) {
+	e := newJoinedTicketEngine(t)
+	ctx := mutationContext(t)
+	// A failed SQL statement has been dispatched, but never reached the join.
+	res, err := e.gj.GraphQL(ctx, `mutation {tickets(insert:{id:1,status:"duplicate"}) {id notes{body}}}`, nil, nil)
+	wantFailure := []SourceWriteOutcome{{Source: "app", Status: SourceWriteUnknown}}
+	if err == nil || res == nil || res.Extensions == nil || !slices.Equal(res.Extensions.SourceWrites, wantFailure) || e.ticketStatus(t, 1) != "open" {
+		t.Fatalf("unexpected result for rejected insert: %+v, %v", res, err)
+	}
+	const write = `mutation {tickets(id:1,update:{status:$status}) { id notes { body } }}`
+	for _, outcome := range []struct {
+		status  string
+		failure bool
+	}{{"first", false}, {"second", true}} {
+		if outcome.failure {
+			if _, err := e.ledger.Exec("DROP TABLE notes"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := e.gj.GraphQL(ctx, write, []byte(`{"status":"`+outcome.status+`"}`), nil)
+		if (err != nil) != outcome.failure || e.ticketStatus(t, 1) != outcome.status {
+			t.Fatalf("wrong write or join result: %v", err)
+		}
+		if outcome.failure && (len(res.Data) != 0 || res.Hash != [32]byte{}) {
+			t.Fatalf("incomplete response after join error: %+v", res)
+		}
+		want := []SourceWriteOutcome{{Source: "app", Status: SourceWriteApplied, ResponseFailed: outcome.failure}}
+		if res.Extensions == nil || !slices.Equal(res.Extensions.SourceWrites, want) {
+			t.Errorf("missing single-source outcome for write with cross-source response: %+v, want %+v", res.Extensions, want)
+		}
+	}
+}
+
+func TestCrossDatabaseReturningLargeID(t *testing.T) {
+	e := newJoinedTicketEngine(t)
+	ctx := mutationContext(t)
+	const query = `mutation {
+		tickets(insert:{id:9007199254740993,status:"new"}){id status}
+		notes(insert:{id:9007199254740993,body:"also new"}){id body}
+	}`
+	res, err := e.gj.GraphQL(ctx, query, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(res.Data), "9007199254740993") != 2 {
+		t.Fatalf("incorrect large ID in returned rows: %s", res.Data)
+	}
+}
+
+func TestCrossDatabaseExplicitRootRouting(t *testing.T) {
+	e := newCrossDatabaseEngine(t, nil, OptionSetDBSchemaWatcherDisabled(true))
+	ctx := mutationContext(t)
+	if _, err := e.ledger.Exec("CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL); INSERT INTO tickets VALUES(1,'ledger')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.gj.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	const read = `query Both {
+		a:tickets(id:1) @database(name:"app") {status}
+		b:tickets(id:1) @database(name:"ledger") {status}
+	}`
+	doc, err := ParseDocument(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.gj.Prepare(ctx, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		res, err := plan.Run(ctx, nil, nil)
+		var rows map[string]struct{ Status string }
+		if err != nil || json.Unmarshal(res.Data, &rows) != nil || rows["a"].Status != "open" || rows["b"].Status != want {
+			t.Fatalf("explicit root routing: %+v %v", res, err)
+		}
+	}
+	check("ledger")
+	restricted := WithRequestAccess(ctx, RequestAccess{Sources: map[string]bool{"app": true}})
+	if _, err := plan.Run(restricted, nil, nil); !errors.Is(err, errUnavailableSourceTable) {
+		t.Fatalf("prepared query ignored source restriction: %v", err)
+	}
+	for _, directive := range []string{`@database(name:"missing")`, `@database(name:"app") @database(name:"ledger")`, `@database(name:$source)`} {
+		query := `mutation {tickets(id:1,update:{status:"wrong"}) ` + directive + ` {id}}`
+		if _, err := e.gj.GraphQL(ctx, query, nil, nil); err == nil {
+			t.Errorf("accepted ambiguous or unknown target %s", directive)
+		}
+	}
+	const write = `mutation {tickets(id:1,update:{status:"edited"}) @database(name:"ledger") {id}}`
+	if _, err := e.gj.GraphQL(restricted, write, nil, nil); !errors.Is(err, errUnavailableSourceTable) {
+		t.Fatalf("write ignored source restriction: %v", err)
+	}
+	check("ledger")
+	if _, err := e.gj.GraphQL(ctx, write, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("edited")
+}
+
+func TestCrossDatabaseRecheckGrantAfterBinding(t *testing.T) {
+	for _, query := range []string{
+		`mutation {tickets(id:$key,update:{status:"changed"}){id}}`,
+		`mutation {tickets(id:$key,update:{status:"changed"}){id} notes(id:1,update:{body:"changed"}){id}}`,
+		`mutation {tickets(id:1,update:{status:"changed"}){id notes(where:{id:{eq:$key}}){body}}}`,
+	} {
+		e := newJoinedTicketEngine(t)
+		var stale atomic.Bool
+		ctx := WithRequestAccess(mutationContext(t), RequestAccess{Version: "1", Current: func(context.Context, string) bool { return !stale.Load() }})
+		rc := &RequestConfig{Vars: map[string]any{"key": func() int { stale.Store(true); return 1 }}}
+		res, err := e.gj.GraphQL(ctx, query, nil, rc)
+		if !stale.Load() || err == nil || e.ticketStatus(t, 1) != "open" || len(res.Data) != 0 {
+			t.Fatalf("grant revoked while binding %s: result %+v, error %v", query, res, err)
+		}
+		if res.Extensions != nil {
+			for _, outcome := range res.Extensions.SourceWrites {
+				if outcome.Status != SourceWriteNotRun {
+					t.Fatalf("dispatched stale request: %+v", outcome)
+				}
+			}
+		}
+		var note string
+		if err := e.ledger.QueryRow("SELECT body FROM notes WHERE id=1").Scan(&note); err != nil || note != "first" {
+			t.Fatalf("ledger changed after revocation: %q, %v", note, err)
+		}
 	}
 }

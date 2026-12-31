@@ -685,7 +685,9 @@ func TestMain(m *testing.M) {
 			name:   "mongodb",
 			driver: "mongodb", // Not used since we use dbFunc
 			dbFunc: func(ctx context.Context) (func(context.Context) error, *sql.DB, error) {
-				container, err := mongodb.Run(ctx, "mongo:7")
+				// GraphQLTx examples need a replica set. Connect directly through
+				// Docker's published port instead of the member's internal address.
+				container, err := mongodb.Run(ctx, "mongo:7", mongodb.WithReplicaSet("rs0"))
 				if err != nil {
 					return nil, nil, err
 				}
@@ -696,7 +698,7 @@ func TestMain(m *testing.M) {
 				}
 
 				// Connect to MongoDB using the official driver
-				client, err := mongo.Connect(options.Client().ApplyURI(connStr))
+				client, err := mongo.Connect(options.Client().ApplyURI(connStr).SetDirect(true))
 				if err != nil {
 					container.Terminate(ctx) //nolint:errcheck
 					return nil, nil, err

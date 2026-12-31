@@ -1,0 +1,298 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+)
+
+const mutationReceiptTable = "_graphjin_mutation_receipts"
+
+const mutationReceiptDDL = `
+type _graphjin_mutation_receipts {
+	receipt_id: Varchar! @type(args: "64") @id
+	request_hash: Varchar! @type(args: "64")
+}
+`
+
+var (
+	ErrIdempotencyConflict    = errors.New("idempotency key already used for a different mutation")
+	ErrIdempotencyUnavailable = errors.New("mutation cannot share a transaction with a durable receipt")
+)
+
+// MutationReceipt identifies a committed mutation. Replay acknowledges the
+// original commit without disclosing a previously returned data selection.
+type MutationReceipt struct {
+	ID     string `json:"id"`
+	Replay bool   `json:"replay"`
+}
+
+// MutationReceiptDDL returns the additive migration for a source that will
+// accept GraphQLWithReceipt calls. Apply it to the source's default schema.
+func MutationReceiptDDL(kind string) (string, error) {
+	if warehouseMutationJournal(kind) {
+		return warehouseReceiptDDL(kind), nil
+	}
+	plans, err := compileMutationStoreDDL(kind, mutationReceiptDDL)
+	if err != nil {
+		return "", err
+	}
+	return plans[0].Create, nil
+}
+
+// GraphQLWithReceipt applies one single-source mutation per caller, namespace,
+// source and key. The caller must reuse the same operation and variables on
+// retry. The source commits the receipt and the write in one transaction.
+func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig) (*Result, MutationReceipt, error) {
+	header, err := graph.FastParseBytes([]byte(query))
+	if err != nil {
+		return nil, MutationReceipt{}, err
+	}
+	if qcode.GetQTypeByName(header.Operation) != qcode.QTMutation ||
+		header.Name == "IntrospectionQuery" || rc != nil && (rc.Tx != nil || len(rc.Vars) != 0) {
+		return nil, MutationReceipt{}, ErrIdempotencyUnavailable
+	}
+	engine, err := g.getEngine()
+	if err != nil {
+		return nil, MutationReceipt{}, err
+	}
+	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(query), vars)
+	ctx, receipt, err := engine.receiptContext(ctx, req, key)
+	if err != nil {
+		return nil, MutationReceipt{}, err
+	}
+	ctx, span := engine.spanStart(ctx, "GraphJin Mutation With Receipt")
+	defer span.End()
+	result, err := engine.queryWithResult(ctx, req)
+	return result, *receipt, err
+}
+
+func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq, key string) (context.Context, *MutationReceipt, error) {
+	if len(key) > 256 || strings.TrimSpace(key) == "" {
+		return ctx, nil, errors.New("provide an idempotency key of at most 256 bytes")
+	}
+	if _, observing := ctx.Value(operationJournalKey{}).(operationJournal); observing {
+		return ctx, nil, ErrIdempotencyUnavailable
+	}
+	query, vars := string(req.query), req.vars
+	user := ctx.Value(UserIDKey)
+	switch user.(type) {
+	case string, int, int64:
+		if fmt.Sprint(user) == "" {
+			return ctx, nil, errors.New("idempotent mutation requires an authenticated identity")
+		}
+	default:
+		return ctx, nil, errors.New("idempotent mutation requires an authenticated identity")
+	}
+	scope, err := revisionAccountScope(ctx)
+	if err != nil {
+		return ctx, nil, err
+	}
+	request, err := receiptRequestHash(query, vars)
+	if err != nil {
+		return ctx, nil, err
+	}
+	var receipt MutationReceipt
+	journal := func(ctx context.Context, source, kind string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+		db, ok := engine.GetDatabase(source)
+		if !ok || db.db == nil {
+			return true, ErrIdempotencyUnavailable
+		}
+		commands, err := db.mutationReceiptCommands(ctx)
+		if err != nil {
+			return true, err
+		}
+		namedScope, _ := json.Marshal([]string{source, req.namespace, scope, fmt.Sprint(user), key})
+		id := receiptHash(namedScope)
+		replayed, err := commands.execute(ctx, db.db, kind, id, request, run)
+		if err == nil {
+			receipt = MutationReceipt{ID: id, Replay: replayed}
+		}
+		return true, err
+	}
+	ctx = withCoreMutationJournal(ctx, query, journal, func() error { return ErrIdempotencyUnavailable })
+	return ctx, &receipt, nil
+}
+
+func receiptRequestHash(query string, vars json.RawMessage) (string, error) {
+	var values map[string]any
+	if len(vars) != 0 {
+		d := json.NewDecoder(bytes.NewReader(vars))
+		d.UseNumber()
+		if err := d.Decode(&values); err != nil || !json.Valid(vars) {
+			return "", errors.New("invalid mutation variables")
+		}
+	}
+	payload, err := json.Marshal(struct {
+		Query string
+		Vars  map[string]any
+	}{query, values})
+	if err != nil {
+		return "", err
+	}
+	return receiptHash(payload), nil
+}
+
+func receiptHash(payload []byte) string {
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+type mutationReceiptCommands struct {
+	claim  func(context.Context, *sql.Tx, string, string) error
+	lookup func(context.Context, *sql.DB, string) (string, error)
+}
+
+func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationReceiptCommands, error) {
+	var commands mutationReceiptCommands
+	if warehouseMutationJournal(db.dbtype) {
+		return db.warehouseReceiptCommands(ctx)
+	}
+	if db.dbtype == "mongodb" {
+		if err := db.checkMongoJournalStorage(ctx, mutationReceiptTable); err != nil {
+			return commands, fmt.Errorf("%w: %v", ErrIdempotencyUnavailable, err)
+		}
+		commands.claim = func(ctx context.Context, tx *sql.Tx, id, request string) error {
+			const insert = `{"operation":"insertOne","collection":"` + mutationReceiptTable + `","document":{"_id":"$1","request_hash":"$2"}}`
+			_, err := tx.ExecContext(ctx, insert, id, request)
+			return err
+		}
+		commands.lookup = func(ctx context.Context, db *sql.DB, id string) (string, error) {
+			const find = `{"operation":"findOne","collection":"` + mutationReceiptTable + `","filter":{"_id":"$1"}}`
+			var raw []byte
+			if err := db.QueryRowContext(ctx, find, id).Scan(&raw); err != nil {
+				return "", err
+			}
+			var receipt *struct {
+				RequestHash string `json:"request_hash"`
+			}
+			if err := json.Unmarshal(raw, &receipt); err != nil {
+				return "", err
+			}
+			if receipt == nil {
+				return "", sql.ErrNoRows
+			}
+			return receipt.RequestHash, nil
+		}
+		return commands, nil
+	}
+	plans, err := compileMutationStoreDDL(db.dbtype, mutationReceiptDDL)
+	if err != nil {
+		return commands, fmt.Errorf("%w: %v", ErrIdempotencyUnavailable, err)
+	}
+	table, err := db.schema.Find(db.schema.DBSchema(), mutationReceiptTable)
+	if err != nil || len(table.PrimaryCols) != 1 || table.PrimaryCols[0].Name != "receipt_id" {
+		return commands, fmt.Errorf("%w: provision the private receipt table with receipt_id as its primary key", ErrIdempotencyUnavailable)
+	}
+	if !db.baseRelation(ctx, table) {
+		return commands, fmt.Errorf("%w: receipt storage must be a base table", ErrIdempotencyUnavailable)
+	}
+	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+		var engine string
+		err := db.db.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", table.SQLSchema(), table.SQLName()).Scan(&engine)
+		if err != nil || !strings.EqualFold(engine, "InnoDB") {
+			return commands, fmt.Errorf("%w: receipt storage must use InnoDB", ErrIdempotencyUnavailable)
+		}
+	}
+	store := NewStoreCompiler(db.dbtype, plans)
+	insert := store.Prepare(`mutation { _graphjin_mutation_receipts(insert: {receipt_id: $v1, request_hash: $v2}) { affected_rows } }`)
+	lookup := store.Prepare(`query { _graphjin_mutation_receipts(where: {receipt_id: {eq: $v1}}) { request_hash } }`)
+	commands.claim = func(ctx context.Context, tx *sql.Tx, id, request string) error {
+		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+			if err := requireInnoDB(ctx, tx, table); err != nil {
+				return fmt.Errorf("%w: %v", ErrIdempotencyUnavailable, err)
+			}
+		}
+		_, err := insert.Exec(ctx, tx, id, request)
+		return err
+	}
+	commands.lookup = func(ctx context.Context, db *sql.DB, id string) (string, error) {
+		var request string
+		err := lookup.Row(ctx, db, id).Scan(&request)
+		return request, err
+	}
+	return commands, errors.Join(insert.Err(), lookup.Err())
+}
+
+func (c mutationReceiptCommands) execute(ctx context.Context, db *sql.DB, kind, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+	var options *sql.TxOptions
+	if required, _ := ctx.Value(matchTransactionRequiredKey{}).(bool); required {
+		options = matchTransactionOptions(kind)
+	}
+	if ctx.Value(strictActionIsolationKey{}) != nil && kind != "oracle" {
+		options = &sql.TxOptions{Isolation: sql.LevelSerializable}
+	}
+	if kind == "mongodb" || kind == "bigquery" {
+		options = &sql.TxOptions{Isolation: sql.LevelSnapshot}
+	}
+	for attempt := 0; ; attempt++ {
+		replayed, claimFailed, err := c.try(ctx, db, options, id, request, run)
+		var transient interface{ HasErrorLabel(string) bool }
+		retry := kind == "mongodb" && errors.As(err, &transient) && transient.HasErrorLabel("TransientTransactionError") ||
+			kind == "bigquery" && bigQueryWriteConflict(err)
+		if attempt >= 3 || !claimFailed || !retry {
+			return replayed, err
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(time.Duration(25*(1<<attempt)) * time.Millisecond):
+		}
+	}
+}
+
+func (c mutationReceiptCommands) try(ctx context.Context, db *sql.DB, options *sql.TxOptions, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, bool, error) {
+	tx, err := db.BeginTx(ctx, options)
+	if err != nil {
+		return false, false, err
+	}
+	var claimFailed bool
+	err = RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+		if !SourceAccessStillCurrent(ctx) {
+			return errors.New("account source access changed before mutation")
+		}
+		if err := c.claim(ctx, tx, id, request); err != nil {
+			claimFailed = true
+			return err
+		}
+		if _, err := run(db, tx); err != nil {
+			return err
+		}
+		if !SourceAccessStillCurrent(ctx) {
+			return errors.New("account source access changed before mutation commit")
+		}
+		return nil
+	})
+	if !claimFailed {
+		return false, false, err
+	}
+	if errors.Is(err, errWarehouseReceiptReplay) {
+		return true, false, nil
+	}
+	if errors.Is(err, ErrIdempotencyConflict) {
+		return false, false, err
+	}
+	// A failed unique insert can abort the current transaction. Re-read
+	// after rollback so a competing successful claim is visible.
+	committed, readErr := c.lookup(ctx, db, id)
+	if readErr != nil {
+		if errors.Is(readErr, sql.ErrNoRows) {
+			return false, true, err
+		}
+		return false, false, errors.Join(err, readErr)
+	}
+	if committed != request {
+		return false, false, ErrIdempotencyConflict
+	}
+	return true, false, nil
+}

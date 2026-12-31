@@ -60,7 +60,7 @@ func (c *Conn) introspectColumns(ctx context.Context, q *QueryDSL) (driver.Rows,
 
 	for _, collName := range collections {
 		// Skip system collections
-		if strings.HasPrefix(collName, "system.") {
+		if strings.HasPrefix(collName, "system.") || strings.HasPrefix(strings.ToLower(collName), "_gj_revision_") {
 			continue
 		}
 
@@ -78,6 +78,8 @@ func (c *Conn) introspectColumns(ctx context.Context, q *QueryDSL) (driver.Rows,
 		// Merge schema and discovered fields
 		allFields := mergeFields(schemaFields, discoveredFields)
 
+		delete(allFields, embeddedHistory)
+
 		// Convert to rows
 		for fieldName, field := range allFields {
 			// Infer foreign key from naming convention
@@ -88,18 +90,18 @@ func (c *Conn) introspectColumns(ctx context.Context, q *QueryDSL) (driver.Rows,
 			}
 
 			row := []any{
-				c.db.Name(),           // table_schema
-				collName,              // table_name
-				fieldName,             // column_name
-				field.SQLType,         // data_type
-				field.Required,        // not_null (NotNull in DBColumn)
-				fieldName == "_id",    // is_primary_key
-				field.IsUnique,        // is_unique_key
-				field.IsArray,         // is_array
-				false,                 // is_fulltext (MongoDB doesn't have SQL-style FTS by default)
-				fkSchema,              // fkey_schema
-				fkTable,               // fkey_table
-				fkCol,                 // fkey_column
+				c.db.Name(),        // table_schema
+				collName,           // table_name
+				fieldName,          // column_name
+				field.SQLType,      // data_type
+				field.Required,     // not_null (NotNull in DBColumn)
+				fieldName == "_id", // is_primary_key
+				field.IsUnique,     // is_unique_key
+				field.IsArray,      // is_array
+				false,              // is_fulltext (MongoDB doesn't have SQL-style FTS by default)
+				fkSchema,           // fkey_schema
+				fkTable,            // fkey_table
+				fkCol,              // fkey_column
 			}
 			rows = append(rows, row)
 
@@ -236,6 +238,7 @@ func (c *Conn) sampleCollectionFields(ctx context.Context, coll *mongo.Collectio
 
 	pipeline := bson.A{
 		bson.M{"$sample": bson.M{"size": sampleSize}},
+		bson.M{"$project": bson.M{embeddedHistory: 0}},
 	}
 
 	cursor, err := coll.Aggregate(ctx, pipeline)
@@ -406,7 +409,7 @@ func normalizeBSONType(v any) string {
 func bsonTypeToSQL(bsonType string) string {
 	switch bsonType {
 	case "objectId":
-		return "text" // Could be "uuid" but text is safer
+		return "objectid"
 	case "string":
 		return "text"
 	case "int", "long":

@@ -31,7 +31,8 @@ func (s *gstate) systemRootsMixedError(databases []string) error {
 				managed[strings.ToLower(table)] = struct{}{}
 			}
 		}
-		for _, root := range s.dbGroups[name] {
+		for _, id := range s.dbGroups[name] {
+			root := s.r.document.Fields[id].Name
 			if _, ok := seen[root]; ok {
 				continue
 			}
@@ -82,6 +83,9 @@ func (s *gstate) executeManagedMutation(c context.Context) (bool, error) {
 
 	if managedRoots == 0 {
 		return false, nil
+	}
+	if qc.RequireOne {
+		return true, fmt.Errorf("require_one needs a database-owned table")
 	}
 	if normalRoots != 0 {
 		return true, fmt.Errorf("managed mutations cannot be mixed with normal table mutations")

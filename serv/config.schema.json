@@ -1252,6 +1252,22 @@
 			],
 			"description": "ReviewRoute maps a destination label to a verified group."
 		},
+		"RevisionPolicy": {
+			"properties": {
+				"column": {
+					"type": "string"
+				},
+				"history_columns": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"description": "RevisionPolicy requires the last-seen revision on single-row updates."
+		},
 		"Role": {
 			"properties": {
 				"name": {
@@ -1409,6 +1425,15 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "ServiceIdentityConfig is agent.service_identity: a user id and a configured role an organization agent runs as."
+		},
+		"SoftDeletePolicy": {
+			"properties": {
+				"column": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
 		},
 		"SourceAccessConfig": {
 			"properties": {
@@ -1826,6 +1851,24 @@
 					"type": "boolean",
 					"title": "Read Only"
 				},
+				"revision": {
+					"$ref": "#/$defs/RevisionPolicy"
+				},
+				"computed": {
+					"additionalProperties": {
+						"type": "string"
+					},
+					"type": "object"
+				},
+				"temporal": {
+					"$ref": "#/$defs/TemporalPolicy"
+				},
+				"write_preconditions": {
+					"$ref": "#/$defs/WritePreconditions"
+				},
+				"soft_delete": {
+					"$ref": "#/$defs/SoftDeletePolicy"
+				},
 				"blocklist": {
 					"items": {
 						"type": "string"
@@ -1899,6 +1942,19 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "TasksConfig declares the GraphJin-managed durable declared-intent task store."
+		},
+		"TemporalPolicy": {
+			"properties": {
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"description": "TemporalPolicy identifies two physical columns that delimit a validity range."
 		},
 		"ThreadsConfig": {
 			"properties": {
@@ -2123,6 +2179,18 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "WorkflowsConfig controls workflow discovery and permissions."
+		},
+		"WritePreconditions": {
+			"properties": {
+				"update": {
+					"type": "string"
+				},
+				"delete": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
 		}
 	},
 	"properties": {

@@ -1573,8 +1573,8 @@ func (d *SQLiteDialect) SplitQuery(query string) (parts []string) {
 	return parts
 }
 
-func (d *SQLiteDialect) RenderSetSessionVar(ctx Context, name, value string) bool {
-	return false
+func (d *SQLiteDialect) SessionUserIDSQL() string {
+	return ""
 }
 
 func (d *SQLiteDialect) RenderLinearValues(ctx Context, m *qcode.Mutate, renderRoot func()) {

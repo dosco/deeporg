@@ -634,6 +634,35 @@ func TestCanceledRedisReadKeepsHealthyCacheAvailable(t *testing.T) {
 	}
 }
 
+func TestRedisReadDeadlineKeepsHealthyCacheAvailable(t *testing.T) {
+	control := startRedisUnixForTest(t)
+	cache, err := NewRedisCache("unix://"+control.Options().Addr, CachingConfig{TTL: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	if err := cache.Set(t.Context(), "entry", []byte("current"), nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Expire the socket deadline during a real GET, after the connection
+	// has been established. A canceled context before dispatch is different.
+	if err := control.Do(t.Context(), "CLIENT", "PAUSE", 300, "ALL").Err(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, _, hit := cache.Get(ctx, "entry"); hit {
+		t.Fatal("paused Redis served a cache hit past the deadline")
+	}
+	// Wait for the server to resume without sleeping through a retry interval.
+	if err := control.Ping(t.Context()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if data, _, ok := cache.Get(t.Context(), "entry"); !ok || string(data) != "current" {
+		t.Fatalf("one read deadline disabled the cache after recovery, available=%t", cache.isAvailable())
+	}
+}
+
 func TestRedisCacheAllowsTimeForInitialConnection(t *testing.T) {
 	server := startRedisUnixForTest(t)
 	// A live server can be briefly busy while the process starts. Handshake

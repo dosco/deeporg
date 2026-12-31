@@ -11,8 +11,8 @@ import (
 // statement actually binds. A cached compile only saw the saved example.
 // Neither actual values nor validation errors belong in the cached plan.
 func (qc *QCode) ValidateMutationInput(vars map[string]json.RawMessage) error {
-	if qc.SType == QTOpenAPICall {
-		// The operation's OpenAPI contract defines its request body.
+	if qc.SType == QTOpenAPICall || (qc.Revision != nil && qc.Revision.Undo) {
+		// OpenAPI owns its request body. Undo takes only a revision token.
 		return nil
 	}
 	parsed := make(map[string]*graph.Node)

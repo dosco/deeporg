@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/dosco/graphjin/core/v4/internal/dialect"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 	"github.com/dosco/graphjin/core/v4/internal/util"
 	"github.com/dosco/graphjin/core/v4/internal/valid"
@@ -193,6 +196,7 @@ var stdTypes = []FullType{
 }
 
 type Introspection struct {
+	compiler                *qcode.Compiler
 	schema                  *sdata.DBSchema
 	camelCase               bool
 	disableAgg              bool
@@ -307,6 +311,7 @@ func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[stri
 		// Set the current schema for relationship lookups within addTable
 		in.schema = ctx.schema
 		in.database = dbName
+		in.compiler = ctx.qcodeCompiler
 
 		// Add tables enum type for this schema's tables
 		for _, t := range ctx.schema.GetTables() {
@@ -337,6 +342,24 @@ func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[stri
 				return
 			}
 		}
+	}
+
+	if policy != nil {
+		root := in.types["Mutation"]
+		for _, action := range gj.visibleActions(ctx, *policy) {
+			if slices.ContainsFunc(root.Fields, func(f FieldObject) bool { return f.Name == action.Name }) {
+				continue
+			}
+			field := FieldObject{Name: action.Name, Description: action.Description, Type: newTypeRef("", TYPE_JSON, nil)}
+			if field.Description == "" {
+				field.Description = "Invoke this registered mutation with @action."
+			}
+			for _, arg := range action.Arguments {
+				field.Args = append(field.Args, InputValue{Name: arg, Type: newTypeRef("NON_NULL", "", newTypeRef("", TYPE_JSON, nil))})
+			}
+			root.Fields = append(root.Fields, field)
+		}
+		in.types["Mutation"] = root
 	}
 
 	// Finalize the tables enum type
@@ -410,6 +433,31 @@ func (in *Introspection) addTable(table sdata.DBTable, alias string) (err error)
 	// add table type to mutation
 	if ftM, err = in.addInputType(table, ftQS); err != nil {
 		return
+	}
+	if policy, protected := in.compiler.RevisionPolicy(table.Schema, table.Name); protected {
+		ftM.InputFields = slices.DeleteFunc(slices.Clone(ftM.InputFields), func(f InputValue) bool { return f.Name != "id" && f.Name != "update" })
+		ftM.addArg("if_revision", newTypeRef("", TYPE_STRING, nil))
+		if len(policy.HistoryColumns) > 0 {
+			ftM.addArg("undo", newTypeRef("", TYPE_STRING, nil))
+		}
+		ty := in.types["update"+table.Name+SUFFIX_INPUT]
+		allowed := map[string]bool{}
+		for _, col := range table.Columns {
+			if !col.PrimaryKey && !col.Blocked && !col.MergeOnUpdate && col.Name != policy.Column && (len(policy.HistoryColumns) == 0 || slices.Contains(policy.HistoryColumns, col.Name)) {
+				allowed[in.getName(col.Name)] = true
+			}
+		}
+		ty.InputFields = slices.DeleteFunc(slices.Clone(ty.InputFields), func(f InputValue) bool { return !allowed[f.Name] })
+		in.types[ty.Name] = ty
+	} else if table.Type == "" && len(table.PrimaryCols) != 0 {
+		kind := in.schema.DBType()
+		if _, sql := dialect.MatchSQLFor(kind); sql || kind == "mongodb" || kind == "cassandra" {
+			ftM.addArg("require_one", newTypeRef("", TYPE_BOOLEAN, nil))
+			ftM.addArg("require", newTypeRef("", table.Name+SUFFIX_WHERE, nil))
+		}
+		if _, soft := in.compiler.SoftDeletePolicy(table.Schema, table.Name); soft {
+			ftM.addArg("restore", newTypeRef("", TYPE_BOOLEAN, nil))
+		}
 	}
 	in.addTypeTo("Mutation", ftM)
 
@@ -530,6 +578,9 @@ func remoteArgType(t string) *TypeRef {
 // addTypeTo adds a type to the introspection schema
 func (in *Introspection) addTypeTo(op string, ft FullType) {
 	qt := in.types[op]
+	if op != "Query" && slices.ContainsFunc(ft.InputFields, func(a InputValue) bool { return a.Name == "as_of" }) {
+		ft.InputFields = slices.DeleteFunc(slices.Clone(ft.InputFields), func(a InputValue) bool { return a.Name == "as_of" })
+	}
 	qt.Fields = append(qt.Fields, FieldObject{
 		Name:        ft.Name,
 		Description: ft.Description,
@@ -643,6 +694,15 @@ func (in *Introspection) addTableTypeWithDepth(
 		ft.Fields = append(ft.Fields, f1)
 	}
 
+	if in.compiler != nil && in.schema.DBType() != "cassandra" && in.schema.DBType() != "mongodb" && in.schema.DBType() != "clickhouse" {
+		var role string
+		if in.metadata != nil {
+			role = in.metadata.role
+		}
+		for _, name := range in.compiler.ComputedFields(table.Schema, table.Name, role) {
+			ft.Fields = append(ft.Fields, FieldObject{Name: in.getName(name), Type: newTypeRef("", "Float", nil)})
+		}
+	}
 	for _, name := range fnNames {
 		f1 := in.getFunctionField(table, functions[name])
 		ft.Fields = append(ft.Fields, f1)
@@ -686,6 +746,18 @@ func (in *Introspection) addTableTypeWithDepth(
 
 	in.addOrderByType(table, &ft)
 	in.addWhereType(table, &ft)
+	if in.compiler != nil && in.schema.DBType() != "cassandra" {
+		if temporal, ok := in.compiler.TemporalPolicy(table.Schema, table.Name); ok {
+			visible := func(name string) bool {
+				return slices.ContainsFunc(table.Columns, func(c sdata.DBColumn) bool {
+					return c.Name == name && (in.metadata == nil || in.metadata.column(in.database, table, c))
+				})
+			}
+			if visible(temporal.From) && visible(temporal.To) {
+				ft.addArg("as_of", newTypeRef("", TYPE_JSON, nil))
+			}
+		}
+	}
 	in.addTableArgsType(table, &ft)
 
 	if hasSearch {

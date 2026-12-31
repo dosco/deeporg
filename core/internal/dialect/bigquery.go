@@ -355,6 +355,10 @@ func (d *BigQueryDialect) RenderOp(op qcode.ExpOp) (string, error) {
 	}
 }
 
+func (d *BigQueryDialect) RenderLinearUpdate(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn), renderWhere func()) {
+	d.renderLinearUpdate(ctx, m, qc, varName, renderColVal, renderWhere, d)
+}
+
 func (d *BigQueryDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n int, renderRoot func()) {
 	if n != 0 {
 		ctx.WriteString(`, `)

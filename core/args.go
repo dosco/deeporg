@@ -46,6 +46,14 @@ func (gj *graphjinEngine) argList(c context.Context,
 	vl := make([]interface{}, len(params))
 
 	for i, p := range params {
+		if strings.HasPrefix(p.Name, "@") {
+			binds, _ := c.Value(mutationBindingsKey{}).(map[string]any)
+			var ok bool
+			if vl[i], ok = binds[p.Name]; !ok {
+				return ar, fmt.Errorf("missing internal binding %s", p.Name)
+			}
+			continue
+		}
 		switch p.Name {
 		case "user_id", "userID", "userId":
 			if v := c.Value(UserIDKey); v != nil {
@@ -178,6 +186,8 @@ func (gj *graphjinEngine) argList(c context.Context,
 					default:
 						vl[i] = convertBoolIfNeeded(pc, v)
 					}
+				} else {
+					return ar, argErr(p)
 				}
 			} else {
 				return ar, argErr(p)
@@ -269,6 +279,12 @@ func parseVarVal(v json.RawMessage) interface{} {
 		return v
 
 	case '"':
+		if bytes.IndexByte(v, '\\') != -1 {
+			var decoded string
+			if json.Unmarshal(v, &decoded) == nil {
+				return decoded
+			}
+		}
 		return string(v[1 : len(v)-1])
 
 	case 't', 'T':

@@ -143,6 +143,12 @@ func (gj *graphjinEngine) runtimeSchemaDDLPath(source string) string {
 // This must be called after initResolvers() which may add remote tables to the
 // primary database's dbinfo.
 func (gj *graphjinEngine) finalizeAllDatabases() error {
+	for source := range gj.mutationEventSources {
+		ctx := gj.databases[source]
+		if ctx == nil || ctx.db == nil || ctx.nano != nil || ctx.dbinfo == nil || len(ctx.dbinfo.Tables) == 0 {
+			return fmt.Errorf("%w: %s has no initialized SQL database", ErrMutationEventsUnavailable, source)
+		}
+	}
 	for _, name := range gj.sortedDatabaseNames() {
 		ctx := gj.databases[name]
 		if err := gj.finalizeDatabaseSchema(ctx); err != nil {
@@ -207,7 +213,7 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	}
 
 	// Ensure conf.Tables has entries for all discovered tables in this database.
-	// Without this, groupRootsByDatabase cannot route queries/mutations to
+	// Without this, rootDatabase cannot route queries/mutations to
 	// non-default databases because it only checks conf.Tables.
 	// This runs on both init and Reload(), so dynamic config changes are covered.
 	gj.ensureDiscoveredTablesInConfig(ctx)
@@ -272,11 +278,45 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		HideUnreadableTables: true,
 	}
 
+	qcc.Computed = make(map[[2]string]map[string]string)
+	for _, table := range gj.conf.Tables {
+		if table.Database != ctx.name || len(table.Computed) == 0 {
+			continue
+		}
+		ti, err := ctx.schema.Find(table.Schema, table.Name)
+		if err != nil {
+			return err
+		}
+		key := [2]string{ti.Schema, ti.Name}
+		if qcc.Computed[key] != nil || ti.Type != "" || ctx.nano != nil {
+			return fmt.Errorf("invalid computed fields for %s.%s", ctx.name, table.Name)
+		}
+		qcc.Computed[key] = table.Computed
+	}
+	qcc.Temporal, err = gj.temporalPolicies(ctx)
+	if err != nil {
+		return err
+	}
+	qcc.Revisions, err = gj.revisionPolicies(ctx)
+	if err != nil {
+		return err
+	}
+	qcc.WritePreconditions, err = gj.writePreconditions(ctx)
+	if err != nil {
+		return err
+	}
+	qcc.SoftDeletes, err = gj.softDeletePolicies(ctx)
+	if err != nil {
+		return err
+	}
 	ctx.qcodeCompiler, err = qcode.NewCompiler(ctx.schema, qcc)
 	if err != nil {
 		return fmt.Errorf("database %s: qcode compiler failed: %w", ctx.name, err)
 	}
 
+	if err := ctx.qcodeCompiler.ValidateComputedFields(); err != nil {
+		return err
+	}
 	// Add roles to the compiler
 	if err := addRoles(gj.conf, ctx.qcodeCompiler, ctx.name, ctx.dbinfo); err != nil {
 		return fmt.Errorf("database %s: add roles failed: %w", ctx.name, err)
@@ -292,6 +332,12 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	})
 	ctx.psqlCompiler.SetSchemaInfo(ctx.schema.GetTables())
 
+	if gj.mutationEventSources[ctx.name] {
+		ctx.mutationEvents, err = newMutationEventStatements(ctx)
+		if err != nil {
+			return fmt.Errorf("database %s: %w", ctx.name, err)
+		}
+	}
 	return nil
 }
 
@@ -496,7 +542,7 @@ func (gj *graphjinEngine) expandSchemaTables(ctx *dbContext) (*Config, error) {
 
 // ensureDiscoveredTablesInConfig adds minimal conf.Tables entries for tables
 // discovered in a database's schema that don't already have config entries.
-// This ensures groupRootsByDatabase can route queries/mutations to the correct
+// This ensures rootDatabase can route queries/mutations to the correct
 // database even when the user hasn't explicitly configured every table.
 func (gj *graphjinEngine) ensureDiscoveredTablesInConfig(ctx *dbContext) {
 	if ctx.dbinfo == nil || len(ctx.dbinfo.Tables) == 0 {
@@ -522,7 +568,7 @@ func (gj *graphjinEngine) ensureDiscoveredTablesInConfig(ctx *dbContext) {
 		}
 		seen[key] = struct{}{}
 
-		// Add a minimal config entry so groupRootsByDatabase can find it
+		// Add a minimal config entry so rootDatabase can find it
 		gj.conf.Tables = append(gj.conf.Tables, Table{
 			Name:     dt.Name,
 			Schema:   dt.Schema,

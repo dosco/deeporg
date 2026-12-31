@@ -696,7 +696,8 @@ func isNumericSQLType(typ string) bool {
 		t = strings.TrimSpace(t[:i])
 	}
 	switch t {
-	case "int", "int2", "int4", "int8",
+	case "int", "int2", "int4", "int8", "int16", "int32", "int64", "int128", "int256",
+		"uint8", "uint16", "uint32", "uint64", "uint128", "uint256", "bignumeric",
 		"integer", "bigint", "smallint", "tinyint", "mediumint",
 		"numeric", "decimal", "dec",
 		"real", "float", "float4", "float8",

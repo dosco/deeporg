@@ -6,15 +6,30 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hashicorp/golang-lru/v2"
+
 	"github.com/dosco/graphjin/tests/v4/hostedemu"
 	"github.com/dosco/graphjin/tests/v4/hostedemu/snowflake/catalog"
 	"github.com/dosco/graphjin/tests/v4/hostedemu/snowflake/translate"
 )
 
-type Adapter struct{}
+// Only the translated SQL is reusable. Runtime and direct translation are
+// pure functions of SQL text. Discovery and setup depend on the catalog.
+type Adapter struct {
+	plans *lru.Cache[statement, string]
+}
+
+type statement struct {
+	sql    string
+	direct bool
+}
 
 func NewAdapter() Adapter {
-	return Adapter{}
+	plans, err := lru.New[statement, string](128)
+	if err != nil {
+		panic(err)
+	}
+	return Adapter{plans: plans}
 }
 
 func (Adapter) Name() string {
@@ -60,14 +75,31 @@ func (Adapter) TranslateMetadataRefresh(c any) ([]string, error) {
 	return translate.TranslateMetadataRefresh(schema), nil
 }
 
-func (Adapter) TranslateRuntime(sql string, args []driver.NamedValue, c any) (string, []driver.NamedValue, error) {
-	schema, _ := c.(*catalog.Schema)
-	return translate.TranslateRuntime(sql, args, schema)
+func (a Adapter) TranslateRuntime(sql string, args []driver.NamedValue, c any) (string, []driver.NamedValue, error) {
+	return a.translate(statement{sql: sql}, args, c)
 }
 
-func (Adapter) TranslateDirect(sql string, args []driver.NamedValue, c any) (string, []driver.NamedValue, error) {
+func (a Adapter) TranslateDirect(sql string, args []driver.NamedValue, c any) (string, []driver.NamedValue, error) {
+	return a.translate(statement{sql: sql, direct: true}, args, c)
+}
+
+func (a Adapter) translate(stmt statement, args []driver.NamedValue, c any) (string, []driver.NamedValue, error) {
+	cacheable := a.plans != nil && len(stmt.sql) <= 64<<10
+	if cacheable {
+		if plan, ok := a.plans.Get(stmt); ok {
+			return plan, args, nil
+		}
+	}
+	translateSQL := translate.TranslateRuntime
+	if stmt.direct {
+		translateSQL = translate.TranslateDirect
+	}
 	schema, _ := c.(*catalog.Schema)
-	return translate.TranslateDirect(sql, args, schema)
+	plan, params, err := translateSQL(stmt.sql, args, schema)
+	if cacheable && err == nil && len(plan) <= 64<<10 {
+		a.plans.Add(stmt, plan)
+	}
+	return plan, params, err
 }
 
 func (Adapter) NormalizeIdentifier(identifier string) string {

@@ -12,6 +12,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 )
 
 // translateFieldName converts GraphQL field names to MongoDB field names.
@@ -228,6 +230,13 @@ func (c *Conn) executeAggregate(ctx context.Context, q *QueryDSL) (driver.Rows, 
 	}
 
 	coll := c.db.Collection(q.Collection)
+	aggregate := options.Aggregate()
+	if q.Operation == "mutationEventPage" {
+		// A consumer advances a persistent cursor only over majority-committed
+		// events, including across a primary change.
+		coll = c.db.Collection(q.Collection, options.Collection().SetReadConcern(readconcern.Majority()).SetReadPreference(readpref.Primary()))
+		aggregate.SetCollation(&options.Collation{Locale: "simple"})
+	}
 
 	// Convert pipeline to bson.A, translating field names (id -> _id)
 	// and converting $sort_ordered to proper ordered $sort stages
@@ -237,7 +246,7 @@ func (c *Conn) executeAggregate(ctx context.Context, q *QueryDSL) (driver.Rows, 
 		pipeline[i] = convertSortOrderedToSort(translated)
 	}
 
-	cursor, err := coll.Aggregate(ctx, pipeline)
+	cursor, err := coll.Aggregate(ctx, pipeline, aggregate)
 	if err != nil {
 		return nil, fmt.Errorf("mongodriver: aggregate: %w", err)
 	}
@@ -249,6 +258,10 @@ func (c *Conn) executeAggregate(ctx context.Context, q *QueryDSL) (driver.Rows, 
 		return nil, fmt.Errorf("mongodriver: aggregate results: %w", err)
 	}
 	cursor.Close(ctx)
+	return marshalAggregate(q, results)
+}
+
+func marshalAggregate(q *QueryDSL, results []bson.M) (driver.Rows, error) {
 	results = emptyIfNil(results)
 
 	// Extract cursor value before transforming results

@@ -43,6 +43,8 @@ type Node struct {
 	Table    string   `json:"table"`
 	Columns  []string `json:"columns"`
 
+	Outputs map[string]string `json:"outputs,omitempty"`
+
 	Filters  []Filter  `json:"filters,omitempty"` // implicit AND across entries
 	OrderBy  []OrderBy `json:"order_by,omitempty"`
 	Limit    int       `json:"limit,omitempty"`
@@ -150,6 +152,7 @@ type Mutation struct {
 	CounterCols    []string          `json:"counter_cols,omitempty"`
 	ColumnTypes    map[string]string `json:"column_types,omitempty"` // col -> CQL type
 	RawInput       string            `json:"raw_input,omitempty"`    // param holding the input JSON document
+	ArchiveColumn  string            `json:"archive_column,omitempty"`
 
 	Returning *Node `json:"returning,omitempty"` // read-after-write SELECT-by-PK tree
 
@@ -339,6 +342,9 @@ func (m *Mutation) applyRawDoc() error {
 
 	var retFilters []Filter
 	for _, k := range keys {
+		if k == m.ArchiveColumn {
+			return fmt.Errorf("cassandradriver: cannot assign archive column %q", k)
+		}
 		v, err := bindFilterValue(m.ColumnTypes[k], m.rawDoc[k])
 		if err != nil {
 			return err

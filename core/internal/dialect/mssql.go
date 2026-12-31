@@ -1474,7 +1474,7 @@ func (d *MSSQLDialect) renderInlineJSONFields(ctx Context, r InlineChildRenderer
 	// Handle nested children
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 		if i != 0 {
@@ -1539,7 +1539,7 @@ func (d *MSSQLDialect) renderSubqueryJSONFields(ctx Context, r InlineChildRender
 	// Handle nested children
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 		if i != 0 {
@@ -1653,7 +1653,7 @@ func (d *MSSQLDialect) renderBaseColumns(ctx Context, r InlineChildRenderer, sel
 	// Render nested children as inline subqueries
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDrop {
+		if csel == nil || csel.SkipRender == qcode.SkipTypeRemote || csel.SkipRender == qcode.SkipTypeDatabaseJoin || csel.SkipRender == qcode.SkipTypeDrop {
 			continue
 		}
 		if i != 0 {
@@ -2501,7 +2501,7 @@ func (d *MSSQLDialect) hasRenderableFields(sel *qcode.Select, r InlineChildRende
 	}
 	for _, cid := range sel.Children {
 		csel := r.GetChild(cid)
-		if csel != nil && csel.SkipRender != qcode.SkipTypeRemote &&
+		if csel != nil && csel.SkipRender != qcode.SkipTypeRemote && csel.SkipRender != qcode.SkipTypeDatabaseJoin &&
 			csel.SkipRender != qcode.SkipTypeDrop {
 			return true
 		}
@@ -2843,8 +2843,8 @@ func (d *MSSQLDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n i
 	ctx.WriteString(`)) AS t`)
 }
 
-func (d *MSSQLDialect) RenderSetSessionVar(ctx Context, name, value string) bool {
-	return false
+func (d *MSSQLDialect) SessionUserIDSQL() string {
+	return ""
 }
 
 func (d *MSSQLDialect) RenderLinearInsert(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn)) {

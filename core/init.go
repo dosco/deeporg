@@ -386,7 +386,8 @@ func addForeignKey(conf *Config, di *sdata.DBInfo, c Column, t Table, allDBInfos
 		return fmt.Errorf("config: add foreign key: %w", err)
 	}
 
-	fk, ok := c.getFK(di.Schema)
+	// Resolve an omitted schema only after we know the target database.
+	fk, ok := c.getFK("")
 	if !ok {
 		return fmt.Errorf(
 			"config: invalid foreign key defined for table '%s' and column '%s': %s",
@@ -410,6 +411,9 @@ func addForeignKey(conf *Config, di *sdata.DBInfo, c Column, t Table, allDBInfos
 				t.Name, c.Name, fk.Database)
 		}
 
+		if fk.Schema == "" {
+			fk.Schema = targetDI.Schema
+		}
 		c3, err := targetDI.GetColumn(fk.Schema, fk.Table, fk.Column)
 		if err != nil {
 			return fmt.Errorf(
@@ -425,6 +429,9 @@ func addForeignKey(conf *Config, di *sdata.DBInfo, c Column, t Table, allDBInfos
 		return nil
 	}
 
+	if fk.Schema == "" {
+		fk.Schema = di.Schema
+	}
 	// check if it's a polymorphic foreign key
 	if _, err := di.GetColumn(schema, t.Name, fk.Table); err == nil {
 		c2, err := di.GetColumn(schema, t.Name, fk.Column)

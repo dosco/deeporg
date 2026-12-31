@@ -66,26 +66,36 @@ type ColKey struct {
 	Base bool
 }
 
+type RevisionUpdate struct {
+	Policy   RevisionPolicy
+	Expected *graph.Node
+	Key      *Exp
+	Undo     bool
+}
+
 type QCode struct {
-	Type      QType
-	SType     QType
-	Name      string
-	ActionVar string
-	Actions   map[string]json.RawMessage // input variables for all mutation roots
-	Vars      []Var
-	Selects   []Select
-	Consts    []Constraint
-	Roots     []int32
-	rootsA    [5]int32
-	Mutates   []Mutate
-	MUnions   map[string][]int32
-	Schema    *sdata.DBSchema
-	Remotes   int32
-	Cache     Cache
-	Typename  bool
-	Query     []byte
-	Fragments []Fragment
-	Warnings  []string // Non-fatal warnings (e.g., missing partition filter)
+	Revision   *RevisionUpdate
+	RequireOne bool
+	SoftDelete *SoftDeleteMutation
+	Type       QType
+	SType      QType
+	Name       string
+	ActionVar  string
+	Actions    map[string]json.RawMessage // input variables for all mutation roots
+	Vars       []Var
+	Selects    []Select
+	Consts     []Constraint
+	Roots      []int32
+	rootsA     [5]int32
+	Mutates    []Mutate
+	MUnions    map[string][]int32
+	Schema     *sdata.DBSchema
+	Remotes    int32
+	Cache      Cache
+	Typename   bool
+	Query      []byte
+	Fragments  []Fragment
+	Warnings   []string // Non-fatal warnings (e.g., missing partition filter)
 	// HasuraAggregates records query roots lowered from Hasura-compatible
 	// <table>_aggregate selections. Execution still uses GraphJin's native
 	// aggregate fields; the response layer uses this plan to restore the
@@ -111,6 +121,7 @@ type QCode struct {
 	InlineMutationVariables bool
 	actionArg               graph.Arg
 	actionArgs              map[string]graph.Arg
+	restore                 bool
 }
 
 type Fragment struct {
@@ -127,14 +138,15 @@ type Select struct {
 	Schema   string
 	// Database is the target database for this select (multi-database support).
 	// Empty string means the default database.
-	Database   string
-	Fields     []Field
-	BCols      []Column
-	IArgs      []Arg
-	Where      Filter
-	OrderBy    []OrderBy
-	DistinctOn []sdata.DBColumn
-	GroupCols  bool
+	Database     string
+	DatabaseJoin *DatabaseJoin
+	Fields       []Field
+	BCols        []Column
+	IArgs        []Arg
+	Where        Filter
+	OrderBy      []OrderBy
+	DistinctOn   []sdata.DBColumn
+	GroupCols    bool
 	// GlobalAgg collapses a selection of only aggregates to one row.
 	// The SQL compiler omits grouping columns and row-level cache keys.
 	GlobalAgg bool
@@ -681,12 +693,12 @@ func qualifiedGraphQLRootError(query []byte, parseErr error) error {
 	return fmt.Errorf("invalid GraphQL root %q: %s", qualified, message)
 }
 
-// checkDuplicateSelections refuses two sibling selections of a table or
+// CheckDuplicateSelections refuses two sibling selections of a table or
 // relationship that share a response name. A result is a JSON object, so both
 // cannot be returned under one key: the key was written twice and a reader
 // kept only one, so a query for a table's aggregate and one of its rows lost
 // the row without a word. Columns selected twice are harmless and allowed.
-func checkDuplicateSelections(op *graph.Operation) error {
+func CheckDuplicateSelections(op *graph.Operation) error {
 	type key struct {
 		parent int32
 		name   string
@@ -726,7 +738,7 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		return err
 	}
 
-	if err := checkDuplicateSelections(op); err != nil {
+	if err := CheckDuplicateSelections(op); err != nil {
 		return err
 	}
 
@@ -792,22 +804,6 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 			return err
 		}
 
-		if parentID != -1 && int(parentID) < len(qc.Selects) && qc.Selects[parentID].SkipRender == SkipTypeDatabaseJoin {
-			psel := &qc.Selects[parentID]
-			psel.Children = append(psel.Children, sel.ID)
-			sel.SkipRender = SkipTypeDatabaseJoin
-			if field.Alias != "" {
-				sel.SourceName = field.Name
-			}
-			sel.Database = psel.Database
-			sel.Table = name
-			sel.Ti = sdata.DBTable{Name: name, Database: psel.Database}
-			co.compileDatabaseJoinPassthroughFields(st, op, sel, field)
-			qc.Selects = append(qc.Selects, s1)
-			id++
-			continue
-		}
-
 		if err := co.addRelInfo(name, op, qc, sel, field, role); err != nil {
 			return err
 		}
@@ -820,6 +816,15 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		tr, err := co.setSelectorRoleConfig(role, name, qc, sel)
 		if err != nil {
 			return err
+		}
+
+		if sel.Rel.Type == sdata.RelDatabaseJoin {
+			if err := co.compileDatabaseJoin(qc, op, sel, field); err != nil {
+				return err
+			}
+			qc.Selects = append(qc.Selects, s1)
+			id++
+			continue
 		}
 
 		if err := co.compileSelectArgs(qc, sel, field.Args, role); err != nil {
@@ -861,6 +866,9 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		// Order is important AddFilters must come after compileArgs
 		if userNeeded := addFilters(qc, &sel.Where, tr); userNeeded && role == "anon" {
 			sel.SkipRender = SkipTypeUserNeeded
+		}
+		if err := co.applySoftDelete(qc, sel); err != nil {
+			return err
 		}
 
 		co.checkPartitionFilter(qc, sel, report)
@@ -1079,6 +1087,9 @@ func (co *Compiler) addRelInfo(
 
 	// Unqualified lookups can use the only match in another schema.
 	// An explicit @schema must never silently retarget a query or write.
+	if sel.Database != "" && sel.Ti.Database != "" && sel.Database != sel.Ti.Database {
+		return fmt.Errorf("table %q is unavailable on the requested database", name)
+	}
 	if sel.Schema != "" && sel.Ti.Schema != sel.Schema {
 		return co.tableNotFoundError(role, name, co.s.TableNotFound(schema, co.trimSingularSuffix(name)))
 	}
@@ -1682,6 +1693,11 @@ func (co *Compiler) setMutationType(qc *QCode, op *graph.Operation, role string)
 				fieldType = QTInsert
 				actionArg = arg
 				err = validateActionArg(arg, false)
+			case "undo":
+				actionCount++
+				fieldType = QTUpdate
+				actionArg = arg
+				err = validateArg(arg, graph.NodeVar, graph.NodeStr)
 			case "update":
 				actionCount++
 				fieldType = QTUpdate
@@ -1698,6 +1714,14 @@ func (co *Compiler) setMutationType(qc *QCode, op *graph.Operation, role string)
 				if ifNotArg(arg, graph.NodeBool) || ifNotArgVal(arg, "true") {
 					err = errors.New("value for 'delete' must be 'true'")
 				}
+			case "restore":
+				actionCount++
+				fieldType = QTDelete
+				actionArg = arg
+				if ifNotArg(arg, graph.NodeBool) || ifNotArgVal(arg, "true") {
+					err = errors.New("value for 'restore' must be 'true'")
+				}
+				qc.restore = true
 			case "on_conflict", "onConflict":
 				if arg.Val == nil || (arg.Val.Type != graph.NodeLabel && arg.Val.Type != graph.NodeStr) {
 					err = errors.New("value for 'on_conflict' must be 'get'")

@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v4/internal/jsn"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
@@ -20,12 +19,15 @@ func TestRouteOperationPreservesDocument(t *testing.T) {
 			id items { sku }
 		}
 	}`)}}
-	roots := s.extractAllRootFields()
-	doc := s.r.document
-	if !reflect.DeepEqual(roots, []string{"users", "orders"}) || doc == nil {
-		t.Fatalf("roots %v, parse error %v", roots, s.r.parseErr)
+	s.gj = &graphjinEngine{
+		conf:      &Config{Tables: []Table{{Name: "orders", Database: "sales"}}},
+		defaultDB: "main", databases: map[string]*dbContext{"main": {}, "sales": {}},
 	}
-	part, err := s.databaseOperation([]string{"orders"})
+	if err := s.routeOperation(); err != nil {
+		t.Fatal(err)
+	}
+	doc := s.r.document
+	part, err := s.databaseOperation(s.dbGroups["sales"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +310,7 @@ func TestMergeRootResults(t *testing.T) {
 // TestEnsureDiscoveredTablesInConfig verifies that ensureDiscoveredTablesInConfig
 // populates conf.Tables for discovered tables, which fixes the bug where
 // queries/mutations to tables in non-default databases fail because
-// groupRootsByDatabase can only route via conf.Tables entries.
+// routeOperation can only route via conf.Tables entries.
 func TestEnsureDiscoveredTablesInConfig(t *testing.T) {
 	// Create dbinfo for secondary database with an "orders" table
 	ordersCols := []sdata.DBColumn{
@@ -388,7 +390,7 @@ func TestEnsureDiscoveredTablesInConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("groupRootsByDatabase routes correctly after ensure", func(t *testing.T) {
+	t.Run("routeOperation routes correctly after ensure", func(t *testing.T) {
 		gj := &graphjinEngine{
 			conf:      &Config{},
 			defaultDB: "ats",
@@ -402,24 +404,13 @@ func TestEnsureDiscoveredTablesInConfig(t *testing.T) {
 		gj.ensureDiscoveredTablesInConfig(gj.databases["ats"])
 		gj.ensureDiscoveredTablesInConfig(gj.databases["ats_orders"])
 
-		s := &gstate{gj: gj}
-
-		// orders should route to ats_orders
-		byDB := s.groupRootsByDatabase([]string{"orders"})
-		if db, ok := byDB["ats_orders"]; !ok || len(db) != 1 || db[0] != "orders" {
-			t.Errorf("expected orders routed to ats_orders, got %v", byDB)
+		s := &gstate{gj: gj, r: GraphqlReq{query: []byte(`query {users {id} orders {id}}`)}}
+		if err := s.routeOperation(); err != nil {
+			t.Fatal(err)
 		}
-
-		// users should route to ats
-		byDB = s.groupRootsByDatabase([]string{"users"})
-		if db, ok := byDB["ats"]; !ok || len(db) != 1 || db[0] != "users" {
-			t.Errorf("expected users routed to ats, got %v", byDB)
-		}
-
-		// mixed roots
-		byDB = s.groupRootsByDatabase([]string{"users", "orders"})
-		if len(byDB) != 2 {
-			t.Errorf("expected 2 database groups, got %v", byDB)
+		want := map[string][]int32{"ats": {0}, "ats_orders": {2}}
+		if !s.multiDB || !reflect.DeepEqual(s.dbGroups, want) {
+			t.Fatalf("routed roots %v, want %v", s.dbGroups, want)
 		}
 	})
 
@@ -526,50 +517,6 @@ func TestGroupSelectsByDatabase(t *testing.T) {
 	}
 }
 
-// TestDatabaseJoinFieldIds verifies detection of cross-database join fields.
-func TestDatabaseJoinFieldIds(t *testing.T) {
-	s := &gstate{
-		cs: &cstate{
-			st: stmt{
-				qc: &qcode.QCode{
-					Selects: []qcode.Select{
-						{Field: qcode.Field{ID: 0, FieldName: "users", SkipRender: qcode.SkipTypeNone}},
-						{Field: qcode.Field{ID: 1, FieldName: "orders", SkipRender: qcode.SkipTypeDatabaseJoin}},
-						{Field: qcode.Field{ID: 2, FieldName: "logs", SkipRender: qcode.SkipTypeDatabaseJoin}},
-						{Field: qcode.Field{ID: 3, FieldName: "products", SkipRender: qcode.SkipTypeRemote}},
-					},
-				},
-			},
-		},
-	}
-
-	fids, sfmap, err := s.databaseJoinFieldIds()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Should find 2 database join fields
-	if len(fids) != 2 {
-		t.Errorf("expected 2 field IDs, got %d", len(fids))
-	}
-
-	// Verify the placeholder keys
-	expectedKeys := map[string]bool{
-		"__orders_db_join": true,
-		"__logs_db_join":   true,
-	}
-
-	for _, fid := range fids {
-		key := string(fid)
-		if !expectedKeys[key] {
-			t.Errorf("unexpected field ID: %s", key)
-		}
-		if _, ok := sfmap[key]; !ok {
-			t.Errorf("missing select mapping for key: %s", key)
-		}
-	}
-}
-
 // TestSkipTypeDatabaseJoinString verifies the string representation.
 func TestSkipTypeDatabaseJoinString(t *testing.T) {
 	st := qcode.SkipTypeDatabaseJoin
@@ -585,526 +532,6 @@ func TestRelDatabaseJoinString(t *testing.T) {
 	s := rt.String()
 	if s != "RelDatabaseJoin" {
 		t.Errorf("String() = %q, want %q", s, "RelDatabaseJoin")
-	}
-}
-
-// TestBuildChildGraphQLQuery tests construction of GraphQL sub-queries
-// for cross-database child table fetching.
-func TestBuildChildGraphQLQuery(t *testing.T) {
-	tests := []struct {
-		name     string
-		sel      *qcode.Select
-		selects  []qcode.Select
-		fkCol    sdata.DBColumn
-		parentID []byte
-		want     string
-	}{
-		{
-			name: "simple numeric parent ID",
-			sel: &qcode.Select{
-				Table: "orders",
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-					{FieldName: "total"},
-				},
-			},
-			selects:  []qcode.Select{},
-			fkCol:    sdata.DBColumn{Name: "user_id", Type: "bigint"},
-			parentID: []byte("42"),
-			want:     "query { orders(where: {user_id: {eq: 42}}) { id total } }",
-		},
-		{
-			name: "string parent ID (quoted)",
-			sel: &qcode.Select{
-				Table: "orders",
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-					{FieldName: "total"},
-				},
-			},
-			selects:  []qcode.Select{},
-			fkCol:    sdata.DBColumn{Name: "user_id", Type: "bigint"},
-			parentID: []byte(`"abc"`),
-			want:     `query { orders(where: {user_id: {eq: "abc"}}) { id total } }`,
-		},
-		{
-			name: "with nested children",
-			sel: &qcode.Select{
-				Field: qcode.Field{ID: 0},
-				Table: "orders",
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-					{FieldName: "total"},
-				},
-				Children: []int32{1},
-			},
-			selects: []qcode.Select{
-				{}, // placeholder for index 0 (the parent sel itself)
-				{
-					Field: qcode.Field{
-						FieldName:  "items",
-						SkipRender: qcode.SkipTypeNone,
-					},
-					Table: "items",
-					Fields: []qcode.Field{
-						{FieldName: "name"},
-						{FieldName: "qty"},
-					},
-				},
-			},
-			fkCol:    sdata.DBColumn{Name: "user_id", Type: "bigint"},
-			parentID: []byte("7"),
-			want:     "query { orders(where: {user_id: {eq: 7}}) { id total items { name qty } } }",
-		},
-		{
-			name: "skips cross-DB children",
-			sel: &qcode.Select{
-				Field: qcode.Field{ID: 0},
-				Table: "orders",
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-				},
-				Children: []int32{1, 2},
-			},
-			selects: []qcode.Select{
-				{}, // placeholder for index 0
-				{
-					Field: qcode.Field{
-						FieldName:  "warehouse",
-						SkipRender: qcode.SkipTypeDatabaseJoin,
-					},
-					Table: "warehouse",
-				},
-				{
-					Field: qcode.Field{
-						FieldName:  "api_data",
-						SkipRender: qcode.SkipTypeRemote,
-					},
-					Table: "api_data",
-				},
-			},
-			fkCol:    sdata.DBColumn{Name: "user_id", Type: "bigint"},
-			parentID: []byte("99"),
-			want:     "query { orders(where: {user_id: {eq: 99}}) { id } }",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := string(buildChildGraphQLQuery(tt.sel, tt.selects, tt.fkCol, tt.parentID))
-			if got != tt.want {
-				t.Errorf("buildChildGraphQLQuery() =\n  %q\nwant:\n  %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestWriteGraphQLLiteralColumnTypes(t *testing.T) {
-	tests := []struct {
-		name string
-		col  sdata.DBColumn
-		val  []byte
-		want string
-	}{
-		{
-			name: "numeric FK keeps numeric literal bare",
-			col:  sdata.DBColumn{Type: "bigint"},
-			val:  []byte("42"),
-			want: "42",
-		},
-		{
-			name: "text FK quotes raw string",
-			col:  sdata.DBColumn{Type: "text"},
-			val:  []byte("abc"),
-			want: `"abc"`,
-		},
-		{
-			name: "varchar FK quotes numeric-looking string",
-			col:  sdata.DBColumn{Type: "varchar"},
-			val:  []byte("123"),
-			want: `"123"`,
-		},
-		{
-			name: "uuid FK quotes uuid string",
-			col:  sdata.DBColumn{Type: "uuid"},
-			val:  []byte("70f7f9f6-a037-4a92-b6fd-4621d53297e6"),
-			want: `"70f7f9f6-a037-4a92-b6fd-4621d53297e6"`,
-		},
-		{
-			name: "text FK JSON escapes raw special characters",
-			col:  sdata.DBColumn{Type: "text"},
-			val:  []byte(`abc"def\ghi`),
-			want: `"abc\"def\\ghi"`,
-		},
-		{
-			name: "already quoted JSON string remains quoted",
-			col:  sdata.DBColumn{Type: "text"},
-			val:  []byte(`"abc"`),
-			want: `"abc"`,
-		},
-		{
-			name: "boolean FK keeps true bare",
-			col:  sdata.DBColumn{Type: "boolean"},
-			val:  []byte("true"),
-			want: "true",
-		},
-		{
-			name: "text FK quotes true as string",
-			col:  sdata.DBColumn{Type: "text"},
-			val:  []byte("true"),
-			want: `"true"`,
-		},
-		{
-			name: "numeric FK keeps null bare",
-			col:  sdata.DBColumn{Type: "bigint"},
-			val:  []byte("null"),
-			want: "null",
-		},
-		{
-			name: "text FK quotes null as string",
-			col:  sdata.DBColumn{Type: "text"},
-			val:  []byte("null"),
-			want: `"null"`,
-		},
-		{
-			name: "malformed bare numeric is quoted",
-			col:  sdata.DBColumn{Type: "bigint"},
-			val:  []byte("12x"),
-			want: `"12x"`,
-		},
-		{
-			name: "invalid exponent is quoted",
-			col:  sdata.DBColumn{Type: "bigint"},
-			val:  []byte("1e"),
-			want: `"1e"`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			writeGraphQLLiteral(&buf, tt.col, tt.val)
-			if got := buf.String(); got != tt.want {
-				t.Errorf("writeGraphQLLiteral() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestBuildChildGraphQLQueryNestedDatabaseJoin(t *testing.T) {
-	sel := &qcode.Select{
-		Field: qcode.Field{
-			ID:         0,
-			FieldName:  "orders",
-			SkipRender: qcode.SkipTypeDatabaseJoin,
-		},
-		Table: "orders",
-		Fields: []qcode.Field{
-			{FieldName: "id"},
-		},
-		Children: []int32{1, 2},
-	}
-	selects := []qcode.Select{
-		*sel,
-		{
-			Field: qcode.Field{
-				FieldName:  "customer",
-				SkipRender: qcode.SkipTypeDatabaseJoin,
-			},
-			Table: "customer",
-			Fields: []qcode.Field{
-				{FieldName: "id"},
-				{FieldName: "name"},
-			},
-		},
-		{
-			Field: qcode.Field{
-				FieldName:  "items",
-				SkipRender: qcode.SkipTypeNone,
-			},
-			Table: "items",
-			Fields: []qcode.Field{
-				{FieldName: "sku"},
-				{FieldName: "qty"},
-			},
-		},
-	}
-
-	got := string(buildChildGraphQLQuery(
-		sel,
-		selects,
-		sdata.DBColumn{Name: "account_id", Type: "varchar"},
-		[]byte("acct-123"),
-	))
-	want := `query { orders(where: {account_id: {eq: "acct-123"}}) { id customer { id name } items { sku qty } } }`
-	if got != want {
-		t.Errorf("buildChildGraphQLQuery() =\n  %q\nwant:\n  %q", got, want)
-	}
-}
-
-// TestWriteSelectFields tests field list generation for cross-database queries.
-func TestWriteSelectFields(t *testing.T) {
-	tests := []struct {
-		name    string
-		sel     *qcode.Select
-		selects []qcode.Select
-		want    string
-	}{
-		{
-			name: "fields only no children",
-			sel: &qcode.Select{
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-					{FieldName: "name"},
-					{FieldName: "email"},
-				},
-			},
-			selects: []qcode.Select{},
-			want:    "id name email",
-		},
-		{
-			name: "with child selects",
-			sel: &qcode.Select{
-				Field: qcode.Field{ID: 0},
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-				},
-				Children: []int32{1},
-			},
-			selects: []qcode.Select{
-				{}, // placeholder for index 0
-				{
-					Field: qcode.Field{
-						FieldName:  "address",
-						SkipRender: qcode.SkipTypeNone,
-					},
-					Fields: []qcode.Field{
-						{FieldName: "street"},
-						{FieldName: "city"},
-					},
-				},
-			},
-			want: "id address { street city }",
-		},
-		{
-			name: "skips DatabaseJoin and Remote children",
-			sel: &qcode.Select{
-				Field: qcode.Field{ID: 0},
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-				},
-				Children: []int32{1, 2, 3},
-			},
-			selects: []qcode.Select{
-				{}, // placeholder for index 0
-				{
-					Field: qcode.Field{
-						FieldName:  "remote_svc",
-						SkipRender: qcode.SkipTypeRemote,
-					},
-				},
-				{
-					Field: qcode.Field{
-						FieldName:  "cross_db",
-						SkipRender: qcode.SkipTypeDatabaseJoin,
-					},
-				},
-				{
-					Field: qcode.Field{
-						FieldName:  "local",
-						SkipRender: qcode.SkipTypeNone,
-					},
-					Fields: []qcode.Field{
-						{FieldName: "val"},
-					},
-				},
-			},
-			want: "id local { val }",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			writeSelectFields(&buf, tt.sel, tt.selects)
-			got := buf.String()
-			if got != tt.want {
-				t.Errorf("writeSelectFields() =\n  %q\nwant:\n  %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestWriteSelectFieldsDatabaseJoinChildPassthrough(t *testing.T) {
-	t.Run("normal parent skips independent database join and remote children", func(t *testing.T) {
-		sel := &qcode.Select{
-			Field: qcode.Field{ID: 0},
-			Fields: []qcode.Field{
-				{FieldName: "id"},
-			},
-			Children: []int32{1, 2, 3},
-		}
-		selects := []qcode.Select{
-			*sel,
-			{
-				Field: qcode.Field{
-					FieldName:  "remote_svc",
-					SkipRender: qcode.SkipTypeRemote,
-				},
-			},
-			{
-				Field: qcode.Field{
-					FieldName:  "cross_db",
-					SkipRender: qcode.SkipTypeDatabaseJoin,
-				},
-				Fields: []qcode.Field{{FieldName: "name"}},
-			},
-			{
-				Field: qcode.Field{
-					FieldName:  "local",
-					SkipRender: qcode.SkipTypeNone,
-				},
-				Fields: []qcode.Field{{FieldName: "val"}},
-			},
-		}
-
-		var buf bytes.Buffer
-		writeSelectFields(&buf, sel, selects)
-		if got, want := buf.String(), "id local { val }"; got != want {
-			t.Errorf("writeSelectFields() = %q, want %q", got, want)
-		}
-	})
-
-	t.Run("database join parent preserves child passthrough fields recursively", func(t *testing.T) {
-		sel := &qcode.Select{
-			Field: qcode.Field{
-				ID:         0,
-				SkipRender: qcode.SkipTypeDatabaseJoin,
-			},
-			Fields: []qcode.Field{
-				{FieldName: "id"},
-			},
-			Children: []int32{1, 3},
-		}
-		selects := []qcode.Select{
-			*sel,
-			{
-				Field: qcode.Field{
-					FieldName:  "customer",
-					SkipRender: qcode.SkipTypeDatabaseJoin,
-				},
-				Fields: []qcode.Field{
-					{FieldName: "id"},
-					{FieldName: "name"},
-				},
-				Children: []int32{2},
-			},
-			{
-				Field: qcode.Field{
-					FieldName:  "profile",
-					SkipRender: qcode.SkipTypeNone,
-				},
-				Fields: []qcode.Field{{FieldName: "status"}},
-			},
-			{
-				Field: qcode.Field{
-					FieldName:  "items",
-					SkipRender: qcode.SkipTypeNone,
-				},
-				Fields: []qcode.Field{
-					{FieldName: "sku"},
-					{FieldName: "qty"},
-				},
-			},
-		}
-
-		var buf bytes.Buffer
-		writeSelectFields(&buf, sel, selects)
-		want := "id customer { id name profile { status } } items { sku qty }"
-		if got := buf.String(); got != want {
-			t.Errorf("writeSelectFields() = %q, want %q", got, want)
-		}
-	})
-}
-
-// TestResolveDatabaseJoinsNullID verifies that null/empty parent IDs produce null output.
-func TestResolveDatabaseJoinsNullID(t *testing.T) {
-	tests := []struct {
-		name      string
-		idValue   []byte
-		wantValue string
-	}{
-		{
-			name:      "null parent ID",
-			idValue:   []byte("null"),
-			wantValue: "null",
-		},
-		{
-			name:      "quoted empty string parent ID",
-			idValue:   []byte(`""`),
-			wantValue: "null",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			sel := &qcode.Select{
-				Field: qcode.Field{
-					ID:         1,
-					FieldName:  "orders",
-					SkipRender: qcode.SkipTypeDatabaseJoin,
-				},
-				Table:    "orders",
-				Database: "analytics",
-			}
-
-			selects := []qcode.Select{
-				{
-					Field: qcode.Field{ID: 0, FieldName: "users"},
-					Table: "users",
-				},
-				*sel,
-			}
-
-			from := []jsn.Field{
-				{Key: []byte("__orders_db_join"), Value: tt.idValue},
-			}
-			sfmap := map[string]*qcode.Select{
-				"__orders_db_join": &selects[1],
-			}
-
-			s := &gstate{
-				gj: &graphjinEngine{
-					databases: map[string]*dbContext{
-						"analytics": {name: "analytics"},
-					},
-				},
-				cs: &cstate{
-					st: stmt{
-						qc: &qcode.QCode{
-							Selects: selects,
-						},
-					},
-				},
-			}
-
-			to, err := s.resolveDatabaseJoins(context.Background(), from, sfmap)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			if len(to) != 1 {
-				t.Fatalf("expected 1 result, got %d", len(to))
-			}
-
-			if string(to[0].Value) != tt.wantValue {
-				t.Errorf("Value = %q, want %q", string(to[0].Value), tt.wantValue)
-			}
-
-			if string(to[0].Key) != "orders" {
-				t.Errorf("Key = %q, want %q", string(to[0].Key), "orders")
-			}
-		})
 	}
 }
 
@@ -1426,10 +853,10 @@ func TestAddForeignKeyCrossDatabase(t *testing.T) {
 
 	// Target database: ats with employees table
 	tgtCols := []sdata.DBColumn{
-		{Schema: "public", Table: "employees", Name: "id", Type: "bigint", NotNull: true, PrimaryKey: true, UniqueKey: true},
-		{Schema: "public", Table: "employees", Name: "name", Type: "text", NotNull: false},
+		{Schema: "hr", Table: "employees", Name: "id", Type: "bigint", NotNull: true, PrimaryKey: true, UniqueKey: true},
+		{Schema: "hr", Table: "employees", Name: "name", Type: "text", NotNull: false},
 	}
-	tgtDBInfo := sdata.NewDBInfo("postgres", 140000, "public", "ats", tgtCols, nil, nil)
+	tgtDBInfo := sdata.NewDBInfo("postgres", 140000, "hr", "ats", tgtCols, nil, nil)
 
 	allDBInfos := map[string]*sdata.DBInfo{
 		"ats_orders": srcDBInfo,
@@ -1459,6 +886,9 @@ func TestAddForeignKeyCrossDatabase(t *testing.T) {
 		t.Fatalf("GetColumn() error: %v", err)
 	}
 
+	if col.FKeySchema != "hr" {
+		t.Errorf("FKeySchema = %q, want target default hr", col.FKeySchema)
+	}
 	if col.FKeyDatabase != "ats" {
 		t.Errorf("FKeyDatabase = %q, want %q", col.FKeyDatabase, "ats")
 	}

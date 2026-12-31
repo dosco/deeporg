@@ -3,6 +3,7 @@ package translate
 import (
 	"database/sql/driver"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/dosco/graphjin/tests/v4/hostedemu/snowflake/catalog"
@@ -12,7 +13,7 @@ func TranslateSetup(sql string, schema *catalog.Schema) ([]string, error) {
 	if schema == nil {
 		return nil, fmt.Errorf("nil schema")
 	}
-	var out []string
+	out := []string{`CREATE MACRO hex_encode(value, uppercase := 1) AS CASE uppercase WHEN 0 THEN lower(hex(value)) WHEN 1 THEN hex(value) ELSE error('invalid HEX_ENCODE case flag') END`}
 	for _, t := range schema.Tables {
 		if t.IsView {
 			continue
@@ -76,7 +77,31 @@ func TranslateDirect(sql string, args []driver.NamedValue, _ *catalog.Schema) (s
 	if _, err := ParseStatement(parseReadySQL(sql)); err != nil {
 		return "", args, err
 	}
-	return lowerSnowflake(sql), args, nil
+	return directColumnTypes(lowerSnowflake(sql)), args, nil
+}
+
+// Keep semi-structured values in the same DuckDB type used for seeded
+// Snowflake tables. DuckDB's native VARIANT converts a SQL NULL into a
+// JSON null when a value is copied back into the seeded JSON column.
+var semiStructuredColumn = regexp.MustCompile(`(?i)^(\s*(?:"(?:[^"]|"")+"|[a-z_][a-z0-9_$]*)\s+)(VARIANT|ARRAY)\b`)
+
+func directColumnTypes(sql string) string {
+	if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sql)), "CREATE TABLE ") {
+		return sql
+	}
+	open := strings.IndexByte(sql, '(')
+	if open < 0 {
+		return sql
+	}
+	end := catalog.FindMatchingParen(sql, open)
+	if end < 0 {
+		return sql
+	}
+	fields := catalog.SplitTopLevel(sql[open+1:end], ',')
+	for i, field := range fields {
+		fields[i] = semiStructuredColumn.ReplaceAllString(field, "${1}JSON")
+	}
+	return sql[:open+1] + strings.Join(fields, ", ") + sql[end:]
 }
 
 func TranslateDiscoveryQuery(sql string, args []driver.NamedValue, schema *catalog.Schema) (string, []driver.NamedValue, error) {
@@ -136,13 +161,7 @@ func createTableSQL(t *catalog.Table) string {
 		}
 		cols = append(cols, col)
 	}
-	if len(t.PrimaryKeys) != 0 {
-		pks := make([]string, 0, len(t.PrimaryKeys))
-		for _, pk := range t.PrimaryKeys {
-			pks = append(pks, NormalizeIdentifier(pk))
-		}
-		cols = append(cols, "PRIMARY KEY ("+strings.Join(pks, ", ")+")")
-	}
+	// The warehouse reports primary keys in the catalog without enforcing uniqueness.
 	return "CREATE TABLE " + NormalizeIdentifier(t.Name) + " (" + strings.Join(cols, ", ") + ")"
 }
 
@@ -595,6 +614,12 @@ func lowerSnowflake(sql string) string {
 	})
 	out = replaceFunction(out, "TO_VARCHAR", func(arg string) string {
 		return "CAST(" + arg + " AS VARCHAR)"
+	})
+	// Snowflake TO_JSON returns VARCHAR containing the serialized value.
+	// A DuckDB JSON result would be decoded by the Go driver, losing the
+	// quotes on a scalar string before database/sql sees it.
+	out = replaceFunction(out, "TO_JSON", func(arg string) string {
+		return "CAST(json_quote(" + arg + ") AS VARCHAR)"
 	})
 	out = replaceFunction(out, "PARSE_JSON", func(arg string) string {
 		return "CAST(" + arg + " AS JSON)"

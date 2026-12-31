@@ -46,10 +46,10 @@ func (f FieldBuilder) Directive(name string, args ...Argument) FieldBuilder {
 }
 
 // Arg adds a structured GraphQL argument. Use Param or Bind for request
-// values. Mutation actions must use Insert, Update, Upsert, Delete or Call.
+// values. Mutation actions must use Insert, Update, Upsert, Delete, Restore, Undo or Call.
 func (q Query) Arg(name string, value any) Query {
 	switch name {
-	case "insert", "update", "upsert", "delete", "call":
+	case "insert", "update", "upsert", "delete", "call", "restore", "undo":
 		q.err = fmt.Errorf("use a mutation method for %q", name)
 	default:
 		q.args = append(slices.Clip(q.args), Arg(name, value))
