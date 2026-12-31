@@ -62,7 +62,7 @@ func TestPlanQueryDependenciesCrossSource(t *testing.T) {
 		}
 	})
 	ctx := mutationContext(t)
-	const query = `query Empty($id: Int!) { tickets(id:$id) { details: notes { body } } }`
+	const query = `query Empty($id: Int!) { tickets(id:$id) { details: notes { text: body } } }`
 	vars := json.RawMessage(`{"id":999}`)
 	want := []QueryDependency{
 		{Source: "app", Schema: "main", Table: "tickets", Columns: []string{"id"}},
@@ -86,7 +86,7 @@ func TestPlanQueryDependenciesCrossSource(t *testing.T) {
 	}
 	defer ledger.Close()
 	for _, q := range []string{query, `query Empty($id: Int!) {
-		tickets(id:$id) { details: notes { body } }
+		tickets(id:$id) { details: notes { text: body } }
 		other: notes { body }
 	}`} {
 		plan, err := e.gj.PlanQueryDependencies(bounded, q, vars, nil)
@@ -145,5 +145,41 @@ func TestPlanQueryDependenciesOpaqueSource(t *testing.T) {
 	plan, err := gj.PlanQueryDependencies(t.Context(), `query { documents { key } }`, nil, nil)
 	if err != nil || !plan.Incomplete || len(plan.Tables) != 0 {
 		t.Fatalf("expected an incomplete plan without SQL tables: %+v, %v", plan, err)
+	}
+}
+
+func TestWriteDependencyHintsFollowManagedTransactions(t *testing.T) {
+	var hints []RowRef
+	e := newCrossDatabaseEngine(t, nil, OptionObserveWriteDependencies(func(refs []RowRef) {
+		hints = append(hints, refs...)
+	}))
+	ctx := mutationContext(t)
+	const update = `mutation { tickets(id:1, update:{status:"changed"}) { id } }`
+	for _, commit := range []bool{false, true} {
+		tx, err := e.app.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := RollbackCacheTransaction
+		if commit {
+			run = RunCacheTransaction
+		}
+		err = run(ctx, tx, func(txCtx context.Context) error {
+			_, err := e.gj.GraphQLTx(txCtx, tx, update, nil, nil)
+			if len(hints) != 0 {
+				t.Fatalf("write hint before transaction completion: %+v", hints)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if !slices.Equal(hints, []RowRef{DBTableRef("app", "tickets")}) {
+				t.Fatalf("expected a source-scoped hint after commit: %+v", hints)
+			}
+		} else if len(hints) != 0 {
+			t.Fatalf("rollback emitted a write hint: %+v", hints)
+		}
 	}
 }

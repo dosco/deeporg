@@ -90,6 +90,21 @@ The console keeps the `edit_revision` it read with a metric watch and passes it 
 
 The additive migration gives existing watches an initial token derived from their row lifetime. The next definition write issues a stored token. All instances that can change watch definitions need the pilot build for this guarantee. The pilot has no change history or undo.
 
+## Query dependency pilot
+
+To observe one existing durable metric watch, set `GJ_DEPENDENCY_PILOT_WATCH_ID` to its watch ID on one service replica that runs watches. The installation store keeps logical query dependencies for that watch and for saved reads run by their owners on the pilot replica. Each entry is tied to the account, owner, definition, access revision and active catalog. Ordinary queries and agent queries do not create index entries.
+
+A successful configuration preview exposes `dependency_impact` on the preview response. Request that field from `gj_config` or inspect the JSON returned by the configuration tool. The counts cover indexed work in the caller's account. `affected` counts work that uses a changed source. `unknown` includes stale or incomplete plans and plans whose impact cannot be resolved for a global reload. The preview checks up to 100 entries and sets `truncated` when more are available. The index covers only work observed by the pilot.
+
+The watch runner coalesces table-level write hints from GraphJin on the pilot replica and reruns a measurement when the watch has a complete plan that references a changed table. The measurement uses the watch owner's current access. It reads directly from the source and records the observation time and whether the value would have crossed the threshold. The scheduled tick handles actual state changes and deliveries. This is a best-effort observation pilot. Scheduled checks still cover external writes and any missed hints.
+
+To reproduce the database and cache checks, run:
+
+```sh
+GJ_TEST_DEPENDENCY_DATABASES=1 GJ_TEST_MIXED_SOURCES=1 \
+  go test ./serv -run '^(TestQueryDependencyPilotMatrix|TestCrossSourceCacheMatrix)$' -count=1 -v
+```
+
 ## Reproducing migration recovery checks
 
 The Build workflow runs the same migration and process recovery tests on SQLite, PostgreSQL 15, MySQL 8.0 and MariaDB 10.11. Install `redis-server` or `valkey-server` on your path. The three server backends also need local Docker. From the repository root, run

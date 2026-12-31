@@ -108,6 +108,8 @@ type graphjinEngine struct {
 	// Name of the default database (used as the map key for the primary DB)
 	defaultDB string
 
+	observeWriteDependencies func([]RowRef)
+
 	// Response cache provider (optional, set via OptionSetResponseCache)
 	responseCache        ResponseCacheProvider
 	uncertainCacheWrites sync.Map

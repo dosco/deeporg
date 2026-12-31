@@ -461,6 +461,9 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 	if _, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return nil, err
 	}
+	if existingKind == artifactKindSavedQuery {
+		s.removeDependencyPlan(ctx, savedQueryDependencyWork(existing, ""))
+	}
 	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 		return nil, err
 	}

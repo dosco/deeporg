@@ -271,6 +271,8 @@ The report includes filters, joins, and row-policy dependencies. A cross-source 
 
 Keep the report private. It can include policy columns and internal schema names. Treat `Incomplete` as requiring conservative handling for opaque work such as file and API reads. Dependencies are logical table references. Reads inside a view, database function, or external system may require separate tracking.
 
+Use `core.OptionObserveWriteDependencies` to receive table-level hints from GraphJin writes, even without a response cache. Keep the callback nonblocking. GraphJin-managed cache transactions dispatch their hints on completion of a commit attempt and discard them on rollback. Treat hints as a reason to refresh data. Failed writes, ambiguous outcomes, caller-managed transactions and writes outside GraphJin limit their coverage.
+
 To record the fragments that actually ran, use the execution observer below.
 
 Use `core.WithExecutionAudit` on a verified request context to receive metadata about a foreground execution. Ordinary calls leave collection off. This example uses the `List` function above.

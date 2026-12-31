@@ -942,6 +942,36 @@ var PersonalMetrics = struct {
 	Document: "document",
 }
 
+var QueryDependencies = struct {
+	gql.Table
+	ID               gql.Column[string]
+	Kind             gql.Column[string]
+	WorkID           gql.Column[string]
+	AccountID        gql.Column[string]
+	OwnerID          gql.Column[string]
+	OwnerRole        gql.Column[string]
+	Definition       gql.Column[string]
+	ScopeRevision    gql.Column[string]
+	CatalogRevision  gql.Column[string]
+	PlanJSON         gql.Column[string]
+	LastProbeAt      gql.Column[string]
+	LastProbeCrossed gql.Column[bool]
+}{
+	Table:            gql.Table{Name: "query_dependencies"},
+	ID:               "id",
+	Kind:             "kind",
+	WorkID:           "work_id",
+	AccountID:        "account_id",
+	OwnerID:          "owner_id",
+	OwnerRole:        "owner_role",
+	Definition:       "definition",
+	ScopeRevision:    "scope_revision",
+	CatalogRevision:  "catalog_revision",
+	PlanJSON:         "plan_json",
+	LastProbeAt:      "last_probe_at",
+	LastProbeCrossed: "last_probe_crossed",
+}
+
 var ReviewRules = struct {
 	gql.Table
 	ID        gql.Column[string]

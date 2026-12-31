@@ -829,6 +829,9 @@ func (h watchControlPlane) deleteWatch(ctx context.Context, root core.ManagedMut
 	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return nil, err
 	}
+	if existing["metric_json"] != nil {
+		s.removeDependencyPlan(ctx, metricWatchDependencyWork(existing))
+	}
 	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
 		return nil, err
 	}
