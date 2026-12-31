@@ -61,6 +61,8 @@ make gen      # Generate code (stringer, etc.)
 | Read past values | `.AsOf()` uses configured validity intervals. `.HistoryAt()` uses the audit journal for a currently visible row. |
 | Keep results current | `core.WithoutDataCache` for dynamic agent queries, `.Fresh()` for a fresh query, `.Live()` or `.SyncQuery()` for keyed lists, `ReadMutationEvents` with a durable checkpoint when every commit matters. Reuse [cache replay](serv/cache_mutation_events.go) for provisioned event sources. |
 
+For [metric watch edits](serv/metric_watch_history.go), keep runtime readings separate from the journal. Use `CheckRowMerge` when the combined edit must pass domain validation before the guarded save. Keep [archived documents](serv/document_archive.go) behind the owner and evidence checks. Include the active-row guard in private compiler writes, which bypass Core soft delete. Reuse [Inbox synchronization](serv/inbox_sync.go) for the authorized notification list and recheck membership before sending changes.
+
 Keep domain guarantees such as encrypted multi-table settings history, approval evidence across restarts and replay of external results. Core receipt replays acknowledge the commit and omit the original payload. For a missing reusable database operation, extend Core and test the affected dialects. Explain any necessary driver-specific exception at the call site. Verify scope, stale writes, rollback and replay as applicable.
 
 ### 1. Adding New SQL Features

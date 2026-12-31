@@ -60,3 +60,24 @@ func TestStoreDDLRejectsInvalidDefinitions(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreDDLJournalUsesPhysicalTableName(t *testing.T) {
+	ddl := []byte(`
+		type records { id: Bigint @id }
+		type _gj_revision_records
+			@foreignKey(columns:"id", table:"records", references:"id", onDelete:"cascade") {
+			change: Bigint @id
+			id: Bigint!
+		}
+	`)
+	for _, kind := range []string{"postgres", "sqlite", "mysql", "mariadb"} {
+		plans, err := CompileStoreDDL(kind, "tenant", ddl)
+		if err != nil || len(plans) != 2 {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		base, journal := plans[0], plans[1]
+		if journal.Physical != "_gj_revision_"+base.Physical || !strings.Contains(journal.Create, "REFERENCES "+base.Qualified) {
+			t.Errorf("%s: %s", kind, journal.Create)
+		}
+	}
+}

@@ -27,7 +27,7 @@ import (
 const (
 	threadStoreFields   = `id title profile status channel channel_ref active_run_id account_id owner_id owner_role last_message_at last_seen_at created_at updated_at`
 	messageStoreFields  = `id thread_id seq role content status run_id response_json account_id owner_id created_at`
-	runStoreFields      = `id thread_id label_scope status lease_until_ms replica tokens_in tokens_out llm_calls used_skills used_memories unverified_figures error account_id owner_id delegated_by run_as_id created_at updated_at finished_at`
+	runStoreFields      = `id thread_id label_scope status lease_until_ms replica tokens_in tokens_out total_tokens llm_calls used_skills used_memories unverified_figures error account_id owner_id delegated_by run_as_id created_at updated_at finished_at`
 	runEventStoreFields = `id run_id seq kind payload created_at`
 
 	maxThreadTitleBytes   = 200
@@ -619,16 +619,17 @@ func (s *graphjinService) runForCaller(ctx context.Context, runID string) (map[s
 
 func runAPIRow(row map[string]any) map[string]any {
 	return map[string]any{
-		"id":          stringMapValue(row, "id"),
-		"thread_id":   stringMapValue(row, "thread_id"),
-		"status":      stringMapValue(row, "status"),
-		"tokens_in":   int64MapValue(row, "tokens_in"),
-		"tokens_out":  int64MapValue(row, "tokens_out"),
-		"llm_calls":   int64MapValue(row, "llm_calls"),
-		"error":       stringMapValue(row, "error"),
-		"created_at":  stringMapValue(row, "created_at"),
-		"updated_at":  stringMapValue(row, "updated_at"),
-		"finished_at": stringMapValue(row, "finished_at"),
+		"id":           stringMapValue(row, "id"),
+		"thread_id":    stringMapValue(row, "thread_id"),
+		"status":       stringMapValue(row, "status"),
+		"tokens_in":    int64MapValue(row, "tokens_in"),
+		"tokens_out":   int64MapValue(row, "tokens_out"),
+		"total_tokens": int64MapValue(row, "total_tokens"),
+		"llm_calls":    int64MapValue(row, "llm_calls"),
+		"error":        stringMapValue(row, "error"),
+		"created_at":   stringMapValue(row, "created_at"),
+		"updated_at":   stringMapValue(row, "updated_at"),
+		"finished_at":  stringMapValue(row, "finished_at"),
 	}
 }
 

@@ -90,6 +90,18 @@ func TestDocumentFormActions(t *testing.T) {
 					t.Fatal("accepted invalid submission")
 				}
 			}
+			check := sub
+			check.Action = "form_access"
+			if access := run(check).(formAccess); !access.Allowed || len(access.Editable) != 1 || access.Editable[0] != "status" {
+				t.Fatal(access)
+			}
+			if _, err := s.documentCommand(f.scoped(t, f.reader), "", check); err == nil {
+				t.Fatal("cross-owner form access")
+			}
+			check.Submission = &documentSubmission{Block: "route", Values: map[string]any{"id": 999.0, "status": "held"}}
+			if access, err := s.documentCommand(ctx, "", check); err == nil && access.(formAccess).Allowed {
+				t.Fatal("missing row writable")
+			}
 			deny(f.scoped(t, f.reader))
 			deny(withAgentCaller(ctx))
 			values["status"] = "other"

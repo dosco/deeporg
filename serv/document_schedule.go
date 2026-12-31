@@ -27,11 +27,28 @@ var errScheduleChanged = errors.New("this schedule changed. Reopen the saved rep
 
 // The editor's version covers the schedule. Guard the row used to validate
 // it as well, including a replacement watch created under the same ID.
-func (s *graphjinService) updateReportSchedule(ctx context.Context, base, update map[string]any) ([]map[string]any, error) {
-	target := s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", base["id"])).
-		Require(gql.Eq("account_id", base["account_id"]), gql.Eq("owner_id", base["owner_id"]),
-			gql.Eq("created_at", base["created_at"]), gql.Eq("updated_at", base["updated_at"]))
-	rows, err := s.internalStoreRows(ctx, target.Update(update))
+func (s *graphjinService) saveReportSchedule(ctx context.Context, base, values map[string]any, v *documentView) ([]map[string]any, error) {
+	write := s.storeQuery("watches", watchStoreFields)
+	if base == nil {
+		write = write.Insert(values)
+	} else {
+		write = write.Where(gql.Eq("id", base["id"])).
+			Require(gql.Eq("account_id", base["account_id"]), gql.Eq("owner_id", base["owner_id"]),
+				gql.Eq("created_at", base["created_at"]), gql.Eq("updated_at", base["updated_at"])).
+			Update(values)
+	}
+	if v != nil {
+		// Core excludes archived heads from updates. If archive won after
+		// validation, this guard rolls back the watch too. An unchanged
+		// schedule can still be paused after losing document access.
+		a := v.Access
+		touch := s.storeQuery("documents", "id").ByID(gql.Bind(v.Document.ID)).
+			Require(gql.Eq("owner_id", a.owner), gql.Eq("account_id", workAccountID(ctx)),
+				gql.Eq("scope_key", a.scope), gql.Eq("access_version", a.version), gql.Eq("revision", v.Head)).
+			Update(gql.Values{"schedule_version": taskRandomHex()})
+		write = gql.ChangeSet(write, touch)
+	}
+	rows, err := s.internalStoreRows(ctx, write)
 	if errors.Is(err, core.ErrMatchCount) {
 		return nil, errScheduleChanged
 	}

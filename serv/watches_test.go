@@ -1522,9 +1522,19 @@ func TestStoredAgentEnrichmentDeliversTheRawEvent(t *testing.T) {
 		Update(map[string]any{"enrich_json": nullableJSONString(legacy)})); err != nil {
 		t.Fatalf("store legacy enrich_json: %v", err)
 	}
-	merged, err := mergeWatchRESTInput(ctx, svc, watchID, map[string]interface{}{"enabled": false})
-	if err != nil || stringFromAny(merged["enrich_json"]) != "" {
-		t.Fatalf("REST merge = %v err=%v, want the removed block dropped", merged["enrich_json"], err)
+	hs := &HttpService{}
+	hs.Store(svc)
+	req := httptest.NewRequest(http.MethodPatch, routeWatches+"/"+watchID, strings.NewReader(`{"enabled":false}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	hs.apiV1Watches(nil).ServeHTTP(rec, req)
+	var patched struct{ Data map[string]any }
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &patched) != nil || patched.Data["enabled"] != false || stringFromAny(patched.Data["enrich_json"]) != "" {
+		t.Fatalf("REST pause failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", watchID)).
+		Update(map[string]any{"enabled": true, "enrich_json": nullableJSONString(legacy)})); err != nil {
+		t.Fatal(err)
 	}
 	paused, err := newWatchControlPlane(svc).mutateRow(ctx, core.ManagedMutationRoot{
 		Table: watchesRootTable, Operation: "update",

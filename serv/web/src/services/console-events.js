@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@/lib/query";
 import { readEvents } from "./sse";
 
-// The stream carries only server-selected topic names. All data, including
-// the unified Inbox, still comes from the normal authorized HTTP reads.
+// This stream carries only server-selected topic names. The open Inbox
+// follows its own authorized list. Hints also refresh the HTTP fallback.
 const topics = {
   notifications: ["notifications", "notifications-count", "inbox-routine-report", "approval"],
   reviews: ["reviews", "routine-setup-review", "personal-metrics", "mrr-walkthrough"],

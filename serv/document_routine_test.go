@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,11 @@ func TestScheduledDocumentReport(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := stringMapValue(row, "id")
+			if test == "fresh" {
+				if _, err := s.documentCommand(ctx, "", documentCommand{Action: "archive", DocumentRef: ref}); !errors.Is(err, errDocumentInUse) {
+					t.Fatalf("scheduled document could be archived: %v", err)
+				}
+			}
 			toggle := func(enabled bool) error {
 				vars, _ := json.Marshal(map[string]any{"id": id, "enabled": enabled})
 				_, err := s.gj().GraphQL(ctx, `mutation Toggle($id: String!, $enabled: Boolean!) {

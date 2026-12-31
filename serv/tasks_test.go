@@ -223,6 +223,7 @@ func TestGuardedStoreOperations(t *testing.T) {
 
 	checkPrivateStoreActions(t, svc, ctx)
 	checkReportScheduleGuard(t, svc, ctx)
+	checkMetricDefinitionBackend(t, svc, ctx)
 }
 
 func TestTaskAgentTrailDedupesAndWarmStarts(t *testing.T) {

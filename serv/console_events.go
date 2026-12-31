@@ -40,6 +40,7 @@ type consoleAudience struct {
 	keys      map[string]string
 	access    map[int64]string
 	principal workspacePrincipal
+	notices   []inboxScope
 }
 
 func (a *consoleAudience) add(topic, account, owner string) {
@@ -66,6 +67,9 @@ func (s *graphjinService) consoleAudience(ctx context.Context, selected string) 
 		account := workAccountID(ctx)
 		a.work(account, owner)
 		a.add("notifications", account, owner)
+		if s.notificationsEnabled() && s.nativeSystemRootAccess(ctx, notificationsRootTable, systemActionRead) {
+			a.notices = append(a.notices, inboxScope{account: account, owner: owner})
+		}
 		if s.reviewAllowed(ctx, systemActionRead) {
 			a.add("reviews", account, "")
 		}
@@ -89,6 +93,7 @@ func (s *graphjinService) consoleAudience(ctx context.Context, selected string) 
 		a.access[m.ID] = workspaceKey(m.owner(), m.Role, m.Name, version)
 		if s.notificationsEnabled() && s.nativeSystemRootAccess(scoped, notificationsRootTable, systemActionRead) {
 			a.add("notifications", m.account(), m.owner())
+			a.notices = append(a.notices, inboxScope{account: m.account(), owner: m.owner(), name: m.Name})
 		}
 		if s.reviewAllowed(scoped, systemActionRead) {
 			a.add("reviews", m.account(), "")

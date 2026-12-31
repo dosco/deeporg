@@ -21,11 +21,11 @@ const (
 )
 
 type documentAccess struct {
-	Collaborative                  bool   `json:"collaborative,omitempty"`
-	Role                           string `json:"role"`
-	From                           int64  `json:"from_revision"`
-	Grant                          string `json:"grant,omitempty"`
-	owner, scope, version, capture string
+	Collaborative                                   bool   `json:"collaborative,omitempty"`
+	Role                                            string `json:"role"`
+	From                                            int64  `json:"from_revision"`
+	Grant                                           string `json:"grant,omitempty"`
+	owner, scope, version, capture, scheduleVersion string
 }
 
 func (a documentAccess) editable() bool { return a.Role == docOwner || a.Role == docEditor }
@@ -59,12 +59,12 @@ func (s *graphjinService) documentAccessFor(ctx context.Context, ns, id string) 
 	}
 	account := workAccountID(ctx)
 	who, _ := artifactUserID(ctx)
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("documents", "id owner_id revision scope_key access_version").Where(gql.Eq("id", id), gql.Eq("account_id", account)).Limit(1))
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("documents", "id owner_id revision scope_key access_version schedule_version").Where(gql.Eq("id", id), gql.Eq("account_id", account)).Limit(1))
 	if err != nil || len(rows) != 1 || stringMapValue(rows[0], "id") != id {
 		return none, 0, errDocumentAccess
 	}
 	h := rows[0]
-	a := documentAccess{Role: docOwner, From: 1, owner: stringMapValue(h, "owner_id"), scope: stringMapValue(h, "scope_key"), version: stringMapValue(h, "access_version")}
+	a := documentAccess{Role: docOwner, From: 1, owner: stringMapValue(h, "owner_id"), scope: stringMapValue(h, "scope_key"), version: stringMapValue(h, "access_version"), scheduleVersion: stringMapValue(h, "schedule_version")}
 	head := int64MapValue(h, "revision")
 	a.Collaborative = a.version != ""
 	if a.owner == who {
@@ -157,7 +157,7 @@ func (s *graphjinService) documentAudience(ctx context.Context, id, owner, versi
 }
 
 var changeDocumentAccess = mustStoreDocument(gql.From(docCols).
-	Where(docCols.ID.EqParam("v2"), docCols.AccountID.EqParam("v3"), docCols.OwnerID.EqParam("v4"), docCols.ScopeKey.EqParam("v5"), docCols.Revision.EqParam("v6"), docCols.AccessVersion.EqParam("v7")).
+	Where(docCols.ID.EqParam("v2"), docCols.AccountID.EqParam("v3"), docCols.OwnerID.EqParam("v4"), docCols.ScopeKey.EqParam("v5"), docCols.Revision.EqParam("v6"), docCols.AccessVersion.EqParam("v7"), docCols.Archived.EqParam("v8")).
 	Update(storeBindings(docCols.AccessVersion)).Returning("affected_rows"))
 
 func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c documentCommand) (documentAudience, error) {
@@ -232,7 +232,7 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 	err = storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
 		ctx := withStoreTx(ctx, tx)
 		err := storeStatement(kind, schema, changeDocumentAccess).ExecRevision(ctx, tx,
-			version, c.ID, account, a.owner, a.scope, head, a.version)
+			version, c.ID, account, a.owner, a.scope, head, a.version, false)
 		if errors.Is(err, core.ErrRevisionConflict) {
 			return errDocumentConflict
 		}

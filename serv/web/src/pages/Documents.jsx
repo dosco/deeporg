@@ -39,6 +39,10 @@ export function DocumentDirectory({writable,onOpen}) {
   const [query,setQuery]=useState("");
   const [filter,setFilter]=useState("All");
   const [sort,setSort]=useState("Recent");
+  const archived = filter === "Archived";
+  const [pages,setPages]=useState([]);
+  const [next,setNext]=useState("");
+  const [moving,setMoving]=useState("");
   const [refresh,setRefresh]=useState(0);
   const [error,setError]=useState("");
   const [table,setTable]=useState(false);
@@ -49,13 +53,34 @@ export function DocumentDirectory({writable,onOpen}) {
   useEffect(()=>{
     const ac=new AbortController();
     setError("");
-    requestDocument(null,ac.signal).then(data=>{
-      if (!ac.signal.aborted) setRows(data || []);
+    setRows(null);
+    setNext("");
+    requestDocument(archived ? {action:"archived", id:pages.at(-1) || ""} : null,ac.signal).then(data=>{
+      if (!ac.signal.aborted) {
+        setRows((archived ? data.documents : data) || []);
+        setNext(archived ? data.next : "");
+      }
     }).catch(e=>{if(!ac.signal.aborted){setRows(null);setError(e.message);}});
     const reload=()=>{setRows(null);setRefresh(n=>n+1);};
     window.addEventListener("focus",reload);
     return ()=>{ac.abort();window.removeEventListener("focus",reload);};
-  },[refresh]);
+  },[refresh,archived,pages]);
+
+  function changeFilter(value) {
+    if ((value==="Archived")!==archived) {setRows(null);setPages([]);}
+    setFilter(value);
+  }
+
+  async function move(doc) {
+    if (moving) return;
+    setMoving(doc.id);
+    setError("");
+    try {
+      await requestDocument({action:archived ? "unarchive" : "archive",id:doc.id,revision:doc.revision});
+      setRefresh(n=>n+1);
+    } catch (e) {setError(e.message);}
+    finally {setMoving("");}
+  }
 
   async function create(e) {
     e.preventDefault();
@@ -72,7 +97,7 @@ export function DocumentDirectory({writable,onOpen}) {
     } catch(e) {if (!ac.signal.aborted) setError(e.message);}
     finally {if (!ac.signal.aborted) setSaving(false);}
   }
-  const items=(rows || []).filter(d=> (filter==="All" || (filter==="Mine" && d.role==="owner") ||
+  const items=(rows || []).filter(d=> (archived || filter==="All" || (filter==="Mine" && d.role==="owner") ||
     (filter==="Shared with me" && d.role!=="owner") || (filter==="With policy" && d.maintained)) &&
     (d.title+" "+d.kind).toLowerCase().includes(query.trim().toLowerCase()));
   if(sort==="Title") items.sort((a,b)=>a.title.localeCompare(b.title));
@@ -93,8 +118,8 @@ export function DocumentDirectory({writable,onOpen}) {
         <Button variant="ghost" type="button" disabled={saving} onClick={()=>setCreating(false)}>Cancel</Button></div>
     </form>}
     <div className="doc-filters">
-      <FilterChips label="Filter documents" className="doc-tabs" value={filter} onChange={setFilter}
-        options={["All","Mine","Shared with me","With policy"].map(label => ({ label, value: label }))} />
+      <FilterChips label="Filter documents" className="doc-tabs" value={filter} onChange={changeFilter}
+        options={["All","Mine","Shared with me","With policy","Archived"].map(label => ({ label, value: label }))} />
       <SearchField className="doc-search" placeholder="Search" aria-label="Search recent documents" value={query} onChange={e=>setQuery(e.target.value)} />
       <Select value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort documents">
         <option value="Recent">Recent</option>
@@ -106,23 +131,33 @@ export function DocumentDirectory({writable,onOpen}) {
     {!rows && !error && <p role="status">Loading documents…</p>}
     {rows && (items.length ? <>
       <div className="doc-list">
-        <div className="doc-row doc-labels"><span>Document</span><span>Access</span><span>Version</span><span>Updated</span></div>
+        <div className="doc-item"><div className="doc-row doc-labels"><span>Document</span><span>Access</span><span>Version</span><span>Updated</span></div></div>
         {items.map(d=>{
           const [name,Icon]=kinds[d.kind] || kinds.document;
           const params=new URLSearchParams(d.capture ? {id:d.id,revision:d.revision,capture:d.capture} : {id:d.id});
-          return <Link key={d.id} className="doc-row" to={"/user/documents?"+params}>
+          const Row = archived ? "div" : Link;
+          const verb = archived ? "Restore" : "Archive";
+          return <div className="doc-item" key={d.id}>
+            <Row className="doc-row" {...(!archived && {to:"/user/documents?"+params})}>
             <div className="doc-name"><span className="doc-icon" data-kind={d.kind}><Icon size={20}/></span>
               <div><strong>{d.title}</strong><small>{name}{!!d.blocks && (" · "+d.blocks)+(d.blocks===1 ? " block" : " blocks")}
                 {d.maintained && <span className="doc-policy"><Bot size={14}/> Policy set</span>}</small></div></div>
             <span>{accessLabel[d.role] || "Owner"}</span><span>Rev. {d.revision}</span>
             <time dateTime={d.updated_at}>{d.updated_at ? new Date(d.updated_at).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}) : "—"}</time>
-            <ChevronRight size={16}/>
-          </Link>;
+            {!archived && <ChevronRight size={16}/>}
+          </Row>
+          {writable && d.role==="owner" && !d.maintained && <Button type="button" size="sm" variant="ghost" aria-label={verb+" "+d.title}
+            disabled={!!moving} onClick={()=>move(d)}>{moving===d.id ? "Saving…" : verb}</Button>}
+          </div>;
         })}
       </div>
-      <p className="doc-count">{items.length} recent {items.length===1?"document":"documents"} · Up to 50 of yours and 50 shared with you</p>
-    </> : <div className="doc-empty"><BookOpenText size={34}/><h2>{rows.length ? "No matching documents" : "Your documents will appear here"}</h2>
-      {rows.length ? <Button variant="outline" onClick={()=>{setQuery("");setFilter("All");}}>Clear filters</Button> :
-        <p>Ask the agent to create a report, spreadsheet or form in a private chat.</p>}</div>)}
+      {!archived && <p className="doc-count">{items.length} recent {items.length===1?"document":"documents"} · Up to 50 of yours and 50 shared with you</p>}
+    </> : <div className="doc-empty"><BookOpenText size={34}/><h2>{rows.length ? "No matching documents" : archived ? "No archived documents on this page" : "Your documents will appear here"}</h2>
+      {rows.length ? <Button variant="outline" onClick={()=>{setQuery("");changeFilter("All");}}>Clear filters</Button> :
+        !archived && <p>Ask the agent to create a report, spreadsheet or form in a private chat.</p>}</div>)}
+    {archived && <div className="doc-actions">
+      {pages.length>0 && <Button variant="outline" onClick={()=>setPages(p=>p.slice(0,-1))}>Previous</Button>}
+      {next && <Button variant="outline" onClick={()=>setPages(p=>[...p,next])}>Next</Button>}
+    </div>}
   </section>;
 }

@@ -34,7 +34,7 @@ mutation UndoEdit($id: ID!, $seen: String!) {
 
 Undo is a new conditional update. It restores the recorded fields and issues a fresh token. It requires the current write permissions, the same account scope and history configuration, and the revision produced by the change being undone. A stale revision, a missing row, or a row excluded by the write filter produces `core.ErrRevisionConflict` and the GraphQL error code `PRECONDITION_FAILED`. A database or history failure returns its own error.
 
-The Go fluent builder provides `ByID(...).IfRevision(...).Update(...)` and `ByID(...).Undo(...)`. For a snapshot, use `query @history(revision: $seen)` or `History(seen)`. To apply a nonoverlapping edit, use `mutation @merge(base: $seen)` or `MergeFrom(seen)`. Embeddings can also use `ReadRowRevision` and `MergeRow` directly. [Core data features](DATA_FEATURES.md)
+The Go fluent builder provides `ByID(...).IfRevision(...).Update(...)` and `ByID(...).Undo(...)`. For a snapshot, use `query @history(revision: $seen)` or `History(seen)`. To apply a nonoverlapping edit, use `mutation @merge(base: $seen)` or `MergeFrom(seen)`. Go hosts can also use `ReadRowRevision` and `MergeRow` directly. If the host must validate a combined record before writing, use `CheckRowMerge` with the sparse patch and any groups of related fields. It checks for overlap and returns the current token without writing. Validate the merged fields against that exact head, then use the token in `IfRevision` when saving. A concurrent change invalidates the write. [Core data features](DATA_FEATURES.md)
 
 ## Preparing a source
 

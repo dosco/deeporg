@@ -55,8 +55,8 @@ func consoleOperations() map[string]gql.Query {
 	tasks := gql.From("gj_task").Select(strings.Fields("id goal status outcome snapshot_json verify_json verify_status verify_after verify_attempts owner_ref account_ref last_entry_at created_at updated_at closed_at"))
 	watches := gql.From("gj_watch")
 	watchList := watches.OrderBy(gql.Desc("updated_at")).Limit(100).
-		Select(strings.Fields("id name task_id description query lifecycle status approval enabled last_fired_at last_error failure_count delivery_json schedule next_fire_at metric metric_state routine_thread_id evidence_json created_at updated_at edit_revision"))
-	metricWatchFields := strings.Fields("id name query schedule next_fire_at metric metric_state delivery_json status enabled last_error last_fired_at edit_revision")
+		Select(strings.Fields("id name task_id description query lifecycle status approval enabled last_fired_at last_error failure_count delivery_json schedule next_fire_at metric metric_state routine_thread_id evidence_json created_at updated_at edit_revision definition_revision"))
+	metricWatchFields := strings.Fields("id name query schedule next_fire_at metric metric_state delivery_json status enabled last_error last_fired_at edit_revision definition_revision")
 	watchEvents := fixedFilter(gql.From("gj_watch_event"), "seen", "eq", false).
 		OrderBy(gql.Desc("created_at")).Limit(100).Select(strings.Fields("id watch_id data_hash data_json data_truncated evidence_json delivery_status delivery_attempts delivery_json receipt_json enrichment_json seen seen_at snoozed_until created_at updated_at"))
 	annotationFields := strings.Fields("id kind target_ref content tier catalog_revision task_id author_ref approved_ref approved_at revision created_at updated_at")
@@ -69,9 +69,9 @@ func consoleOperations() map[string]gql.Query {
 		"fetchThreadBefore": gql.Roots(threadHead, messages.Where(gql.Lt("seq", gql.Param("before")))),
 		"updateThread":      thread.Where(byID).Update(input),
 		"fetchRunAudit": runs.Where(gql.Eq("thread_id", gql.Param("thread")), gql.Eq("id", gql.Param("run"))).
-			Select("id", "status", "execution_audit").Named("RunSources"),
+			Select("id", "status", "total_tokens", "execution_audit").Named("RunSources"),
 		"runsForThread": runs.Where(gql.Eq("thread_id", gql.Param("id"))).
-			Select(strings.Fields("id status tokens_in tokens_out llm_calls used_skills used_memories unverified_figures created_at finished_at")),
+			Select(strings.Fields("id status tokens_in tokens_out total_tokens llm_calls used_skills used_memories unverified_figures created_at finished_at")),
 		"sendFeedback":     artifacts.Insert(input).Returning("id"),
 		"listArtifacts":    artifacts.Where(gql.Eq("kind", gql.Param("kind"))).OrderBy(gql.Asc("name")).Select(artifactFields),
 		"insertArtifact":   artifacts.Insert(input).Returning(artifactFields),

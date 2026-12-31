@@ -1,5 +1,5 @@
 import * as operations from "./operations.generated";
-import { graphqlRequest } from "./graphql";
+import { fetchJSON, graphqlRequest } from "./graphql";
 
 export const weekDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -75,14 +75,29 @@ export async function loadMetricWatch(id) {
 // Watches are keyed by owner and name, so saving an existing name updates it.
 // A prompt or an agent makes it a routine; with an agent, the answer lands in
 // that agent's home thread.
-export async function saveMetricWatch({ id, name, query, schedule, metric, prompt, profile, editRevision }) {
+export async function saveMetricWatch({ id, name, query, schedule, metric, prompt, profile, editRevision, mergeFrom, changed }) {
   let delivery = { kind: "inbox" };
   if (prompt?.trim() || profile) {
     delivery = { kind: "agent" };
     if (prompt?.trim()) delivery.prompt = prompt.trim();
     if (profile) delivery.profile = profile;
   }
-  return saveWatch(id, { name, query, schedule, metric, delivery_json: delivery, edit_revision: editRevision });
+  const input = { name, query, schedule, metric, delivery_json: delivery, edit_revision: editRevision };
+  if (id && changed && mergeFrom) {
+    for (const key of ["query", "schedule", "metric", "delivery_json"]) {
+      if (!changed.includes(key)) delete input[key];
+    }
+    input.merge_from = mergeFrom;
+  }
+  return saveWatch(id, input);
+}
+
+export function metricWatchHistory(id, signal) {
+  return fetchJSON("/api/v1/watches/" + encodeURIComponent(id) + "/history", { signal });
+}
+
+export function undoMetricWatch(id, history) {
+  return saveWatch(id, { edit_revision: history.edit_revision, undo_revision: history.definition_revision });
 }
 
 export function scheduleDocumentReport(report, schedule, action) {

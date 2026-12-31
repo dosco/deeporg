@@ -368,6 +368,10 @@ func (s1 *HttpService) workspaceInboxHTTP(ah auth.HandlerFunc) http.Handler {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		if r.URL.Path == routeUnifiedNotifications && isSSERequest(r) && r.URL.Query().Get("sync") == "1" {
+			s.streamInboxList(ctx, w)
+			return
+		}
 		p, memberships, err := s.workspaceMemberships(ctx)
 		if err != nil {
 			workspaceError(w, http.StatusServiceUnavailable, "account membership could not be verified")

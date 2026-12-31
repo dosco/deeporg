@@ -46,11 +46,11 @@ func checkReportScheduleGuard(t *testing.T, s *graphjinService, ctx context.Cont
 		t.Fatal("read schedule", err)
 	}
 	update := map[string]any{"schedule_tz": "America/Vancouver", "updated_at": "2025-02-02T00:00:00Z"}
-	if _, err = s.updateReportSchedule(ctx, base, update); err != nil {
+	if _, err = s.saveReportSchedule(ctx, base, update, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Even if another editor chose identical values, we lost the claim.
-	if _, err = s.updateReportSchedule(ctx, base, update); !errors.Is(err, errScheduleChanged) {
+	if _, err = s.saveReportSchedule(ctx, base, update, nil); !errors.Is(err, errScheduleChanged) {
 		t.Fatalf("stale schedule save: %v", err)
 	}
 }

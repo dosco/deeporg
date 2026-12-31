@@ -17,7 +17,7 @@ import (
 
 var docCols = storecols.Documents
 var advanceDocument = mustStoreDocument(gql.From(docCols).
-	Where(docCols.ID.EqParam("v3"), docCols.Revision.EqParam("v4"), docCols.AccountID.EqParam("v5"), docCols.OwnerID.EqParam("v6"), docCols.ScopeKey.EqParam("v7"), docCols.AccessVersion.EqParam("v8")).
+	Where(docCols.ID.EqParam("v3"), docCols.Revision.EqParam("v4"), docCols.AccountID.EqParam("v5"), docCols.OwnerID.EqParam("v6"), docCols.ScopeKey.EqParam("v7"), docCols.AccessVersion.EqParam("v8"), docCols.Archived.EqParam("v9")).
 	Update(storeBindings(docCols.Revision, docCols.UpdatedAt)).Returning("affected_rows"))
 
 type documentSummary struct {
@@ -60,9 +60,17 @@ func (s *graphjinService) listDocuments(ctx context.Context, ns string) ([]docum
 	if err != nil {
 		return nil, err
 	}
+	out, err := s.summarizeHeads(ctx, heads)
+	if err != nil {
+		return nil, err
+	}
+	return s.appendSharedDocuments(ctx, ns, out)
+}
+
+func (s *graphjinService) summarizeHeads(ctx context.Context, heads []map[string]any) ([]documentSummary, error) {
 	out := []documentSummary{}
 	if len(heads) == 0 {
-		return s.appendSharedDocuments(ctx, ns, out)
+		return out, nil
 	}
 	// Resolve the page in one batch. Never put private titles on the head.
 	keys := make([]string, len(heads))
@@ -89,7 +97,7 @@ func (s *graphjinService) listDocuments(ctx context.Context, ns string) ([]docum
 	if !core.SourceAccessStillCurrent(ctx) {
 		return nil, errDocumentAccess
 	}
-	return s.appendSharedDocuments(ctx, ns, out)
+	return out, nil
 }
 
 func (s *graphjinService) appendSharedDocuments(ctx context.Context, ns string, out []documentSummary) ([]documentSummary, error) {
@@ -291,7 +299,7 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 		} else {
 			schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 			err := storeStatement(kind, schema, advanceDocument).ExecRevision(ctx, tx,
-				d.Revision, time.Now().UTC(), d.ID, d.Revision-1, account, owner, scope, v.Access.version)
+				d.Revision, time.Now().UTC(), d.ID, d.Revision-1, account, owner, scope, v.Access.version, false)
 			if errors.Is(err, core.ErrRevisionConflict) {
 				return errDocumentConflict
 			}

@@ -111,7 +111,7 @@ func (s *graphjinService) rollingReport(ctx context.Context, ns string, template
 // its definition was last edited years ago. This conditional update locks
 // the expected head for the capture transaction without advancing it.
 var touchReport = mustStoreDocument(gql.From(docCols).
-	Where(docCols.ID.EqParam("v2"), docCols.AccountID.EqParam("v3"), docCols.OwnerID.EqParam("v4"), docCols.ScopeKey.EqParam("v5"), docCols.Revision.EqParam("v6")).
+	Where(docCols.ID.EqParam("v2"), docCols.AccountID.EqParam("v3"), docCols.OwnerID.EqParam("v4"), docCols.ScopeKey.EqParam("v5"), docCols.Revision.EqParam("v6"), docCols.Archived.EqParam("v7")).
 	Update(storeBindings(docCols.UpdatedAt)).Returning("affected_rows"))
 
 // Join the journal checkpoint when present. Commit activity and all new
@@ -132,7 +132,7 @@ func (s *graphjinService) commitReport(ctx context.Context, ns string, before, a
 	write := func(tx *sql.Tx) error {
 		ctx := withAccessTx(withStoreTx(ctx, tx), db, tx)
 		schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-		res, err := storeStatement(kind, schema, touchReport).Exec(ctx, tx, time.Now().UTC(), ref.ID, workAccountID(ctx), owner, s.documentScope(ctx, ns), expectedHead)
+		res, err := storeStatement(kind, schema, touchReport).Exec(ctx, tx, time.Now().UTC(), ref.ID, workAccountID(ctx), owner, s.documentScope(ctx, ns), expectedHead, false)
 		if err != nil {
 			return err
 		}

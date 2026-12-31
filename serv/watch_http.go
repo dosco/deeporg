@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,6 +37,19 @@ func (s1 *HttpService) apiV1Watches(ns *string) http.Handler {
 			return
 		}
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/history"):
+			w.Header().Set("Cache-Control", "private, no-store")
+			id := strings.TrimPrefix(strings.TrimSuffix(path, "/history"), "/")
+			result, err := s.metricHistory(ctx, id)
+			if err != nil {
+				if errors.Is(err, core.ErrRevisionHistoryUnavailable) {
+					http.NotFound(w, r)
+					return
+				}
+				renderErr(w, err)
+				return
+			}
+			writeJSONStatus(w, http.StatusOK, result)
 		case r.Method == http.MethodGet && (path == "" || path == "/"):
 			rows, err := cp.watchRows(ctx)
 			if err != nil {
@@ -63,12 +77,24 @@ func (s1 *HttpService) apiV1Watches(ns *string) http.Handler {
 				renderErr(w, err)
 				return
 			}
-			row, err := mergeWatchRESTInput(ctx, s, id, input)
-			if err != nil {
-				renderErr(w, err)
+			if !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionUpdate) || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) {
+				workspaceError(w, http.StatusForbidden, "Watch access unavailable")
 				return
 			}
-			out, err := cp.upsertWatch(ctx, core.ManagedMutationRoot{Operation: "update", Input: row})
+			// Preserve the sparse patch and bind its target to the URL. In
+			// particular, never supply approval or synthesize edited fields.
+			if id == "" || strings.Contains(id, "/") || input["id"] != nil && input["id"] != id {
+				workspaceError(w, http.StatusBadRequest, "Invalid watch ID")
+				return
+			}
+			delete(input, "id")
+			out, err := cp.upsertWatch(ctx, core.ManagedMutationRoot{
+				Table: watchesRootTable, Operation: "update", Where: map[string]any{"id": id}, Input: input,
+			})
+			if errors.Is(err, core.ErrRevisionConflict) {
+				workspaceError(w, http.StatusConflict, "This watch changed. Reload it before saving.")
+				return
+			}
 			if err != nil {
 				renderErr(w, err)
 				return
@@ -155,48 +181,6 @@ func filterWatchRESTRows(rows []map[string]any, r *http.Request) []map[string]an
 		out = append(out, row)
 	}
 	return out
-}
-
-func mergeWatchRESTInput(ctx context.Context, s *graphjinService, id string, input map[string]interface{}) (map[string]interface{}, error) {
-	if strings.TrimSpace(id) == "" {
-		return nil, fmt.Errorf("watch id is required")
-	}
-	existing, err := s.internalWatchStoreRow(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if existing == nil {
-		return nil, fmt.Errorf("watch not found")
-	}
-	ownerID, ok := artifactUserID(ctx)
-	if !ok {
-		return nil, fmt.Errorf("gj_watch write requires user identity")
-	}
-	if !s.workOwnerAllowed(ctx, existing, ownerID) {
-		return nil, fmt.Errorf("gj_watch write denied")
-	}
-	merged := map[string]interface{}{
-		"id":               id,
-		"name":             stringMapValue(existing, "name"),
-		"description":      stringMapValue(existing, "description"),
-		"query":            stringMapValue(existing, "query"),
-		"saved_query_name": stringMapValue(existing, "saved_query_name"),
-		"variables_json":   jsonMapString(existing, "variables_json"),
-		"condition_js":     stringMapValue(existing, "condition_js"),
-		"delivery_json":    jsonMapString(existing, "delivery_json"),
-		"enrich_json":      carriedWatchEnrichJSON(jsonMapString(existing, "enrich_json")),
-		"schedule":         watchScheduleProjection(existing),
-		"lifecycle":        watchLifecycle(stringMapValue(existing, "lifecycle")),
-		"lease_expires_at": stringMapValue(existing, "lease_expires_at"),
-		"status":           watchStatus(stringMapValue(existing, "status")),
-		"approval":         watchApproval(stringMapValue(existing, "approval")),
-		"enabled":          boolMapValue(existing, "enabled"),
-	}
-	for k, v := range input {
-		merged[k] = v
-	}
-	merged["id"] = id
-	return merged, nil
 }
 
 func readJSONMap(r *http.Request) (map[string]interface{}, error) {

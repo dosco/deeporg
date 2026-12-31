@@ -70,6 +70,8 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	var v documentView
 	var err error
 	switch c.Action {
+	case "archived", "archive", "unarchive":
+		return s.documentArchive(ctx, ns, c)
 	case "access", "share", "revoke":
 		return s.manageDocumentShares(ctx, ns, c)
 	}
@@ -84,7 +86,7 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	if (c.Inputs != nil || c.Period != nil) && c.Action != "live" && c.Action != "change" && c.Action != "capture" && c.Action != "page" {
 		return nil, errors.New("unexpected document inputs")
 	}
-	if (c.Action == "page") != (c.Page != nil) || (c.Action == "submit") != (c.Submission != nil) {
+	if (c.Action == "page") != (c.Page != nil) || (c.Action == "submit" || c.Action == "form_access") != (c.Submission != nil) {
 		return nil, errors.New("invalid submission")
 	}
 	if c.Action == "submit" {
@@ -113,6 +115,11 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 	}
 	switch c.Action {
+	case "form_access":
+		if isAgentCaller(ctx) || v.Head != c.Revision || c.Revision <= 0 || !v.Access.editable() {
+			return nil, errDocumentAccess
+		}
+		return s.documentFormContract(ctx, ns, v, c.Submission)
 	case "file":
 		return s.readDocumentFile(ctx, v, c)
 	case "person":
@@ -305,7 +312,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 				fail(400, "Invalid document request")
 				return
 			}
-			if (cmd.Action == "person" || cmd.Action == "replay" || cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
+			if (cmd.Action == "archive" || cmd.Action == "unarchive" || cmd.Action == "person" || cmd.Action == "replay" || cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "form_access" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
 				fail(403, errDocumentAccess.Error())
 				return
 			}
@@ -330,7 +337,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 			fail(404, errDocumentAccess.Error())
 		case errors.Is(err, errDocumentConflict):
 			fail(409, errDocumentConflict.Error())
-		case errors.Is(err, errDocumentFile), errors.Is(err, errReportInputs), errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
+		case errors.Is(err, errDocumentInUse), errors.Is(err, errDocumentFile), errors.Is(err, errReportInputs), errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
 			fail(422, err.Error())
 		case errors.Is(err, errDocumentRead):
 			fail(422, errDocumentRead.Error())
