@@ -3,7 +3,7 @@ module github.com/dosco/graphjin/auth/v4
 go 1.25.0
 
 require (
-	github.com/dosco/graphjin/core/v4 v4.0.19
+	github.com/dosco/graphjin/core/v4 v4.0.20
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/lestrrat-go/jwx v1.2.31
 	github.com/stretchr/testify v1.11.1
