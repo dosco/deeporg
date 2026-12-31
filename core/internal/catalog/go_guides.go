@@ -29,7 +29,29 @@ result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, run)`}
 		},
 		Outcome: "Completed lists confirmed steps, including earlier attempts. InspectGoalRun never runs a step. Verified requires a fresh final read.",
 		Limits:  []string{"ClaimWithRun is an application callback. Supply the original caller, namespace and approval deadline. After expiry use inspection only.", "Keep the run on ErrGoalRecovery or an uncertain commit. Never create missing receipts. A changed plan needs a new review."},
-		Related: []string{"go:review_goal", "language:directive.goal", "language:directive.recover"},
+		Related: []string{"go:review_goal", "go:repair_goal", "language:directive.goal", "language:directive.recover"},
+	},
+	{
+		GuideSummary: GuideSummary{"go:repair_goal", "Repair a stale goal", "Compare a revised route with the uncommitted steps of a receipt-backed approval after the data changes."},
+		Language:     "go", Summary: "PlanGoalRepair verifies the original receipts and proposes the cheapest remaining route that excludes committed actions on the same target. Show the changes to the owner. PrepareGoalRepair requires a separate approval.",
+		Examples: []GuideExample{
+			{Code: `repair, err := engine.PlanGoalRepair(ctx, stored.Query, stored.Variables,
+    rc, stored.Run)
+if err != nil { return err }
+if repair.Status == "review" {
+    return approvals.RequestReview(ctx, stored.ID, repair)
+}`},
+			{Code: `next, err := engine.PrepareGoalRepair(ctx, stored.Query, stored.Variables,
+    rc, stored.Run, decision.Fingerprint, decision.ID)
+if err != nil { return err }
+if err := approvals.ReplaceAndClaim(ctx, stored.ID, decision.ID, next); err != nil {
+    return err
+}
+result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, next)`},
+		},
+		Outcome: "Completed lists confirmed commits. Removed and Added use one-based positions in the original and proposed plans. Only review supplies a new fingerprint. Resume the original run only for resume and a valid approval.",
+		Limits:  []string{"Trusted Go hosts only. RequestReview and ReplaceAndClaim are application callbacks. Serialize the decision, retire the predecessor and claim the new run atomically.", "Stop on uncertain receipts. Never infer a commit from current values. Repair cannot deduplicate external effects."},
+		Related: []string{"go:recover_goal", "go:review_goal", "language:directive.goal"},
 	},
 	{
 		GuideSummary: GuideSummary{"go:planning", "Deterministic goal planning", "Choose the cheapest sequence of allowed actions to reach a goal without making any writes."},
