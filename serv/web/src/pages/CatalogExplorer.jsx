@@ -1,3 +1,4 @@
+import * as operations from "../services/operations.generated";
 import { RowButton } from "@/components/ui/button";
 import React, { useMemo, useState } from "react";
 import BusinessDefinitions from "./BusinessDefinitions";
@@ -11,12 +12,6 @@ import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Wayp
 
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField, StatusPill } from "../components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-
-const catalogQuery = (workflowsOnly, byId = false) => `query CatalogExplorer${byId ? "($id: String!)" : ""} {
-  items: gj_catalog(where: { ${byId ? "id: { eq: $id }," : ""} kind: ${workflowsOnly ? '{ eq: "workflow" }' : '{ in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] }'} }, order_by: { kind: asc }, limit: 240) {
-    id kind name title summary database_name schema_name table_name column_name source source_kind risk_level confidence sensitive sensitivity enabled capability_kind details_json evidence_json examples_json safety_json edges_json graphql_query graphql_mutation updated_at
-  }
-}`;
 
 const kinds = ["all", "database", "table", "column", "relationship", "system_capability", "capability", "workflow", "help"];
 
@@ -57,7 +52,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
   const identity = operatorIdentityKey(operator);
   const { data, isLoading, error } = useQuery({
     queryKey: ["catalog-explorer", identity, initialKind],
-    queryFn: () => graphqlRequest(catalogQuery(initialKind === "workflow"), {}, operator.accountId),
+    queryFn: () => graphqlRequest(initialKind === "workflow" ? operations.exploreWorkflows : operations.exploreCatalog, {}, operator.accountId),
     staleTime: 60000,
   });
   const items = error ? [] : data?.data?.items || [];
@@ -66,7 +61,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
   // A quality finding may refer to a table outside the first catalog page.
   const remote = useQuery({
     queryKey: ["catalog-explorer", identity, "card", selectedId],
-    queryFn: () => graphqlRequest(catalogQuery(false, true), { id: selectedId }, operator.accountId),
+    queryFn: () => graphqlRequest(operations.catalogItem, { id: selectedId }, operator.accountId),
     enabled: Boolean(selectedId && !localCard), retry: false, staleTime: 0,
   });
   const selected = localCard || (selectedId && !remote.error && remote.data?.data?.items?.find(item => item.id === selectedId));

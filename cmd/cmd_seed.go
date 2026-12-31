@@ -13,6 +13,7 @@ import (
 
 	"github.com/dop251/goja"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 type sourceSeedFile struct {
@@ -49,6 +50,8 @@ type seedJSContext struct {
 	DB         *sql.DB
 	Source     string
 	ConfigPath string
+	store      *core.StoreCompiler
+	inspected  bool
 }
 
 // The file selects the only connection. An option may confirm that name,
@@ -97,7 +100,7 @@ func compileAndRunJSWithContext(seed string, seedCtx seedJSContext) error {
 	}
 
 	seedInsertFn := func(table string, rows interface{}, opt map[string]string) (int64, error) {
-		return seedInsertRows(seedCtx, table, rows, opt)
+		return seedInsertRows(&seedCtx, table, rows, opt)
 	}
 
 	vm := goja.New()
@@ -117,7 +120,7 @@ func compileAndRunJSWithContext(seed string, seedCtx seedJSContext) error {
 	return err
 }
 
-func seedInsertRows(seedCtx seedJSContext, table string, rows interface{}, opt map[string]string) (int64, error) {
+func seedInsertRows(seedCtx *seedJSContext, table string, rows interface{}, opt map[string]string) (int64, error) {
 	if err := seedCtx.checkSource(opt); err != nil {
 		return 0, err
 	}
@@ -140,6 +143,39 @@ func seedInsertRows(seedCtx seedJSContext, table string, rows interface{}, opt m
 		return 0, nil
 	}
 
+	switch dbType {
+	case "postgres", "postgresql", "sqlite", "sqlite3", "mysql", "mariadb":
+		ctx := context.Background()
+		if !seedCtx.inspected {
+			seedCtx.inspected = true
+			kind := dbType
+			switch kind {
+			case "postgresql":
+				kind = "postgres"
+			case "sqlite3":
+				kind = "sqlite"
+			}
+			seedCtx.store, _ = core.InspectStoreCompiler(ctx, seedCtx.DB, kind, "")
+		}
+		if seedCtx.store != nil {
+			columns := make([]any, len(cols))
+			for i, col := range cols {
+				columns[i] = col
+			}
+			document, err := gql.Rows(table).InsertBatch(1, columns...).Build()
+			if err == nil {
+				stmt := seedCtx.store.PrepareDocument(document)
+				if stmt.Err() == nil {
+					return executeSeedRows(normalized, cols, func(args ...any) (sql.Result, error) {
+						return stmt.Exec(ctx, seedCtx.DB, args...)
+					})
+				}
+			}
+		}
+	}
+
+	// Drivers outside row mode, write-only connections and identifiers outside
+	// GraphQL's name grammar still use the source's existing insert path.
 	quotedCols := make([]string, len(cols))
 	placeholders := make([]string, len(cols))
 	for i, col := range cols {
@@ -151,13 +187,19 @@ func seedInsertRows(seedCtx seedJSContext, table string, rows interface{}, opt m
 		strings.Join(quotedCols, ", "),
 		strings.Join(placeholders, ", "))
 
+	return executeSeedRows(normalized, cols, func(args ...any) (sql.Result, error) {
+		return insertDB.ExecContext(context.Background(), stmt, args...)
+	})
+}
+
+func executeSeedRows(rows []map[string]interface{}, columns []string, insert func(...any) (sql.Result, error)) (int64, error) {
 	var total int64
-	for _, row := range normalized {
-		args := make([]interface{}, len(cols))
-		for i, col := range cols {
+	for _, row := range rows {
+		args := make([]any, len(columns))
+		for i, col := range columns {
 			args[i] = row[col]
 		}
-		res, err := insertDB.ExecContext(context.Background(), stmt, args...)
+		res, err := insert(args...)
 		if err != nil {
 			return 0, fmt.Errorf("seed insert: %w", err)
 		}

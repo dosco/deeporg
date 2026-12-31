@@ -6,6 +6,7 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
@@ -23,6 +24,19 @@ func reportScheduleVersion(row map[string]any) string {
 }
 
 var errScheduleChanged = errors.New("this schedule changed. Reopen the saved report to review it")
+
+// The editor's version covers the schedule. Guard the row used to validate
+// it as well, including a replacement watch created under the same ID.
+func (s *graphjinService) updateReportSchedule(ctx context.Context, base, update map[string]any) ([]map[string]any, error) {
+	target := s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", base["id"])).
+		Require(gql.Eq("account_id", base["account_id"]), gql.Eq("owner_id", base["owner_id"]),
+			gql.Eq("created_at", base["created_at"]), gql.Eq("updated_at", base["updated_at"]))
+	rows, err := s.internalStoreRows(ctx, target.Update(update))
+	if errors.Is(err, core.ErrMatchCount) {
+		return nil, errScheduleChanged
+	}
+	return rows, err
+}
 
 func (s *graphjinService) reportSchedule(ctx context.Context, ref gjagent.DocumentRef, capture string) (map[string]any, error) {
 	owner, ok := artifactUserID(ctx)

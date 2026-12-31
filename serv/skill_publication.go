@@ -420,15 +420,9 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 	if kind == artifactKindAgentProfile && target != "" && change.Action == "publish" {
 		return d.promoteBotDraft(ctx, tx, member, installation, change, target, base, updatedAt, approvedAt)
 	}
-	result, err := d.statement(privatePublishSkill).Exec(ctx, tx, nextStatus, nextTier, approvedBy, approvedAt, updatedAt, change.ID, revision)
+	err = d.statement(privatePublishSkill).ExecRevision(ctx, tx, nextStatus, nextTier, approvedBy, approvedAt, updatedAt, change.ID, revision)
 	if err != nil {
-		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return err
-		}
-		return errSkillChanged
+		return storeRevisionError(err, errSkillChanged)
 	}
 	return d.replaceAudience(ctx, tx, change.ID, revision+1, change.Audiences, updatedAt)
 }

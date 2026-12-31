@@ -413,9 +413,14 @@ func (s *graphjinService) decideConsensus(ctx context.Context, ns string, cmd re
 		result["detail"] = draft
 		return result, nil
 	case "validate_organization", "endorse_organization", "publish_organization":
-		m := newMetricRevision(x.candidate, "What is our "+x.policy.Name+"?", true)
+		var m metricRevision
 		if state.Published != nil {
 			m = *state.Published
+		} else {
+			m, err = newMetricRevision(x.candidate, "What is our "+x.policy.Name+"?", true)
+			if err != nil {
+				return nil, err
+			}
 		}
 		verdict, preview := s.checkOrganizationMetric(ctx, ns, m)
 		if verdict != "passed" {

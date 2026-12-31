@@ -3,38 +3,15 @@ package codesql
 import (
 	"context"
 	"database/sql"
+
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/ddl"
 )
 
 const schemaSQL = `
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 PRAGMA busy_timeout=30000;
-
-CREATE TABLE IF NOT EXISTS code_languages (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  extensions TEXT NOT NULL,
-  parser TEXT NOT NULL,
-  enabled BOOLEAN NOT NULL DEFAULT 1
-);
-
-CREATE TABLE IF NOT EXISTS code_grammars (
-  id INTEGER PRIMARY KEY,
-  language_id INTEGER NOT NULL REFERENCES code_languages(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  version TEXT NOT NULL,
-  abi_version INTEGER NOT NULL,
-  UNIQUE(language_id, name)
-);
-
-CREATE TABLE IF NOT EXISTS code_query_packs (
-  id INTEGER PRIMARY KEY,
-  language_id INTEGER NOT NULL REFERENCES code_languages(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  hash TEXT NOT NULL,
-  source TEXT NOT NULL,
-  UNIQUE(language_id, kind)
-);
 
 CREATE TABLE IF NOT EXISTS code_files (
   id INTEGER PRIMARY KEY,
@@ -489,7 +466,35 @@ CREATE TRIGGER IF NOT EXISTS gj_code_au AFTER UPDATE ON gj_code BEGIN
 END;
 `
 
+var languageMetadataPlans = func() []core.StoreTableDDL {
+	id := ddl.Integer().PrimaryKey()
+	text := ddl.Text().NotNull()
+	languages := ddl.Table("code_languages").
+		Column("id", id).Column("name", text.Unique()).Column("extensions", text).Column("parser", text).
+		Column("enabled", ddl.Boolean().NotNull().Default(true))
+	grammars := ddl.Table("code_grammars").
+		Column("id", id).Column("language_id", ddl.Integer().NotNull()).
+		Column("name", text).Column("version", text).Column("abi_version", ddl.Integer().NotNull()).
+		Unique("language_id", "name").ForeignKey([]string{"language_id"}, "code_languages", []string{"id"}, "cascade")
+	queryPacks := ddl.Table("code_query_packs").
+		Column("id", id).Column("language_id", ddl.Integer().NotNull()).
+		Column("kind", text).Column("hash", text).Column("source", text).
+		Unique("language_id", "kind").ForeignKey([]string{"language_id"}, "code_languages", []string{"id"}, "cascade")
+	plans, err := ddl.Compile("sqlite", "", languages, grammars, queryPacks)
+	if err != nil {
+		panic(err)
+	}
+	return plans
+}()
+
+var languageMetadataStore = core.NewStoreCompiler("sqlite", languageMetadataPlans)
+
 func ensureSchema(ctx context.Context, db *sql.DB) error {
+	for _, table := range languageMetadataPlans {
+		if _, err := db.ExecContext(ctx, table.Create); err != nil {
+			return err
+		}
+	}
 	_, err := db.ExecContext(ctx, schemaSQL)
 	return err
 }

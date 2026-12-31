@@ -237,8 +237,34 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 	defer s.documentRooms.leave(key, token)
 	rt := s.runtime()
 	expiry := consoleSessionExpiry(auth.UserClaims(ctx), time.Now())
+	// A cursor wake can occur many times a second. Follow the newest
+	// capture once per owner stream, with reconciliation for other replicas.
+	const reconcile = 2 * time.Second
+	var captures <-chan core.QueryChangeBatch
+	var latest string
+	if first.Access.Role == docOwner {
+		live, cancel := context.WithCancel(ctx)
+		defer cancel()
+		captures, err = s.storeQuery("document_captures", "id").As("captures").
+			Where(gql.Eq("document_id", c.ID)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(1).
+			Live(s.internalStoreContext(live), rt.gj, map[string]string{"captures": "id"}, nil, reconcile)
+		if err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case batch, open := <-captures:
+			if !open {
+				return errDocumentAccess
+			}
+			if latest, err = latestDocumentCapture(batch); err != nil {
+				return err
+			}
+		}
+	}
 	startSSE(w)
-	poll := time.NewTicker(2 * time.Second)
+	poll := time.NewTicker(reconcile)
 	defer poll.Stop()
 	for {
 		v, err := s.loadDocument(ctx, ns, ref)
@@ -249,13 +275,7 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 		}
 		frame := s.documentRooms.snapshot(key, token, v, now)
 		if v.Access.Role == docOwner {
-			rows, e := s.internalStoreRows(ctx, s.storeQuery("document_captures", "id").Where(gql.Eq("document_id", c.ID)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(1))
-			if e != nil {
-				return e
-			}
-			if len(rows) > 0 {
-				frame.Latest = stringMapValue(rows[0], "id")
-			}
+			frame.Latest = latest
 		}
 		body, err := json.Marshal(frame)
 		// Pin both the membership grant and the audience, so a cursor cannot
@@ -277,6 +297,14 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 		case <-ctx.Done():
 			return nil
 		case <-poll.C:
+		case batch, open := <-captures:
+			if !open || batch.Err != nil {
+				writeSSE(w, flusher, 0, "access", nil)
+				return nil
+			}
+			if latest, err = latestDocumentCapture(batch); err != nil {
+				return err
+			}
 		case <-peer.wake:
 			select {
 			case <-ctx.Done():
@@ -285,4 +313,21 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 			}
 		}
 	}
+}
+
+// Order is the complete current list of IDs, including after a reset or
+// removal. Capture contents never enter the presence stream.
+func latestDocumentCapture(batch core.QueryChangeBatch) (string, error) {
+	if batch.Err != nil {
+		return "", batch.Err
+	}
+	ids := batch.Changes.Roots["captures"].Order
+	if len(ids) == 0 {
+		return "", nil
+	}
+	var id string
+	if len(ids) != 1 || json.Unmarshal(ids[0], &id) != nil || id == "" {
+		return "", errDocumentRead
+	}
+	return id, nil
 }

@@ -107,13 +107,19 @@ func TestBackgroundTaskHandoff(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
+	if _, won, err := b.claimWatchDelivery(ctx, watchDeliveryEventFromRow(row)); err != nil || won {
+		t.Fatalf("second replica claimed the same delivery: %v %v", won, err)
+	}
 	if err := b.recoverWatchClaims(ctx, time.Now().UTC().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	sweep("delivery")
-	deliver("watch")
 	late := watchDeliveryEventFromRow(claimed)
 	late.claim = stringMapValue(claimed, "delivery_status")
+	if _, won, err := a.updateWatchDelivery(ctx, late, gql.Values{"delivery_status": "sending:late", "updated_at": storeNow()}); err != nil || won {
+		t.Fatalf("recovered claim permitted a late send: %v %v", won, err)
+	}
+	sweep("delivery")
+	deliver("watch")
 	if err := a.completeWatchDelivery(ctx, late, "failed", 1, nil); err != nil {
 		t.Fatal(err)
 	}

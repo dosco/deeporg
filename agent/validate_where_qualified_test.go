@@ -56,11 +56,11 @@ func TestResolvedValidationTarget(t *testing.T) {
 // The reason the rewrite has to happen: a dotted root is not valid GraphQL, so
 // leaving it in place would only move the failure to query building.
 func TestBuildWhereValidationQueryRejectsQualifiedRoot(t *testing.T) {
-	if _, err := buildWhereValidationQuery("app.public.users", "", "{id: {eq: 1}}", "id"); err == nil {
+	if _, err := buildWhereValidationQuery("app.public.users", "", "{id: {eq: 1}}", "id", nil); err == nil {
 		t.Fatal("expected a dotted root to be rejected as an unsupported table name")
 	}
 
-	query, err := buildWhereValidationQuery("users", "app", "{id: {eq: 1}}", "id")
+	query, err := buildWhereValidationQuery("users", "app", "{id: {eq: 1}}", "id", nil)
 	if err != nil {
 		t.Fatalf("bare root should build: %v", err)
 	}

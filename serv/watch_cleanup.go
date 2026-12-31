@@ -258,7 +258,7 @@ func (s *graphjinService) applyWatchCleanup(ctx context.Context, req watchCleanu
 					continue
 				}
 				if c.Action == "delete_watch" {
-					if err := s.deleteWatchByID(ctx, c.ID); err != nil {
+					if _, err := s.deleteWatchAndEvents(ctx, c.ID); err != nil {
 						return result, err
 					}
 					deletedWatchDone[c.ID] = true
@@ -311,19 +311,6 @@ func (s *graphjinService) expireWatchByID(ctx context.Context, id string) error 
 			"updated_at": time.Now().UTC().Format(time.RFC3339),
 		}))
 	return err
-}
-
-func (s *graphjinService) deleteWatchByID(ctx context.Context, id string) error {
-	if strings.TrimSpace(id) == "" {
-		return nil
-	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
-		return err
-	}
-	if _, err := s.deleteWatchEvents(ctx, id); err != nil {
-		return err
-	}
-	return nil
 }
 
 func stringSet(values []string) map[string]bool {

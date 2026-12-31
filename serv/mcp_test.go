@@ -2,13 +2,17 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -103,6 +107,137 @@ func assertToolSuccess(t *testing.T, result *mcp.CallToolResult) string {
 // =============================================================================
 // Execution Handler Tests
 // =============================================================================
+
+func TestHandleExecuteGraphQLCoreMetadata(t *testing.T) {
+	db, svc, _ := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	ms := svc.newMCPServerWithContext(ctx)
+	execute := func(query string) ExecuteResult {
+		t.Helper()
+		response, err := ms.handleExecuteGraphQL(ctx, newToolRequest(map[string]any{"query": query}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result ExecuteResult
+		if err := json.Unmarshal([]byte(assertToolSuccess(t, response)), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	plan := execute(`mutation @explain { orders(id: 1, require_one: true, update: {status: "closed"}) { id } }`)
+	if plan.Extensions == nil || plan.Extensions.Plan == nil || len(plan.Extensions.Plan.Roots) != 1 || !plan.Extensions.Plan.Roots[0].MatchOne || orderStatus(t, db, 1) != "open" {
+		t.Fatalf("expected a guarded plan without a write: %+v", plan)
+	}
+	contract := execute(`query @contract { orders(id: 1) { id status } }`)
+	if contract.Extensions == nil || contract.Extensions.Contract == nil || !contract.Extensions.Contract.Permissions.Visible {
+		t.Fatalf("missing authorized contract: %+v", contract)
+	}
+	rejected := execute(`mutation { orders(id: 1, require: {status: {eq: "shipped"}}, update: {status: "closed"}) { id } }`)
+	if len(rejected.Errors) != 1 || rejected.Errors[0].Extensions["code"] != "PRECONDITION_FAILED" || orderStatus(t, db, 1) != "open" {
+		t.Fatalf("expected the original precondition error: %+v", rejected)
+	}
+	ddl, err := core.MutationReceiptDDL("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.gj().Reload(); err != nil {
+		t.Fatal(err)
+	}
+	const closeOrders = `mutation Close @recover(key: "batch", coordinator: "app") {
+		first: orders(id: 1, require: {status: {eq: "open"}}, update: {status: "closed"}) { id }
+		second: orders(id: 2, require: {status: {eq: "shipped"}}, update: {status: "closed"}) { id }
+	}`
+	partial := execute(closeOrders)
+	if len(partial.Errors) == 0 || partial.Extensions == nil || len(partial.Extensions.ChangeSetWrites) != 2 ||
+		partial.Extensions.ChangeSetWrites[0].Status != core.SourceWriteApplied ||
+		partial.Extensions.ChangeSetWrites[1].Status != core.SourceWriteNotRun || orderStatus(t, db, 1) != "closed" {
+		t.Fatalf("partial commit: %+v, errors=%+v", partial.Extensions, partial.Errors)
+	}
+	for _, replay := range []bool{false, true} {
+		ship := execute(`mutation Ship @receipt(key: "shipment") { orders(id: 2, require: {status: {eq: "open"}}, update: {status: "shipped"}) { id } }`)
+		if len(ship.Errors) != 0 || ship.Extensions == nil || ship.Extensions.Receipt == nil || ship.Extensions.Receipt.Replay != replay {
+			t.Fatalf("shipment replay=%t: %+v, errors=%+v", replay, ship.Extensions, ship.Errors)
+		}
+	}
+	resumed := execute(closeOrders)
+	if len(resumed.Errors) != 0 || resumed.Extensions == nil || len(resumed.Extensions.ChangeSetWrites) != 2 ||
+		!resumed.Extensions.ChangeSetWrites[0].Replay || resumed.Extensions.ChangeSetWrites[1].Replay ||
+		orderStatus(t, db, 2) != "closed" {
+		t.Fatalf("resumed batch: %+v, errors=%+v", resumed.Extensions, resumed.Errors)
+	}
+}
+
+func TestMCPCompensatingAction(t *testing.T) {
+	receipt, err := core.MutationReceiptDDL("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := &Config{}
+	conf.DataDir = t.TempDir()
+	conf.MCP.AllowRawQueries = true
+	conf.MCP.AllowMutations = true
+	dbs := make(map[string]*sql.DB)
+	for _, name := range []string{"east", "west"} {
+		db, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.SetMaxOpenConns(1)
+		t.Cleanup(func() { db.Close() })
+		crashExec(t, db, "CREATE TABLE orders (id INTEGER PRIMARY KEY,status TEXT)", "INSERT INTO orders VALUES(1,'open')", receipt)
+		dbs[name] = db
+		conf.Core.Sources = append(conf.Core.Sources, core.SourceConfig{Name: name, Kind: "database", Type: "sqlite", Default: name == "east",
+			Access: core.SourceAccessConfig{Read: "authenticated", Write: "authenticated"}, Capabilities: map[string]bool{sourcecap.KeyDataWrite: true}})
+	}
+	if err := conf.Core.NormalizeSources(); err != nil {
+		t.Fatal(err)
+	}
+	s := seedRuntime(&graphjinService{fs: &fixtureAssets{}, tracer: otel.Tracer("test")}, runtimeSnapshot{conf: conf, dbs: dbs, metadataDB: "east"})
+	move := func(source, from, to string) gql.Query {
+		return gql.From("orders").Database(source).ByID(1).Require(gql.Eq("status", from)).Update(gql.Values{"status": to}).Returning("id")
+	}
+	forward := gql.Roots(move("east", "open", "reserved").As("reserve"), move("west", "ready", "sent").As("ship")).Recoverable("east", gql.Param("key"))
+	action, err := gql.CompensatingAction("dispatchOrder", forward, map[string]gql.Query{
+		"reserve": move("east", "reserved", "open"), "ship": move("west", "sent", "ready"),
+	}, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := OptionSetActions(action)(s); err != nil {
+		t.Fatal(err)
+	}
+	ctx := approvalUserCtx("operator")
+	for _, replay := range []bool{false, true} {
+		engine, err := core.NewGraphJin(&conf.Core, dbs["east"], s.buildCoreOptions()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		s.setGJ(engine)
+		ms := s.newMCPServerWithContext(ctx)
+		response, err := ms.handleExecuteGraphQL(ctx, newToolRequest(map[string]any{"query": `mutation @action { dispatchOrder(key:"order-1") }`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got ExecuteResult
+		if err := json.Unmarshal([]byte(assertToolSuccess(t, response)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Errors) == 0 || got.Extensions == nil || len(got.Extensions.ChangeSetWrites) != 2 {
+			t.Fatalf("missing recovery results: %+v", got)
+		}
+		writes := got.Extensions.ChangeSetWrites
+		if writes[0].Status != core.SourceWriteApplied || writes[0].Compensation != core.SourceWriteApplied ||
+			writes[0].CompensationReplay != replay || writes[1].Status != core.SourceWriteNotRun ||
+			orderStatus(t, dbs["east"], 1) != "open" || orderStatus(t, dbs["west"], 1) == "sent" {
+			t.Fatalf("unexpected compensation: %+v", writes)
+		}
+		crashExec(t, dbs["west"], "UPDATE orders SET status='ready' WHERE id=1")
+	}
+}
 
 func TestHandleExecuteGraphQL_RawQueriesDisabled(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{

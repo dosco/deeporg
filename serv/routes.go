@@ -31,6 +31,7 @@ const (
 	routeWatchEvents = "/api/v1/watch-events"
 	routeOpenAPI     = "/api/v1/openapi.json"
 	routeMCP         = "/api/v1/mcp"
+	routeCLI         = "/api/v1/cli"
 
 	healthRoute = "/health"
 )
@@ -92,6 +93,9 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		}
 
 		// GraphQL / REST API
+		if !s.conf().mcpDisabled() {
+			mux.Handle(routeCLI, apiV1Handler(s1, ns, s1.cliDataHandler(ns), ah))
+		}
 		mux.Handle(routeCompletion, apiV1Handler(s1, ns, s1.apiV1Completion(), ah))
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
@@ -206,6 +210,9 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		}
 		mcpAuth = s.withAccountOAuthChallenge(s.withLocalAccountsForMCP(mcpAuth))
 		mux.Handle(routeMCP, s1.MCPHandlerWithAuth(mcpAuth))
+		if dataAgentEvaluation && s.mcpToolRecorder != nil {
+			mux.Handle("/api/v1/eval/tools", apiV1Handler(s1, nil, s.externalEvaluationHandler(), mcpAuth))
+		}
 	}
 
 	// Built-in OIDC login endpoints (only if auth_login.enabled)

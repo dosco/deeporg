@@ -27,6 +27,7 @@ type rowContext struct {
 	rd      dialect.RowDialect
 	tables  map[string]RowTable
 	aliases map[string]sdata.DBTable
+	project map[string]bool
 	base    RowTable
 	alias   string
 }
@@ -133,13 +134,23 @@ func (c *Compiler) CompileRows(tables map[string]RowTable, op graph.Operation) (
 			r.allow(fa, "from", "expr")
 			if n := fa["expr"]; n != nil {
 				r.value(n)
-				continue
+			} else {
+				name := f.Name
+				if t := fa.val("from"); t != "" {
+					name = t + "." + name
+				}
+				r.column(name)
 			}
-			name := f.Name
-			if t := fa.val("from"); t != "" {
-				name = t + "." + name
+			if f.Alias != "" {
+				if r.project == nil {
+					r.project = make(map[string]bool)
+				}
+				if r.project[f.Alias] {
+					r.fail("duplicate projection alias %q", f.Alias)
+				}
+				r.project[f.Alias] = true
+				r.write(" AS " + r.qi(f.Alias))
 			}
-			r.column(name)
 		}
 		r.from(a)
 		r.filter(a, false)
@@ -386,7 +397,11 @@ func (r *rowContext) page(a rowArgs) {
 				p := object(v)
 				name, dir = p.val("col"), p.val("dir")
 			}
-			r.column(name)
+			if r.project[name] {
+				r.write(r.qi(name))
+			} else {
+				r.column(name)
+			}
 			switch dir {
 			case "asc":
 				r.write(" ASC")
@@ -460,7 +475,7 @@ func (r *rowContext) value(v *graph.Node) {
 		switch c.Name {
 		case "col":
 			r.column(c.Val)
-		case "count", "max", "min":
+		case "avg", "count", "max", "min", "sum":
 			r.write(strings.ToUpper(c.Name) + "(")
 			if c.Val == "*" && c.Name == "count" {
 				r.write("*")

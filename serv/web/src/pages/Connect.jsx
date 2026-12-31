@@ -31,12 +31,10 @@ const Connect = () => {
     <div className="max-w-2xl">
       <h1 className="text-2xl font-bold tracking-tight">Connect your own agent</h1>
       <p className="mt-3 text-sm text-muted-foreground">
-        {answers === "queries"
-          ? "An agent such as Claude Code can look up your tables and run queries through DeepORG."
-          : "An agent such as Claude Code can ask DeepORG questions about your data."}
-        {" "}It signs in as you, so it sees what you can see.
+        An agent such as Claude Code can ask DeepORG questions about your data.
+        It signs in as you, so it sees what you can see.
       </p>
-      {!answers && (
+      {answers !== "agent" && (
         <div className="mt-6 grid gap-3 text-sm">
           <p>
             A connected agent gets its answers from DeepORG's built-in agent, and that has no model yet. You can connect now, and it will be able to answer once a model is chosen.

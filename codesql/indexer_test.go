@@ -84,7 +84,7 @@ func Greet(name string) {
 	assertCount(t, managed.DB, `SELECT count(*) FROM code_captures WHERE query_kind = 'codesql' AND capture_name = 'symbol.name'`, 1)
 	assertCount(t, managed.DB, `SELECT count(*) FROM code_symbols_fts WHERE code_symbols_fts MATCH 'Greet'`, 1)
 
-	idx := &indexer{db: managed.DB, root: managed.Root, cachePath: managed.CachePath, languages: commonLanguages()}
+	idx := &indexer{db: managed.DB, store: managed.store, root: managed.Root, cachePath: managed.CachePath, languages: commonLanguages()}
 	stats, err = idx.Reconcile(context.Background())
 	if err != nil {
 		t.Fatal(err)

@@ -2500,7 +2500,9 @@ func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, s
 func (ms *mcpServer) stagedCoreOptions(stagedCore *core.Config, stage *stagedRuntimeState) []core.Option {
 	scopedConf := *ms.service.conf()
 	scopedConf.Core = *stagedCore
-	return ms.service.buildCoreOptionsForState(stage.dbs, stage.managedDBs, &scopedConf, stage.metadataDB, stage.managedArtifactDB, stage.systemNanoDB)
+	// The managed installation database exists only in the staged runtime
+	// config. Resolve private action tables with its actual dialect.
+	return ms.service.stagedViewOf(&scopedConf, stage).buildCoreOptions()
 }
 
 func (st *stagedRuntimeState) close() {

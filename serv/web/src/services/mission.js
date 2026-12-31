@@ -1,78 +1,23 @@
+import * as operations from "./operations.generated";
 import { graphqlRequest } from "./graphql";
 
 export const weekDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-const tasksQuery = `query MissionTasks {
-  gj_task(order_by: { updated_at: desc }, limit: 100) {
-    id goal status outcome snapshot_json verify_json verify_status verify_after
-    verify_attempts owner_ref account_ref last_entry_at created_at updated_at closed_at
-  }
-}`;
-
-const taskQuery = `query MissionTask($id: String!) {
-  gj_task(where: { id: { eq: $id } }, limit: 1) {
-    id goal status outcome snapshot_json verify_json verify_status verify_after
-    verify_attempts owner_ref account_ref last_entry_at created_at updated_at closed_at
-  }
-}`;
-
-const taskEntriesQuery = `query MissionTaskEntries($task_id: String!) {
-  gj_task_entry(
-    where: { task_id: { eq: $task_id } }
-    order_by: { created_at: desc }
-    limit: 100
-  ) {
-    id task_id origin body detail_json status trace_id watch_id owner_ref
-    created_at updated_at
-  }
-}`;
-
-const watchesQuery = (includeOwner) => `query MissionWatches {
-  gj_watch(order_by: { updated_at: desc }, limit: 100) {
-    id name task_id description query lifecycle status approval enabled last_fired_at
-    last_error failure_count delivery_json schedule next_fire_at metric metric_state
-    routine_thread_id evidence_json created_at updated_at edit_revision ${includeOwner ? "owner_ref" : ""}
-  }
-  gj_watch_event(
-    where: { seen: { eq: false } }
-    order_by: { created_at: desc }
-    limit: 100
-  ) {
-    id watch_id data_hash data_json data_truncated evidence_json delivery_status
-    delivery_attempts delivery_json receipt_json enrichment_json seen seen_at
-    snoozed_until created_at updated_at
-  }
-}`;
-
-const annotationsQuery = `query MissionAnnotations {
-  gj_artifacts(
-    where: { kind: { eq: "annotation" } }
-    order_by: { updated_at: desc }
-    limit: 100
-  ) {
-    id kind target_ref content tier catalog_revision task_id author_ref approved_ref
-    approved_at revision created_at updated_at
-  }
-}`;
-
-const annotationFields = `id kind target_ref content tier catalog_revision task_id author_ref
-  approved_ref approved_at revision created_at updated_at`;
-
 export async function fetchMissionTasks() {
-  return dataRows(await graphqlRequest(tasksQuery), "gj_task");
+  return dataRows(await graphqlRequest(operations.missionTasks), "gj_task");
 }
 
 export async function fetchMissionTask(id) {
-  const rows = dataRows(await graphqlRequest(taskQuery, { id }), "gj_task");
+  const rows = dataRows(await graphqlRequest(operations.missionTask, { id }), "gj_task");
   return rows[0] || null;
 }
 
 export async function fetchMissionTaskEntries(taskID) {
-  return dataRows(await graphqlRequest(taskEntriesQuery, { task_id: taskID }), "gj_task_entry");
+  return dataRows(await graphqlRequest(operations.missionTaskEntries, { task_id: taskID }), "gj_task_entry");
 }
 
 export async function fetchMissionWatches(includeOwner = false) {
-  const payload = await graphqlRequest(watchesQuery(includeOwner));
+  const payload = await graphqlRequest(includeOwner ? operations.missionWatchesWithOwner : operations.missionWatches);
   return {
     watches: payload?.data?.gj_watch || [],
     events: payload?.data?.gj_watch_event || [],
@@ -80,41 +25,29 @@ export async function fetchMissionWatches(includeOwner = false) {
 }
 
 export async function fetchMissionAnnotations() {
-  return dataRows(await graphqlRequest(annotationsQuery), "gj_artifacts");
+  return dataRows(await graphqlRequest(operations.missionAnnotations), "gj_artifacts");
 }
 
 export async function markWatchEventSeen(id) {
   const payload = await graphqlRequest(
-    `mutation MissionMarkWatchEventSeen($id: String!) {
-      gj_watch_event(where: { id: { eq: $id } }, update: { seen: true }) {
-        id seen seen_at updated_at
-      }
-    }`,
-    { id }
+    operations.markWatchEventSeen,
+    { id, input: { seen: true } }
   );
   return payload?.data?.gj_watch_event;
 }
 
 export async function approveAnnotation(id) {
   const payload = await graphqlRequest(
-    `mutation MissionApproveAnnotation($id: String!) {
-      gj_artifacts(where: { id: { eq: $id } }, update: { tier: "approved" }) {
-        ${annotationFields}
-      }
-    }`,
-    { id }
+    operations.approveAnnotation,
+    { id, input: { tier: "approved" } }
   );
   return payload?.data?.gj_artifacts;
 }
 
 export async function demoteAnnotation(id) {
   const payload = await graphqlRequest(
-    `mutation MissionDemoteAnnotation($id: String!) {
-      gj_artifacts(where: { id: { eq: $id } }, update: { tier: "observed" }) {
-        ${annotationFields}
-      }
-    }`,
-    { id }
+    operations.demoteAnnotation,
+    { id, input: { tier: "observed" } }
   );
   return payload?.data?.gj_artifacts;
 }
@@ -127,13 +60,9 @@ function dataRows(payload, root) {
   return payload?.data?.[root] || [];
 }
 
-const watchFields = `id name query schedule next_fire_at metric metric_state delivery_json status enabled last_error last_fired_at edit_revision`;
-
 export async function loadMetricWatch(id) {
   const payload = await graphqlRequest(
-    `query MissionMetricWatch($id: String!) {
-      gj_watch(where: { id: { eq: $id } }, limit: 1) { ${watchFields} }
-    }`,
+    operations.metricWatch,
     { id }
   );
   const watch = firstRow(payload?.data?.gj_watch);
@@ -171,15 +100,11 @@ export function scheduleDocumentReport(report, schedule, action) {
 async function saveWatch(id, input) {
   const payload = id
     ? await graphqlRequest(
-        `mutation MissionUpdateMetricWatch($id: String!, $input: gj_watchInput!) {
-          gj_watch(where: { id: { eq: $id } }, update: $input) { ${watchFields} }
-        }`,
+        operations.updateMetricWatch,
         { id, input }
       )
     : await graphqlRequest(
-        `mutation MissionCreateMetricWatch($input: gj_watchInput!) {
-          gj_watch(insert: $input) { ${watchFields} }
-        }`,
+        operations.createMetricWatch,
         { input }
       );
   return firstRow(payload?.data?.gj_watch);
@@ -187,9 +112,7 @@ async function saveWatch(id, input) {
 
 export async function setWatchEnabled(id, enabled) {
   const payload = await graphqlRequest(
-    `mutation MissionSetWatchEnabled($id: String!, $enabled: Boolean!) {
-      gj_watch(where: { id: { eq: $id } }, update: { enabled: $enabled }) { id enabled status }
-    }`,
+    operations.setWatchEnabled,
     { id, enabled }
   );
   return firstRow(payload?.data?.gj_watch);
@@ -197,9 +120,7 @@ export async function setWatchEnabled(id, enabled) {
 
 export async function deleteWatch(id) {
   await graphqlRequest(
-    `mutation MissionDeleteWatch($id: String!) {
-      gj_watch(delete: true, where: { id: { eq: $id } }) { id }
-    }`,
+    operations.deleteWatch,
     { id }
   );
 }

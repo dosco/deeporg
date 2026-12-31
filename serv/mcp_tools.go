@@ -51,8 +51,9 @@ func (ms *mcpServer) registerExecutionTools() {
 
 // ExecuteResult represents the result of a query execution
 type ExecuteResult struct {
-	Data   json.RawMessage `json:"data"`
-	Errors []ErrorInfo     `json:"errors,omitempty"`
+	Data       json.RawMessage        `json:"data"`
+	Errors     []ErrorInfo            `json:"errors,omitempty"`
+	Extensions *core.ResultExtensions `json:"extensions,omitempty"`
 	// Truncation marks result lists that reached their compiled row limit —
 	// pages, not populations. Callers must not aggregate over them.
 	Truncation *gjagent.TruncationInfo `json:"truncation,omitempty"`
@@ -152,23 +153,38 @@ func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolR
 	res, err := ms.service.gj().GraphQL(ctx, query, varsJSON, &rc)
 	ms.service.recordGraphQLAccessFailures(ctx, query, res, err)
 
-	result := ExecuteResult{}
-	if err != nil {
-		result.Errors = []ErrorInfo{ms.errorInfo(ctx, query, err.Error(), "execute_graphql")}
-	} else {
-		// Replace encrypted cursors with short numeric IDs for LLM-friendly responses
-		result.Data = ms.processCursorsForMCP(ctx, res.Data)
-		for _, e := range res.Errors {
-			result.Errors = append(result.Errors, ms.errorInfoFromCoreError(ctx, query, e, "execute_graphql"))
-		}
-		result = attachExecuteTruncation(result, res)
-	}
+	result := ms.executionResult(ctx, "execute_graphql", query, res, err)
 	return ms.toolResultJSON("execute_graphql", args, result)
+}
+
+// Plans and receipts can be the entire response. A failed multi-source
+// write can still carry committed outcomes needed to recover safely.
+func (ms *mcpServer) executionResult(ctx context.Context, tool, query string, res *core.Result, err error) ExecuteResult {
+	var result ExecuteResult
+	if res != nil {
+		result.Extensions = res.Extensions
+		for _, e := range res.Errors {
+			result.Errors = append(result.Errors, ms.errorInfoFromCoreError(ctx, query, e, tool))
+		}
+	}
+	if err != nil {
+		if len(result.Errors) == 0 {
+			result.Errors = []ErrorInfo{ms.errorInfo(ctx, query, err.Error(), tool)}
+		}
+		return result
+	}
+	if res != nil {
+		result.Data = ms.processCursorsForMCP(ctx, res.Data)
+	}
+	return attachExecuteTruncation(result, res)
 }
 
 // handleExecuteSavedQuery executes a saved query by name
 func (ms *mcpServer) handleExecuteSavedQuery(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx = ms.effectiveContext(ctx)
+	if isAgentCaller(ctx) {
+		ctx = core.WithoutDataCache(ctx)
+	}
 	args := req.GetArguments()
 	name, _ := args["name"].(string)
 	namespace, _ := args["namespace"].(string)
@@ -217,17 +233,7 @@ func (ms *mcpServer) handleExecuteSavedQuery(ctx context.Context, req mcp.CallTo
 	}
 	res, err := ms.service.executeSavedQueryByName(ctx, name, varsJSON, &rc)
 
-	result := ExecuteResult{}
-	if err != nil {
-		result.Errors = []ErrorInfo{ms.errorInfo(ctx, "", err.Error(), "execute_saved_query")}
-	} else {
-		// Replace encrypted cursors with short numeric IDs for LLM-friendly responses
-		result.Data = ms.processCursorsForMCP(ctx, res.Data)
-		for _, e := range res.Errors {
-			result.Errors = append(result.Errors, ms.errorInfoFromCoreError(ctx, "", e, "execute_saved_query"))
-		}
-		result = attachExecuteTruncation(result, res)
-	}
+	result := ms.executionResult(ctx, "execute_saved_query", "", res, err)
 	return ms.toolResultJSON("execute_saved_query", args, result)
 }
 

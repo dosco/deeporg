@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // maxListedFileKeys bounds the key list a miss reports. A file source can hold
@@ -154,10 +156,13 @@ func (r *protocolRuntime) fileSourceKeys(ctx context.Context, root string) []str
 	if cached, ok := r.state.fileSourceKeys[root]; ok {
 		return cached
 	}
+	query, _, err := gql.From(root).Arg("prefix", "").
+		Arg("limit", maxListedFileKeys+1).Select("key").Build()
+	if err != nil {
+		return nil
+	}
 	var keys []string
-	out, err := r.base.ExecuteGraphQL(ctx, map[string]any{
-		"query": fmt.Sprintf("query { %s(prefix: \"\", limit: %d) { key } }", root, maxListedFileKeys+1),
-	})
+	out, err := r.base.ExecuteGraphQL(ctx, map[string]any{"query": query.String()})
 	if err == nil && !executionFailed(out) {
 		if data, ok := normalizeValue(mapValue(normalizeValue(out))["data"]).(map[string]any); ok {
 			rows, _ := normalizeValue(data[root]).([]any)

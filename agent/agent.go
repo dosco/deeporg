@@ -14,6 +14,7 @@ import (
 	ax "github.com/ax-llm/ax/packages/go"
 	"github.com/ax-llm/ax/packages/go/train"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
@@ -2095,8 +2096,9 @@ type catalogResult struct {
 }
 
 type executeResult struct {
-	Data   any         `json:"data,omitempty"`
-	Errors []ErrorInfo `json:"errors,omitempty"`
+	Data       any                    `json:"data,omitempty"`
+	Errors     []ErrorInfo            `json:"errors,omitempty"`
+	Extensions *core.ResultExtensions `json:"extensions,omitempty"`
 	// Recovery carries deterministic in-run repair guidance attached by the
 	// protocol runtime when Errors is non-empty.
 	Recovery any `json:"recovery,omitempty"`
@@ -2471,7 +2473,7 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 	}
 
 	field := validationSelectField(schema)
-	query, err := buildWhereValidationQuery(table, database, whereLiteral, field)
+	query, err := buildWhereValidationQuery(table, database, whereLiteral, field, whereData)
 	if err != nil {
 		return nil, err
 	}
@@ -2599,6 +2601,9 @@ func isDryRun(ctx context.Context) bool {
 
 func executeResultFromCore(res *core.Result, err error) executeResult {
 	result := executeResult{}
+	if res != nil {
+		result.Extensions = res.Extensions
+	}
 	if err != nil {
 		// Core populates res.Errors alongside err on compile and execution
 		// failures, and those entries carry extensions.graphjin_repair (e.g.
@@ -2752,11 +2757,7 @@ func stringMapArg(args map[string]any, name string) map[string]string {
 func parseWhereClauseInput(value any) (map[string]any, string, error) {
 	switch v := value.(type) {
 	case map[string]any:
-		literal, err := graphQLInputLiteral(v)
-		if err != nil {
-			return nil, "", err
-		}
-		return v, literal, nil
+		return v, "", nil
 	case string:
 		trimmed := strings.TrimSpace(v)
 		if trimmed == "" {
@@ -2764,11 +2765,7 @@ func parseWhereClauseInput(value any) (map[string]any, string, error) {
 		}
 		var whereData map[string]any
 		if err := json.Unmarshal([]byte(trimmed), &whereData); err == nil {
-			literal, err := graphQLInputLiteral(whereData)
-			if err != nil {
-				return nil, "", err
-			}
-			return whereData, literal, nil
+			return whereData, "", nil
 		}
 		if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
 			return nil, "", fmt.Errorf("where literal must be an object")
@@ -2776,52 +2773,6 @@ func parseWhereClauseInput(value any) (map[string]any, string, error) {
 		return nil, trimmed, nil
 	default:
 		return nil, "", fmt.Errorf("unsupported where clause type %T", value)
-	}
-}
-
-func graphQLInputLiteral(value any) (string, error) {
-	switch v := normalizeValue(value).(type) {
-	case nil:
-		return "null", nil
-	case string:
-		return quoteGraphQL(v), nil
-	case bool:
-		if v {
-			return "true", nil
-		}
-		return "false", nil
-	case float64:
-		return fmt.Sprintf("%v", v), nil
-	case []any:
-		items := make([]string, 0, len(v))
-		for _, item := range v {
-			literal, err := graphQLInputLiteral(item)
-			if err != nil {
-				return "", err
-			}
-			items = append(items, literal)
-		}
-		return "[" + strings.Join(items, ", ") + "]", nil
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			if !validGraphQLName(key) {
-				return "", fmt.Errorf("unsupported where field %q", key)
-			}
-			literal, err := graphQLInputLiteral(v[key])
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, key+": "+literal)
-		}
-		return "{ " + strings.Join(parts, ", ") + " }", nil
-	default:
-		return "", fmt.Errorf("unsupported where value %T", value)
 	}
 }
 
@@ -2867,12 +2818,23 @@ func resolvedValidationTarget(table, database string, schema *core.TableSchema) 
 	return table, database
 }
 
-func buildWhereValidationQuery(table, database, whereLiteral, field string) (string, error) {
+func buildWhereValidationQuery(table, database, whereLiteral, field string, where map[string]any) (string, error) {
 	if !validGraphQLName(table) {
 		return "", fmt.Errorf("unsupported table name %q", table)
 	}
 	if !validGraphQLName(field) {
 		return "", fmt.Errorf("no selectable scalar field found for table %q", table)
+	}
+	if where != nil {
+		query := gql.From(table).Named("__gj_validate_where").Arg("where", where).Arg("limit", 1).Select(field)
+		if database != "" {
+			query = query.Database(database)
+		}
+		document, _, err := query.Build()
+		if err != nil {
+			return "", err
+		}
+		return document.String(), nil
 	}
 	directive := ""
 	if database != "" {

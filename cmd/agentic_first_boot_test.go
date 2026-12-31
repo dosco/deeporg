@@ -128,8 +128,16 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 				t.Fatalf("accept the first account invitation: HTTP %d", accepted.StatusCode)
 			}
 
-			// The catalog search is the first thing an MCP client calls.
-			catalog := firstBootMCPCall(t, base, admin, "query_catalog", map[string]any{"search": "customers and their orders"})
+			// Direct discovery uses a normal account credential.
+			catalogResponse := firstBootRequest(t, base+"/api/v1/cli", member, "", map[string]any{
+				"name": "query_catalog", "arguments": map[string]any{"search": "customers and their orders"},
+			})
+			rawCatalog, err := io.ReadAll(catalogResponse.Body)
+			catalogResponse.Body.Close()
+			if err != nil || catalogResponse.StatusCode != http.StatusOK {
+				t.Fatalf("CLI catalog: %d %s %v", catalogResponse.StatusCode, rawCatalog, err)
+			}
+			catalog := string(rawCatalog)
 			if strings.Contains(catalog, "invalid query or fragment name") {
 				t.Fatalf("catalog search was rejected by the saved-queries-only rule: %s", clip(catalog))
 			}
@@ -340,9 +348,8 @@ func firstBootInitialize() map[string]any {
 	}
 }
 
-// firstBootMCPCall opens an MCP session and calls one tool, returning the text
-// of its result.
-func firstBootMCPCall(t *testing.T, base, token, tool string, args map[string]any) string {
+// firstBootMCPTools lists tools over an authenticated MCP session.
+func firstBootMCPTools(t *testing.T, base, token string) string {
 	t.Helper()
 	url := base + "/api/v1/mcp"
 
@@ -359,8 +366,8 @@ func firstBootMCPCall(t *testing.T, base, token, tool string, args map[string]an
 	res.Body.Close()              //nolint:errcheck
 
 	res = firstBootRequest(t, url, token, session, map[string]any{
-		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-		"params": map[string]any{"name": tool, "arguments": args},
+		"jsonrpc": "2.0", "id": 2, "method": "tools/list",
+		"params": map[string]any{},
 	})
 	defer res.Body.Close() //nolint:errcheck
 	raw, err := io.ReadAll(res.Body)

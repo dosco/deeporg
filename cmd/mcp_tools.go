@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// mcpExactToolCmd exposes one MCP tool directly on the cli surface using the
+// mcpExactToolCmd exposes the lead or an account data command using the
 // exact tool name. Arguments are passed as a JSON object via --args or
 // --args-file so the command stays name-stable and low-hallucination even when
 // the tool's schema is more complex.
@@ -17,15 +17,15 @@ func mcpExactToolCmd(toolName string) *cobra.Command {
 	var toolArgs string
 	var toolArgsFile string
 
-	short := "Call the MCP tool " + mcpToolDisplayName(toolName) + " directly"
-	long := fmt.Sprintf(`Direct MCP tool access for %s.
+	short := "Call " + mcpToolDisplayName(toolName) + " directly"
+	long := fmt.Sprintf(`Run the DeepORG command %s.
 
 Pass arguments as a JSON object with --args or --args-file:
 
   deeporg cli %s
   deeporg cli %s --args '{"example":"value"}'
 
-This command is the exact tool name exposed by the server.`, toolName, toolName, toolName)
+Sign in with deeporg cli setup before running this command.`, toolName, toolName, toolName)
 
 	c := &cobra.Command{
 		Use:   toolName,

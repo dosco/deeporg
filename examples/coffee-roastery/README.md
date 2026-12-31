@@ -106,7 +106,7 @@ The script checks the connected demo surface end-to-end:
 - Direct GraphQL across `ops`, `roast_warehouse`, `business_code`, and `graphjin`.
 - Saved-query REST endpoints for `daily_roast_context`, `batch_quality_snapshot`, and `customer_issue_context`.
 - Workflow execution for `daily_roast_plan`, `batch_quality_review`, and `customer_issue_triage`.
-- MCP discovery through `query_catalog` for saved queries, workflows, and CodeSQL context.
+- Lead-only MCP discovery and CLI `query_catalog` for saved queries, workflows, and CodeSQL context.
 - Declared-task creation, ownership, journals, linked watches, next guidance,
   immediate verification success/failure, and delayed-verification cancellation.
 - Catalog annotation draft, task provenance, account isolation, explicit
@@ -131,7 +131,7 @@ the contract and its deeper Go coverage.
 | --- | --- | --- | --- |
 | `TASK-DECLARED` | `run_task_control_plane_suite`, default | `TestTaskControlPlaneLifecycleScopeAndTrail`; `TestTaskWatchLinkJournalsAndDeleteUnlinks` | GraphQL, MCP, watch store |
 | `TASK-CONTINUITY` | `run_task_agent_eval_suite`, `--agent-eval` | `TestTaskAgentHTTPFlowWarmStartsAndJournals` | REST agent, task trail |
-| `TASK-NEXT` | `run_task_control_plane_suite`, default | `TestTaskCreationNextGuidance` | MCP `execute_graphql` |
+| `TASK-NEXT` | `run_task_control_plane_suite`, default | `TestTaskCreationNextGuidance` | CLI `execute_graphql` |
 | `TASK-VERIFY-NOW` | task control suite; deterministic `--agent` notices | `TestTaskImmediateVerificationPassAndFail` | GraphQL, saved query, REST agent |
 | `TASK-VERIFY-LATER` | task control suite; verifier suite with `--deep` | `TestTaskDelayedVerificationSweepAndReopenCancellation`; `TestTaskVerificationClaimIsSingleWinnerAcrossReplicas` | GraphQL, background worker |
 | `ANNOTATION-DRAFT` | `run_annotation_suite`, default | `TestAnnotationTaskMustHaveSameOwner` | GraphQL, MCP, artifact store |
@@ -155,7 +155,7 @@ Go tests provide stronger proof than duplicating those internals in Bash.
 ### Semantic discovery comparison
 
 Run the dedicated discovery smoke test from the repository root to compare the
-same coffee catalog and MCP queries with semantic search disabled and enabled:
+same coffee catalog and CLI queries with semantic search disabled and enabled:
 
 ```bash
 examples/coffee-roastery/scripts/semantic-smoke.sh

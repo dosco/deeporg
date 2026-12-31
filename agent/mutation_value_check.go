@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"regexp"
 	"sort"
 	"strings"
@@ -415,8 +416,13 @@ func (r *protocolRuntime) currentColumnValue(ctx context.Context, m columnAssign
 	if !validGraphQLName(table) || !validGraphQLName(m.Column) || strings.HasPrefix(table, "gj_") {
 		return false
 	}
+	query, _, err := gql.From(table).Named("CurrentValue").
+		Where(gql.Eq(m.Column, gql.Param("value"))).Arg("limit", 1).Select(m.Column).Build()
+	if err != nil {
+		return false
+	}
 	args := map[string]any{
-		"query":     fmt.Sprintf("query CurrentValue($value: String!) { %s(where: { %s: { eq: $value } }, limit: 1) { %s } }", table, m.Column, m.Column),
+		"query":     query.String(),
 		"variables": map[string]any{"value": m.Value},
 	}
 	r.addNamespace(args)

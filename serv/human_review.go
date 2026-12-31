@@ -361,12 +361,12 @@ func (s *graphjinService) persistReview(ctx context.Context, q *humanReview) err
 		}
 		return nil
 	}
-	result, err := s.internalStoreExec(ctx, db, kind, reviewUpdate, audience, q.Status, q.Version, string(doc), q.ID, prev)
+	err = s.internalStoreRevision(ctx, db, kind, reviewUpdate, audience, q.Status, q.Version, string(doc), q.ID, prev)
+	if errors.Is(err, core.ErrRevisionConflict) {
+		return errReviewStale
+	}
 	if err != nil {
 		return fmt.Errorf("update review: %w", err)
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return errReviewStale
 	}
 	return nil
 }

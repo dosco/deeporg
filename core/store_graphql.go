@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/introspection"
 	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // StoreCompiler is for embedded, trusted GraphQL documents only. It has no
@@ -28,6 +31,85 @@ func NewStoreCompiler(kind string, plans []StoreTableDDL) *StoreCompiler {
 		c.tables[p.Name] = psql.RowTable{Ti: p.ti, Qualified: p.Qualified, Keys: p.keys}
 	}
 	return c
+}
+
+// InspectStoreCompiler builds a trusted row compiler from an existing database
+// schema. Call it during setup for tools that do not own the tables' DDL. An
+// empty schema selects the connection's default schema. If names are supplied,
+// only those tables can appear in prepared statements.
+func InspectStoreCompiler(ctx context.Context, db *sql.DB, kind, schema string, names ...string) (*StoreCompiler, error) {
+	if db == nil {
+		return nil, fmt.Errorf("inspect store schema: no database connection")
+	}
+	switch kind {
+	case "sqlite", "postgres", "mysql", "mariadb":
+	default:
+		return nil, fmt.Errorf("unsupported inspected store dialect %q", kind)
+	}
+	info, err := introspection.GetDBInfo(ctx, db, kind, nil)
+	if err != nil {
+		return nil, fmt.Errorf("inspect store schema: %w", err)
+	}
+	return storeCompilerFromInfo(info, kind, schema, names)
+}
+
+// StoreCompilerForSource reuses discovered metadata for trusted server-owned
+// statements on explicitly selected tables. It does not apply request policy.
+func (g *GraphJin) StoreCompilerForSource(database, schema string, names ...string) (*StoreCompiler, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("a source row compiler requires named tables")
+	}
+	engine, err := g.getEngine()
+	if err != nil {
+		return nil, err
+	}
+	source, ok := engine.GetDatabase(database)
+	if !ok || source == nil || source.dbinfo == nil || source.db == nil {
+		return nil, fmt.Errorf("database %q has no discovered SQL schema", database)
+	}
+	switch source.dbtype {
+	case "sqlite", "postgres", "mysql", "mariadb":
+		return storeCompilerFromInfo(source.dbinfo, source.dbtype, schema, names)
+	default:
+		return nil, fmt.Errorf("unsupported source row dialect %q", source.dbtype)
+	}
+}
+
+func storeCompilerFromInfo(info *sdata.DBInfo, kind, schema string, names []string) (*StoreCompiler, error) {
+	if schema == "" {
+		schema = info.Schema
+	}
+	dialect := getDDLDialect(kind)
+	delim := dialect.QuoteIdentifier("")[:1]
+	quote := func(name string) string {
+		return dialect.QuoteIdentifier(strings.ReplaceAll(name, delim, delim+delim))
+	}
+	var plans []StoreTableDDL
+	for _, table := range info.Tables {
+		if table.Schema != schema || len(names) != 0 && !slices.Contains(names, table.Name) {
+			continue
+		}
+		qualified := quote(table.SQLName())
+		if physicalSchema := table.SQLSchema(); physicalSchema != "" {
+			qualified = quote(physicalSchema) + "." + qualified
+		}
+		var keys []string
+		if pk := table.PKColNames(); len(pk) != 0 {
+			keys = append(keys, strings.Join(pk, ","))
+		}
+		for _, col := range table.Columns {
+			if col.UniqueKey && !slices.Contains(keys, col.Name) {
+				keys = append(keys, col.Name)
+			}
+		}
+		plans = append(plans, StoreTableDDL{Name: table.Name, Qualified: qualified, ti: table, keys: keys})
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(plans, func(plan StoreTableDDL) bool { return plan.Name == name }) {
+			return nil, fmt.Errorf("store table %q not found in schema %q", name, schema)
+		}
+	}
+	return NewStoreCompiler(kind, plans), nil
 }
 
 // StoreStatement accepts positional Go arguments bound to $v1, $v2, ...

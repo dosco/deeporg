@@ -19,6 +19,7 @@ const (
 	annotationTierObserved = "observed"
 	annotationTierApproved = "approved"
 
+	maxAnnotationTargetRows   = 25
 	maxAnnotationContentBytes = 16 * 1024
 	maxAnnotationTargetBytes  = 1024
 	maxAnnotationsPerOwner    = 200
@@ -512,6 +513,12 @@ func (ms *mcpServer) mergeCatalogAnnotations(ctx context.Context, q catalogGraph
 	return rows, nil
 }
 
+var approvedAnnotationDetail = gql.From("gj_artifacts").Named("annotation_detail").
+	Where(gql.Eq("kind", "annotation"), gql.Eq("tier", annotationTierApproved), gql.Eq("target_ref", gql.Param("target"))).
+	OrderBy(gql.Desc("updated_at")).Limit(maxAnnotationTargetRows).
+	Select("id", "target_ref", "content", "metadata_json", "tier", "catalog_revision", "task_id",
+		"author_ref", "approved_ref", "approved_at", "updated_at")
+
 func (s *graphjinService) visibleApprovedAnnotationRows(ctx context.Context, targets []string) ([]map[string]any, error) {
 	if s == nil || s.conf() == nil || s.gj() == nil || !s.conf().Core.Artifacts.Enabled || len(targets) == 0 {
 		return nil, nil
@@ -520,23 +527,9 @@ func (s *graphjinService) visibleApprovedAnnotationRows(ctx context.Context, tar
 		return nil, nil
 	}
 	ctx = s.applyIdentityContext(ctx)
-	const query = `query annotation_detail($target: String!) {
-		gj_artifacts(
-			where: { kind: { eq: "annotation" }, tier: { eq: "approved" }, target_ref: { eq: $target } }
-			order_by: { updated_at: desc }
-			limit: 25
-		) {
-			id target_ref content metadata_json tier catalog_revision task_id
-			author_ref approved_ref approved_at updated_at
-		}
-	}`
 	out := make([]map[string]any, 0, len(targets))
 	for _, target := range targets {
-		variables, err := json.Marshal(map[string]any{"target": target})
-		if err != nil {
-			return nil, err
-		}
-		res, err := s.gj().GraphQL(ctx, query, variables, &core.RequestConfig{})
+		res, err := approvedAnnotationDetail.Run(ctx, s.gj(), gql.Vars{"target": target})
 		if err != nil {
 			return nil, err
 		}

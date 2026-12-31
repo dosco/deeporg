@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	ts "github.com/tree-sitter/go-tree-sitter"
 	_ "modernc.org/sqlite"
 )
@@ -53,6 +55,11 @@ func OpenManaged(ctx context.Context, opts Options) (*Managed, *Stats, error) {
 		return nil, nil, err
 	}
 
+	store, err := core.InspectStoreCompiler(ctx, db, "sqlite", "", managedCacheTables...)
+	if err != nil {
+		db.Close() //nolint:errcheck
+		return nil, nil, err
+	}
 	languages := commonLanguages()
 	if len(languages) == 0 {
 		db.Close() //nolint:errcheck
@@ -68,6 +75,7 @@ func OpenManaged(ctx context.Context, opts Options) (*Managed, *Stats, error) {
 		inferDBRefs:   opts.InferDBRefs,
 		dbRefResolver: newDBRefResolver(opts.RefTargets),
 		writeMu:       writeMu,
+		store:         store,
 	}
 	stats, err := idx.Reconcile(ctx)
 	if err != nil {
@@ -75,7 +83,7 @@ func OpenManaged(ctx context.Context, opts Options) (*Managed, *Stats, error) {
 		return nil, nil, err
 	}
 
-	m := &Managed{DB: db, CachePath: cachePath, Root: root, refTargets: idx, reconciler: idx, writeMu: writeMu}
+	m := &Managed{DB: db, CachePath: cachePath, Root: root, refTargets: idx, reconciler: idx, writeMu: writeMu, store: store}
 	m.notifier = idx
 	if err := m.loadActiveLocks(ctx); err != nil {
 		db.Close() //nolint:errcheck
@@ -117,6 +125,7 @@ type indexer struct {
 	hookMu         sync.RWMutex
 	writeMu        *sync.Mutex
 	db             *sql.DB
+	store          *core.StoreCompiler
 	root           string
 	cachePath      string
 	languages      []languageSpec
@@ -177,45 +186,18 @@ func (idx *indexer) Reconcile(ctx context.Context) (*Stats, error) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		// Markdown and reference-only files have no tree-sitter parser.
+		// All three kinds share one snapshot check and replacement transaction.
+		var spec languageSpec
 		if isMarkdownPath(path) {
-			seen[rel] = struct{}{}
-			stats.FilesIndexed++
-			action, err := idx.reconcileMarkdownFile(ctx, path, rel)
-			if err != nil {
-				stats.ParseErrors++
+			spec.Name = "markdown"
+		} else if language, ok := refOnlyLanguage(path); ok {
+			spec.Name = language
+		} else {
+			var found bool
+			if spec, found = languageByExt(idx.languages, path); !found {
 				return nil
 			}
-			switch action {
-			case "added":
-				stats.FilesAdded++
-			case "changed":
-				stats.FilesChanged++
-			case "skipped":
-				stats.FilesSkipped++
-			}
-			return nil
-		}
-		if language, ok := refOnlyLanguage(path); ok {
-			seen[rel] = struct{}{}
-			stats.FilesIndexed++
-			action, err := idx.reconcileRefOnlyFile(ctx, language, path, rel)
-			if err != nil {
-				stats.ParseErrors++
-				return nil
-			}
-			switch action {
-			case "added":
-				stats.FilesAdded++
-			case "changed":
-				stats.FilesChanged++
-			case "skipped":
-				stats.FilesSkipped++
-			}
-			return nil
-		}
-		spec, ok := languageByExt(idx.languages, path)
-		if !ok {
-			return nil
 		}
 		seen[rel] = struct{}{}
 		stats.FilesIndexed++
@@ -253,7 +235,7 @@ func (idx *indexer) Reconcile(ctx context.Context) (*Stats, error) {
 	stats.Duration = time.Since(start)
 	err = idx.finishStatus(ctx, statusID, stats, nil)
 	if err == nil {
-		err = RefreshPublicGraph(ctx, idx.db)
+		err = refreshPublicGraph(ctx, idx.db, idx.store)
 	}
 	if err == nil && (stats.FilesAdded != 0 || stats.FilesChanged != 0 || stats.FilesDeleted != 0) {
 		notifySourceChange = true
@@ -303,7 +285,7 @@ func (idx *indexer) dbRefQueryHash(base string) string {
 }
 
 func (idx *indexer) clearDBRefs(ctx context.Context) error {
-	_, err := idx.db.ExecContext(ctx, `DELETE FROM code_db_refs`)
+	_, err := idx.store.PrepareDocument(clearIndexedRefs).Exec(ctx, idx.db)
 	return err
 }
 
@@ -322,16 +304,18 @@ func (idx *indexer) reconcileFile(ctx context.Context, spec languageSpec, absPat
 	hash := sha256.Sum256(data)
 	hashStr := hex.EncodeToString(hash[:])
 	mtime := info.ModTime().UnixNano()
-	qhash := idx.dbRefQueryHash(combinedQueryHash(spec))
-	ghash := grammarHash(spec)
+	ghash, query := spec.Name, "codesql-dbrefs-v1"
+	if spec.Language != nil {
+		ghash, query = grammarHash(spec), combinedQueryHash(spec)
+	} else if spec.Name == "markdown" {
+		query = "markdown-fences-v1"
+	}
+	qhash := idx.dbRefQueryHash(query)
 
 	var existingID int64
 	var oldHash, oldQHash, oldGHash string
 	var oldSize, oldMTime int64
-	row := idx.db.QueryRowContext(ctx, `SELECT f.id, f.hash, f.size, f.mtime_unix,
-	  COALESCE((SELECT query_pack_hash FROM code_file_versions WHERE file_id = f.id ORDER BY id DESC LIMIT 1), ''),
-	  COALESCE((SELECT grammar_hash FROM code_file_versions WHERE file_id = f.id ORDER BY id DESC LIMIT 1), '')
-	  FROM code_files f WHERE f.path = ? AND f.is_virtual = 0`, relPath)
+	row := idx.store.PrepareDocument(indexedFileSnapshot).Row(ctx, idx.db, relPath)
 	err = row.Scan(&existingID, &oldHash, &oldSize, &oldMTime, &oldQHash, &oldGHash)
 	if err == nil && oldHash == hashStr && oldSize == info.Size() && oldMTime == mtime && oldQHash == qhash && oldGHash == ghash {
 		return "skipped", nil
@@ -344,120 +328,15 @@ func (idx *indexer) reconcileFile(ctx context.Context, spec languageSpec, absPat
 	if existingID == 0 {
 		action = "added"
 	}
-	tx, err := idx.db.BeginTx(ctx, nil)
+	var parseErr error
+	err = runCodeTransaction(ctx, idx.db, func(ctx context.Context, tx *sql.Tx) error {
+		parseErr = idx.replaceFile(ctx, tx, spec, absPath, relPath, data, hashStr, info.Size(), mtime, ghash, qhash)
+		return parseErr
+	})
 	if err != nil {
-		return "", err
-	}
-	if err := idx.replaceFile(ctx, tx, spec, absPath, relPath, data, hashStr, info.Size(), mtime, ghash, qhash); err != nil {
-		tx.Rollback() //nolint:errcheck
-		idx.recordParseError(ctx, relPath, spec.Name, err.Error())
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return action, nil
-}
-
-func (idx *indexer) reconcileMarkdownFile(ctx context.Context, absPath, relPath string) (string, error) {
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return "", err
-	}
-	if info.Size() > maxIndexedFileSize {
-		return "skipped", nil
-	}
-	data, err := os.ReadFile(absPath)
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.Sum256(data)
-	hashStr := hex.EncodeToString(hash[:])
-	mtime := info.ModTime().UnixNano()
-	qhash := idx.dbRefQueryHash("markdown-fences-v1")
-	ghash := "markdown"
-
-	var existingID int64
-	var oldHash, oldQHash, oldGHash string
-	var oldSize, oldMTime int64
-	row := idx.db.QueryRowContext(ctx, `SELECT f.id, f.hash, f.size, f.mtime_unix,
-	  COALESCE((SELECT query_pack_hash FROM code_file_versions WHERE file_id = f.id ORDER BY id DESC LIMIT 1), ''),
-	  COALESCE((SELECT grammar_hash FROM code_file_versions WHERE file_id = f.id ORDER BY id DESC LIMIT 1), '')
-	  FROM code_files f WHERE f.path = ? AND f.is_virtual = 0`, relPath)
-	err = row.Scan(&existingID, &oldHash, &oldSize, &oldMTime, &oldQHash, &oldGHash)
-	if err == nil && oldHash == hashStr && oldSize == info.Size() && oldMTime == mtime && oldQHash == qhash && oldGHash == ghash {
-		return "skipped", nil
-	}
-	if err != nil && err != sql.ErrNoRows {
-		return "", err
-	}
-
-	action := "changed"
-	if existingID == 0 {
-		action = "added"
-	}
-	tx, err := idx.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	if err := idx.replaceMarkdownFile(ctx, tx, absPath, relPath, data, hashStr, info.Size(), mtime, ghash, qhash); err != nil {
-		tx.Rollback() //nolint:errcheck
-		idx.recordParseError(ctx, relPath, "markdown", err.Error())
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return action, nil
-}
-
-func (idx *indexer) reconcileRefOnlyFile(ctx context.Context, language, absPath, relPath string) (string, error) {
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return "", err
-	}
-	if info.Size() > maxIndexedFileSize {
-		return "skipped", nil
-	}
-	data, err := os.ReadFile(absPath)
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.Sum256(data)
-	hashStr := hex.EncodeToString(hash[:])
-	mtime := info.ModTime().UnixNano()
-	qhash := idx.dbRefQueryHash("codesql-dbrefs-v1")
-	ghash := language
-
-	var existingID int64
-	var oldHash, oldQHash, oldGHash string
-	var oldSize, oldMTime int64
-	row := idx.db.QueryRowContext(ctx, `SELECT f.id, f.hash, f.size, f.mtime_unix,
-	  COALESCE((SELECT query_pack_hash FROM code_file_versions WHERE file_id = f.id ORDER BY id DESC LIMIT 1), ''),
-	  COALESCE((SELECT grammar_hash FROM code_file_versions WHERE file_id = f.id ORDER BY id DESC LIMIT 1), '')
-	  FROM code_files f WHERE f.path = ? AND f.is_virtual = 0`, relPath)
-	err = row.Scan(&existingID, &oldHash, &oldSize, &oldMTime, &oldQHash, &oldGHash)
-	if err == nil && oldHash == hashStr && oldSize == info.Size() && oldMTime == mtime && oldQHash == qhash && oldGHash == ghash {
-		return "skipped", nil
-	}
-	if err != nil && err != sql.ErrNoRows {
-		return "", err
-	}
-
-	action := "changed"
-	if existingID == 0 {
-		action = "added"
-	}
-	tx, err := idx.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	if err := idx.replaceRefOnlyFile(ctx, tx, language, absPath, relPath, data, hashStr, info.Size(), mtime, ghash, qhash); err != nil {
-		tx.Rollback() //nolint:errcheck
-		idx.recordParseError(ctx, relPath, language, err.Error())
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
+		if parseErr != nil {
+			idx.recordParseError(ctx, relPath, spec.Name, parseErr.Error())
+		}
 		return "", err
 	}
 	return action, nil
@@ -465,11 +344,10 @@ func (idx *indexer) reconcileRefOnlyFile(ctx context.Context, language, absPath,
 
 func (idx *indexer) replaceFile(ctx context.Context, tx *sql.Tx, spec languageSpec, absPath, relPath string, data []byte, hash string, size, mtime int64, ghash, qhash string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := deleteIndexedFile(ctx, tx, relPath); err != nil {
+	if err := idx.deleteIndexedFile(ctx, tx, relPath); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO code_files(path, abs_path, language, hash, size, mtime_unix, indexed_at, end_byte, end_row, end_col)
-	  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, relPath, absPath, spec.Name, hash, size, mtime, now, len(data), countRows(data), lastCol(data))
+	res, err := idx.store.PrepareDocument(insertIndexedFile).Exec(ctx, tx, relPath, absPath, spec.Name, hash, size, mtime, now, len(data), countRows(data), lastCol(data))
 	if err != nil {
 		return err
 	}
@@ -477,12 +355,13 @@ func (idx *indexer) replaceFile(ctx context.Context, tx *sql.Tx, spec languageSp
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO code_file_versions(file_id, hash, size, mtime_unix, grammar_hash, query_pack_hash, indexed_at)
-	  VALUES (?, ?, ?, ?, ?, ?, ?)`, fileID, hash, size, mtime, ghash, qhash, now); err != nil {
+	if _, err := idx.store.PrepareDocument(insertIndexedFileVersion).Exec(ctx, tx, fileID, hash, size, mtime, ghash, qhash, now); err != nil {
 		return err
 	}
-	if err := idx.indexFile(ctx, tx, spec, fileID, data); err != nil {
-		return err
+	if spec.Language != nil {
+		if err := idx.indexFile(ctx, tx, spec, fileID, data); err != nil {
+			return err
+		}
 	}
 	idx.insertTextChunks(ctx, tx, fileID, data) // best effort
 	if idx.inferDBRefs {
@@ -490,59 +369,8 @@ func (idx *indexer) replaceFile(ctx context.Context, tx *sql.Tx, spec languageSp
 			return err
 		}
 	}
-	idx.insertMarkdownInjections(ctx, tx, fileID, relPath, data)
-	return nil
-}
-
-func (idx *indexer) replaceMarkdownFile(ctx context.Context, tx *sql.Tx, absPath, relPath string, data []byte, hash string, size, mtime int64, ghash, qhash string) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := deleteIndexedFile(ctx, tx, relPath); err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO code_files(path, abs_path, language, hash, size, mtime_unix, indexed_at, end_byte, end_row, end_col)
-	  VALUES (?, ?, 'markdown', ?, ?, ?, ?, ?, ?, ?)`, relPath, absPath, hash, size, mtime, now, len(data), countRows(data), lastCol(data))
-	if err != nil {
-		return err
-	}
-	fileID, err := res.LastInsertId()
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO code_file_versions(file_id, hash, size, mtime_unix, grammar_hash, query_pack_hash, indexed_at)
-	  VALUES (?, ?, ?, ?, ?, ?, ?)`, fileID, hash, size, mtime, ghash, qhash, now); err != nil {
-		return err
-	}
-	idx.insertTextChunks(ctx, tx, fileID, data)
-	if idx.inferDBRefs {
-		if err := idx.inferDBRefsForFile(ctx, tx, fileID, "markdown", relPath, data); err != nil {
-			return err
-		}
-	}
-	idx.insertMarkdownInjections(ctx, tx, fileID, relPath, data)
-	return nil
-}
-
-func (idx *indexer) replaceRefOnlyFile(ctx context.Context, tx *sql.Tx, language, absPath, relPath string, data []byte, hash string, size, mtime int64, ghash, qhash string) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := deleteIndexedFile(ctx, tx, relPath); err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO code_files(path, abs_path, language, hash, size, mtime_unix, indexed_at, end_byte, end_row, end_col)
-	  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, relPath, absPath, language, hash, size, mtime, now, len(data), countRows(data), lastCol(data))
-	if err != nil {
-		return err
-	}
-	fileID, err := res.LastInsertId()
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO code_file_versions(file_id, hash, size, mtime_unix, grammar_hash, query_pack_hash, indexed_at)
-	  VALUES (?, ?, ?, ?, ?, ?, ?)`, fileID, hash, size, mtime, ghash, qhash, now); err != nil {
-		return err
-	}
-	idx.insertTextChunks(ctx, tx, fileID, data)
-	if idx.inferDBRefs {
-		return idx.inferDBRefsForFile(ctx, tx, fileID, language, relPath, data)
+	if spec.Language != nil || spec.Name == "markdown" {
+		idx.insertMarkdownInjections(ctx, tx, fileID, relPath, data)
 	}
 	return nil
 }
@@ -552,8 +380,8 @@ type codeSQLExecer interface {
 	QueryContext(context.Context, string, ...interface{}) (*sql.Rows, error)
 }
 
-func deleteIndexedFile(ctx context.Context, q codeSQLExecer, relPath string) error {
-	rows, err := q.QueryContext(ctx, `SELECT id FROM code_files WHERE path = ? OR parent_file_id IN (SELECT id FROM code_files WHERE path = ?)`, relPath, relPath)
+func (idx *indexer) deleteIndexedFile(ctx context.Context, q codeSQLExecer, relPath string) error {
+	rows, err := idx.store.PrepareDocument(listIndexedFileIDs).Query(ctx, q, relPath)
 	if err != nil {
 		return err
 	}
@@ -570,17 +398,17 @@ func deleteIndexedFile(ctx context.Context, q codeSQLExecer, relPath string) err
 		return err
 	}
 	for _, id := range ids {
-		for _, table := range indexedFileChildTables {
-			if _, err := q.ExecContext(ctx, `DELETE FROM `+table+` WHERE file_id = ?`, id); err != nil {
+		for _, child := range deleteIndexedFileChildren {
+			if _, err := idx.store.PrepareDocument(child).Exec(ctx, q, id); err != nil {
 				return err
 			}
 		}
-		if _, err := q.ExecContext(ctx, `DELETE FROM code_injections WHERE virtual_file_id = ?`, id); err != nil {
+		if _, err := idx.store.PrepareDocument(deleteVirtualInjection).Exec(ctx, q, id); err != nil {
 			return err
 		}
 	}
 	for _, id := range ids {
-		if _, err := q.ExecContext(ctx, `DELETE FROM code_files WHERE id = ?`, id); err != nil {
+		if _, err := idx.store.PrepareDocument(deleteIndexedFileRow).Exec(ctx, q, id); err != nil {
 			return err
 		}
 	}
@@ -604,6 +432,14 @@ var indexedFileChildTables = []string{
 	"code_file_text_chunks",
 }
 
+var deleteIndexedFileChildren = func() []core.Document {
+	documents := make([]core.Document, 0, len(indexedFileChildTables))
+	for _, table := range indexedFileChildTables {
+		documents = append(documents, codeStoreDocument(gql.Rows(table).Where(codeMatch("file_id", 1)).Delete()))
+	}
+	return documents
+}()
+
 func (idx *indexer) indexFile(ctx context.Context, tx *sql.Tx, spec languageSpec, fileID int64, data []byte) error {
 	parser := ts.NewParser()
 	defer parser.Close()
@@ -618,13 +454,12 @@ func (idx *indexer) indexFile(ctx context.Context, tx *sql.Tx, spec languageSpec
 	root := tree.RootNode()
 
 	nodeIDs := make(map[uintptr]int64)
-	if _, err := insertNode(ctx, tx, fileID, nil, *root, 0, 0, "", nodeIDs); err != nil {
+	if _, err := idx.insertNode(ctx, tx, fileID, nil, *root, 0, 0, "", nodeIDs); err != nil {
 		return err
 	}
 	if root.HasError() {
 		pos := root.StartPosition()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO code_parse_errors(file_id, path, language, message, start_row, start_col, created_at)
-		  SELECT ?, path, language, ?, ?, ?, ? FROM code_files WHERE id = ?`,
+		if _, err := idx.store.PrepareDocument(insertTreeParseError).Exec(ctx, tx,
 			fileID, "tree contains parse errors", pos.Row, pos.Column, time.Now().UTC().Format(time.RFC3339Nano), fileID); err != nil {
 			return err
 		}
@@ -644,16 +479,14 @@ func (idx *indexer) indexFile(ctx context.Context, tx *sql.Tx, spec languageSpec
 	return nil
 }
 
-func insertNode(ctx context.Context, tx *sql.Tx, fileID int64, parentID *int64, node ts.Node, ordinal, depth int, fieldName string, nodeIDs map[uintptr]int64) (int64, error) {
+func (idx *indexer) insertNode(ctx context.Context, tx *sql.Tx, fileID int64, parentID *int64, node ts.Node, ordinal, depth int, fieldName string, nodeIDs map[uintptr]int64) (int64, error) {
 	start := node.StartPosition()
 	end := node.EndPosition()
 	var pid any
 	if parentID != nil {
 		pid = *parentID
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO code_nodes(file_id, parent_node_id, ordinal, field_name, node_type, grammar_name,
-	  is_named, is_extra, has_error, is_error, is_missing, start_byte, end_byte, start_row, start_col, end_row, end_col, depth)
-	  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := idx.store.PrepareDocument(insertIndexedNode).Exec(ctx, tx,
 		fileID, pid, ordinal, fieldName, node.Kind(), node.GrammarName(), node.IsNamed(), node.IsExtra(), node.HasError(), node.IsError(), node.IsMissing(),
 		node.StartByte(), node.EndByte(), start.Row, start.Column, end.Row, end.Column, depth)
 	if err != nil {
@@ -670,7 +503,7 @@ func insertNode(ctx context.Context, tx *sql.Tx, fileID int64, parentID *int64, 
 			continue
 		}
 		fname := node.FieldNameForChild(uint32(i))
-		if _, err := insertNode(ctx, tx, fileID, &id, *child, int(i), depth+1, fname, nodeIDs); err != nil {
+		if _, err := idx.insertNode(ctx, tx, fileID, &id, *child, int(i), depth+1, fname, nodeIDs); err != nil {
 			return 0, err
 		}
 	}
@@ -709,9 +542,7 @@ func (idx *indexer) insertCapture(ctx context.Context, tx *sql.Tx, fileID int64,
 	nodeID := nullableNodeID(nodeIDs, cap.Node)
 	start := cap.Node.StartPosition()
 	end := cap.Node.EndPosition()
-	_, err := tx.ExecContext(ctx, `INSERT INTO code_captures(file_id, node_id, query_kind, capture_name, pattern_index, text,
-	  start_byte, end_byte, start_row, start_col, end_row, end_col)
-	  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := idx.store.PrepareDocument(insertIndexedCapture).Exec(ctx, tx,
 		fileID, nodeID, kind, name, pattern, clip(cap.Node.Utf8Text(data), 4000), cap.Node.StartByte(), cap.Node.EndByte(), start.Row, start.Column, end.Row, end.Column)
 	return err
 }
@@ -726,9 +557,7 @@ func (idx *indexer) insertNormalized(ctx context.Context, tx *sql.Tx, spec langu
 		doc := captureText(caps, "doc", data)
 		start := defCap.Node.StartPosition()
 		end := defCap.Node.EndPosition()
-		_, err := tx.ExecContext(ctx, `INSERT INTO code_symbols(file_id, language, kind, name, qualified_name, signature, doc, node_id,
-		  start_byte, end_byte, start_row, start_col, end_row, end_col)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		_, err := idx.store.PrepareDocument(insertIndexedSymbol).Exec(ctx, tx,
 			fileID, spec.Name, kind, cleanName(nameCap.Node.Utf8Text(data)), "", clip(defCap.Node.Utf8Text(data), 2000), doc,
 			nullableNodeID(nodeIDs, defCap.Node), defCap.Node.StartByte(), defCap.Node.EndByte(), start.Row, start.Column, end.Row, end.Column)
 		if err != nil {
@@ -743,9 +572,7 @@ func (idx *indexer) insertNormalized(ctx context.Context, tx *sql.Tx, spec langu
 		alias := captureText(caps, "import.alias", data)
 		start := defCap.Node.StartPosition()
 		end := defCap.Node.EndPosition()
-		_, err := tx.ExecContext(ctx, `INSERT INTO code_imports(file_id, language, path, alias, node_id,
-		  start_byte, end_byte, start_row, start_col, end_row, end_col)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		_, err := idx.store.PrepareDocument(insertIndexedImport).Exec(ctx, tx,
 			fileID, spec.Name, cleanImportPath(pathCap.Node.Utf8Text(data)), cleanName(alias), nullableNodeID(nodeIDs, defCap.Node),
 			defCap.Node.StartByte(), defCap.Node.EndByte(), start.Row, start.Column, end.Row, end.Column)
 		if err != nil {
@@ -756,21 +583,18 @@ func (idx *indexer) insertNormalized(ctx context.Context, tx *sql.Tx, spec langu
 		kind := refKind(caps)
 		start := refCap.Node.StartPosition()
 		end := refCap.Node.EndPosition()
-		res, err := tx.ExecContext(ctx, `INSERT INTO code_refs(file_id, name, kind, node_id,
-		  start_byte, end_byte, start_row, start_col, end_row, end_col)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		res, err := idx.store.PrepareDocument(insertIndexedReference).Exec(ctx, tx,
 			fileID, cleanName(refCap.Node.Utf8Text(data)), kind, nullableNodeID(nodeIDs, refCap.Node),
 			refCap.Node.StartByte(), refCap.Node.EndByte(), start.Row, start.Column, end.Row, end.Column)
 		if err != nil {
 			return err
 		}
 		refID, _ := res.LastInsertId()
-		_, _ = tx.ExecContext(ctx, `INSERT INTO code_edges(file_id, ref_id, kind, confidence) VALUES (?, ?, ?, 'syntax')`, fileID, refID, kind)
+		_, _ = idx.store.PrepareDocument(insertIndexedEdge).Exec(ctx, tx, fileID, refID, kind, "syntax")
 	}
 	if docCap, ok := caps["doc"]; ok {
 		start := docCap.Node.StartPosition()
-		_, err := tx.ExecContext(ctx, `INSERT INTO code_docs(file_id, text, node_id, start_row, start_col)
-		  VALUES (?, ?, ?, ?, ?)`, fileID, clip(docCap.Node.Utf8Text(data), 4000), nullableNodeID(nodeIDs, docCap.Node), start.Row, start.Column)
+		_, err := idx.store.PrepareDocument(insertIndexedDoc).Exec(ctx, tx, fileID, clip(docCap.Node.Utf8Text(data), 4000), nullableNodeID(nodeIDs, docCap.Node), start.Row, start.Column)
 		if err != nil {
 			return err
 		}
@@ -782,8 +606,7 @@ func (idx *indexer) insertLocals(ctx context.Context, tx *sql.Tx, fileID int64, 
 	if scopeCap, ok := caps["scope"]; ok {
 		start := scopeCap.Node.StartPosition()
 		end := scopeCap.Node.EndPosition()
-		_, err := tx.ExecContext(ctx, `INSERT INTO code_scopes(file_id, kind, node_id, start_byte, end_byte, start_row, start_col, end_row, end_col)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, fileID, scopeCap.Node.Kind(), nullableNodeID(nodeIDs, scopeCap.Node),
+		_, err := idx.store.PrepareDocument(insertIndexedScope).Exec(ctx, tx, fileID, scopeCap.Node.Kind(), nullableNodeID(nodeIDs, scopeCap.Node),
 			scopeCap.Node.StartByte(), scopeCap.Node.EndByte(), start.Row, start.Column, end.Row, end.Column)
 		if err != nil {
 			return err
@@ -792,8 +615,7 @@ func (idx *indexer) insertLocals(ctx context.Context, tx *sql.Tx, fileID int64, 
 	if localCap, ok := caps["local.name"]; ok {
 		start := localCap.Node.StartPosition()
 		end := localCap.Node.EndPosition()
-		_, err := tx.ExecContext(ctx, `INSERT INTO code_locals(file_id, name, kind, node_id, start_byte, end_byte, start_row, start_col, end_row, end_col)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, fileID, cleanName(localCap.Node.Utf8Text(data)), localCap.Node.Kind(), nullableNodeID(nodeIDs, localCap.Node),
+		_, err := idx.store.PrepareDocument(insertIndexedLocal).Exec(ctx, tx, fileID, cleanName(localCap.Node.Utf8Text(data)), localCap.Node.Kind(), nullableNodeID(nodeIDs, localCap.Node),
 			localCap.Node.StartByte(), localCap.Node.EndByte(), start.Row, start.Column, end.Row, end.Column)
 		if err != nil {
 			return err
@@ -871,7 +693,7 @@ func lastCol(data []byte) int {
 }
 
 func (idx *indexer) deleteMissing(ctx context.Context, seen map[string]struct{}) (int, error) {
-	rows, err := idx.db.QueryContext(ctx, `SELECT path FROM code_files WHERE is_virtual = 0`)
+	rows, err := idx.store.PrepareDocument(listIndexedPaths).Query(ctx, idx.db)
 	if err != nil {
 		return 0, err
 	}
@@ -887,7 +709,7 @@ func (idx *indexer) deleteMissing(ctx context.Context, seen map[string]struct{})
 		}
 	}
 	for _, p := range paths {
-		if err := deleteIndexedFile(ctx, idx.db, p); err != nil {
+		if err := idx.deleteIndexedFile(ctx, idx.db, p); err != nil {
 			return 0, err
 		}
 	}
@@ -901,8 +723,7 @@ func (idx *indexer) insertTextChunks(ctx context.Context, tx *sql.Tx, fileID int
 		if end > len(data) {
 			end = len(data)
 		}
-		_, _ = tx.ExecContext(ctx, `INSERT INTO code_file_text_chunks(file_id, chunk_index, text, start_byte, end_byte)
-		  VALUES (?, ?, ?, ?, ?)`, fileID, start/chunkSize, string(data[start:end]), start, end)
+		_, _ = idx.store.PrepareDocument(insertIndexedTextChunk).Exec(ctx, tx, fileID, start/chunkSize, string(data[start:end]), start, end)
 	}
 }
 
@@ -940,25 +761,24 @@ func (idx *indexer) insertMarkdownInjections(ctx context.Context, tx *sql.Tx, fi
 					textHash := sha256.Sum256([]byte(text))
 					textHashStr := hex.EncodeToString(textHash[:])
 					now := time.Now().UTC().Format(time.RFC3339Nano)
-					res, err := tx.ExecContext(ctx, `INSERT INTO code_files(path, abs_path, language, hash, size, mtime_unix, indexed_at, is_virtual, parent_file_id, start_byte, end_byte, start_row, end_row)
-					  VALUES (?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?)`,
-						virtualPath, virtualPath, virtualLang, textHashStr, len(text), now, fileID, startByte, byteOffset, startRow, row)
+					res, err := idx.store.PrepareDocument(insertVirtualFile).Exec(ctx, tx,
+						virtualPath, virtualPath, virtualLang, textHashStr, len(text), 0, now, true, fileID, startByte, byteOffset, startRow, row)
 					if err == nil {
 						vID, _ := res.LastInsertId()
 						if supported {
-							_, _ = tx.ExecContext(ctx, `INSERT INTO code_file_versions(file_id, hash, size, mtime_unix, grammar_hash, query_pack_hash, indexed_at)
-							  VALUES (?, ?, ?, 0, ?, ?, ?)`, vID, textHashStr, len(text), grammarHash(spec), combinedQueryHash(spec), now)
+							_, _ = idx.store.PrepareDocument(insertIndexedFileVersion).Exec(ctx, tx,
+								vID, textHashStr, len(text), 0, grammarHash(spec), combinedQueryHash(spec), now)
 							if err := idx.indexFile(ctx, tx, spec, vID, []byte(text)); err != nil {
-								_, _ = tx.ExecContext(ctx, `INSERT INTO code_parse_errors(file_id, path, language, message, start_row, start_col, created_at)
-								  VALUES (?, ?, ?, ?, ?, 0, ?)`, vID, virtualPath, spec.Name, err.Error(), startRow, now)
+								_, _ = idx.store.PrepareDocument(insertVirtualParseError).Exec(ctx, tx,
+									vID, virtualPath, spec.Name, err.Error(), startRow, 0, now)
 							}
 							idx.insertTextChunks(ctx, tx, vID, []byte(text))
 						}
 						if idx.inferDBRefs {
 							_ = idx.inferDBRefsForFile(ctx, tx, vID, virtualLang, virtualPath, []byte(text))
 						}
-						_, _ = tx.ExecContext(ctx, `INSERT INTO code_injections(file_id, virtual_file_id, language, content, start_byte, end_byte, start_row, start_col, end_row, end_col)
-						  VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0)`, fileID, vID, virtualLang, text, startByte, byteOffset, startRow, row)
+						_, _ = idx.store.PrepareDocument(insertVirtualInjection).Exec(ctx, tx,
+							fileID, vID, virtualLang, text, startByte, byteOffset, startRow, 0, row, 0)
 					}
 				}
 				inFence = false
@@ -974,12 +794,12 @@ func (idx *indexer) insertMarkdownInjections(ctx context.Context, tx *sql.Tx, fi
 }
 
 func (idx *indexer) recordParseError(ctx context.Context, relPath, language, message string) {
-	_, _ = idx.db.ExecContext(ctx, `INSERT INTO code_parse_errors(path, language, message, created_at) VALUES (?, ?, ?, ?)`,
+	_, _ = idx.store.PrepareDocument(insertIndexedParseError).Exec(ctx, idx.db,
 		relPath, language, message, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 func (idx *indexer) startStatus(ctx context.Context) (int64, error) {
-	res, err := idx.db.ExecContext(ctx, `INSERT INTO code_index_status(root, cache_path, started_at) VALUES (?, ?, ?)`,
+	res, err := idx.store.PrepareDocument(insertIndexStatus).Exec(ctx, idx.db,
 		idx.root, idx.cachePath, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return 0, err
@@ -992,9 +812,7 @@ func (idx *indexer) finishStatus(ctx context.Context, id int64, stats *Stats, ru
 	if runErr != nil {
 		errText = runErr.Error()
 	}
-	_, err := idx.db.ExecContext(ctx, `UPDATE code_index_status
-	  SET finished_at = ?, files_seen = ?, files_added = ?, files_changed = ?, files_deleted = ?, files_skipped = ?, parse_errors = ?, error = ?
-	  WHERE id = ?`, time.Now().UTC().Format(time.RFC3339Nano), stats.FilesIndexed, stats.FilesAdded, stats.FilesChanged,
+	_, err := idx.store.PrepareDocument(finishIndexStatus).Exec(ctx, idx.db, time.Now().UTC().Format(time.RFC3339Nano), stats.FilesIndexed, stats.FilesAdded, stats.FilesChanged,
 		stats.FilesDeleted, stats.FilesSkipped, stats.ParseErrors, errText, id)
 	return err
 }

@@ -68,10 +68,10 @@ describe("graph-backed agent services", () => {
     const { fetchThread } = await import("./agent");
     const latest = await fetchThread("th_1");
     expect(latest.messages.map((m) => m.seq)).toEqual([3, 4]);
-    expect(calls[0].body.query).toContain("order_by: { seq: desc }, limit: 50");
+    expect(calls[0].body.query).toMatch(/order_by:\s*\{\s*seq:\s*desc\s*\},\s*limit:\s*50\b/);
     const earlier = await fetchThread("th_1", latest.messages[0].seq);
     expect(earlier.messages.map((m) => m.seq)).toEqual([1, 2]);
-    expect(calls[1].body.query).toContain("seq: { lt: $before }");
+    expect(calls[1].body.query).toMatch(/seq:\s*\{\s*lt:\s*\$before\s*\}/);
     expect(calls[1].body.variables).toEqual({ id: "th_1", before: 3 });
   });
 

@@ -1,3 +1,4 @@
+import * as operations from "../services/operations.generated";
 import React, { useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -7,13 +8,6 @@ import { Button } from "../components/ui/button";
 import { graphqlRequest, parseJSON } from "../services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 
-const definitionQuery = `query WorkflowDefinition($name:String!) {
-  gj_workflow(where:{name:{eq:$name}},limit:1){name code source_hash}
-}`;
-const startMutation = `mutation StartCheckpoint($input:JSON!) {
-  gj_workflow_execution(insert:$input){id status result_json error}
-}`;
-
 const newKey = () => "web-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
 
 export function WorkflowLauncher({ name }) {
@@ -21,7 +15,7 @@ export function WorkflowLauncher({ name }) {
   const { data } = useQuery({
     queryKey: ["workflow-definition", identity, name], retry: false, gcTime: 0,
     queryFn: async () => {
-      const response = await graphqlRequest(definitionQuery, { name });
+      const response = await graphqlRequest(operations.workflowDefinition, { name });
       const rows = response.data?.gj_workflow;
       const row = Array.isArray(rows) ? rows[0] : rows;
       if (row?.name !== name || !row.source_hash) return null;
@@ -50,7 +44,7 @@ function StartCheckpoint({ name, spec }) {
   const start = useMutation({
     retry: false, gcTime: 0,
     mutationFn: async () => {
-      const response = await graphqlRequest(startMutation, { input: {
+      const response = await graphqlRequest(operations.startCheckpoint, { input: {
         workflow_name: name, checkpoint_key: key.trim(), expected_source_hash: spec.hash, variables: input,
         ...(task.trim() && { task_id: task.trim() }),
       } });

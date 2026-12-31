@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const gjCodeColumns = `id, kind, name, title, summary, path, abs_path, language, hash, symbol_kind, qualified_name, signature, doc,
@@ -14,28 +16,34 @@ start_byte, end_byte, start_row, start_col, end_row, end_col, action, owner, edi
 ttl_seconds, whole_file, status, diff, errors_json, files_changed, files_reindexed, details_json, created_at, updated_at, search_vector`
 
 func RefreshPublicGraph(ctx context.Context, db *sql.DB) error {
+	return refreshPublicGraph(ctx, db, nil)
+}
+
+func refreshPublicGraph(ctx context.Context, db *sql.DB, store *core.StoreCompiler) error {
 	if db == nil {
 		return nil
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM gj_code`); err != nil {
-		tx.Rollback() //nolint:errcheck
-		return err
-	}
-	for i, stmt := range gjCodeRefreshStatements() {
-		if _, err = tx.ExecContext(ctx, stmt); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return fmt.Errorf("refresh gj_code statement %d: %s: %w", i+1, shortSQL(stmt), err)
+	if store == nil {
+		var err error
+		store, err = core.InspectStoreCompiler(ctx, db, "sqlite", "", "gj_code")
+		if err != nil {
+			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO gj_code_fts(gj_code_fts) VALUES ('rebuild')`); err != nil {
-		tx.Rollback() //nolint:errcheck
+	return runCodeTransaction(ctx, db, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := store.PrepareDocument(clearPublicGraph).Exec(ctx, tx); err != nil {
+			return err
+		}
+		// The projections use SQLite text expressions and the FTS5 rebuild
+		// command, which are outside the portable row compiler.
+		for i, stmt := range gjCodeRefreshStatements() {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("refresh gj_code statement %d: %s: %w", i+1, shortSQL(stmt), err)
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO gj_code_fts(gj_code_fts) VALUES ('rebuild')`)
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // RefreshPublicGraph refreshes the public gj_code facade while serializing
@@ -45,11 +53,11 @@ func (m *Managed) RefreshPublicGraph(ctx context.Context) error {
 		return nil
 	}
 	if m.writeMu == nil {
-		return RefreshPublicGraph(ctx, m.DB)
+		return refreshPublicGraph(ctx, m.DB, m.store)
 	}
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
-	return RefreshPublicGraph(ctx, m.DB)
+	return refreshPublicGraph(ctx, m.DB, m.store)
 }
 
 func shortSQL(stmt string) string {

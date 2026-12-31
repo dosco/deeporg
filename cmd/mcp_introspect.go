@@ -22,7 +22,7 @@ var mcpSchemaDatabase string
 func mcpSchemaTablesCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "tables",
-		Short: "List all database tables (MCP: list_tables; falls back to paged query_catalog)",
+		Short: "List all database tables",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
 			emitSchemaTables(cmd, mcpSchemaDatabase)
@@ -37,7 +37,7 @@ var mcpSchemaDescribeDatabase string
 func mcpSchemaDescribeCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "describe <table>",
-		Short: "Show a table's columns, relationships, and aggregations (MCP: describe_table, falls back to query_catalog)",
+		Short: "Show a table's columns, relationships, and aggregations",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			runToolCmdWithFallback(cmd, "describe_table", map[string]any{
@@ -62,7 +62,7 @@ var (
 func mcpSchemaExploreCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "explore <table>",
-		Short: "Walk the relationship graph around a table (MCP: explore_relationships)",
+		Short: "Walk the relationship graph around a table",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			args0 := map[string]any{
@@ -85,7 +85,7 @@ var mcpSchemaPathDatabase string
 func mcpSchemaPathCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "path <from> <to>",
-		Short: "Find the shortest join path between two tables (MCP: find_path)",
+		Short: "Find the shortest join path between two tables",
 		Args:  cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
 			runToolCmd(cmd, "find_path", map[string]any{

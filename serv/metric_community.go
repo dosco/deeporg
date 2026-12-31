@@ -326,7 +326,10 @@ func (s *graphjinService) decideMetricSuggestion(ctx context.Context, ns string,
 }
 
 func (s *graphjinService) previewMetric(ctx context.Context, ns string, d metricDefinition) (map[string]string, error) {
-	q, vars := d.query()
+	q, vars, err := d.query()
+	if err != nil {
+		return nil, errMetricUnavailable
+	}
 	read, err := s.readMetric(ctx, ns, q, vars, d.Table, d.Operation+"_"+d.Column)
 	if err != nil {
 		return nil, err

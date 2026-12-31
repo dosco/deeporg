@@ -87,7 +87,7 @@ func TestImportArtifactsUpsertsViaExecuteGraphQL(t *testing.T) {
 		}
 		args, _ := req.Params["arguments"].(map[string]any)
 		query, _ := args["query"].(string)
-		if !strings.Contains(query, "gj_artifacts(upsert: $data)") {
+		if !strings.Contains(query, "gj_artifacts(") || !strings.Contains(query, "upsert: $data") {
 			t.Fatalf("unexpected import mutation: %s", query)
 		}
 		vars, _ := args["variables"].(map[string]any)

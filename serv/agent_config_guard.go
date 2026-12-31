@@ -14,6 +14,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
@@ -263,7 +264,12 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 		if err != nil {
 			return nil, nil, err
 		}
-		query = `mutation { gj_config(id: "current", update: $config_patch) { id } }`
+		document, _, err := gql.From("gj_config").Arg("id", "current").
+			Update(gql.Param("config_patch")).Returning("id").Build()
+		if err != nil {
+			return nil, nil, err
+		}
+		query = document.String()
 	}
 	varsJSON := string(varsRaw)
 	actions := []string{"gj_config.update"}

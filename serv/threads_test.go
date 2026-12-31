@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +98,38 @@ func TestThreadTurnsPersistHistoryAndScope(t *testing.T) {
 	}
 	if messages[3]["response"] == nil || messages[3]["run_id"] == "" {
 		t.Fatalf("assistant message should keep its response and run: %+v", messages[3])
+	}
+	generated, err := os.ReadFile("web/src/services/operations.generated.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, operation, found := strings.Cut(string(generated), "export const fetchThreadBefore = ")
+	if !found {
+		t.Fatal("console thread pagination operation is missing")
+	}
+	wire, _, _ := strings.Cut(operation, ";\n")
+	query, err := strconv.Unquote(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars, _ := json.Marshal(map[string]any{"id": threadID, "before": messages[2]["seq"]})
+	for _, tc := range []struct {
+		caller context.Context
+		count  int
+	}{
+		{ctx, 2},
+		{threadUserCtx("user_2"), 0},
+	} {
+		res, err := svc.gj().GraphQL(svc.applyIdentityContext(tc.caller), query, vars, nil)
+		if err != nil || len(res.Errors) != 0 {
+			t.Fatalf("console thread page: %+v %v", res, err)
+		}
+		var page struct {
+			Messages []map[string]any `json:"gj_thread_message"`
+		}
+		if err := json.Unmarshal(res.Data, &page); err != nil || len(page.Messages) != tc.count {
+			t.Fatalf("console page = %s, want %d messages: %v", res.Data, tc.count, err)
+		}
 	}
 	got, _ := svc.threadForCaller(ctx, threadID)
 	if got["title"] != "What was revenue last month?" || got["active_run_id"] != "" {
@@ -265,6 +299,23 @@ func TestThreadSweepFailsRunsWithExpiredLeaseOnce(t *testing.T) {
 	}
 	if err := svc.deleteThread(threadUserCtx("user_2"), id); !errors.Is(err, errThreadNotFound) {
 		t.Fatalf("another owner deleted the thread: %v", err)
+	}
+	db := svc.dbs()["app"]
+	if _, err := db.Exec(`CREATE TRIGGER retain_message BEFORE DELETE ON _graphjin_messages
+		BEGIN SELECT RAISE(ABORT, 'retain thread'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.deleteThread(ctx, id); err == nil || !strings.Contains(err.Error(), "retain thread") {
+		t.Fatalf("expected failure removing messages: %v", err)
+	}
+	if row, err := svc.threadStoreRow(ctx, id); err != nil || row == nil {
+		t.Fatalf("lost thread after failed cleanup: row=%v err=%v", row, err)
+	}
+	if rows, err := svc.internalStoreRows(ctx, svc.storeQuery("runs", "id").Where(gql.Eq("id", run.runID))); err != nil || len(rows) != 1 {
+		t.Fatalf("lost run after failed cleanup: rows=%v err=%v", rows, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER retain_message"); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.deleteThread(ctx, id); err != nil {
 		t.Fatalf("delete thread: %v", err)

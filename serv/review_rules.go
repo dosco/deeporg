@@ -250,7 +250,10 @@ func (s *graphjinService) validateRule(ctx context.Context, ns string, x ruleIte
 		return rev, detail, nil
 	}
 	ctx = withAgentCaller(ctx)
-	rev = newMetricRevision(*g.metric, "What is our "+g.metric.Name+"?", true)
+	rev, err := newMetricRevision(*g.metric, "What is our "+g.metric.Name+"?", true)
+	if err != nil {
+		return rev, nil, errReviewComparison
+	}
 	if err := s.validateTeamRevision(ctx, ns, g.route.RuleTeam, rev, x.defaults); err != nil {
 		return rev, nil, errReviewComparison
 	}

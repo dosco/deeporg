@@ -145,3 +145,31 @@ func TestActionBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTransitionFields(t *testing.T) {
+	fields := []string{"shop_id"}
+	option := core.OptionSetStateMachines(core.StateMachine{
+		Source: "main", Table: "orders", Column: "status", Initial: "new",
+		Transitions: []core.StateTransition{{Name: "assignOrder", From: "new", To: "assigned", Fields: fields}},
+	})
+	fields[0] = "status"
+	engine, db, ctx := fixture(t, option)
+	for _, args := range []gql.Vars{
+		{"id": 1},
+		{"id": 1, "shop_id": map[string]any{"id": 2}},
+		{"id": 1, "shop_id": 2, "status": "other"},
+		{"id": 1, "shop_id": 2, "state_after": "other"},
+	} {
+		if _, err := gql.Call(ctx, engine, "assignOrder", args); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	if _, err := gql.Call(ctx, engine, "assignOrder", gql.Vars{"id": 1, "shop_id": 2}); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var shop int
+	if err := db.QueryRow("SELECT status,shop_id FROM orders WHERE id=1").Scan(&status, &shop); err != nil || shop != 2 || status != "assigned" {
+		t.Fatalf("transition wrote %q %d: %v", status, shop, err)
+	}
+}

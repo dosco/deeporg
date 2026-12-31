@@ -378,14 +378,8 @@ func (st extensionStore) save(ctx context.Context, v *extensionView, g connector
 			_, err := st.stmt(insertConnectorGrant).Exec(ctx, tx, v.ID, owner, rev, sealed, account, member)
 			return err
 		}
-		res, err := st.stmt(updateConnectorGrant).Exec(ctx, tx, v.ID, owner, v.Revision, rev, sealed, account, member)
-		if err != nil {
-			return err
-		}
-		if n, e := res.RowsAffected(); e != nil || n != 1 {
-			return errConnector
-		}
-		return nil
+		err = st.stmt(updateConnectorGrant).ExecRevision(ctx, tx, v.ID, owner, v.Revision, rev, sealed, account, member)
+		return storeRevisionError(err, errConnector)
 	})
 	if err == nil {
 		v.Revision = rev
@@ -511,12 +505,9 @@ func (st extensionStore) retarget(ctx context.Context, v extensionView, in exten
 	}
 	v.Version = taskRandomHex()
 	return st.change(ctx, func(tx *sql.Tx) error {
-		res, err := st.stmt(updateExtensionTarget).Exec(ctx, tx, string(raw), v.Version, extensionStorageScope(ctx, v.Scope), v.ID, old.Version)
+		err := st.stmt(updateExtensionTarget).ExecRevision(ctx, tx, string(raw), v.Version, extensionStorageScope(ctx, v.Scope), v.ID, old.Version)
 		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return errSkillChanged
+			return storeRevisionError(err, errSkillChanged)
 		}
 		if err := st.writeAudience(ctx, tx, v, in.AccessRevision); err != nil {
 			return err

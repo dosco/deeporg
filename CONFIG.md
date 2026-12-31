@@ -683,21 +683,19 @@ rate_limiter:
 
 ## MCP Configuration
 
-Model Context Protocol (MCP) enables AI assistants to interact with GraphJin.
+Model Context Protocol (MCP) clients send plain-language requests to the lead through `ask_graphjin_agent`. The lead delegates data work internally. CLI data commands use the account API with a separate sign-in.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `mcp.disable` | boolean | `false` | Disable the MCP server |
-| `mcp.include_tools_with_agent` | boolean | `true` | Expose primitive tools alongside the lead agent. Set false to show only `ask_graphjin_agent` |
-| `mcp.allow_mutations` | boolean | `true` | Allow mutation operations |
-| `mcp.allow_raw_queries` | boolean | `true` | Allow arbitrary GraphQL queries |
-
+| `mcp.include_tools_with_agent` | boolean | unset | Deprecated. MCP always offers only the lead. An explicit `false` also keeps direct CLI data commands off |
+| `mcp.allow_mutations` | boolean | `false` | Allow mutations in data commands subject to source and approval policies |
+| `mcp.allow_raw_queries` | boolean | `false` | Allow direct GraphQL data commands subject to source permissions |
 | `mcp.only` | boolean | `false` | Expose MCP and health endpoints only |
 | `mcp.cursor_cache_ttl` | integer | `1800` | Cursor cache TTL in seconds (30 min) |
 | `mcp.cursor_cache_size` | integer | `10000` | Max in-memory cursor cache entries |
 | `mcp.config_update_timeout` | integer | `3600` | Seconds a `gj_config` mutation or `update_current_config` call may run. An update that changes an API source rediscovers every database source |
-| `mcp.allow_schema_reload` | boolean | `false` | Allow schema reload via MCP |
-
+| `mcp.allow_schema_reload` | boolean | `false` | Allow schema reload where supported |
 | `mcp.oauth.enabled` | boolean | `false` | Enable OAuth metadata and challenges for hosted MCP clients |
 | `mcp.oauth.mode` | string | `external` | `builtin` reuses `auth_login`; `external` advertises configured authorization servers |
 | `mcp.oauth.resource` | string | request URL | Expected MCP resource/audience; defaults to the public `/api/v1/mcp` URL |
@@ -839,8 +837,7 @@ authors every query itself: its catalog leaves saved queries out. `agent.read_on
 the operator kill-switch that rejects mutations before execution. Otherwise
 the agent always runs as the caller, so core roles, row-level security,
 source/table `read_only`, and protocol evidence gates decide what can run. The
-public MCP `execute_graphql` tool is separate and is listed only when
-`mcp.allow_raw_queries: true`.
+`mcp.allow_raw_queries` setting cannot expose a query tool on MCP.
 
 Set the provider key in Setup or name a provider environment variable through `agent.api_key_env`. Missing credentials block model execution.
 
@@ -1611,6 +1608,7 @@ GraphJin caches eligible named query results by source. Each cached result is sc
 | `caching.ttl` | integer | `3600` | Hard TTL (seconds). Entries past this are dropped. |
 | `caching.fresh_ttl` | integer | `300` | Soft TTL (seconds). Entries past this trigger background SWR refresh; set to `0` to disable SWR. |
 | `caching.exclude_tables` | []string | - | Tables whose row changes won't invalidate cached queries (and queries touching them are not cached) |
+| `caching.mutation_event_sources` | []string | `[]` | Business database sources that record committed writes and replay missed cache invalidations. Requires a Core event journal on each source and a service restart. |
 
 ### Backend selection
 
@@ -1638,6 +1636,8 @@ Set `fresh_ttl: 0` (or equal to `ttl`) to disable SWR — entries are then serve
 ### Invalidation
 
 GraphJin mutations invalidate cached results that depend on the tables written. Dependencies include tables used by joins and filters, even when the result is empty or contains only aggregates. Each committed branch of a multi-source mutation invalidates its own dependencies.
+
+To catch up after a cache outage or a write from an independent GraphJin instance, [provision the journal and enable replay](docs/STORE.md#cache-recovery-from-mutation-events) on the participating instances. Core rejects ordinary multi-source mutations involving an event-enabled source. Writes made outside GraphJin still need separate invalidation.
 
 An installation that stores its settings in the database uses the same cache backend for encrypted, reconstructed configuration snapshots. The server reads the current configuration record before looking up the snapshot. Its version and record digest keep CLI changes visible even if the CLI has no cache connection. Version polling continues to read from the database. See [installation store operations](docs/STORE.md#config-revisions-and-polling).
 

@@ -187,7 +187,8 @@ func (s *graphjinService) catalogBuildOptions() core.CatalogBuildOptions {
 	// another is worse than neither.
 	opts.ObservedColumnValues = s.observedColumnValues()
 	if s.conf() != nil {
-		opts.EnabledTools = mcpToolList(s.conf())
+		// Catalog guidance describes operations available to the data worker.
+		opts.EnabledTools = dataToolList(s.conf())
 		opts.EnabledToolsKnown = true
 	}
 	if s.conf() != nil && s.conf().workflowsEnabled() {

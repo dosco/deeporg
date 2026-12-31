@@ -168,7 +168,7 @@ func TestNonAdminAgentConfigChangeIsRefusedAndNothingHeld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteGraphQL: %v", err)
 	}
-	session := mcpSessionAs(t, svc, approvalUserCtx("user_1"))
+	session := evaluationSessionAs(t, svc, approvalUserCtx("user_1"))
 	mcpOut, err := session.CallTool(context.Background(), &sdk.CallToolParams{
 		Name:      "execute_graphql",
 		Arguments: map[string]any{"query": proposeBlocklistChange},
@@ -414,21 +414,25 @@ func (f runnerFunc) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	return f(ctx, req)
 }
 
-// An MCP client on a deployed server acts for someone, so it is an agent: an
-// admin's client that sends a config change over the real HTTP handler gets
-// it held for the admin's approval, not applied, and no tool applies one
-// directly. In dev mode, the API-only service, the client is the developer's
-// own tool and is not marked.
+// An MCP request remains an agent request when the caller is an admin.
+// A scripted lead proposes a real change using the service runtime.
 func TestMCPClientAsAdminConfigChangeIsHeld(t *testing.T) {
-	svc, _ := configApprovalService(t)
+	svc, rt := configApprovalService(t)
 	admin := configAdminCtx()
+	withMCPTestLead(t, runnerFunc(func(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+		if !isAgentCaller(ctx) {
+			return gjagent.Response{}, errors.New("missing agent approval boundary")
+		}
+		_, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": proposeBlocklistChange})
+		return gjagent.Response{Status: gjagent.StatusNeedsApproval, Approval: approval}, err
+	}))
 	session := mcpSessionAs(t, svc, admin)
 	res, err := session.CallTool(context.Background(), &sdk.CallToolParams{
-		Name:      "execute_graphql",
-		Arguments: map[string]any{"query": proposeBlocklistChange},
+		Name:      mcpToolAskGraphJinAgent,
+		Arguments: map[string]any{"instruction": "Block the users.name column."},
 	})
 	if err != nil {
-		t.Fatalf("call execute_graphql: %v", err)
+		t.Fatalf("ask lead: %v", err)
 	}
 	raw, _ := json.Marshal(res)
 	if !strings.Contains(string(raw), "needs_approval") || blocklisted(svc, "users.name") {
@@ -506,7 +510,16 @@ func mcpSessionAs(t *testing.T, svc *graphjinService, caller context.Context) *s
 	t.Helper()
 	hs := &HttpService{}
 	hs.Store(svc)
-	handler := hs.MCPHandler()
+	return connectTestMCP(t, hs.MCPHandler(), caller)
+}
+
+func evaluationSessionAs(t *testing.T, svc *graphjinService, caller context.Context) *sdk.ClientSession {
+	t.Helper()
+	return connectTestMCP(t, svc.externalEvaluationHandler(), caller)
+}
+
+func connectTestMCP(t *testing.T, handler http.Handler, caller context.Context) *sdk.ClientSession {
+	t.Helper()
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		for _, key := range []any{core.UserIDKey, core.UserRoleKey, core.IdentityVarsKey, core.IdentityRolesKey} {
@@ -555,7 +568,7 @@ func TestCatalogToolDescriptionsFollowTheCaller(t *testing.T) {
 	svc, _ := configApprovalService(t)
 	describe := func(caller context.Context) string {
 		t.Helper()
-		res, err := mcpSessionAs(t, svc, caller).ListTools(context.Background(), nil)
+		res, err := evaluationSessionAs(t, svc, caller).ListTools(context.Background(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

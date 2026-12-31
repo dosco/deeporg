@@ -14,6 +14,7 @@ import (
 	"time"
 
 	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Cloning a running GraphJin server into a local environment.
@@ -68,21 +69,21 @@ func fetchCloneCatalog(ctx context.Context, client *http.Client, baseURL string,
 	// cursor loop against it returns the same first page forever. Offset is
 	// exact here because the snapshot is stable for the length of a clone and
 	// the read is ordered by id.
-	const query = `query {
-  gj_catalog(
-    where: { kind: { in: ["table", "column", "relationship"] } }
-    order_by: { id: asc }
-    limit: %d
-    offset: %d
-  ) { id kind name title summary database_name schema_name table_name column_name details_json examples_json evidence_json }
-}`
+	query := gql.From("gj_catalog").
+		Arg("where", gql.Object(gql.Arg("kind", gql.Object(gql.Arg("in", gql.List("table", "column", "relationship")))))).
+		OrderBy(gql.Asc("id")).Arg("limit", cloneCatalogPageSize).
+		Select("id", "kind", "name", "title", "summary", "database_name", "schema_name", "table_name", "column_name", "details_json", "examples_json", "evidence_json")
 	var rows []gjeval.ImportRow
 	seen := map[string]bool{}
 	for offset := 0; ; offset += cloneCatalogPageSize {
 		if offset > 200000 {
 			return nil, fmt.Errorf("catalog paging did not terminate")
 		}
-		payload := map[string]any{"query": fmt.Sprintf(query, cloneCatalogPageSize, offset)}
+		document, _, err := query.Arg("offset", offset).Build()
+		if err != nil {
+			return nil, err
+		}
+		payload := map[string]any{"query": document.String()}
 		body, err := json.Marshal(payload)
 		if err != nil {
 			return nil, err

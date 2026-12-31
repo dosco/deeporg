@@ -45,6 +45,12 @@ describe("connect your own agent", () => {
     expect(screen.queryByRole("button", { name: "Choose a model" })).not.toBeInTheDocument();
   });
 
+  it("never offers direct queries for an older server without a model", () => {
+    renderWith({ connect: { mcp_url: "http://127.0.0.1:8080/api/v1/mcp", answers: "queries" } });
+    expect(screen.queryByText(/run queries/)).not.toBeInTheDocument();
+    expect(screen.getByText(/has no model yet/)).toBeInTheDocument();
+  });
+
   it("says nothing is missing once the built-in agent can answer", () => {
     renderWith({ identity: { role: "admin" }, connect: { mcp_url: "http://127.0.0.1:8080/api/v1/mcp", answers: "agent" } });
     expect(screen.getByText(/can ask DeepORG questions about your data/)).toBeInTheDocument();

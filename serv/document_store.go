@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -289,16 +290,13 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 			}
 		} else {
 			schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-			res, err := storeStatement(kind, schema, advanceDocument).Exec(ctx, tx, d.Revision, time.Now().UTC(), d.ID, d.Revision-1, account, owner, scope, v.Access.version)
-			if err != nil {
-				return err
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if n != 1 {
+			err := storeStatement(kind, schema, advanceDocument).ExecRevision(ctx, tx,
+				d.Revision, time.Now().UTC(), d.ID, d.Revision-1, account, owner, scope, v.Access.version)
+			if errors.Is(err, core.ErrRevisionConflict) {
 				return errDocumentConflict
+			}
+			if err != nil {
+				return err
 			}
 		}
 		for id, data := range v.uploads {

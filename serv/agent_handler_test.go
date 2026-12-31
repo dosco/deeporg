@@ -1060,12 +1060,12 @@ func TestAgentProgressMessage(t *testing.T) {
 		Args:    map[string]any{"id": "table:db:public.products"},
 		Summary: map[string]any{"card_count": 1},
 	})
-	if msg != "query_catalog(id=table:db:public.products) ok — 1 cards" {
+	if msg == "" || strings.Contains(msg, "query_catalog") || strings.Contains(msg, "products") {
 		t.Fatalf("progress message = %q", msg)
 	}
 	secret := "AIza-progress-canary-secret-1234567890"
-	msg = agentProgressMessage(gjagent.ActionEvent{Tool: "execute_graphql", Status: "error", Error: "https://provider.test/generate?key=" + secret}, secret)
-	if strings.Contains(msg, secret) || !strings.Contains(msg, "[REDACTED]") {
+	msg = agentProgressMessage(gjagent.ActionEvent{Tool: "execute_graphql", Status: "error", Error: "https://provider.test/generate?key=" + secret})
+	if msg == "" || strings.Contains(msg, secret) || strings.Contains(msg, "execute_graphql") {
 		t.Fatalf("progress message leaked provider credential: %q", msg)
 	}
 }

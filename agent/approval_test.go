@@ -386,7 +386,7 @@ func TestWatchChangeWriteIsUpdatesAndDeletes(t *testing.T) {
 		}
 	}
 	listing, ok := WatchChangeTargetQuery(pauseWatch)
-	if !ok || listing != `query { gj_watch(where: { id: { eq: "watch_1" } }) { id name status enabled } }` {
+	if !ok || listing != `query { gj_watch(where: {id: {eq: "watch_1"}}) { id name status enabled } }` {
 		t.Fatalf("WatchChangeTargetQuery = %q, %v", listing, ok)
 	}
 	if _, ok := WatchChangeTargetQuery(`mutation { gj_watch(insert: { name: "w" }) { id } }`); ok {

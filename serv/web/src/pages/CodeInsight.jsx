@@ -1,3 +1,4 @@
+import * as operations from "../services/operations.generated";
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@/lib/query";
 
@@ -5,12 +6,6 @@ import { errorText, graphqlRequest, parseJSON } from "../services/graphql";
 import { ArrowRightLeft, Database, FileCode2, SquareFunction } from "@/components/icons";
 
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField } from "../components/ui";
-
-const codeQuery = `query CodeInsight {
-  rows: gj_code(where: { kind: { in: ["file", "symbol", "reference", "db_reference"] } }, order_by: { path: asc }, limit: 160) {
-    id kind name title summary path language hash symbol_kind qualified_name signature doc db_object_id database_name schema_name table_name column_name start_row start_col end_row end_col details_json updated_at
-  }
-}`;
 
 const kinds = ["all", "file", "symbol", "reference", "db_reference"];
 
@@ -26,7 +21,7 @@ const CodeInsight = () => {
   const [search, setSearch] = useState("");
   const { data, isLoading, error } = useQuery({
     queryKey: ["code-insight"],
-    queryFn: () => graphqlRequest(codeQuery),
+    queryFn: () => graphqlRequest(operations.codeInsight),
     staleTime: 30000,
   });
   const rows = data?.data?.rows || [];
@@ -118,6 +113,5 @@ const CodeRow = ({ row }) => {
     </article>
   );
 };
-
 
 export default CodeInsight;

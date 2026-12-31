@@ -13,6 +13,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
@@ -271,14 +272,14 @@ func (s *graphjinService) updateThread(ctx context.Context, id string, input map
 	query := s.storeQuery("threads", "id").Where(gql.Eq("id", id))
 	_, changesBot := update["profile"]
 	if changesBot {
-		query = query.Where(gql.Eq("active_run_id", ""))
+		query = query.Require(gql.Eq("active_run_id", ""))
 	}
-	rows, err := s.internalStoreRows(ctx, query.Update(update))
+	_, err = s.internalStoreRows(ctx, query.Update(update))
+	if changesBot && errors.Is(err, core.ErrMatchCount) {
+		return nil, errThreadBusy
+	}
 	if err != nil {
 		return nil, err
-	}
-	if changesBot && len(rows) == 0 {
-		return nil, errThreadBusy
 	}
 	return s.threadForCaller(ctx, id)
 }
@@ -293,28 +294,64 @@ func (s *graphjinService) deleteThread(ctx context.Context, id string) error {
 	if stringMapValue(thread, "active_run_id") != "" {
 		return errThreadBusy
 	}
+	db, kind, ok := s.threadDB()
+	if !ok {
+		return errThreadNotFound
+	}
+	id = stringMapValue(thread, "id")
+	var shares *sqlAuthStore
 	if s.accounts != nil && s.accounts.store != nil && s.workspaceDirectory != nil {
-		if _, err := s.accounts.store.del(ctx, threadShareKind, id); err != nil {
-			return err
+		shares = s.accounts.store
+		if shares.db != db {
+			// A separately configured identity store cannot join this transaction.
+			// Revoke the share before removing the thread, as on older installs.
+			if _, err := shares.del(ctx, threadShareKind, id); err != nil {
+				return err
+			}
+			shares = nil
 		}
 	}
-	runs, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", "id").Where(gql.Eq("thread_id", id)))
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	remove := storeStatement(kind, schema, privateDeleteIdleThread)
+	outer, _, _ := s.internalStoreRoot("run_events")
+	events, err := privateDeleteThreadEvents(outer)
 	if err != nil {
 		return err
 	}
-	for _, run := range runs {
-		if _, err := s.internalStoreRows(ctx, s.storeQuery("run_events", "id").
-			Where(gql.Eq("run_id", stringMapValue(run, "id"))).
-			Delete()); err != nil {
+	removeEvents := storeStatement(kind, schema, events)
+	write := func(tx *sql.Tx) error {
+		// Claim the idle thread first. A concurrent run can no longer start
+		// while its history is being removed. All child writes join this tx.
+		res, err := remove.Exec(ctx, tx, id, thread["account_id"], thread["owner_id"])
+		if err != nil {
 			return err
 		}
-	}
-	for _, table := range []string{"human_reviews", "runs", "messages"} {
-		if _, err := s.internalStoreRows(ctx, s.storeQuery(table, "id").Where(gql.Eq("thread_id", id)).Delete()); err != nil {
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return errThreadBusy
+		}
+		if shares != nil {
+			writer := *shares
+			writer.tx = tx
+			if _, err := writer.del(ctx, threadShareKind, id); err != nil {
+				return err
+			}
+		}
+		if _, err := removeEvents.Exec(ctx, tx, id); err != nil {
 			return err
 		}
+		local := withStoreTx(ctx, tx)
+		for _, table := range []string{"human_reviews", "runs", "messages"} {
+			if _, err := s.internalStoreRows(local, s.storeQuery(table, "id").Where(gql.Eq("thread_id", id)).Delete()); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	_, err = s.internalStoreRows(ctx, s.storeQuery("threads", "id").Where(gql.Eq("id", id)).Delete())
+	_, err = storeWithBusyRetry(ctx, kind, func() (struct{}, error) {
+		return struct{}{}, storeTransaction(ctx, db, kind, write)
+	})
 	return err
 }
 
@@ -462,15 +499,23 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 		"owner_id":      spec.OwnerID,
 		"created_at":    now,
 	}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).Insert(input))
-	if err != nil {
-		return nil, err
-	}
 	threadUpdate := map[string]any{"last_message_at": now, "updated_at": now}
 	if spec.Role == "user" {
 		threadUpdate["last_seen_at"] = now
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").Where(gql.Eq("id", spec.ThreadID)).Update(threadUpdate)); err != nil {
+	insert := s.storeQuery("messages", messageStoreFields).Insert(input)
+	touch := s.storeQuery("threads", "id").Where(gql.Eq("id", spec.ThreadID)).Update(threadUpdate)
+	var rows []map[string]any
+	if ctx.Value(internalStoreTxKey{}) != nil {
+		// The durable chat journal owns the transaction for the entire turn.
+		rows, err = s.internalStoreRows(ctx, insert)
+		if err == nil {
+			_, err = s.internalStoreRows(ctx, touch)
+		}
+	} else {
+		rows, err = s.internalStoreRows(ctx, gql.ChangeSet(insert, touch.RequireOne()))
+	}
+	if err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -483,11 +528,13 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 
 // claimThreadRun makes runID the thread's active run, or reports errThreadBusy.
 func (s *graphjinService) claimThreadRun(ctx context.Context, threadID, runID string) error {
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").
-		Where(gql.Eq("id", threadID), gql.Eq("active_run_id", "")).
-		Update(map[string]any{"active_run_id": runID, "updated_at": storeNow()})); err != nil {
+	_, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").
+		Where(gql.Eq("id", threadID)).Require(gql.Eq("active_run_id", "")).
+		Update(map[string]any{"active_run_id": runID, "updated_at": storeNow()}))
+	if !errors.Is(err, core.ErrMatchCount) {
 		return err
 	}
+	// A retry with the same run ID may already own the thread.
 	row, err := s.threadStoreRow(ctx, threadID)
 	if err != nil {
 		return err

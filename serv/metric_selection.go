@@ -117,7 +117,7 @@ func (c metricChoices) selectMetric(question, team string, readable func(metricD
 // Filters are sorted and values are typed at parse time. The query includes
 // the database, schema, table, operation, column and every predicate.
 func (d metricDefinition) equivalent(other metricDefinition) bool {
-	q, vars := d.query()
-	q2, vars2 := other.query()
-	return q == q2 && string(vars) == string(vars2) && d.Measure == other.Measure && d.Unit == other.Unit
+	q, vars, err := d.query()
+	q2, vars2, err2 := other.query()
+	return err == nil && err2 == nil && q == q2 && string(vars) == string(vars2) && d.Measure == other.Measure && d.Unit == other.Unit
 }

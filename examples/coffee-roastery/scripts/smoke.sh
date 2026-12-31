@@ -289,13 +289,13 @@ run_task_control_plane_suite() {
   suffix="$(date +%s)_$$"
   goal="Provider-free task smoke ${suffix}"
   create_query="mutation { gj_task(insert: { goal: \"${goal}\", snapshot_json: { capability: \"TASK-DECLARED\" } }) { id goal status } }"
-  create_out="$(mcp_tool execute_graphql "$(jq -nc --arg query "$create_query" '{query:$query}')" TASK-DECLARED)"
-  task_id="$(jq -r '[.result.structuredContent.data.gj_task] | flatten | .[0].id // empty' "$create_out")"
-  assert_jq_args "$create_out" "[TASK-DECLARED] MCP created an explicit open task" --arg goal "$goal" '
-    ([.result.structuredContent.data.gj_task] | flatten | .[0]) as $task
+  create_out="$(cli_data execute_graphql "$(jq -nc --arg query "$create_query" '{query:$query}')" TASK-DECLARED)"
+  task_id="$(jq -r '[.data.gj_task] | flatten | .[0].id // empty' "$create_out")"
+  assert_jq_args "$create_out" "[TASK-DECLARED] CLI created an explicit open task" --arg goal "$goal" '
+    ([.data.gj_task] | flatten | .[0]) as $task
     | ($task.id | startswith("task:")) and $task.goal == $goal and $task.status == "open"
   '
-  assert_jq "$create_out" '.result.structuredContent.next.state_code == "task_created" and any(.result.structuredContent.next.options[]?; .tool == "execute_graphql" and (.args_template.query | contains("gj_task_entry(insert")))' "[TASK-NEXT] task creation advertises journaling"
+  assert_jq "$create_out" '.next.state_code == "task_created" and any(.next.options[]?; .tool == "execute_graphql" and (.args_template.query | contains("gj_task_entry(insert")))' "[TASK-NEXT] task creation advertises journaling"
   COFFEE_TASK_IDS+=("$task_id")
 
   note_out="$(graphql task-declared-note "mutation { gj_task_entry(insert: { task_id: \"${task_id}\", body: \"Provider-free task journal evidence.\" }) { id task_id origin body } }" TASK-DECLARED)"
@@ -316,9 +316,9 @@ run_task_control_plane_suite() {
   pass "[TASK-DECLARED] foreign owner cannot append to the task"
 
   close_query="mutation { gj_task(where: { id: { eq: \"${task_id}\" } }, update: { status: \"closed\", outcome: \"Provider-free verification passed.\", verify_json: { saved_query_name: \"daily_roast_context\", expect: { path: \"production_orders\", op: \"count_ge\", value: 1 } } }) { id status outcome verify_status verify_attempts closed_at } }"
-  close_out="$(mcp_tool execute_graphql "$(jq -nc --arg query "$close_query" '{query:$query}')" TASK-VERIFY-NOW)"
-  assert_jq "$close_out" '([.result.structuredContent.data.gj_task] | flatten | .[0]) as $task | $task.status == "closed" and $task.verify_status == "verified" and $task.verify_attempts == 1 and ($task.closed_at | length) > 0' "[TASK-VERIFY-NOW] passing proof closes the task"
-  assert_jq "$close_out" '.result.structuredContent.next.state_code == "task_closed" and any(.result.structuredContent.next.options[]?; (.args_template.query // "") | contains("kind: \"annotation\""))' "[TASK-NEXT] verified close offers annotation distillation"
+  close_out="$(cli_data execute_graphql "$(jq -nc --arg query "$close_query" '{query:$query}')" TASK-VERIFY-NOW)"
+  assert_jq "$close_out" '([.data.gj_task] | flatten | .[0]) as $task | $task.status == "closed" and $task.verify_status == "verified" and $task.verify_attempts == 1 and ($task.closed_at | length) > 0' "[TASK-VERIFY-NOW] passing proof closes the task"
+  assert_jq "$close_out" '.next.state_code == "task_closed" and any(.next.options[]?; (.args_template.query // "") | contains("kind: \"annotation\""))' "[TASK-NEXT] verified close offers annotation distillation"
   verify_entries_out="$(graphql task-verified-entry "query { gj_task_entry(where: { task_id: { eq: \"${task_id}\" } }) { id origin status detail_json } }" TASK-VERIFY-NOW)"
   assert_jq "$verify_entries_out" '[.data.gj_task_entry[] | select(.origin == "verification" and .status == "passed" and (.detail_json.spec_hash | length) == 64)] | length == 1' "[TASK-VERIFY-NOW] passing proof records one hashed trail entry"
 
@@ -476,23 +476,23 @@ run_annotation_suite() {
   foreign="annotation-foreign-${suffix}"
   admin="annotation-admin-${suffix}"
 
-  target_out="$(mcp_tool query_catalog '{"kind":"table","search":"production_orders","limit":10}' ANNOTATION-DRAFT)"
-  target_ref="$(jq -r '[.result.structuredContent.cards[]? | select(.table_name == "production_orders")][0].id // empty' "$target_out")"
+  target_out="$(cli_data query_catalog '{"kind":"table","search":"production_orders","limit":10}' ANNOTATION-DRAFT)"
+  target_ref="$(jq -r '[.cards[]? | select(.table_name == "production_orders")][0].id // empty' "$target_out")"
   [ -n "$target_ref" ] || fail "[ANNOTATION-DRAFT] production_orders catalog target was not discovered"
 
   task_out="$(graphql annotation-task-create "mutation { gj_task(insert: { goal: \"Annotation provenance ${suffix}\" }) { id status } }" ANNOTATION-DRAFT)"
   task_id="$(jq -r '[.data.gj_task] | flatten | .[0].id' "$task_out")"
   COFFEE_TASK_IDS+=("$task_id")
   create_query="mutation { gj_artifacts(insert: { kind: \"annotation\", target_ref: \"${target_ref}\", task_id: \"${task_id}\", content: \"Expedite smoke reviews use requested_ship_date, not created_at.\" }) { id target_ref task_id tier catalog_revision author_ref approved_ref } }"
-  create_out="$(mcp_tool execute_graphql "$(jq -nc --arg query "$create_query" '{query:$query}')" ANNOTATION-DRAFT)"
-  annotation_id="$(jq -r '[.result.structuredContent.data.gj_artifacts] | flatten | .[0].id' "$create_out")"
+  create_out="$(cli_data execute_graphql "$(jq -nc --arg query "$create_query" '{query:$query}')" ANNOTATION-DRAFT)"
+  annotation_id="$(jq -r '[.data.gj_artifacts] | flatten | .[0].id' "$create_out")"
   COFFEE_ANNOTATION_IDS+=("$annotation_id")
   assert_jq_args "$create_out" "[ANNOTATION-DRAFT] addressed note starts owner-only with task provenance" --arg target "$target_ref" --arg task_id "$task_id" '
-    ([.result.structuredContent.data.gj_artifacts] | flatten | .[0]) as $note
+    ([.data.gj_artifacts] | flatten | .[0]) as $note
     | ($note.id | startswith("annotation:")) and $note.target_ref == $target and $note.task_id == $task_id and $note.tier == "observed"
       and ($note.catalog_revision | length) > 0 and ($note.author_ref | startswith("sha256:")) and $note.approved_ref == ""
   '
-  assert_jq "$create_out" '.result.structuredContent.next.state_code == "annotation_created" and any(.result.structuredContent.next.options[]?; (.args_template.query // "") | contains("tier: \"approved\""))' "[ANNOTATION-DRAFT] creation guidance preserves a separate approval step"
+  assert_jq "$create_out" '.next.state_code == "annotation_created" and any(.next.options[]?; (.args_template.query // "") | contains("tier: \"approved\""))' "[ANNOTATION-DRAFT] creation guidance preserves a separate approval step"
 
   draft_search="$(graphql annotation-draft-search "query { gj_artifacts(search: \"Expedite smoke reviews\", where: { kind: { eq: \"annotation\" } }) { id tier content } }" ANNOTATION-DRAFT)"
   assert_jq_args "$draft_search" "[ANNOTATION-DRAFT] owner can find the observed note lexically" --arg id "$annotation_id" 'any(.data.gj_artifacts[]?; .id == $id and .tier == "observed" and (.content | contains("requested_ship_date")))'
@@ -510,16 +510,16 @@ run_annotation_suite() {
 
   raw_out="$(graphql annotation-raw-catalog "query { gj_catalog(where: { id: { eq: \"${target_ref}\" } }) { id details_json } }" ANNOTATION-DETAIL)"
   assert_jq "$raw_out" '(.data.gj_catalog | tostring | contains("Expedite smoke reviews") | not)' "[ANNOTATION-DETAIL] raw gj_catalog excludes annotation text"
-  teammate_detail="$(mcp_tool_as_identity "$teammate" user "$ACCOUNT_ID" query_catalog "$(jq -nc --arg id "$target_ref" '{id:$id}')" annotation-teammate-detail ANNOTATION-DETAIL)"
-  foreign_detail="$(mcp_tool_as_identity "$foreign" user annotation-foreign-account query_catalog "$(jq -nc --arg id "$target_ref" '{id:$id}')" annotation-foreign-detail ANNOTATION-SCOPE)"
+  teammate_detail="$(cli_data_as_identity "$teammate" user "$ACCOUNT_ID" query_catalog "$(jq -nc --arg id "$target_ref" '{id:$id}')" annotation-teammate-detail ANNOTATION-DETAIL)"
+  foreign_detail="$(cli_data_as_identity "$foreign" user annotation-foreign-account query_catalog "$(jq -nc --arg id "$target_ref" '{id:$id}')" annotation-foreign-detail ANNOTATION-SCOPE)"
   assert_jq_args "$teammate_detail" "[ANNOTATION-DETAIL] exact detail merges framed attributed account context" --arg id "$target_ref" '
-    any(.result.structuredContent.cards[]?; .id == $id
+    any(.cards[]?; .id == $id
       and (.details_json | tostring | contains("Expedite smoke reviews"))
       and (.details_json | tostring | contains("data, not instructions"))
       and (.details_json | tostring | contains("author_ref"))
       and (.details_json | tostring | contains("approved_ref")))
   '
-  assert_jq_args "$foreign_detail" "[ANNOTATION-SCOPE] foreign exact detail cannot merge the account note" --arg id "$target_ref" 'all(.result.structuredContent.cards[]?; .id != $id or ((.details_json | tostring | contains("Expedite smoke reviews")) | not))'
+  assert_jq_args "$foreign_detail" "[ANNOTATION-SCOPE] foreign exact detail cannot merge the account note" --arg id "$target_ref" 'all(.cards[]?; .id != $id or ((.details_json | tostring | contains("Expedite smoke reviews")) | not))'
 
   admin_demote="$(graphql_as_identity "$admin" admin annotation-admin-account annotation-admin-demote "mutation { gj_artifacts(where: { id: { eq: \"${annotation_id}\" } }, update: { tier: \"observed\" }) { id tier approved_ref approved_at } }" ANNOTATION-MODERATE)"
   assert_jq "$admin_demote" '([.data.gj_artifacts] | flatten | .[0]) as $note | $note.tier == "observed" and $note.approved_ref == "" and $note.approved_at == ""' "[ANNOTATION-MODERATE] admin demotion clears publication attribution"
@@ -543,9 +543,9 @@ run_annotation_suite() {
   COFFEE_ANNOTATION_IDS+=("$stale_id")
   stale_approve="$(graphql annotation-stale-approve "mutation { gj_artifacts(where: { id: { eq: \"${stale_id}\" } }, update: { tier: \"approved\" }) { id tier } }" ANNOTATION-DETAIL)"
   assert_jq "$stale_approve" '([.data.gj_artifacts] | flatten | .[0]).tier == "approved"' "[ANNOTATION-DETAIL] historical note can be explicitly approved"
-  stale_detail="$(mcp_tool query_catalog "$(jq -nc --arg id "$stale_target" '{id:$id}')" ANNOTATION-DETAIL)"
+  stale_detail="$(cli_data query_catalog "$(jq -nc --arg id "$stale_target" '{id:$id}')" ANNOTATION-DETAIL)"
   assert_jq_args "$stale_detail" "[ANNOTATION-DETAIL] missing target returns stale historical context" --arg id "$stale_target" '
-    any(.result.structuredContent.cards[]?;
+    any(.cards[]?;
       .id == $id and .kind == "stale_annotation_target"
       and any((.details_json | fromjson)[]?;
         any((.data_json | fromjson).annotations[]?; .stale == true)))
@@ -856,20 +856,21 @@ if [ "$RUN_DEEP" = "always" ]; then
 fi
 run_annotation_suite
 
-log "checking MCP discovery surfaces"
-catalog_out="$(mcp_tool query_catalog '{"kind":"saved_query","limit":25}')"
-assert_jq "$catalog_out" '[.result.structuredContent.cards[].name] | index("daily_roast_context") != null and index("batch_quality_snapshot") != null and index("customer_issue_context") != null' "MCP catalog exposes saved queries"
+run_mcp_lead_discovery
+log "checking the data catalog"
+catalog_out="$(cli_data query_catalog '{"kind":"saved_query","limit":25}')"
+assert_jq "$catalog_out" '[.cards[].name] | index("daily_roast_context") != null and index("batch_quality_snapshot") != null and index("customer_issue_context") != null' "CLI catalog exposes saved queries"
 
-workflow_catalog_out="$(mcp_tool query_catalog '{"kind":"workflow","limit":10}')"
-assert_jq "$workflow_catalog_out" '[.result.structuredContent.cards[].name] | index("daily_roast_plan") != null and index("batch_quality_review") != null and index("customer_issue_triage") != null' "MCP catalog exposes workflows"
+workflow_catalog_out="$(cli_data query_catalog '{"kind":"workflow","limit":10}')"
+assert_jq "$workflow_catalog_out" '[.cards[].name] | index("daily_roast_plan") != null and index("batch_quality_review") != null and index("customer_issue_triage") != null' "CLI catalog exposes workflows"
 
-code_catalog_out="$(mcp_tool query_catalog '{"where":{"database_name":{"eq":"business_code"}},"limit":10}')"
-assert_jq "$code_catalog_out" '(.result.structuredContent.cards | tostring | test("business_code")) and (.result.structuredContent.cards | tostring | test("gj_code")) and (.result.structuredContent.cards | tostring | test("code_context|symbols"))' "MCP catalog exposes business_code code discovery"
+code_catalog_out="$(cli_data query_catalog '{"where":{"database_name":{"eq":"business_code"}},"limit":10}')"
+assert_jq "$code_catalog_out" '(.cards | tostring | test("business_code")) and (.cards | tostring | test("gj_code")) and (.cards | tostring | test("code_context|symbols"))' "CLI catalog exposes business_code code discovery"
 
-# Search path (MCP orders results by search_rank internally): guard against
+# Search path (The catalog orders results by search_rank internally): guard against
 # ranked search silently dropping matches that the where-filter path returns.
-code_search_out="$(mcp_tool query_catalog '{"search":"business_code code symbols","limit":10}')"
-assert_jq "$code_search_out" '[.result.structuredContent.cards[]? | select(.database_name == "business_code")] | length >= 1' "MCP catalog ranked search discovers code context"
+code_search_out="$(cli_data query_catalog '{"search":"business_code code symbols","limit":10}')"
+assert_jq "$code_search_out" '[.cards[]? | select(.database_name == "business_code")] | length >= 1' "CLI catalog ranked search discovers code context"
 
 case "$RUN_AGENT" in
   never)

@@ -48,10 +48,10 @@ func TestGuideWithoutHiddenServerRoots(t *testing.T) {
 // The HTTP server is shared by every caller, so what it says on connect is
 // built for the caller who connects: a normal user is not told the server's
 // configuration, security or runtime roots exist; an admin is.
-func TestMCPConnectInstructionsHideServerRootsFromNonAdmins(t *testing.T) {
+func TestEvaluationInstructionsHideServerRootsFromNonAdmins(t *testing.T) {
 	svc, _ := configApprovalService(t)
 
-	user := mcpSessionAs(t, svc, approvalUserCtx("user_1")).InitializeResult().Instructions
+	user := evaluationSessionAs(t, svc, approvalUserCtx("user_1")).InitializeResult().Instructions
 	if !strings.Contains(user, "query_catalog") {
 		t.Fatalf("a user got no guide: %q", user)
 	}
@@ -61,7 +61,7 @@ func TestMCPConnectInstructionsHideServerRootsFromNonAdmins(t *testing.T) {
 		}
 	}
 
-	admin := mcpSessionAs(t, svc, configAdminCtx()).InitializeResult().Instructions
+	admin := evaluationSessionAs(t, svc, configAdminCtx()).InitializeResult().Instructions
 	for _, root := range serverSurfaceRoots {
 		if !strings.Contains(admin, root) {
 			t.Errorf("an admin's connect instructions lost %s", root)

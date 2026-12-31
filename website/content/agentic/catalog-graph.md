@@ -27,7 +27,7 @@ system:
 
 ## Why it matters
 
-Agents should not guess table names, relationship paths, or write permissions. They should query the catalog first, then construct narrower GraphQL or MCP actions from evidence.
+The data worker checks the catalog for table names, relationships and write permissions before building a query.
 
 ## Cold-start pattern
 
@@ -75,7 +75,7 @@ query {
 }
 ```
 
-MCP clients should prefer `query_catalog(search: "...")` for goal-driven discovery and `graphql_help(for: "...")` only when the intent is unclear or a narrower help topic is needed.
+The data worker uses `query_catalog` for discovery and `graphql_help` for syntax examples. [MCP clients](/agentic/mcp/) ask the lead agent a question in plain language.
 
 ## Coordinated discovery and semantic recall
 
@@ -141,7 +141,7 @@ warming index, or two-second deadline falls back to lexical groups for the
 whole batch without making the service unavailable.
 
 The `searches` field is private to the service-owned agent. It is deliberately
-absent from the public MCP `query_catalog` schema, YAML configuration, and the
+absent from CLI catalog commands, YAML configuration, and the
 direct-core API.
 
 See [Discovery Cache And Semantic Search](/configure/discovery-semantic-search/)

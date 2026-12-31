@@ -13,8 +13,23 @@ import (
 // A new edition may run without a decision only if its executable definition
 // is identical and the saved check still passes.
 func workFormula(d metricDefinition) string {
-	q, vars := d.query()
-	parts := []string{metricKey(d.Name), q, string(vars), d.Unit, mustMarshalString(d.Types)}
+	q, vars, err := d.query()
+	if err != nil {
+		return ""
+	}
+	return metricFormulaKey(d, q, string(vars))
+}
+
+func (m workMetric) matchesFormula(d metricDefinition) bool {
+	if current := workFormula(d); current != "" && m.Formula == current {
+		return true
+	}
+	query, vars := d.legacyQuery()
+	return query != "" && m.Formula == metricFormulaKey(d, query, string(vars))
+}
+
+func metricFormulaKey(d metricDefinition, q, vars string) string {
+	parts := []string{metricKey(d.Name), q, vars, d.Unit, mustMarshalString(d.Types)}
 	// Preserve existing pins for ordinary numbers and unbound cents.
 	if d.Measure.Database != "" || d.Measure.CurrencyColumn != "" {
 		parts = append(parts, mustMarshalString(d.Measure))
@@ -140,7 +155,7 @@ func (m workMetric) status(j metricJob, p workPublication) string {
 		return "work_changed"
 	case p.ID == "":
 		return "unavailable"
-	case m.Formula != workFormula(p.Rule):
+	case !m.matchesFormula(p.Rule):
 		return "changed"
 	case m.Failed:
 		return "check_failed"

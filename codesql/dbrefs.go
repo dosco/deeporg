@@ -327,9 +327,7 @@ func (idx *indexer) insertDBRefCandidate(ctx context.Context, tx *sql.Tx, fileID
 	}
 	endRow, endCol := startRow, startCol+(cand.EndByte-cand.StartByte)
 	symbolID := idx.nearestSymbolID(ctx, tx, fileID, cand.StartByte)
-	_, err := tx.ExecContext(ctx, `INSERT INTO code_db_refs(file_id, symbol_id, database_name, schema_name, table_name, column_name,
-	  table_key, column_key, ref_kind, confidence, evidence, source_text, start_byte, end_byte, start_row, start_col, end_row, end_col, resolved, ambiguous)
-	  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := idx.store.PrepareDocument(insertIndexedDBRef).Exec(ctx, tx,
 		fileID, symbolID, resolution.Database, resolution.Schema, resolution.Table, resolution.Column,
 		resolution.TableKey, resolution.ColumnKey, cand.RefKind, cand.Confidence, cand.Evidence, cand.SourceText,
 		cand.StartByte, cand.EndByte, startRow, startCol, endRow, endCol, resolution.Resolved, resolution.Ambiguous)
@@ -340,10 +338,8 @@ func (idx *indexer) nearestSymbolID(ctx context.Context, tx *sql.Tx, fileID int6
 	if offset < 0 {
 		return nil
 	}
-	var id int64
-	err := tx.QueryRowContext(ctx, `SELECT id FROM code_symbols
-	  WHERE file_id = ? AND start_byte <= ? AND end_byte >= ?
-	  ORDER BY (end_byte - start_byte) ASC LIMIT 1`, fileID, offset, offset).Scan(&id)
+	var id, span int64
+	err := idx.store.PrepareDocument(nearestIndexedSymbol).Row(ctx, tx, fileID, offset).Scan(&id, &span)
 	if err != nil {
 		return nil
 	}
@@ -354,8 +350,7 @@ func (idx *indexer) linkAllDBRefs(ctx context.Context) error {
 	if idx.dbRefResolver == nil {
 		return nil
 	}
-	rows, err := idx.db.QueryContext(ctx, `SELECT id, database_name, schema_name, table_name, column_name, ref_kind, confidence, evidence, source_text, start_byte, end_byte
-	  FROM code_db_refs`)
+	rows, err := idx.store.PrepareDocument(readIndexedDBRefs).Query(ctx, idx.db)
 	if err != nil {
 		return err
 	}
@@ -376,19 +371,14 @@ func (idx *indexer) linkAllDBRefs(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	tx, err := idx.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	for _, up := range updates {
-		if _, err := tx.ExecContext(ctx, `UPDATE code_db_refs
-		  SET database_name = ?, schema_name = ?, table_name = ?, column_name = ?, table_key = ?, column_key = ?, resolved = ?, ambiguous = ?
-		  WHERE id = ?`, up.res.Database, up.res.Schema, up.res.Table, up.res.Column, up.res.TableKey, up.res.ColumnKey, up.res.Resolved, up.res.Ambiguous, up.id); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+	return runCodeTransaction(ctx, idx.db, func(ctx context.Context, tx *sql.Tx) error {
+		for _, up := range updates {
+			if _, err := idx.store.PrepareDocument(updateIndexedDBRef).Exec(ctx, tx, up.res.Database, up.res.Schema, up.res.Table, up.res.Column, up.res.TableKey, up.res.ColumnKey, up.res.Resolved, up.res.Ambiguous, up.id); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 func (r *dbRefResolver) resolve(cand dbRefCandidate) dbRefResolution {

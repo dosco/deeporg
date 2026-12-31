@@ -2,9 +2,11 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 
+	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
@@ -26,6 +28,28 @@ type PlanRoot struct {
 	Source   string `json:"source"`
 	Revision bool   `json:"revision"`
 	MatchOne bool   `json:"match_one"`
+}
+
+// ExplainDocument applies @explain to a parsed or built operation using the
+// caller's context. It never executes the document's roots.
+func (g *GraphJin) ExplainDocument(ctx context.Context, doc Document, vars json.RawMessage, rc *RequestConfig) (OperationPlan, error) {
+	op := graph.Unwrap(doc)
+	if op == nil {
+		return OperationPlan{}, errors.New("empty GraphQL document")
+	}
+	if !slices.ContainsFunc(op.Directives, func(d graph.Directive) bool { return d.Name == "explain" }) {
+		copyOp := *op
+		copyOp.Directives = append(slices.Clone(op.Directives), graph.Directive{Name: "explain"})
+		doc = graph.NewDocument(&copyOp)
+	}
+	result, err := g.Execute(ctx, doc, vars, rc)
+	if err != nil {
+		return OperationPlan{}, err
+	}
+	if result == nil || result.Extensions == nil || result.Extensions.Plan == nil {
+		return OperationPlan{}, errors.New("operation did not return a plan")
+	}
+	return *result.Extensions.Plan, nil
 }
 
 func (s *gstate) explainOperation(ctx context.Context, fresh bool) (OperationPlan, error) {

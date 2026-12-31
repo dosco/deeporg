@@ -46,6 +46,49 @@ func callMCPMethod(ctx context.Context, cmd *cobra.Command, method string, param
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
+	respBody, err := postClientJSON(ctx, serverURL, body, method, params, stateless)
+	if err != nil {
+		return nil, err
+	}
+	var envelope jsonRPCResponse
+	if err := json.Unmarshal(respBody, &envelope); err != nil {
+		return nil, fmt.Errorf("decode JSON-RPC response: %w (body: %s)", err, string(respBody))
+	}
+	if envelope.Error != nil {
+		return nil, fmt.Errorf("MCP error %d: %s", envelope.Error.Code, envelope.Error.Message)
+	}
+	return envelope.Result, nil
+}
+
+func readMCPResource(ctx context.Context, cmd *cobra.Command, uri string) (json.RawMessage, error) {
+	return callMCPMethod(ctx, cmd, "resources/read", map[string]any{"uri": uri})
+}
+
+// Data commands use the normal account API. Preserve any account prefix
+// selected at sign-in. Never retry a failed write on a different transport.
+func callCLIData(ctx context.Context, cmd *cobra.Command, name string, args map[string]any) (json.RawMessage, error) {
+	address := resolveMCPServerURL(cmd)
+	if address == "" {
+		return nil, errors.New("no DeepORG server configured — run `deeporg cli setup <server-url>` first")
+	}
+	endpoint, err := url.Parse(address)
+	if err != nil {
+		return nil, err
+	}
+	path := strings.TrimRight(endpoint.Path, "/")
+	if !strings.HasSuffix(path, "/mcp") {
+		return nil, errors.New("expected a DeepORG MCP URL from cli setup")
+	}
+	endpoint.Path = strings.TrimSuffix(path, "/mcp") + "/cli"
+	endpoint.RawPath = ""
+	body, err := json.Marshal(map[string]any{"name": name, "arguments": args})
+	if err != nil {
+		return nil, err
+	}
+	return postClientJSON(ctx, endpoint.String(), body, "", nil, false)
+}
+
+func postClientJSON(ctx context.Context, serverURL string, body []byte, method string, params map[string]any, stateless bool) (json.RawMessage, error) {
 	timeout := mcpClientTimeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second
@@ -57,7 +100,10 @@ func callMCPMethod(ctx context.Context, cmd *cobra.Command, method string, param
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Accept", "application/json")
+	if method != "" {
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	if stateless {
 		req.Header.Set("Mcp-Protocol-Version", mcpClientProtocol)
 		req.Header.Set("Mcp-Method", method)
@@ -103,20 +149,11 @@ func callMCPMethod(ctx context.Context, cmd *cobra.Command, method string, param
 		return nil, fmt.Errorf("server returned HTTP %d%s: %s", resp.StatusCode, hint, strings.TrimSpace(string(respBody)))
 	}
 
-	payload, err := extractJSONRPCPayload(respBody, resp.Header.Get("Content-Type"))
-	if err != nil {
-		return nil, err
+	if method == "" {
+		if !json.Valid(respBody) {
+			return nil, errors.New("expected a JSON response from the DeepORG CLI API")
+		}
+		return respBody, nil
 	}
-	var envelope jsonRPCResponse
-	if err := json.Unmarshal(payload, &envelope); err != nil {
-		return nil, fmt.Errorf("decode JSON-RPC response: %w (body: %s)", err, string(payload))
-	}
-	if envelope.Error != nil {
-		return nil, fmt.Errorf("MCP error %d: %s", envelope.Error.Code, envelope.Error.Message)
-	}
-	return envelope.Result, nil
-}
-
-func readMCPResource(ctx context.Context, cmd *cobra.Command, uri string) (json.RawMessage, error) {
-	return callMCPMethod(ctx, cmd, "resources/read", map[string]any{"uri": uri})
+	return extractJSONRPCPayload(respBody, resp.Header.Get("Content-Type"))
 }

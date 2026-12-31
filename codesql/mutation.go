@@ -143,18 +143,6 @@ func ManagedMutationTables() []string {
 	return []string{"gj_code"}
 }
 
-func (m *Managed) execWriteContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-	if m == nil || m.DB == nil {
-		return nil, errors.New("codesql managed database is not open")
-	}
-	if m.writeMu == nil {
-		return m.DB.ExecContext(ctx, query, args...)
-	}
-	m.writeMu.Lock()
-	defer m.writeMu.Unlock()
-	return m.DB.ExecContext(ctx, query, args...)
-}
-
 // ExecuteManagedMutation handles CodeSQL preview/apply/lock GraphQL mutations.
 func (m *Managed) ExecuteManagedMutation(ctx context.Context, req MutationRequest) (json.RawMessage, error) {
 	if m == nil || m.DB == nil {
@@ -255,9 +243,8 @@ func (m *Managed) previewChangeSet(ctx context.Context, input map[string]interfa
 	editsJSON := mustJSON(edits)
 	errorsJSON := mustJSON(errs)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := m.execWriteContext(ctx, `INSERT INTO code_change_sets(action, title, owner, edits, lock_tokens, status, diff, errors, files_changed, files_reindexed, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?)`,
-		"preview", title, owner, editsJSON, mustJSON(rootTokens), status, diff, errorsJSON, now, now)
+	res, err := m.execStore(ctx, insertChangeSet,
+		"preview", title, owner, editsJSON, mustJSON(rootTokens), status, diff, errorsJSON, "[]", "[]", now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +280,7 @@ func (m *Managed) applyChangeSet(ctx context.Context, input map[string]interface
 	}
 
 	var title, owner, editsRaw string
-	err := m.DB.QueryRowContext(ctx, `SELECT title, owner, edits FROM code_change_sets WHERE id = ?`, id).Scan(&title, &owner, &editsRaw)
+	err := m.store.PrepareDocument(readChangeSet).Row(ctx, m.DB, id).Scan(&title, &owner, &editsRaw)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("code_change_sets id %d not found", id)
 	}
@@ -342,10 +329,8 @@ func (m *Managed) applyChangeSet(ctx context.Context, input map[string]interface
 	}
 
 	now := time.Now().UTC()
-	_, err = m.execWriteContext(ctx, `UPDATE code_change_sets
-		SET action = 'apply', status = ?, errors = '[]', files_changed = ?, files_reindexed = ?, updated_at = ?, applied_at = ?
-		WHERE id = ?`,
-		changeStatusApplied, mustJSON(changed), mustJSON(reindexed), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), id)
+	_, err = m.execStore(ctx, applyChangeSet,
+		"apply", changeStatusApplied, "[]", mustJSON(changed), mustJSON(reindexed), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), id)
 	if err != nil {
 		return nil, err
 	}
@@ -422,8 +407,7 @@ func (m *Managed) acquireExplicitLock(ctx context.Context, input map[string]inte
 		return nil, err
 	}
 
-	res, err := m.execWriteContext(ctx, `INSERT INTO code_locks(path, ranges, owner, lease_token, ttl_seconds, whole_file, status, expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := m.execStore(ctx, insertCodeLock,
 		rel, mustJSON(ranges), owner, token, int(ttl.Seconds()), boolToInt(wholeFile), lockStatusActive,
 		expiresAt.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	if err != nil {
@@ -468,8 +452,7 @@ func (m *Managed) releaseExplicitLock(ctx context.Context, input map[string]inte
 		return nil, fmt.Errorf("code_locks lease_token does not match")
 	}
 	now := time.Now().UTC()
-	_, err := m.execWriteContext(ctx, `UPDATE code_locks SET action = 'release', status = ?, updated_at = ? WHERE id = ?`,
-		lockStatusReleased, now.Format(time.RFC3339Nano), id)
+	_, err := m.execStore(ctx, releaseCodeLock, "release", lockStatusReleased, now.Format(time.RFC3339Nano), id)
 	if err != nil {
 		return nil, err
 	}
@@ -1298,7 +1281,7 @@ func (m *Managed) loadActiveLocks(ctx context.Context) error {
 }
 
 func (m *Managed) loadActiveLocksLocked(ctx context.Context) error {
-	rows, err := m.DB.QueryContext(ctx, `SELECT id, path, ranges, owner, lease_token, status, expires_at, whole_file FROM code_locks WHERE status = 'active'`)
+	rows, err := m.store.PrepareDocument(readActiveCodeLocks).Query(ctx, m.DB, lockStatusActive)
 	if err != nil {
 		return err
 	}
@@ -1329,8 +1312,7 @@ func (m *Managed) cleanupExpiredLocksLocked(ctx context.Context, now time.Time) 
 		if now.Before(lock.ExpiresAt) {
 			continue
 		}
-		_, _ = m.execWriteContext(ctx, `UPDATE code_locks SET status = ?, updated_at = ? WHERE id = ? AND status = 'active'`,
-			lockStatusExpired, now.Format(time.RFC3339Nano), id)
+		_, _ = m.execStore(ctx, expireCodeLock, lockStatusExpired, now.Format(time.RFC3339Nano), id, lockStatusActive)
 		delete(m.locks, id)
 	}
 }
@@ -1594,8 +1576,7 @@ func conflictStatus(errs []string) string {
 }
 
 func (m *Managed) updateChangeSetFailure(ctx context.Context, id int64, status string, errs []string) error {
-	_, err := m.execWriteContext(ctx, `UPDATE code_change_sets SET action = 'apply', status = ?, errors = ?, updated_at = ? WHERE id = ?`,
-		status, mustJSON(errs), time.Now().UTC().Format(time.RFC3339Nano), id)
+	_, err := m.execStore(ctx, failChangeSet, "apply", status, mustJSON(errs), time.Now().UTC().Format(time.RFC3339Nano), id)
 	return err
 }
 
@@ -1612,8 +1593,7 @@ func (m *Managed) audit(ctx context.Context, changeSetID, lockID int64, event, p
 	if lockID != 0 {
 		lID = lockID
 	}
-	_, err := m.execWriteContext(ctx, `INSERT INTO code_change_audit(change_set_id, lock_id, event, path, message, details, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_, err := m.execStore(ctx, insertCodeAudit,
 		csID, lID, event, path, message, detailsJSON, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }

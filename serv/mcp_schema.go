@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/core/v4/whereop"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
@@ -407,7 +408,6 @@ func (ms *mcpServer) handleValidateWhereClause(ctx context.Context, req mcp.Call
 
 type whereCompileValidationResult struct {
 	WhereData      map[string]any
-	WhereLiteral   string
 	ParseErr       error
 	ExampleQuery   string
 	CompilerErrors []string
@@ -423,10 +423,9 @@ func (ms *mcpServer) validateWhereClauseByCompilation(table, database string, ra
 		return result
 	}
 	result.WhereData = whereData
-	result.WhereLiteral = whereLiteral
 
 	field := validationSelectField(schema)
-	query, err := buildWhereValidationQuery(table, database, whereLiteral, field)
+	query, err := buildWhereValidationQuery(table, database, whereLiteral, field, whereData)
 	if err != nil {
 		result.ParseErr = err
 		return result
@@ -460,11 +459,7 @@ func (ms *mcpServer) validateWhereClauseByCompilation(table, database string, ra
 func parseWhereClauseInput(value any) (map[string]any, string, error) {
 	switch v := value.(type) {
 	case map[string]any:
-		literal, err := graphQLInputLiteral(v)
-		if err != nil {
-			return nil, "", err
-		}
-		return v, literal, nil
+		return v, "", nil
 	case string:
 		trimmed := strings.TrimSpace(v)
 		if trimmed == "" {
@@ -472,11 +467,7 @@ func parseWhereClauseInput(value any) (map[string]any, string, error) {
 		}
 		var whereData map[string]any
 		if err := json.Unmarshal([]byte(trimmed), &whereData); err == nil {
-			literal, err := graphQLInputLiteral(whereData)
-			if err != nil {
-				return nil, "", err
-			}
-			return whereData, literal, nil
+			return whereData, "", nil
 		} else if looksLikeMalformedJSONObject(trimmed) {
 			return nil, "", err
 		}
@@ -497,53 +488,6 @@ func looksLikeMalformedJSONObject(value string) bool {
 	return strings.HasPrefix(rest, `"`)
 }
 
-func graphQLInputLiteral(value any) (string, error) {
-	value = catalogJSONAny(value)
-	switch v := value.(type) {
-	case nil:
-		return "null", nil
-	case string:
-		return catalogQuote(v), nil
-	case bool:
-		if v {
-			return "true", nil
-		}
-		return "false", nil
-	case float64:
-		return fmt.Sprintf("%v", v), nil
-	case []any:
-		items := make([]string, 0, len(v))
-		for _, item := range v {
-			literal, err := graphQLInputLiteral(item)
-			if err != nil {
-				return "", err
-			}
-			items = append(items, literal)
-		}
-		return "[" + strings.Join(items, ", ") + "]", nil
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			if !catalogValidName(key) {
-				return "", fmt.Errorf("unsupported where field %q", key)
-			}
-			literal, err := graphQLInputLiteral(v[key])
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, key+": "+literal)
-		}
-		return "{ " + strings.Join(parts, ", ") + " }", nil
-	default:
-		return "", fmt.Errorf("unsupported where value %T", value)
-	}
-}
-
 func validationSelectField(schema *core.TableSchema) string {
 	if schema == nil {
 		return ""
@@ -562,12 +506,23 @@ func validationSelectField(schema *core.TableSchema) string {
 	return ""
 }
 
-func buildWhereValidationQuery(table, database, whereLiteral, field string) (string, error) {
+func buildWhereValidationQuery(table, database, whereLiteral, field string, where map[string]any) (string, error) {
 	if !catalogValidName(table) {
 		return "", fmt.Errorf("unsupported table name %q", table)
 	}
 	if !catalogValidName(field) {
 		return "", fmt.Errorf("no selectable scalar field found for table %q", table)
+	}
+	if where != nil {
+		query := gql.From(table).Named("__gj_validate_where").Arg("where", where).Arg("limit", 1).Select(field)
+		if database != "" {
+			query = query.Database(database)
+		}
+		document, _, err := query.Build()
+		if err != nil {
+			return "", err
+		}
+		return document.String(), nil
 	}
 	directive := ""
 	if database != "" {

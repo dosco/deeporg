@@ -3,7 +3,6 @@ package serv
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,7 +17,6 @@ import (
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
-	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 // Write approvals. With agent.write_approval required, the data agent never
@@ -239,7 +237,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	if watchChange {
 		table = "gj_watch"
 	} else {
-		database, table, reason, compileErrors = s.approvalDryRunTarget(ctx, query, varsJSON)
+		database, table, reason, compileErrors = s.approvalDryRunTarget(ctx, query, varsJSON, namespace)
 	}
 	if doc != nil && (len(compileErrors) != 0 || reason != "" || database != s.gj().DefaultDatabase() || len(actions) != 1 || actions[0] != gjagent.CapabilityActionDataInsert && actions[0] != gjagent.CapabilityActionDataUpdate) {
 		return nil, nil, errDocumentAccess
@@ -505,36 +503,32 @@ func approvalLink(threadID string) string {
 // approvalDryRunTarget names the database a write would change and its root
 // table, or why it cannot be dry-run, or the errors that stop it compiling.
 // It compiles the query without running it.
-func (s *graphjinService) approvalDryRunTarget(ctx context.Context, query, varsJSON string) (database, table, reason string, compileErrors []string) {
+func (s *graphjinService) approvalDryRunTarget(ctx context.Context, query, varsJSON, namespace string) (database, table, reason string, compileErrors []string) {
 	if s.gj() == nil {
 		return "", "", "the engine is not ready", nil
 	}
-	// Compile as the caller: a JWT identity carries its roles in the identity
-	// roles, not the user role, and an empty role compiles as anon.
-	exp, err := s.gj().ExplainQuery(query, json.RawMessage(varsJSON), s.gj().RequestRole(ctx))
+	document, err := core.ParseDocument(query)
 	if err != nil {
 		return "", "", "", []string{err.Error()}
 	}
-	if exp == nil {
+	rc := &core.RequestConfig{}
+	if namespace != "" {
+		rc.SetNamespace(namespace)
+	}
+	plan, err := s.gj().ExplainDocument(ctx, document, json.RawMessage(varsJSON), rc)
+	if err != nil {
+		return "", "", "", []string{err.Error()}
+	}
+	if len(plan.Roots) == 0 {
 		return "", "", "the write could not be compiled for a preview", nil
 	}
-	if len(exp.Tables) != 0 {
-		table = exp.Tables[0].Table
+	root := plan.Roots[0]
+	table, database = root.Table, root.Source
+	if plan.CrossSource {
+		return database, table, "the write spans more than one database", nil
 	}
-	if len(exp.Errors) != 0 {
-		return "", table, "", exp.Errors
-	}
-	if exp.MultiDatabase {
-		return "", table, "the write spans more than one database", nil
-	}
-	// An explanation without a database ran on the engine's default one,
-	// which is not the metadata store when the artifacts live elsewhere.
-	database = exp.Database
-	if database == "" {
-		database = s.gj().DefaultDatabase()
-	}
-	if database == "" {
-		database = core.DefaultDBName
+	if plan.Remote {
+		return database, table, "this source cannot be dry-run without side effects", nil
 	}
 	kind, ok := s.dryRunDatabaseKind(database)
 	if !ok || !dryRunDatabaseTypes[kind] || s.dbs()[database] == nil {
@@ -573,18 +567,33 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 	// Its returned rows can undercount. Inserts count their returned rows.
 	changed := int64(-1)
 	var out any
-	err = core.RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
-		dryCtx := withAccessTx(gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx), db, tx)
+	dryCtx := withAccessTx(gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx), db, tx)
+	run := func(ctx context.Context) error {
 		var err error
-		if target != nil {
-			target.digest, changed, err = target.snapshot(dryCtx, r.service, tx, proofFrom(ctx))
-			if err != nil {
-				return err
-			}
-		}
-		out, err = r.ExecuteGraphQL(dryCtx, args)
+		out, err = r.ExecuteGraphQL(ctx, args)
 		return err
-	})
+	}
+	if target == nil {
+		err = core.RollbackCacheTransaction(dryCtx, tx, run)
+	} else {
+		target.digest, err = r.service.gj().PreviewRowsTx(dryCtx, tx, target.review, func(ctx context.Context, rows []map[string]any) error {
+			if proof := proofFrom(ctx); proof != nil {
+				if len(rows) == 0 {
+					return gjagent.ErrProposalEvidence
+				}
+				for _, row := range rows {
+					if !proof.supports(target, row) {
+						return gjagent.ErrProposalEvidence
+					}
+				}
+			}
+			changed = int64(len(rows))
+			return run(ctx)
+		})
+		if err != nil && changed < 0 && !errors.Is(err, gjagent.ErrProposalEvidence) {
+			err = errTargetUnavailable
+		}
+	}
 	if err != nil {
 		return out, nil, -1, err
 	}
@@ -864,17 +873,6 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 	return rows[0], nil
 }
 
-// Each transition compares the original proposal and its required prior state.
-// RowsAffected is the decision, even on backends that reselect updated rows.
-var updateApprovalState = func() core.Document {
-	a := storecols.Approvals
-	return mustStoreDocument(gql.From(a).
-		Where(a.ID.EqParam("v6"), a.Hash.EqParam("v7"), a.Status.EqParam("v8"),
-			a.OwnerID.EqParam("v9"), a.AccountID.EqParam("v10")).
-		Update(storeBindings(a.Status, a.DecidedAt, a.ResultJSON, a.Error, a.ContinuationPending)).
-		Returning("affected_rows"))
-}()
-
 type approvalChange struct {
 	from, status    string
 	result, message string
@@ -908,15 +906,23 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 	if final && !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && change.status != approvalStatusExpired {
 		pending = 1
 	}
-	db, kind, _, ok := s.artifactDB()
-	if !ok {
+	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, errApprovalNotFound
 	}
 	owner, account := stringMapValue(row, "owner_id"), stringMapValue(row, "account_id")
 	now := storeNow()
 	message := truncateUTF8(change.message, 4096)
-	args := []any{change.status, now, change.result, message, pending, id, stringMapValue(row, "hash"), change.from, owner, account}
-	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	move := approvalMove{change.from, change.status}
+	args := gql.Vars{"id": id, "hash": stringMapValue(row, "hash"), "owner": owner, "account": account,
+		"decided": now, "result": change.result, "message": message, "pending": pending}
+	if change.activity != nil {
+		if len(change.activity) != len(activityFields) {
+			return nil, errors.New("invalid approval activity")
+		}
+		for i, field := range activityFields {
+			args["activity_"+field] = change.activity[i]
+		}
+	}
 	// After dispatch use the independent settlement deadline. Retry only the
 	// store operation, with the same activity key, never the provider request.
 	limit := internalStoreSQLiteBusyMaxAttempts
@@ -927,33 +933,10 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 		// The deadline bounds retries even if a connection has a busy handler.
 		limit = 0
 	}
-	update := storeStatement(kind, schema, updateApprovalState)
-	write := func(exec metadataExecer) error {
-		result, err := update.Exec(ctx, exec, args...)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return errApprovalDecided
-		}
-		return nil
+	err := s.runStoreActionWithLimit(ctx, move.action(change.activity != nil), args, limit)
+	if errors.Is(err, core.ErrMatchCount) {
+		return nil, errApprovalDecided
 	}
-	_, err := storeBusyAttempts(ctx, kind, limit, func() (struct{}, error) {
-		if change.activity == nil {
-			return struct{}{}, write(db)
-		}
-		return struct{}{}, storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
-			if err := write(tx); err != nil {
-				return err
-			}
-			_, err := storeStatement(kind, schema, addCapabilityEvent).Exec(ctx, tx, change.activity...)
-			return err
-		})
-	})
 	if err != nil || !final {
 		return nil, err
 	}

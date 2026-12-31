@@ -10,7 +10,7 @@ DeepORG's built-in agent - the server-side agent - runs the catalog-first discov
 
 The [lead agent](/agentic/lead-agent/) holds the conversation, your skills and your memories. It sends this loop self-contained questions. In a regular console thread, a direct question about a [personal metric](/agentic/lead-agent/#personal-metrics) can run its calculation without calling a model. This page describes the data worker behind it.
 
-The built-in agent can look up the schema and run a query with your permissions in one request. You can also use the [MCP tools](/agentic/mcp/) to run each step yourself.
+The built-in agent can look up the schema and run a query with your permissions in one request. Use [MCP](/agentic/mcp/) to send your question to the lead.
 
 ## Try it in five minutes
 
@@ -84,8 +84,7 @@ per phrase is reserved for coverage, and real caller-visible relationship paths
 are added after rank fusion. Retrieval metadata tells the model when the index
 is warming or the whole batch fell back to lexical search.
 
-This private `searches` argument is not part of the public MCP
-`query_catalog` schema. When semantic search is disabled or fails to initialize,
+Only the internal worker can use the `searches` argument. When semantic search is disabled or fails to initialize,
 the agent keeps its existing prompt and tool contract.
 
 {{< verified by="TestSemanticCatalogGuidanceAndToolSchemaAreConditional" file="agent/semantic_catalog_test.go" line="11" >}}
@@ -103,7 +102,7 @@ Only an admin changes the configuration: databases, who can read which table, ro
 
 Use `agent.read_only: true` as the operator kill-switch when the agent should never write. In read-only mode, the agent rejects mutations before execution. With `agent.read_only: false`, mutations may still be blocked by the caller's role, source/table `read_only` policy, row-level security, or missing protocol evidence.
 
-The public MCP `execute_graphql` tool is separate from the server-side agent's internal runtime global. It appears in `tools/list` only when `mcp.allow_raw_queries: true`; `ask_graphjin_agent` can remain the single MCP front door while it orchestrates its own guarded internal calls.
+MCP clients can only call `ask_graphjin_agent`. The lead delegates data work inside DeepORG. Enabling direct data commands for the CLI leaves the MCP tool list unchanged.
 
 ## Role-aware guidance
 

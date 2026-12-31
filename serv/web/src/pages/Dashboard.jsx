@@ -1,3 +1,4 @@
+import * as operations from "../services/operations.generated";
 import React from "react";
 import { useQuery } from "@/lib/query";
 import { Link } from "@/app/router";
@@ -9,38 +10,7 @@ import { compactNumber, graphqlRequest, relativeTime } from "../services/graphql
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { DataErrorState, EmptyState, LoadingState, Metric, PageHeader, Panel, StatusPill } from "../components/ui";
 
-const runtimeQuery = `query RuntimeDashboard {
-  status: gj_runtime(where: { kind: { eq: "status" } }, limit: 1) {
-    id kind created_at node_id mode store phase status severity summary next_action active_database schema_ready table_count catalog_revision details_json suggested_next_json
-  }
-  sources: gj_runtime(where: { kind: { eq: "source" } }, order_by: { source: asc }, limit: 80) {
-    id kind created_at source source_kind database_name status severity schema_ready table_count duration_ms summary next_action details_json
-  }
-  events: gj_runtime(where: { kind: { eq: "event" } }, order_by: { created_at: desc }, limit: 8) {
-    id kind created_at phase status severity source database_name summary next_action details_json
-  }
-}`;
 
-const catalogQuery = `query DashboardCatalog {
-  capabilities: gj_catalog(where: { kind: { eq: "system_capability" } }, order_by: { name: asc }, limit: 80) {
-    id name kind summary enabled source source_kind details_json safety_json
-  }
-  tables: gj_catalog(where: { kind: { eq: "table" } }, limit: 1) {
-    id
-  }
-  relationships: gj_catalog(where: { kind: { eq: "relationship" } }, limit: 1) {
-    id
-  }
-}`;
-
-const securityQuery = `query DashboardSecurity {
-  summary: gj_security(id: "summary") {
-    id kind mode severity status title summary summary_json safety_json
-  }
-  findings: gj_security(where: { kind: { eq: "finding" } }, order_by: { severity_rank: desc }, limit: 6) {
-    id severity severity_rank status title recommendation surface source source_kind updated_at
-  }
-}`;
 
 const Dashboard = () => {
   // The security report is served only where security.read is on, which it is
@@ -51,17 +21,17 @@ const Dashboard = () => {
   const securityServed = workspaceServes(bootstrap, "admin", "gj_security");
   const runtime = useQuery({
     queryKey: ["runtime-dashboard", identity],
-    queryFn: () => graphqlRequest(runtimeQuery, {}, operator.accountId),
+    queryFn: () => graphqlRequest(operations.runtimeDashboard, {}, operator.accountId),
     refetchInterval: 10000,
   });
   const catalog = useQuery({
     queryKey: ["dashboard-catalog", identity],
-    queryFn: () => graphqlRequest(catalogQuery, {}, operator.accountId),
+    queryFn: () => graphqlRequest(operations.dashboardCatalog, {}, operator.accountId),
     staleTime: 60000,
   });
   const security = useQuery({
     queryKey: ["dashboard-security", identity],
-    queryFn: () => graphqlRequest(securityQuery, {}, operator.accountId),
+    queryFn: () => graphqlRequest(operations.dashboardSecurity, {}, operator.accountId),
     staleTime: 30000,
     enabled: securityServed,
   });

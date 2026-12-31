@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
@@ -13,6 +14,22 @@ var (
 	colRuns           = storecols.Runs
 	colThreads        = storecols.Threads
 )
+
+var privateDeleteIdleThread = mustStoreRows(gql.Rows(colThreads).
+	Where(gql.Match(colThreads.ID, "eq", gql.Param("v1")),
+		gql.Match(colThreads.AccountID, "eq", gql.Param("v2")),
+		gql.Match(colThreads.OwnerID, "eq", gql.Param("v3")),
+		gql.Match(colThreads.ActiveRunID, "eq", "")).
+	Delete())
+
+// The target of a DELETE has no alias. Resolve its physical name from
+// the installation schema so the subquery can refer to the outer row.
+func privateDeleteThreadEvents(outer string) (core.Document, error) {
+	events := storecols.RunEvents
+	return gql.Rows(events).Where(gql.Exists(gql.Rows(colRuns).As("r").
+		Where(gql.Match(colRuns.ThreadID, "eq", gql.Param("v1")),
+			gql.Match(colRuns.ID, "eq", gql.Ref(outer, events.RunID))))).Delete().Build()
+}
 
 // The receipt and the run journal can live in different databases. Execute
 // receipt writes on the same transaction as the corresponding source change.

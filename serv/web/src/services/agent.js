@@ -1,3 +1,4 @@
+import * as operations from "./operations.generated";
 import { fetchJSON, graphqlRequest, RequestError } from "./graphql";
 import { accountURL } from "./accounts";
 import { readEvents } from "./sse";
@@ -101,19 +102,17 @@ function scoped(row, ref) {
   return { ...row, scope: row.tier === "approved" ? "team" : "personal", mine: Boolean(ref) && (row.author_ref || row.owner_ref) === ref };
 }
 
-const threadFields = "id title profile status channel owner_ref active_run_id unread last_message_at last_seen_at created_at updated_at";
-
 // Persistent threads (threads.enabled). A thread's stored messages are the
 // conversation history, so threaded requests send thread_id instead of
 // history, and a run can be resumed or cancelled after a reload.
 export async function listThreads() {
-  const data = await gql(`query { gj_thread(where: { status: { eq: "open" } }, order_by: { last_message_at: desc }) { ${threadFields} } }`);
+  const data = await gql(operations.listThreads);
   return data.gj_thread || [];
 }
 
 export async function createThread({ title = "", profile } = {}) {
   const input = profile === undefined ? { title } : { title, profile };
-  const data = await gql(`mutation ($input: json!) { gj_thread(insert: $input) { ${threadFields} } }`, { input });
+  const data = await gql(operations.createThread, { input });
   return data.gj_thread;
 }
 
@@ -121,10 +120,7 @@ export async function createThread({ title = "", profile } = {}) {
 // the latest reply, then present each page in conversation order.
 export async function fetchThread(threadID, before) {
   const data = await gql(
-    `query ($id: String!${before ? ", $before: Int!" : ""}) {
-      gj_thread(where: { id: { eq: $id } }) { ${threadFields} source_available }
-      gj_thread_message(where: { thread_id: { eq: $id } ${before ? "seq: { lt: $before }" : ""} }, order_by: { seq: desc }, limit: 50) { id thread_id seq role content status run_id response created_at }
-    }`,
+    before ? operations.fetchThreadBefore : operations.fetchThread,
     { id: threadID, before },
   );
   const thread = (data.gj_thread || [])[0];
@@ -138,7 +134,7 @@ export async function updateThread(threadID, patch) {
     input.last_seen_at = "now";
   }
   delete input.seen;
-  const data = await gql(`mutation ($id: String!, $input: json!) { gj_thread(where: { id: { eq: $id } }, update: $input) { ${threadFields} } }`, { id: threadID, input });
+  const data = await gql(operations.updateThread, { id: threadID, input });
   return data.gj_thread;
 }
 
@@ -169,9 +165,7 @@ export function openSharedThread(thread, grant, page, signal) {
 // Fetch private source metadata only when a reply's inspector is open.
 export async function fetchRunAudit(threadID, runID) {
   const data = await gql(
-    `query RunSources($thread: String!, $run: String!) {
-      gj_thread_run(where: { thread_id: { eq: $thread }, id: { eq: $run } }) { id status execution_audit }
-    }`,
+    operations.fetchRunAudit,
     { thread: threadID, run: runID },
   );
   return data.gj_thread_run?.[0] ?? null;
@@ -181,7 +175,7 @@ export async function fetchRunAudit(threadID, runID) {
 // memories that shaped each answer.
 export async function runsForThread(threadID) {
   const data = await gql(
-    `query ($id: String!) { gj_thread_run(where: { thread_id: { eq: $id } }) { id status tokens_in tokens_out llm_calls used_skills used_memories unverified_figures created_at finished_at } }`,
+    operations.runsForThread,
     { id: threadID },
   );
   return data.gj_thread_run || [];
@@ -209,8 +203,8 @@ export function changePersonalMetric(command) {
 // answer and the turns before it from the thread itself.
 export async function sendFeedback(messageID, rating, correction = "") {
   const data = await gql(
-    `mutation ($m: String!, $c: String, $j: JSON) { gj_artifacts(insert: { kind: "feedback", target_ref: $m, content: $c, content_json: $j }) { id } }`,
-    { m: messageID, c: correction, j: { rating } },
+    operations.sendFeedback,
+    { input: { kind: "feedback", target_ref: messageID, content: correction, content_json: { rating } } },
   );
   return data?.gj_artifacts;
 }
@@ -254,11 +248,9 @@ export async function followRun(runID, { onAction, after = 0 } = {}) {
   return readAgentEvents(response, { onAction });
 }
 
-const artifactFields = "id name kind content description icon tier author_ref created_at updated_at";
-
 async function listArtifacts(kind) {
   const [data, ref] = await Promise.all([
-    gql(`query ($kind: String!) { gj_artifacts(where: { kind: { eq: $kind } }, order_by: { name: asc }) { ${artifactFields} } }`, { kind }),
+    gql(operations.listArtifacts, { kind }),
     userRef(),
   ]);
   return (data.gj_artifacts || []).map((row) => scoped(row, ref));
@@ -266,7 +258,7 @@ async function listArtifacts(kind) {
 
 async function insertArtifact(input) {
   const [data, ref] = await Promise.all([
-    gql(`mutation ($input: json!) { gj_artifacts(insert: $input) { ${artifactFields} } }`, { input }),
+    gql(operations.insertArtifact, { input }),
     userRef(),
   ]);
   return scoped(data.gj_artifacts, ref);
@@ -274,14 +266,14 @@ async function insertArtifact(input) {
 
 async function updateArtifact(id, input) {
   const [data, ref] = await Promise.all([
-    gql(`mutation ($id: String!, $input: json!) { gj_artifacts(where: { id: { eq: $id } }, update: $input) { ${artifactFields} } }`, { id, input }),
+    gql(operations.updateArtifact, { id, input }),
     userRef(),
   ]);
   return scoped(data.gj_artifacts, ref);
 }
 
 function deleteArtifact(id) {
-  return gql(`mutation ($id: String!) { gj_artifacts(where: { id: { eq: $id } }, delete: true) { id } }`, { id });
+  return gql(operations.deleteArtifact, { id });
 }
 
 // Memory (memory.enabled): personal facts the agent recalls in every run;
@@ -307,16 +299,12 @@ export function listSkills(operatorRef) {
   return listInstructionArtifacts("skill", operatorRef);
 }
 
-async function listInstructionArtifacts(kind, operatorRef, fields = "") {
+async function listInstructionArtifacts(kind, operatorRef, query = operations.listInstructions) {
   const rows = [];
   const ref = operatorRef ?? await userRef();
   let after = "";
   for (;;) {
-    const data = await gql(`query ($kind: String!, $after: String!) {
-      gj_artifacts(where: { kind: { eq: $kind }, id: { gt: $after } }, order_by: { id: asc }, limit: 100) {
-        ${artifactFields} status revision ${fields}
-      }
-    }`, { kind, after });
+    const data = await gql(query, { kind, after });
     const page = data.gj_artifacts || [];
     rows.push(...page);
     if (page.length < 100) break;
@@ -352,8 +340,7 @@ export function changeSkillPublication(account, change) {
 
 // Capability-managed definitions are read-only in the full bot editor.
 export async function listBots(operatorRef) {
-  const rows = await listInstructionArtifacts("agent_profile", operatorRef,
-    "goals skill_ids extension_ids knowledge starters checks target_ref catalog_revision bot_scope visibility read_only");
+  const rows = await listInstructionArtifacts("agent_profile", operatorRef, operations.listBots);
   return rows.map((row) => ({
     ...row, instructions: row.content || "", goals: row.goals || "", skill_ids: row.skill_ids || [],
     starters: row.starters || [], checks: row.checks || [], knowledge: row.knowledge || "",
@@ -400,29 +387,25 @@ export function profileHomeThread(id) {
   return fetchJSON(`/api/v1/agent/profiles/${encodeURIComponent(id)}/thread`).then((payload) => payload?.data);
 }
 
-const reviewFields = "id kind title version direction status thread_id created_at expires_at actions detail";
-
 export async function listReviews(thread = "", account) {
   const data = thread
-    ? await gql(`query ($thread: String!) { gj_review(where: { kind: { eq: "question" }, thread_id: { eq: $thread } }) { ${reviewFields} } }`, { thread }, account)
-    : await gql(`query { gj_review { ${reviewFields} } }`, {}, account);
+    ? await gql(operations.threadReviews, { thread }, account)
+    : await gql(operations.listReviews, {}, account);
   return data.gj_review || [];
 }
 
 export async function changeReview({ id, ...input }, account) {
-  const data = await gql(`mutation ($id: String!, $input: json!) {
-    gj_review(where: { id: { eq: $id } }, update: $input) { id status version detail }
-  }`, { id, input }, account);
+  const data = await gql(operations.changeReview, { id, input }, account);
   return data.gj_review;
 }
 
 export async function getWorkMetric(id) {
-  const data = await gql(`query ($id: String!) { gj_review(where: { id: { eq: $id } }) { ${reviewFields} } }`, { id });
+  const data = await gql(operations.workMetric, { id });
   return data.gj_review?.find((row) => row.id === id && row.kind === "work_metric") || null;
 }
 
 export async function listDecisionMemory(kind, account) {
-  const data = await gql(`query ($kind: String!) { gj_review(where: { kind: { eq: $kind } }) { ${reviewFields} } }`, { kind }, account);
+  const data = await gql(operations.decisionMemory, { kind }, account);
   return (data.gj_review || []).filter((row) => row.kind === kind);
 }
 

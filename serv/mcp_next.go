@@ -52,7 +52,7 @@ func (ms *mcpServer) toolAvailable(tool string) bool {
 		return false
 	}
 
-	for _, name := range mcpToolList(ms.service.conf()) {
+	for _, name := range dataToolList(ms.service.conf()) {
 		if name == tool {
 			return true
 		}

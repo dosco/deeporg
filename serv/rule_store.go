@@ -79,12 +79,9 @@ func (s *graphjinService) saveGuidance(ctx context.Context, ns, team string, r *
 		r.version = version
 		return nil
 	}
-	res, err := s.internalStoreExec(ctx, db, kind, reviewRuleUpdate, version, string(doc), r.Key, scope, r.version)
+	err = s.internalStoreRevision(ctx, db, kind, reviewRuleUpdate, version, string(doc), r.Key, scope, r.version)
 	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return errReviewStale
+		return storeRevisionError(err, errReviewStale)
 	}
 	r.version = version
 	return nil

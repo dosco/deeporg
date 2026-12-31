@@ -115,9 +115,6 @@ CACHE_DIR="$DEMO_DIR/$CACHE_REL"
 BASE_URL="http://127.0.0.1:$PORT"
 SERVER_PID=""
 FIXTURE_PID=""
-MCP_SESSION_ID=""
-MCP_INITIALIZED=false
-CALL_SEQUENCE=0
 SEMANTIC_USER_ID="semantic-smoke"
 SEMANTIC_ACCOUNT_ID="semantic-account-one"
 
@@ -212,8 +209,6 @@ start_graphjin() {
   local semantic_enabled="$1"
   local label="$2"
   SERVER_LOG="$TMP_DIR/graphjin-$label.log"
-  MCP_SESSION_ID=""
-  MCP_INITIALIZED=false
   log "starting coffee-roastery demo ($label)"
   env \
     NO_COLOR=1 \
@@ -223,7 +218,6 @@ start_graphjin() {
     GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY \
     GJ_AGENT_BASE_URL="$SEMANTIC_BASE_URL" \
     GJ_AGENT_TIMEOUT_SECONDS="$TIMEOUT" \
-    GJ_MCP_INCLUDE_TOOLS_WITH_AGENT=true \
     GJ_DISCOVERY_CACHE_ENABLED=true \
     GJ_DISCOVERY_CACHE_PATH="$CACHE_REL" \
     GJ_DISCOVERY_CACHE_REFRESH_INTERVAL=1h \
@@ -250,63 +244,8 @@ start_graphjin() {
   fail "coffee-roastery demo did not become ready within ${TIMEOUT}s ($label)"
 }
 
-mcp_body_json() {
-  local raw="$1"
-  local output="$2"
-  if head -c 6 "$raw" | grep -q '^event:'; then
-    grep '^data:' "$raw" | sed 's/^data: //' | tail -1 >"$output"
-  else
-    cp "$raw" "$output"
-  fi
-}
-
-mcp_initialize() {
-  local raw="$TMP_DIR/mcp-initialize.raw"
-  local headers="$TMP_DIR/mcp-initialize.headers"
-  local body="$TMP_DIR/mcp-initialize.json"
-  local bearer
-  bearer="$(smoke_bearer_header "$SEMANTIC_USER_ID" user "$SEMANTIC_ACCOUNT_ID")"
-  curl -fsS --max-time "$TIMEOUT" -D "$headers" -o "$raw" \
-    -X POST "$BASE_URL/api/v1/mcp" \
-    -H 'Content-Type: application/json' \
-    -H 'Accept: application/json, text/event-stream' \
-    -H "$bearer" \
-    --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"semantic-smoke","version":"1.0"}}}'
-  mcp_body_json "$raw" "$body"
-  jq -e '(.error? | not) and (.result? != null)' "$body" >/dev/null || fail "MCP initialize failed"
-  MCP_SESSION_ID="$(grep -i '^mcp-session-id:' "$headers" | tr -d '\r' | awk '{print $2}' | head -1 || true)"
-  curl -fsS --max-time "$TIMEOUT" -o /dev/null \
-    -X POST "$BASE_URL/api/v1/mcp" \
-    -H 'Content-Type: application/json' \
-    -H 'Accept: application/json, text/event-stream' \
-    -H "$bearer" \
-    ${MCP_SESSION_ID:+-H "Mcp-Session-Id: $MCP_SESSION_ID"} \
-    --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' || true
-  MCP_INITIALIZED=true
-}
-
-mcp_query_catalog() {
-  local args="$1"
-  local output="$2"
-  local capability="${3:-}"
-  if [ "$MCP_INITIALIZED" != true ]; then
-    mcp_initialize
-  fi
-  CALL_SEQUENCE=$((CALL_SEQUENCE + 1))
-  local raw="$TMP_DIR/mcp-call-$CALL_SEQUENCE.raw"
-  local payload
-  payload="$(jq -nc --argjson args "$args" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"query_catalog",arguments:$args}}')"
-  local bearer
-  bearer="$(smoke_bearer_header "$SEMANTIC_USER_ID" user "$SEMANTIC_ACCOUNT_ID")"
-  curl -fsS --max-time "$TIMEOUT" -o "$raw" \
-    -X POST "$BASE_URL/api/v1/mcp" \
-    -H 'Content-Type: application/json' \
-    -H 'Accept: application/json, text/event-stream' \
-    -H "$bearer" \
-    ${MCP_SESSION_ID:+-H "Mcp-Session-Id: $MCP_SESSION_ID"} \
-    --data "$payload"
-  mcp_body_json "$raw" "$output"
-  jq -e '(.error? | not) and (.result.structuredContent.cards? != null)' "$output" >/dev/null || fail "${capability:+[${capability}] }query_catalog failed"
+cli_query_catalog() {
+  cli_query_catalog_as_identity "$SEMANTIC_USER_ID" "$SEMANTIC_ACCOUNT_ID" "$1" "$2" "default" "${3:-}"
 }
 
 semantic_graphql_as_identity() {
@@ -332,46 +271,15 @@ semantic_graphql_as_identity() {
   printf '%s\n' "$output"
 }
 
-# An alternate account gets an isolated stateful MCP session so the semantic
-# scope assertion cannot inherit identity or cached transport state.
-mcp_query_catalog_as_identity() {
-  local user="$1"
-  local account="$2"
-  local args="$3"
-  local output="$4"
-  local label="$5"
-  local capability="${6:-}"
-  local init_raw="$TMP_DIR/mcp-$label-init.raw"
-  local init_headers="$TMP_DIR/mcp-$label-init.headers"
-  local raw="$TMP_DIR/mcp-$label-call.raw"
-  local session_id payload
-  local bearer
+cli_query_catalog_as_identity() {
+  local user="$1" account="$2" args="$3" output="$4" label="$5" capability="${6:-}"
+  local bearer payload
   bearer="$(smoke_bearer_header "$user" user "$account")"
-  curl -fsS --max-time "$TIMEOUT" -D "$init_headers" -o "$init_raw" \
-    -X POST "$BASE_URL/api/v1/mcp" \
-    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "$bearer" \
-    --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"semantic-identity-smoke","version":"1.0"}}}'
-  session_id="$(grep -i '^mcp-session-id:' "$init_headers" | tr -d '\r' | awk '{print $2}' | head -1 || true)"
-  curl -fsS --max-time "$TIMEOUT" -o /dev/null \
-    -X POST "$BASE_URL/api/v1/mcp" \
-    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "$bearer" \
-    ${session_id:+-H "Mcp-Session-Id: $session_id"} \
-    --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' || true
-  payload="$(jq -nc --argjson args "$args" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"query_catalog",arguments:$args}}')"
-  curl -fsS --max-time "$TIMEOUT" -o "$raw" \
-    -X POST "$BASE_URL/api/v1/mcp" \
-    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "$bearer" \
-    ${session_id:+-H "Mcp-Session-Id: $session_id"} --data "$payload"
-  mcp_body_json "$raw" "$output"
-  if [ -n "$session_id" ]; then
-    curl -fsS --max-time "$TIMEOUT" -o /dev/null -X DELETE "$BASE_URL/api/v1/mcp" \
-      -H "$bearer" \
-      -H "Mcp-Session-Id: $session_id" || true
-  fi
-  jq -e '(.error? | not) and (.result.structuredContent.cards? != null)' "$output" >/dev/null || fail "${capability:+[${capability}] }query_catalog failed for $label"
+  payload="$(jq -nc --argjson args "$args" '{name:"query_catalog",arguments:$args}')"
+  curl -fsS --max-time "$TIMEOUT" -o "$output" \
+    -X POST "$BASE_URL/api/v1/cli" \
+    -H 'Content-Type: application/json' -H "$bearer" --data "$payload"
+  jq -e '.cards? != null' "$output" >/dev/null || fail "${capability:+[${capability}] }query_catalog failed for $label"
 }
 
 catalog_args() {
@@ -380,25 +288,25 @@ catalog_args() {
 
 capture_suite() {
   local prefix="$1"
-  mcp_query_catalog "$(catalog_args 'clients')" "$TMP_DIR/$prefix-clients.json"
-  mcp_query_catalog "$(catalog_args 'purchases')" "$TMP_DIR/$prefix-purchases.json"
-  mcp_query_catalog "$(catalog_args 'raw coffee inventory')" "$TMP_DIR/$prefix-inventory.json"
-  mcp_query_catalog "$(catalog_args 'quality failures from recent roasting')" "$TMP_DIR/$prefix-quality.json"
-  mcp_query_catalog "$(catalog_args 'clients and purchases')" "$TMP_DIR/$prefix-relationship.json"
-  mcp_query_catalog "$(catalog_args 'employee payroll tax')" "$TMP_DIR/$prefix-unrelated.json"
+  cli_query_catalog "$(catalog_args 'clients')" "$TMP_DIR/$prefix-clients.json"
+  cli_query_catalog "$(catalog_args 'purchases')" "$TMP_DIR/$prefix-purchases.json"
+  cli_query_catalog "$(catalog_args 'raw coffee inventory')" "$TMP_DIR/$prefix-inventory.json"
+  cli_query_catalog "$(catalog_args 'quality failures from recent roasting')" "$TMP_DIR/$prefix-quality.json"
+  cli_query_catalog "$(catalog_args 'clients and purchases')" "$TMP_DIR/$prefix-relationship.json"
+  cli_query_catalog "$(catalog_args 'employee payroll tax')" "$TMP_DIR/$prefix-unrelated.json"
 }
 
 table_rank() {
   jq -r --arg table "$2" '
-    [.result.structuredContent.cards[]?.table_name] | index($table) as $rank |
+    [.cards[]?.table_name] | index($table) as $rank |
     if $rank == null then "null" else ($rank + 1 | tostring) end
   ' "$1"
 }
 
 table_reason() {
   jq -r --arg table "$2" '
-    (.result.structuredContent.cards[]? | select(.kind == "table" and .table_name == $table) | .id) as $id |
-    .result.structuredContent.matches[$id].why // ""
+    (.cards[]? | select(.kind == "table" and .table_name == $table) | .id) as $id |
+    .matches[$id].why // ""
   ' "$1" | head -1
 }
 
@@ -406,8 +314,8 @@ wait_for_semantic_index() {
   local deadline=$((SECONDS + TIMEOUT))
   local probe="$TMP_DIR/semantic-ready-probe.json"
   while [ "$SECONDS" -lt "$deadline" ]; do
-    mcp_query_catalog "$(catalog_args 'clients')" "$probe"
-    if jq -e '[.result.structuredContent.matches[]?.why // "" | select(contains("semantic"))] | length > 0' "$probe" >/dev/null; then
+    cli_query_catalog "$(catalog_args 'clients')" "$probe"
+    if jq -e '[.matches[]?.why // "" | select(contains("semantic"))] | length > 0' "$probe" >/dev/null; then
       pass "semantic generation activated"
       return
     fi
@@ -427,7 +335,7 @@ run_annotation_semantic_smoke() {
 
   local target_ref create_out annotation_id stats_before stats_after args result deadline foreign_result
   local stats_before_demote stats_after_demote demote_out
-  target_ref="$(jq -r '[.result.structuredContent.cards[]? | select(.table_name == "production_orders")][0].id // empty' "$TMP_DIR/semantic-purchases.json")"
+  target_ref="$(jq -r '[.cards[]? | select(.table_name == "production_orders")][0].id // empty' "$TMP_DIR/semantic-purchases.json")"
   [ -n "$target_ref" ] || fail "[ANNOTATION-SEMANTIC] production_orders target was not discovered"
   stats_before="$TMP_DIR/annotation-semantic-stats-before.json"
   stats_after="$TMP_DIR/annotation-semantic-stats-after.json"
@@ -441,18 +349,18 @@ run_annotation_semantic_smoke() {
   result="$TMP_DIR/annotation-semantic-visible.json"
   deadline=$((SECONDS + TIMEOUT))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    mcp_query_catalog "$args" "$result" ANNOTATION-SEMANTIC
+    cli_query_catalog "$args" "$result" ANNOTATION-SEMANTIC
     if jq -e --arg id "$target_ref" '
-      any(.result.structuredContent.cards[]?; .id == $id)
-      and ((.result.structuredContent.matches[$id].why // "") | contains("approved organizational annotation recall"))
+      any(.cards[]?; .id == $id)
+      and ((.matches[$id].why // "") | contains("approved organizational annotation recall"))
     ' "$result" >/dev/null; then
       break
     fi
     sleep 1
   done
   if ! jq -e --arg id "$target_ref" '
-    any(.result.structuredContent.cards[]?; .id == $id)
-    and ((.result.structuredContent.matches[$id].why // "") | contains("approved organizational annotation recall"))
+    any(.cards[]?; .id == $id)
+    and ((.matches[$id].why // "") | contains("approved organizational annotation recall"))
   ' "$result" >/dev/null; then
     fail "[ANNOTATION-SEMANTIC] approved annotation did not lift its target"
   fi
@@ -465,8 +373,8 @@ run_annotation_semantic_smoke() {
   pass "[ANNOTATION-SEMANTIC] approval embeds exactly one new document"
 
   foreign_result="$TMP_DIR/annotation-semantic-foreign.json"
-  mcp_query_catalog_as_identity semantic-foreign semantic-account-two "$args" "$foreign_result" annotation-semantic-foreign ANNOTATION-SEMANTIC
-  if jq -e --arg id "$target_ref" 'any(.result.structuredContent.cards[]?; .id == $id and ((.result.structuredContent.matches[$id].why // "") | contains("annotation")))' "$foreign_result" >/dev/null; then
+  cli_query_catalog_as_identity semantic-foreign semantic-account-two "$args" "$foreign_result" annotation-semantic-foreign ANNOTATION-SEMANTIC
+  if jq -e --arg id "$target_ref" 'any(.cards[]?; .id == $id and ((.matches[$id].why // "") | contains("annotation")))' "$foreign_result" >/dev/null; then
     fail "[ANNOTATION-SEMANTIC] foreign account received annotation recall"
   fi
   pass "[ANNOTATION-SEMANTIC] foreign account cannot receive the lifted target"
@@ -478,13 +386,13 @@ run_annotation_semantic_smoke() {
   jq -e '([.data.gj_artifacts] | flatten | .[0]).tier == "observed"' "$demote_out" >/dev/null || fail "[ANNOTATION-SEMANTIC] demotion did not return observed tier"
   deadline=$((SECONDS + TIMEOUT))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    mcp_query_catalog "$args" "$result" ANNOTATION-SEMANTIC
-    if ! jq -e --arg id "$target_ref" 'any(.result.structuredContent.cards[]?; .id == $id and ((.result.structuredContent.matches[$id].why // "") | contains("annotation")))' "$result" >/dev/null; then
+    cli_query_catalog "$args" "$result" ANNOTATION-SEMANTIC
+    if ! jq -e --arg id "$target_ref" 'any(.cards[]?; .id == $id and ((.matches[$id].why // "") | contains("annotation")))' "$result" >/dev/null; then
       break
     fi
     sleep 1
   done
-  if jq -e --arg id "$target_ref" 'any(.result.structuredContent.cards[]?; .id == $id and ((.result.structuredContent.matches[$id].why // "") | contains("annotation")))' "$result" >/dev/null; then
+  if jq -e --arg id "$target_ref" 'any(.cards[]?; .id == $id and ((.matches[$id].why // "") | contains("annotation")))' "$result" >/dev/null; then
     fail "[ANNOTATION-SEMANTIC] demoted annotation remained in semantic recall"
   fi
   pass "[ANNOTATION-SEMANTIC] demotion removes target lifting in the next generation"
@@ -525,7 +433,7 @@ semantic_agent_request() {
 run_agent_state_notice_smoke() {
   log "checking deterministic agent state notices"
   local user="semantic-agent-smoke" account="$SEMANTIC_ACCOUNT_ID" target_ref task_out task_id note_out annotation_id fail_out output
-  target_ref="$(jq -r '[.result.structuredContent.cards[]? | select(.table_name == "production_orders")][0].id // empty' "$TMP_DIR/semantic-purchases.json")"
+  target_ref="$(jq -r '[.cards[]? | select(.table_name == "production_orders")][0].id // empty' "$TMP_DIR/semantic-purchases.json")"
   task_out="$(semantic_graphql_as_identity "$user" "$account" agent-notice-task "mutation { gj_task(insert: { goal: \"Failed verification notice fixture\" }) { id } }" TASK-VERIFY-NOW)"
   task_id="$(jq -r '[.data.gj_task] | flatten | .[0].id' "$task_out")"
   fail_out="$(semantic_graphql_as_identity "$user" "$account" agent-notice-task-fail "mutation { gj_task(where: { id: { eq: \"${task_id}\" } }, update: { status: \"closed\", outcome: \"Must not stick.\", verify_json: { saved_query_name: \"daily_roast_context\", expect: { path: \"production_orders\", op: \"count_le\", value: 0 } } }) { id status verify_status } }" TASK-VERIFY-NOW)"
@@ -832,7 +740,7 @@ if [ "$(table_rank "$relationship_file" customers)" = "null" ] || [ "$(table_ran
   fail "relationship intent did not return both customers and production_orders"
 fi
 if ! jq -e '
-  .result.structuredContent as $result |
+  . as $result |
   [$result.cards[]? | select(.kind == "relationship") | .id as $id |
     $result.matches[$id].why // "" | select(contains("relationship path"))] | length > 0
 ' "$relationship_file" >/dev/null; then
@@ -851,8 +759,8 @@ if [ "$RUN_AGENT" = true ]; then
   run_annotation_agent_guard_smoke
 fi
 
-baseline_ids="$(jq -c '[.result.structuredContent.cards[]?.id]' "$TMP_DIR/baseline-unrelated.json")"
-semantic_ids="$(jq -c '[.result.structuredContent.cards[]?.id]' "$TMP_DIR/semantic-unrelated.json")"
+baseline_ids="$(jq -c '[.cards[]?.id]' "$TMP_DIR/baseline-unrelated.json")"
+semantic_ids="$(jq -c '[.cards[]?.id]' "$TMP_DIR/semantic-unrelated.json")"
 if [ "$baseline_ids" != "$semantic_ids" ]; then
   fail "unrelated query injected semantic candidates: lexical=$baseline_ids semantic=$semantic_ids"
 fi
@@ -886,7 +794,7 @@ if [ "$MODE" = "fixture" ]; then
   pass "warm startup made zero embedding calls"
 
   requests_before_exact="$(jq -r '.requests' "$TMP_DIR/stats-after-warm.json")"
-  mcp_query_catalog "$(catalog_args 'production_orders')" "$TMP_DIR/exact.json"
+  cli_query_catalog "$(catalog_args 'production_orders')" "$TMP_DIR/exact.json"
   if [ "$(table_rank "$TMP_DIR/exact.json" production_orders)" != "1" ]; then
     fail "exact identifier was not preserved as top-one"
   fi

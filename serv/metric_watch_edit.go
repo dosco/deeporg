@@ -70,8 +70,5 @@ func updateMetricWatchAtRevision(ctx context.Context, db *sql.DB, kind, schema s
 		return err
 	}
 	stmt := storeStatement(kind, schema, doc)
-	_, err = storeWithBusyRetry(ctx, kind, func() (struct{}, error) {
-		return struct{}{}, stmt.ExecRevision(ctx, db, args...)
-	})
-	return err
+	return storeAutocommitRevision(ctx, db, kind, stmt, args...)
 }

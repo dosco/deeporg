@@ -6,6 +6,8 @@ DeepORG uses one installation database. See [startup settings](../CONFIG.md) for
 
 Start with the existing domain helper. For tables available to the reserved internal role, build the operation with `s.storeQuery` and run it through `s.internalStoreRows`. Use `withStoreTx` to carry a transaction through these helpers. The service keeps a bounded cache of prepared reads per engine. Owner and account values come from each invocation. Use `internalStoreAllRows` when the operation needs every page.
 
+For a state change, use `Require` with the stored conditions or `RequireOne` for an exact row count. Handle `core.ErrMatchCount` before publishing a notification or advancing a worker. For related writes to physical tables use `gql.ChangeSet`, which owns its transaction. For example, [task verification](../serv/tasks_verify.go) commits the guarded status update and its evidence together. A worker that loses its claim leaves neither a new status nor a verification entry. Keep writes inside an existing journal transaction on that transaction.
+
 For [typed columns](GO.md#generating-typed-columns), use `s.storeTable(n.TableName()).Select(n.ID, n.Title)` with `n := storecols.Notifications`. This resolves the installation schema or table prefix before compilation. Regenerate bindings for all store tables with `go generate ./serv/store_graphql.go` from the repository root after changing the schema. Run `go test ./serv/internal/storecols` to check the generated file. The generator reads logical types, so a boolean stored as an integer still has a `gql.Column[bool]` binding.
 
 Use private row mode when an operation needs a typed scan, bootstrap before discovery, private identity tables, transaction-bound locks, or a database command result. It uses GraphJin's DDL column metadata, expression compiler, SQL renderer, parameter binding and dialects. The fluent table definitions supply the table names and keys.
@@ -15,6 +17,44 @@ Build fixed statements once at package initialization using generated columns. W
 Use `st.statement` for the auth store, `d.statement` for the workspace directory and `storeStatement` when supplying the database kind and schema directly. For a standalone write that needs SQLite busy retries, pass the document to `s.internalStoreExec`. Inside a transaction, execute on the existing transaction and retry the whole transaction at its outer boundary.
 
 **Only trusted service code can use row mode.** It has no request authorization or role filters. Resolve accounts, memberships and permissions before execution and put the appropriate scope in the document. Never accept a document, table name or expression from an API caller through this path.
+
+## Where DeepORG uses Core data operations
+
+Check [data features](../core/DATA_FEATURES.md) and [reusable operations](../core/DATA_OPERATIONS.md) for driver support and storage requirements. The following examples distinguish operations that the service builds from those an authorized caller can request on a configured source.
+
+| Operation | DeepORG example |
+| --- | --- |
+| Write guards and atomic batches | [Tasks](../serv/tasks.go) use `Require` to check stored state and `gql.ChangeSet` to save a note with its parent update. [Threads](../serv/threads.go) guard run claims and use `RequireOne` for the parent of a message. [Report schedules](../serv/document_schedule.go) guard the owner, account, creation time and last update on save. |
+| Worker claims | [Watch delivery](../serv/watch_delivery.go) uses `Require` for the pending claim, dispatch, recovery and receipt. A worker that loses its claim stops before dispatch. If a send was interrupted, check the destination before retrying. |
+| Revision conflicts, history and undo | [Auth and config](../serv/auth_store.go), [documents](../serv/document_store.go) and [reviews](../serv/human_review.go) use `ExecRevision`. Setup keeps encrypted snapshots across several tables. Source row history and undo require a revision policy and journal. |
+| Three-way merge and lifecycle | [Document merge](../agent/document_merge.go) reconciles blocks and records. Use `@merge` for audited source row fields. Soft delete and restore require a configured archive column. Deleting a saved artifact still follows its existing lifecycle. |
+| Receipts and cross-source recovery | The [data worker](../agent/agent.go) and the [CLI data handler](../serv/mcp_tools.go) preserve Core extensions for ordinary execution, including receipt replays and partial outcomes. Callers must provision storage and explicitly request recovery. [Chat](../serv/chat_receipt.go) and [workflow steps](../serv/workflow_receipts.go) also need durable execution evidence. |
+| Mutation preview and approval | [Approval preflight](../serv/approvals.go) uses `ExplainDocument` and `RollbackCacheTransaction`. For updates and deletes, [the service](../serv/approval_targets.go) derives both reads with `gql.MutationTargets` and uses `PreviewRowsTx` and `ApplyReviewedRowsTx`. The digest survives engine reloads. The service still binds the exact proposal, worker evidence and current grant. |
+| Cache invalidation and fresh reads | [Store transactions](../serv/control_store_internal.go) use `RunCacheTransaction`. [Metric watches](../serv/metric_watch.go), [verification](../serv/tasks_verify.go) and dynamic agent reads bypass the data cache. |
+| Cross-source reads and report pages | The [GraphQL endpoint](../serv/http.go) delegates routing to Core. [Document reads](../serv/document_read.go) use `ExecuteReport` and `ExecuteReportPage` with the reader's scope. [Report subscriptions](../serv/document_views.go) use `SubscribeReport`. |
+| Permissions, contracts, plans and budgets | Authorized queries can request `@permissions`, `@contract`, `@explain` and `@budget`. The [metric executor](../serv/metric_store.go) also sets a host database call limit. |
+| Computed fields and past values | Configure numeric expressions or validity intervals on the source table. `as_of` selects valid rows. `@history(as_of: ...)` reconstructs a recorded projection for a currently visible row. Neither selects a Setup revision. |
+| Named actions, checks and transitions | [Private actions](../serv/store_actions.go) guard Inbox decisions by state, owner, account and proposal hash. Connector settlement includes its activity insert. Watch deletion checks both tables before commit. Workflow receipts require a registered transition from running to completed or failed, including time and result digest. |
+| Live lists | [Document collaboration](../serv/document_presence.go) follows the newest capture ID through `Live` for the owner. Compare the grant and head before emitting a presence frame. [Console updates](../serv/console_events.go) share a batched revision reader for all tabs. |
+| Durable events | [Cache replay](../serv/cache_mutation_events.go) uses `ReadMutationEvents` and `InvalidateCacheRefs` for explicitly enabled business sources. |
+| Compensation | Go hosts can pass a `gql.CompensatingAction` to `serv.OptionSetActions`. The [direct GraphQL handler test](../serv/mcp_test.go) exercises a rejected second source, a guarded inverse and replay. The service never infers an inverse for arbitrary user writes or connector calls. |
+
+[Metric watch edits](../serv/metric_watch_edit.go) use a revision for the definition. A scheduler tick can update the same row without changing that revision. Core [row history and merge](../core/REVISIONS.md) require every writer to advance the revision. Keep the definition check separate until the definition and runtime state have independent rows.
+
+To list current fluent Go imports, run `rg -l -g '*.go' -g '!*_test.go' '"github.com/dosco/graphjin/core/v4/gql"' serv agent cmd codesql`. This includes the [console generator](../serv/internal/tools/consolequeries/main.go). Follow `storeQuery` and `internalStoreRows` to find service callers that share a builder.
+
+### Cache recovery from mutation events
+
+Provision the [Core event journal](../core/DATA_FEATURES.md) on each participating business database first. Enable recording on every GraphJin writer that should publish changes. In DeepORG settings, list the exact source names under `caching` and keep response caching enabled.
+
+```yaml
+caching:
+  mutation_event_sources: [orders]
+```
+
+Restart each participating service after changing the list. This setting is opt-in. It adds a journal write in the source transaction and requires a supported source with the necessary privileges. Core rejects ordinary multi-source mutations involving an event-enabled source. Writes made outside GraphJin require separate invalidation. The service never provisions a journal on an application database.
+
+Each reader checks for committed events every two seconds and continues immediately through full pages. Redis replicas share a checkpoint per cache namespace and physical source configuration. The reader advances it after successfully invalidating the page. A failed pass can safely repeat. Each memory cache keeps its own position for the lifetime of the process and replays retained events on startup. Keep the journal available through the longest expected outage. Use a fresh cache namespace if you reset the journal at the same connection address. Use fresh reads where a decision cannot tolerate the replay delay.
 
 ## Config revisions and polling
 
@@ -28,7 +68,7 @@ Each successful config write records audit metadata and an encrypted snapshot in
 
 Installation administrators can open **Settings history** in the web console’s **Setup** page. The list shows when each revision was saved and identifies any revision restored from an earlier one. Select **Restore** on an earlier revision and confirm to save those settings as a new revision. The server rejects the restore if someone else has saved another change since you opened the confirmation. The saved revision takes effect through the usual configuration reload.
 
-In [auth_store.go](../serv/auth_store.go), the conditional writes share a version check and increment. The database checks the key and expected version in the same statement that updates the row. For example, the configuration write uses the following bindings.
+In [auth_store.go](../serv/auth_store.go), the database checks the key and expected version in the same statement that updates the row and increments the version. The configuration write uses the following bindings.
 
 ```go
 // At package initialization
@@ -36,14 +76,15 @@ var authUpdateIfVersion = mustStoreDocument(authAtVersion.Update(
     storeBindings(authCols.Data, authCols.ExpiresAt, authCols.UpdatedAt)))
 
 // Inside the caller's transaction
-result, err := st.statement(authUpdateIfVersion).Exec(ctx, tx,
+err := st.statement(authUpdateIfVersion).ExecRevision(ctx, tx,
     string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
-if err != nil {
-    return false, err
+if errors.Is(err, core.ErrRevisionConflict) {
+    return false, nil
 }
-n, err := result.RowsAffected()
-return n == 1, err
+return err == nil, err
 ```
+
+Use `s.internalStoreRevision` for a standalone versioned edit. It includes bounded SQLite retries. For a caller-owned transaction, retry the entire transaction. Keep plain `Exec` and check `RowsAffected` when zero rows is an ordinary outcome, such as a duplicate insert with `IgnoreConflict`.
 
 `configRowsAtVersion` in [store_config_cas.go](../serv/store_config_cas.go) builds the source and compiler rule reads. Each statement checks the configuration key and version and left joins the requested table. A matching revision with no entries returns one row of NULLs. No rows means the revision changed, so the reader retries the full configuration. Keep the selected columns in scan order and specify the ordering used to reconstruct the original lists.
 

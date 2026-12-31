@@ -363,6 +363,19 @@ func (st *sqlAuthStore) writeExec(ctx context.Context, query core.StoreStatement
 	return storeAutocommit(ctx, st.db, st.dbType, query, args...)
 }
 
+func (st *sqlAuthStore) writeRevision(ctx context.Context, query core.StoreStatement, args ...any) (bool, error) {
+	var err error
+	if st.tx != nil {
+		err = query.ExecRevision(ctx, st.tx, args...)
+	} else {
+		err = storeAutocommitRevision(ctx, st.db, st.dbType, query, args...)
+	}
+	if errors.Is(err, core.ErrRevisionConflict) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expiresAt time.Time) error {
 	_, err := st.insertAuthRow(ctx, authUpsert, kind, id, "", v, expiresAt)
 	return err
@@ -386,13 +399,8 @@ func (st *sqlAuthStore) updateIfVersion(ctx context.Context, kind, id string, v 
 	if err != nil {
 		return false, err
 	}
-	res, err := st.writeExec(ctx, st.statement(authUpdateIfVersion),
+	return st.writeRevision(ctx, st.statement(authUpdateIfVersion),
 		string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
 }
 
 // cas replaces a row's data (and state_key) only if nobody else has written
@@ -402,13 +410,8 @@ func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow,
 	if err != nil {
 		return false, err
 	}
-	res, err := st.writeExec(ctx, st.statement(authCAS),
+	return st.writeRevision(ctx, st.statement(authCAS),
 		string(data), stateKey, time.Now().UnixMilli(), kind, row.id, row.version)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
 }
 
 // del reports whether this call removed the row, which is what makes take*

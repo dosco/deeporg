@@ -442,12 +442,6 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 		"owner_id": ownerID, "owner_role": runtimeRoleClass(ctx), "last_entry_at": nullableJSONString(lastEntryAt),
 		"created_at": createdAt, "updated_at": now, "closed_at": nullableJSONString(closedAt),
 	}
-	if immediateResult != nil {
-		if _, err := h.insertTaskVerificationEntry(ctx, existing, verifySpec, *immediateResult, verifyAttempts, now); err != nil {
-			return nil, err
-		}
-		input["last_entry_at"] = now
-	}
 	var rows []map[string]any
 	if existing == nil {
 		rows, err = s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).Insert(input))
@@ -456,10 +450,20 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 		for _, field := range []string{"id", "account_id", "owner_id", "owner_role", "created_at"} {
 			delete(update, field)
 		}
-		if immediateResult == nil {
+		// Guard the snapshot used to decide the transition, including any
+		// verification we ran outside the store transaction.
+		target := s.taskWriteTarget(existing, taskStoreFields).
+			Require(gql.Eq("updated_at", existing["updated_at"]))
+		if immediateResult != nil {
+			update["last_entry_at"] = now
+			rows, err = h.writeVerifiedTask(ctx, target.Update(update), existing, verifySpec, *immediateResult, verifyAttempts, now)
+		} else {
 			delete(update, "last_entry_at")
+			rows, err = s.internalStoreRows(ctx, target.Update(update))
 		}
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).Where(gql.Eq("id", id)).Update(update))
+		if errors.Is(err, core.ErrMatchCount) {
+			return nil, fmt.Errorf("gj_task changed during update, reload and retry: %w", err)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -477,6 +481,13 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 		return taskStoreRow(rows[0], admin), nil
 	}
 	return taskStoreRow(input, admin), nil
+}
+
+func (s *graphjinService) taskWriteTarget(task map[string]any, fields string) gql.Query {
+	return s.storeQuery("tasks", fields).Where(gql.Eq("id", task["id"])).
+		Require(gql.Eq("account_id", task["account_id"]), gql.Eq("owner_id", task["owner_id"]),
+			gql.Eq("status", task["status"]), gql.Eq("verify_status", task["verify_status"]),
+			gql.Eq("verify_attempts", int64MapValue(task, "verify_attempts")))
 }
 
 func (h taskControlPlane) deleteTask(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
@@ -502,26 +513,27 @@ func (h taskControlPlane) deleteTask(ctx context.Context, root core.ManagedMutat
 	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("task_entries", "id").Where(gql.Eq("task_id", id)).Delete()); err != nil {
+	entries := s.storeQuery("task_entries", "id").Where(gql.Eq("task_id", id)).Delete()
+	remove := s.taskWriteTarget(existing, "id").Delete()
+	batch := gql.ChangeSet(entries, remove)
+	unlink := s.watchesEnabled()
+	if unlink {
+		watches := s.storeQuery("watches", "id").Where(gql.Eq("task_id", id)).
+			Update(gql.Values{"task_id": "", "updated_at": storeNow()})
+		// internalStoreRows returns the first root. Only signal watches if
+		// the batch actually unlinked one.
+		batch = gql.ChangeSet(watches, entries, remove)
+	}
+	rows, err := s.internalStoreRows(ctx, batch)
+	if err != nil {
 		return nil, err
 	}
-	if s.watchesEnabled() {
-		rows, unlinkErr := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
-			Where(gql.Eq("task_id", id)).
-			Update(map[string]any{"task_id": "", "updated_at": time.Now().UTC().Format(time.RFC3339Nano)}))
-		if unlinkErr != nil {
-			return nil, unlinkErr
+	if unlink && len(rows) != 0 {
+		if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
+			return nil, err
 		}
-		if len(rows) != 0 {
-			if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
-				return nil, err
-			}
-			s.markWatchChanged("task delete unlinked watches")
-			s.publishWatchRunnerChanged(ctx)
-		}
-	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("tasks", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
-		return nil, err
+		s.markWatchChanged("task delete unlinked watches")
+		s.publishWatchRunnerChanged(ctx)
 	}
 	if err := s.bumpArtifactRevision(ctx, "tasks"); err != nil {
 		return nil, err
@@ -596,18 +608,21 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 		"account_id": stringMapValue(task, "account_id"), "owner_id": stringMapValue(task, "owner_id"),
 		"created_at": now, "updated_at": now,
 	}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("task_entries", taskEntryStoreFields).Insert(input))
+	insert := s.storeQuery("task_entries", taskEntryStoreFields).Insert(input)
+	touch := s.storeQuery("tasks", "id").Where(gql.Eq("id", spec.TaskID)).
+		Require(gql.Eq("account_id", input["account_id"]), gql.Eq("owner_id", input["owner_id"]),
+			gql.In("status", []string{"open", "verifying"})).
+		Update(map[string]any{"last_entry_at": now, "updated_at": now})
+	rows, err := s.internalStoreRows(ctx, gql.ChangeSet(insert, touch))
 	if err != nil {
 		// Deterministic server-written entry IDs make cross-replica duplicate
 		// attempts benign. Re-read before surfacing the insert race.
 		if existing, readErr := s.internalTaskEntryStoreRow(ctx, id); readErr == nil && existing != nil {
 			return taskEntryStoreRow(existing, admin), false, nil
 		}
-		return nil, false, err
-	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).
-		Where(gql.Eq("id", spec.TaskID)).
-		Update(map[string]any{"last_entry_at": now, "updated_at": now})); err != nil {
+		if errors.Is(err, core.ErrMatchCount) {
+			return nil, false, errTaskNotFoundOrClosed
+		}
 		return nil, false, err
 	}
 	if err := h.pruneTaskEntries(ctx, spec.TaskID); err != nil {

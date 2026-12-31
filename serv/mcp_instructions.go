@@ -9,7 +9,15 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 )
 
-func mcpServerInstructions(conf *Config, profiles ...*MCPCapabilityProfile) string {
+func mcpServerInstructions(conf *Config) string {
+	if conf.mcpDisabled() {
+		return disabledServerInstructions
+	}
+	return `Use ask_graphjin_agent to ask DeepORG's lead agent a question or request work. Put the user's goal in instruction, in plain language. Include relevant constraints in context. To continue a conversation, provide thread_id or prior turns in history. The lead works with the signed-in user's permissions. If a change needs approval, wait for the authorized person to review it.`
+}
+
+// Detailed syntax guidance is for the isolated external-agent benchmark.
+func evaluationInstructions(conf *Config, profiles ...*MCPCapabilityProfile) string {
 	if conf != nil && conf.mcpDisabled() {
 		return disabledServerInstructions
 	}
@@ -20,12 +28,12 @@ func mcpServerInstructions(conf *Config, profiles ...*MCPCapabilityProfile) stri
 	return mcpCallerAwareInstructionBlock(profile) + catalogServerInstructions
 }
 
-// instructionsFor is what the server tells the caller in ctx when it
+// evaluationInstructionsFor is what the server tells the caller in ctx when it
 // connects: its own surface, and the catalog guide without the server roots
 // it may not know exist.
-func (ms *mcpServer) instructionsFor(ctx context.Context) string {
+func (ms *mcpServer) evaluationInstructionsFor(ctx context.Context) string {
 	ctx = ms.effectiveContext(ctx)
-	text := mcpServerInstructions(ms.config(), ms.callerCapabilityProfile(ctx, false))
+	text := evaluationInstructions(ms.config(), ms.callerCapabilityProfile(ctx, false))
 	if hidden := ms.hiddenServerRoots(ctx); len(hidden) != 0 {
 		text = withoutHiddenServerRoots(text, hidden)
 	}

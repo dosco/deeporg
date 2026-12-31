@@ -24,6 +24,7 @@ import (
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
@@ -557,6 +558,7 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 	if err != nil || !ok {
 		return err
 	}
+	event = watchDeliveryEventFromRow(claimed)
 	event.claim = stringMapValue(claimed, "delivery_status")
 	watchRow, err := s.internalWatchStoreRow(ctx, event.WatchID)
 	if err != nil {
@@ -568,7 +570,7 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 			"error":  "watch definition no longer exists",
 		})
 	}
-	if err := s.deliverTeamRoutineReport(ctx, row); err != nil {
+	if err := s.deliverTeamRoutineReport(ctx, claimed); err != nil {
 		// Leave the claim for the normal recovery sweep. Recipient notices
 		// deduplicate by event and grant, and the owner run has yet to start.
 		return err
@@ -636,11 +638,8 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 	// A stale pre-dispatch claim is safe to retry. A stale send is ambiguous.
 	if eventAction && eventDelivery.Kind != "inbox" {
 		sending := "sending:" + taskRandomHex()[:24]
-		if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("id", event.ID), gql.Eq("delivery_status", event.claim)).Update(map[string]any{"delivery_status": sending, "updated_at": storeNow()})); err != nil {
-			return err
-		}
-		current, err := s.internalWatchEventStoreRow(ctx, event.ID)
-		if err != nil || stringMapValue(current, "delivery_status") != sending {
+		_, ok, err := s.updateWatchDelivery(ctx, event, gql.Values{"delivery_status": sending, "updated_at": storeNow()})
+		if err != nil || !ok {
 			return err
 		}
 		event.claim = sending
@@ -667,21 +666,33 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 }
 
 func (s *graphjinService) claimWatchDelivery(ctx context.Context, event watchDeliveryEvent) (map[string]any, bool, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
-	claimStatus := "claimed:" + taskRandomHex()[:24]
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).
-		Where(gql.Eq("id", event.ID), gql.Eq("delivery_status", "pending")).
-		Update(map[string]any{"delivery_status": claimStatus, "updated_at": now})); err != nil {
-		return nil, false, err
+	event.claim = "pending"
+	return s.updateWatchDelivery(ctx, event, gql.Values{
+		"delivery_status": "claimed:" + taskRandomHex()[:24], "updated_at": storeNow(),
+	})
+}
+
+// Losing a claim is normal when another replica won or recovered the event.
+// Use the guarded mutation's own result before dispatching any external work.
+func (s *graphjinService) updateWatchDelivery(ctx context.Context, event watchDeliveryEvent, update gql.Values) (map[string]any, bool, error) {
+	fields := "id delivery_status"
+	if event.claim == "pending" {
+		fields = watchEventStoreFields
 	}
-	row, err := s.internalWatchEventStoreRow(ctx, event.ID)
-	if err != nil || row == nil {
-		return nil, false, err
-	}
-	if stringMapValue(row, "delivery_status") != claimStatus {
+	target := s.storeQuery("watch_events", fields).Where(gql.Eq("id", event.ID)).
+		Require(gql.Eq("watch_id", event.WatchID), gql.Eq("account_id", event.AccountID),
+			gql.Eq("owner_id", event.OwnerID), gql.Eq("delivery_status", event.claim))
+	rows, err := s.internalStoreRows(ctx, target.Update(update))
+	if errors.Is(err, core.ErrMatchCount) {
 		return nil, false, nil
 	}
-	return row, true, nil
+	if err != nil {
+		return nil, false, err
+	}
+	if len(rows) != 1 || rows[0]["delivery_status"] != update["delivery_status"] {
+		return nil, false, errors.New("watch event did not retain the delivery status")
+	}
+	return rows[0], true, nil
 }
 
 func (s *graphjinService) deliverWatchEvent(ctx context.Context, def watchRuntimeDefinition, event watchDeliveryEvent) (map[string]any, int64, error) {
@@ -743,16 +754,15 @@ func (s *graphjinService) completeWatchDelivery(ctx context.Context, event watch
 		receipt = map[string]any{}
 	}
 	receipt["completed_at"] = now
-	db, kind, _, _, ok := s.watchDB()
-	if !ok {
+	if _, _, _, _, ok := s.watchDB(); !ok {
 		return errors.New("watch store unavailable")
 	}
-	res, err := s.internalStoreExec(ctx, db, kind, eventDeliveryUpdate, watchDeliveryStatus(status), event.DeliveryAttempts+attempts, mustMarshalString(receipt), now, event.ID, event.claim)
-	if err != nil {
+	_, ok, err := s.updateWatchDelivery(ctx, event, gql.Values{
+		"delivery_status": watchDeliveryStatus(status), "delivery_attempts": event.DeliveryAttempts + attempts,
+		"receipt_json": mustMarshalString(receipt), "updated_at": now,
+	})
+	if err != nil || !ok {
 		return err
-	}
-	if n, e := res.RowsAffected(); e != nil || n != 1 {
-		return e
 	}
 	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
 		return err
@@ -1358,7 +1368,7 @@ func (s *graphjinService) recoverWatchClaims(ctx context.Context, now time.Time)
 					return err
 				}
 			} else {
-				if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("id", event.ID), gql.Eq("delivery_status", event.claim)).Update(map[string]any{"delivery_status": "pending", "updated_at": now.Format(time.RFC3339)})); err != nil {
+				if _, _, err := s.updateWatchDelivery(ctx, event, gql.Values{"delivery_status": "pending", "updated_at": now.Format(time.RFC3339)}); err != nil {
 					return err
 				}
 			}

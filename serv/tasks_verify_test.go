@@ -163,9 +163,11 @@ func TestTaskImmediateVerificationPassAndFail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse stored failed spec: %v", err)
 	}
-	inserted, err := cp.insertTaskVerificationEntry(ctx, failedStored, failedSpec, taskVerificationResult{Observed: []any{}}, int64MapValue(failedStored, "verify_attempts"), time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil || inserted {
-		t.Fatalf("duplicate verification entry inserted=%v err=%v", inserted, err)
+	// Replaying a legacy partial write must tolerate the existing evidence.
+	update := svc.taskWriteTarget(failedStored, "id").Update(gql.Values{"updated_at": storeNow()})
+	rows, err := cp.writeVerifiedTask(ctx, update, failedStored, failedSpec, taskVerificationResult{Observed: []any{}}, int64MapValue(failedStored, "verify_attempts"), storeNow())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("replay with existing verification entry: rows=%v err=%v", rows, err)
 	}
 	assertTaskVerificationEntries(t, svc, ctx, failedID, 1, "failed")
 	var resp gjagent.Response
@@ -255,11 +257,32 @@ func TestTaskDelayedVerificationSweepAndReopenCancellation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("schedule second verification: %v", err)
 	}
+	pending, err := svc.internalTaskStoreRow(ctx, secondID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, claim, err := svc.claimTaskVerification(ctx, pending, time.Now().UTC().Add(3*time.Hour))
+	if err != nil || claimed == nil {
+		t.Fatalf("claim before cancellation: row=%+v err=%v", claimed, err)
+	}
 	reopened, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
 		Table: tasksRootTable, Operation: "update", Where: map[string]any{"id": secondID}, Input: map[string]any{"status": "open"},
 	})
 	if err != nil || reopened["status"] != "open" || reopened["verify_status"] != "cancelled" || reopened["verify_after"] != "" {
 		t.Fatalf("cancelled verification = %+v err=%v", reopened, err)
+	}
+
+	spec, err := parseTaskVerifySpec(jsonMapString(claimed, "verify_json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := svc.completeTaskVerification(ctx, claimed, spec, taskVerificationResult{Passed: true}, claim, time.Now().UTC())
+	if err != nil || applied {
+		t.Fatalf("verification after cancellation: applied=%v err=%v", applied, err)
+	}
+	assertTaskVerificationEntries(t, svc, ctx, secondID, 0, "")
+	if stored, err := svc.internalTaskStoreRow(ctx, secondID); err != nil || stored["status"] != "open" || stored["verify_status"] != "cancelled" {
+		t.Fatalf("lost cancellation: row=%+v err=%v", stored, err)
 	}
 
 	failedTask := insertTaskForTest(t, cp, ctx, "Reopen after a delayed failed check")

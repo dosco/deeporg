@@ -82,7 +82,7 @@ it("uses one fresh owner mutation to continue and scopes the review query to the
   await listReviews("t1");
   const { query, variables } = JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
   expect(variables).toEqual({ thread: "t1" });
-  expect(query).toContain("thread_id: { eq: $thread }");
+  expect(query).toMatch(/thread_id:\s*\{\s*eq:\s*\$thread\s*\}/);
 });
 
 it("shows completed history instead of offering to resend an answered question", async () => {
