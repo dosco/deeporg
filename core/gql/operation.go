@@ -66,8 +66,25 @@ func (q Query) Directive(name string, args ...Argument) Query {
 func (q Query) Database(name string) Query { return q.Directive("database", Arg("name", name)) }
 func (q Query) First(n any) Query          { return q.Arg("first", n) }
 func (q Query) Last(n any) Query           { return q.Arg("last", n) }
-func (q Query) After(cursor Param) Query   { return q.Arg("after", cursor) }
-func (q Query) Before(cursor Param) Query  { return q.Arg("before", cursor) }
+
+// After names a cursor variable on reads. In a Goal, a string names the
+// prerequisite target literally. Param always names a variable.
+func (q Query) After(name any) Query {
+	switch v := name.(type) {
+	case string:
+		return q.Arg("after", afterName(v))
+	case Param:
+		return q.Arg("after", v)
+	default:
+		q.err = fmt.Errorf("After requires a string or Param")
+		return q
+	}
+}
+
+// A root can be composed into a Goal after After has been called.
+type afterName string
+
+func (q Query) Before(cursor Param) Query { return q.Arg("before", cursor) }
 
 // Cursor selects the cursor alongside this selection, using the alias if set.
 func (q Query) Cursor() Query {

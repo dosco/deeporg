@@ -58,7 +58,7 @@ func cloneFeatures(in []Feature) []Feature {
 // Bindings pair with Examples by position. Keep identity, receipt and revision
 // values illustrative. A reader must supply the real tokens at execution.
 var languageBindings = map[string][]string{
-	"directive.goal":                {`{"id":481}`, `{"order":481,"package":12}`},
+	"directive.goal":                {`{"id":481}`, `{"order":481,"package":12}`, `{"id":481,"changes":{"status":"shipped"}}`, `{"id":481,"state":"paid"}`},
 	"pattern.cursor":                {`{"products_cursor":null}`},
 	"pattern.subscription":          {`{"cursor":null}`},
 	"query_pattern.computed_filter": {`{"minimum":100}`},
@@ -96,8 +96,10 @@ var languageFeatures = []Feature{
   purchase: orders(id:$order, want:{status:"paid"}) @database(name:"east")
   box: packages(id:$package, want:{status:"packed"}, after:"purchase") @database(name:"west")
 }`,
+			`query Preview @goal @budget(max_db_calls:40) { orders(id:$id, want:$changes) }`,
+			`query Transition @goal { orders(id:$id, want:{status:$state}) }`,
 		},
-		CommonMistakes: []string{"Use one keyed row per root with no selection set. Omit after for independent goals. A plan never authorizes a write.", "Only registered, visible updates with modeled scalar assignments and equality guards participate. An impossible result is relative to those actions. A limited search is inconclusive.", "After an interruption, direct the owner to the original approval in Reviews. Never resubmit the goal or replay a step."},
+		CommonMistakes: []string{"Use id and want on each root without a selection. Only @budget can accompany @goal. Omit after for independent targets. A plan never authorizes a write.", "Registered actions can use id or a single primary-key equality in where. Put equality guards in require. Keep id on the goal itself. Inspect reason on impossible or limited results. A limited search is inconclusive.", "After an interruption, direct the owner to the original approval in Reviews. Never resubmit the goal or replay a step."},
 		DialectSupport: "Use SQLite, PostgreSQL, MySQL, MariaDB or SQL Server with transactional tables. Each approved step commits separately.",
 	},
 	{

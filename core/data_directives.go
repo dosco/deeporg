@@ -41,6 +41,9 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		kind := qcode.QTQuery
 		switch dir.Name {
 		case "goal":
+			if s.r.name == "IntrospectionQuery" || op.Name == "IntrospectionQuery" {
+				return d, errors.New("IntrospectionQuery is reserved and cannot be used with @goal")
+			}
 			duplicate, d.goal = d.goal, true
 		case "fresh":
 			duplicate, d.fresh = d.fresh, true
@@ -126,6 +129,9 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		}
 	}
 	if local != nil {
+		if d.goal && d.maxRoots > 0 && len(op.Fields) > d.maxRoots {
+			return d, errors.New("goal exceeds @budget max_roots")
+		}
 		if d.goal && (len(local.Directives) != 0 || d.fresh || d.permissions || d.contract || d.explain || d.history != nil || d.historyAt != nil) {
 			return d, errors.New("@goal can only be combined with @budget")
 		}

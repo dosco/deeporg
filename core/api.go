@@ -897,7 +897,7 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 	}
 
 	if r.name == "IntrospectionQuery" {
-		if bytes.Contains(r.query, []byte("budget")) || r.document != nil {
+		if bytes.Contains(r.query, []byte("budget")) || bytes.Contains(r.query, []byte("goal")) || r.document != nil {
 			state := gstate{r: r}
 			d, err := state.dataDirectives()
 			if err != nil {

@@ -3,6 +3,7 @@ package revision_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -67,8 +68,18 @@ func TestGoalSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tag, err := gql.Action("tagJob", gql.From(name).Where(gql.Eq("id", gql.Param("key"))).
+		Require(gql.Eq("note", "done")).RequireOne().Update(gql.Values{"note": "tagged"}).Returning("id"), "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish, err := core.ParseDocument(`mutation { ` + name + `(where:{id:{eq:$key}}, require:{note:{eq:"tagged"}}, require_one:true, update:{note:"final"}) {id} }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := core.Action{Name: "finalizeJob", Document: finish, Arguments: []string{"key"}}
 	g, err := core.NewGraphJin(&cfg, db, core.OptionSetDBSchemaWatcherDisabled(true),
-		core.OptionSetResponseCache(testCaches(t)()), core.OptionSetStateMachines(machine), core.OptionSetActions(note))
+		core.OptionSetResponseCache(testCaches(t)()), core.OptionSetStateMachines(machine), core.OptionSetActions(note, tag, final))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +179,46 @@ func TestGoalSQL(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE (id=1 AND phase='complete' AND note='done') OR (id=2 AND phase='open' AND note='todo')").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("stored repair %d %v", count, err)
+	}
+	// Reuse each prepared document across the reviewed writes. The second
+	// run must observe the actual commit even with response caching enabled.
+	q := gql.Goal(gql.From(name).ByID(gql.Param("id")).Want(gql.Values{"note": gql.Param("value")}))
+	prepared, err := q.Prepare(ctx, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := gql.Prepare(ctx, g, `query @goal { `+name+`(id:$id,want:{note:$value}) }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := gql.Vars{"id": 1, "value": "final"}
+	for pass := range 2 {
+		for _, read := range []*gql.Prepared{raw, prepared} {
+			if _, err := read.Run(ctx, gql.Vars{"id": 2, "value": "final"}); err == nil {
+				t.Fatal("prepared goal ignored account filter")
+			}
+			res, err := read.Run(ctx, in)
+			var data struct{ Goal core.GoalPlan }
+			if err != nil || res.CacheHit() || json.Unmarshal(res.Data, &data) != nil || data.Goal.Status != "found" || len(data.Goal.Steps) != 2-2*pass {
+				t.Fatalf("prepared pass %d: %+v %v", pass, data, err)
+			}
+		}
+		if pass == 0 {
+			d, v, err := q.Build(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proposal, err := g.PlanGoal(ctx, d.String(), v, nil)
+			if err != nil || len(proposal.Steps) != 2 || proposal.Steps[0].Action != "tagJob" || proposal.Steps[1].Action != "finalizeJob" {
+				t.Fatal(proposal, err)
+			}
+			if got, err := g.ApplyReviewedGoal(ctx, d.String(), v, nil, proposal.Fingerprint); err != nil || !got.Verified || len(got.Completed) != 2 {
+				t.Fatal(got, err)
+			}
+		}
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE (id=1 AND note='final') OR (id=2 AND note='todo')").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("stored keyed actions %d %v", count, err)
 	}
 	if kind == "mysql" || kind == "mariadb" {
 		if _, err := db.Exec("UPDATE " + name + " SET phase='open', note='todo' WHERE id=1"); err != nil {

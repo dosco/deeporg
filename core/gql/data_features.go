@@ -2,6 +2,8 @@ package gql
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -18,8 +20,28 @@ func (q Query) Atomic() Query { return q.OperationDirective("atomic") }
 // Fresh bypasses data cache lookups and fills for the entire query.
 func (q Query) Fresh() Query { return q.OperationDirective("fresh") }
 
-// Want specifies desired scalar values for this row in a Goal query.
-func (q Query) Want(values Values) Query { return q.Arg("want", Bind(values)) }
+// Want accepts a desired scalar object or a Param naming the entire object.
+// Top-level fields in Values can mix Param with fixed, bound values.
+func (q Query) Want(values any) Query {
+	var fields Values
+	switch v := values.(type) {
+	case Values:
+		fields = v
+	case map[string]any:
+		fields = v
+	}
+	for _, value := range fields {
+		if _, ok := value.(Param); ok {
+			args := make([]Argument, 0, len(fields))
+			for _, key := range slices.Sorted(maps.Keys(fields)) {
+				args = append(args, Arg(key, Bind(fields[key])))
+			}
+			return q.Arg("want", Object(args...))
+		}
+	}
+	// Preserve the exact document and bindings of existing constant goals.
+	return q.Arg("want", Bind(values))
+}
 
 // Goal asks Core to propose registered actions for the given keyed rows.
 func Goal(first Query, rest ...Query) Query {
