@@ -39,6 +39,12 @@ type dir struct {
 }
 
 var dirTypes []dir = []dir{
+	{name: "database", desc: "Route a root to the named source.", locs: []string{LOC_FIELD}, args: []dirArg{{"name", "Literal source name", "String"}}},
+	{name: "fresh", desc: "Bypass response cache reads and fills.", locs: []string{LOC_QUERY}},
+	{name: "permissions", desc: "Include current write permissions for one visible row by id.", locs: []string{LOC_QUERY}},
+	{name: "history", desc: "Include authorized snapshots of recorded fields for one row by id.", locs: []string{LOC_QUERY}, args: []dirArg{{"revision", "Recorded revision token", "String"}}},
+	{name: "receipt", desc: "Commit with an authenticated retry key on a provisioned source.", locs: []string{LOC_MUTATION}, args: []dirArg{{"key", "Application retry key", "String"}}},
+	{name: "merge", desc: "Merge a patch if the selected fields it depends on are unchanged.", locs: []string{LOC_MUTATION}, args: []dirArg{{"base", "Starting revision", "String"}, {"groups", "Optional lists of dependent field names", "JSON"}}},
 	{
 		name: "cacheControl",
 		desc: "Set the cache-control header to be passed back with the query result",

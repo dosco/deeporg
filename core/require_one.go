@@ -182,7 +182,7 @@ func (s *gstate) executeMatch(ctx context.Context) (err error) {
 	if tx := s.tx(); tx != nil && tx != owned {
 		return errors.New("require_one needs an owned transaction")
 	}
-	if err := s.validateAndUpdateVars(ctx); err != nil {
+	if err := s.validateDatabaseInputs(s.qcode()); err != nil {
 		return err
 	}
 	qc := s.qcode()

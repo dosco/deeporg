@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -152,5 +153,36 @@ func TestMutationEventsAcrossIndependentSources(t *testing.T) {
 	out, err := gj.ReadMutationEvents(ctx, "ledger", 1)
 	if err != nil || len(out) != 1 || out[0].Position != 2 || out[0].Source != "ledger" {
 		t.Fatalf("ledger after app reload: %+v, %v", out, err)
+	}
+}
+
+func TestMutationEventCommitFailureDiscardsTentativeData(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "events.db")+"?_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	prepareEventFixture(t, db)
+	// Let the statement return a row and the event append succeed. The
+	// deferred constraint fails only when the enclosing transaction commits.
+	if _, err := db.Exec(`CREATE TABLE vendors(id INTEGER PRIMARY KEY);
+		CREATE TABLE purchases(id INTEGER PRIMARY KEY, vendor_id INTEGER NOT NULL REFERENCES vendors(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
+		t.Fatal(err)
+	}
+	g, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "authenticated", Write: "authenticated"}}}}, db, OptionSetMutationEvents("app"), OptionSetDBSchemaWatcherDisabled(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	ctx := mutationContext(t)
+	r, err := g.GraphQL(ctx, `mutation { purchases(insert:{id:1,vendor_id:1}){id} }`, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("expected deferred constraint error, got %v", err)
+	}
+	if len(r.Data) != 0 || r.Hash != [32]byte{} {
+		t.Errorf("uncommitted response %s hash %x", r.Data, r.Hash)
+	}
+	if events, err := g.ReadMutationEvents(ctx, "app", 0); err != nil || len(events) != 0 {
+		t.Fatalf("event survived rollback: %+v %v", events, err)
 	}
 }

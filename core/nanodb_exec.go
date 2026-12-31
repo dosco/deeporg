@@ -34,7 +34,7 @@ func (s *gstate) executeNanoDBRaw(
 	if dbCtx == nil || dbCtx.nano == nil {
 		return nil, fmt.Errorf("nanodb database not configured")
 	}
-	if err := s.validateAndUpdateVars(ctx); err != nil {
+	if err := s.validateDatabaseInputs(s.qcode()); err != nil {
 		return nil, err
 	}
 	s.setDefaultVars()
@@ -240,15 +240,7 @@ func (s *gstate) nanoRenderRow(
 
 	for _, childID := range sel.Children {
 		child := &qc.Selects[childID]
-		if child.SkipRender == qcode.SkipTypeDatabaseJoin {
-			joinCol := child.Rel.Right.Col.Name
-			if joinCol == "" {
-				joinCol = child.Rel.Left.Col.Name
-			}
-			out["__"+child.FieldName+"_db_join"] = row[joinCol]
-			continue
-		}
-		if child.SkipRender == qcode.SkipTypeRemote {
+		if child.SkipRender == qcode.SkipTypeDatabaseJoin || child.SkipRender == qcode.SkipTypeRemote {
 			continue
 		}
 		value, cursor, err := s.renderNanoSelect(ctx, dbCtx, qc, child, nextParent)

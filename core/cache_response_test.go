@@ -838,3 +838,19 @@ func TestCacheDependencyNeedsSourceAndKind(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheReferencesKeepExactNumericIDs(t *testing.T) {
+	const id = "9007199254740993"
+	qc := mutationCacheTestQCode()
+	qc.Selects = []qcode.Select{{Table: "users", Field: qcode.Field{ParentID: -1}}}
+	_, read, err := NewResponseProcessor(qc).ProcessForCache([]byte(`{"users":[{"__gj_id":9007199254740993,"name":"first"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := ExtractMutationRefs(qc, []byte(`{"data":{"users":[{"id":9007199254740993}]}}`))
+	for _, refs := range [][]RowRef{read, write} {
+		if len(refs) != 1 || refs[0].ID != id {
+			t.Errorf("lost precision in row dependency: %+v", refs)
+		}
+	}
+}

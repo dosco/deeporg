@@ -45,6 +45,7 @@ type casNode struct {
 	Keyspace        string            `json:"keyspace,omitempty"`
 	Table           string            `json:"table"`
 	Columns         []string          `json:"columns"`
+	Outputs         map[string]string `json:"outputs,omitempty"`
 	Filters         []casFilter       `json:"filters,omitempty"`
 	OrderBy         []casOrder        `json:"order_by,omitempty"`
 	Limit           int               `json:"limit,omitempty"`
@@ -192,6 +193,7 @@ func (b *casBuilder) buildNode(qc *qcode.QCode, sel *qcode.Select) (*casNode, er
 		ClusteringOrder: sel.Ti.ClusteringOrder,
 		ColumnTypes:     columnTypes(sel.Ti),
 	}
+	n.Outputs = outputColumns(sel)
 	if sel.Typename {
 		n.Typename = sel.Table
 	}
@@ -519,6 +521,7 @@ func (b *casBuilder) buildReturning(qc *qcode.QCode, m *qcode.Mutate) *casNode {
 		ColumnTypes:    columnTypes(m.Ti),
 	}
 	if sel != nil {
+		rn.Outputs = outputColumns(sel)
 		rn.FieldName = sel.FieldName
 		rn.Singular = sel.Singular
 		for _, f := range sel.Fields {

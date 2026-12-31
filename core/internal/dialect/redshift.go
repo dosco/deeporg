@@ -98,6 +98,47 @@ func (d *RedshiftDialect) RenderSetup(ctx Context) {
 	ctx.WriteString(` (k VARCHAR, id VARCHAR); `)
 }
 
+func (d *RedshiftDialect) RenderLinearUpdate(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn), renderWhere func()) {
+	d.renderLinearUpdate(ctx, m, qc, varName, renderColVal, renderWhere, d)
+}
+
+// A single JSON update binds the original payload for every projected
+// field. Redshift's text extractor preserves SQL NULL for a missing key.
+func (d *RedshiftDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n int, renderRoot func()) {
+	if m.Array || m.Type != qcode.MTUpdate {
+		d.SnowflakeDialect.RenderMutateToRecordSet(ctx, m, n, renderRoot)
+		return
+	}
+	if n != 0 {
+		ctx.WriteString(", ")
+	}
+	ctx.WriteString("(SELECT ")
+	for i, col := range m.Cols {
+		if i > 0 {
+			ctx.WriteString(", ")
+		}
+		target := redshiftSubscriptionParamType(d.baseType(col.Col.Type))
+		asJSON := target == "SUPER" || col.Col.Array || d.isJSONLikeType(col.Col.Type)
+		if asJSON {
+			ctx.WriteString("JSON_PARSE(")
+		} else {
+			ctx.WriteString("CAST(")
+		}
+		ctx.WriteString("JSON_EXTRACT_PATH_TEXT(")
+		renderRoot()
+		for _, key := range m.Path {
+			ctx.WriteString(", '" + strings.ReplaceAll(key, "'", "''") + "'")
+		}
+		ctx.WriteString(", '" + strings.ReplaceAll(col.FieldName, "'", "''") + "')")
+		if !asJSON {
+			ctx.WriteString(" AS " + target)
+		}
+		ctx.WriteString(") AS ")
+		ctx.Quote(col.FieldName)
+	}
+	ctx.WriteString(`) AS "t"`)
+}
+
 func (d *RedshiftDialect) RenderGeoOp(ctx Context, table, col string, ex *qcode.Exp) error {
 	geo := ex.Geo
 	if geo == nil {

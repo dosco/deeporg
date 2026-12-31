@@ -588,9 +588,10 @@ func TestInstallGraphJinEvalSkillsIdempotent(t *testing.T) {
 	marker := map[string]string{
 		"graphjin-eval": "deeporg eval bench",
 		"graphjin-env":  "catalog_match",
+		"graphjin-core": "GraphQLWithReceipt",
 	}
 	for _, client := range []string{"claude", "codex"} {
-		for _, skill := range installedSkills {
+		for skill := range marker {
 			path := filepath.Join(dir, "."+client, "skills", skill, "SKILL.md")
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -605,7 +606,7 @@ func TestInstallGraphJinEvalSkillsIdempotent(t *testing.T) {
 			}
 		}
 	}
-	// Both installed skills must know the other exists, or a coding agent that
+	// The two evaluation skills must know the other exists, or a coding agent that
 	// loads one is steered away from half the surface.
 	for _, pair := range [][2]string{{"graphjin-eval", "graphjin-env"}, {"graphjin-env", "graphjin-eval"}} {
 		data, err := os.ReadFile(filepath.Join(dir, ".claude", "skills", pair[0], "SKILL.md"))

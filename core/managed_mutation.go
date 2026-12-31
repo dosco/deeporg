@@ -31,7 +31,8 @@ func (s *gstate) systemRootsMixedError(databases []string) error {
 				managed[strings.ToLower(table)] = struct{}{}
 			}
 		}
-		for _, root := range s.dbGroups[name] {
+		for _, id := range s.dbGroups[name] {
+			root := s.r.document.Fields[id].Name
 			if _, ok := seen[root]; ok {
 				continue
 			}

@@ -941,14 +941,8 @@ func (d *PostgresDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, 
 	ctx.WriteString(`)`)
 }
 
-// RenderSetSessionVar renders the SQL to set a session variable in Postgres
-func (d *PostgresDialect) RenderSetSessionVar(ctx Context, name, value string) bool {
-	ctx.WriteString(`SET SESSION "`)
-	ctx.WriteString(name)
-	ctx.WriteString(`" = '`)
-	ctx.WriteString(value)
-	ctx.WriteString(`'`)
-	return true
+func (d *PostgresDialect) SessionUserIDSQL() string {
+	return "SELECT set_config('user.id', $1, false)"
 }
 
 // Helper to join path for Postgres

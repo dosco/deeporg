@@ -165,7 +165,8 @@ type Dialect interface {
 	RenderTeardown(ctx Context)
 	RenderVarDeclaration(ctx Context, name, typeName string)
 	RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n int, renderRoot func())
-	RenderSetSessionVar(ctx Context, name, value string) bool
+	// SessionUserIDSQL binds one user ID, or returns an empty string when unsupported.
+	SessionUserIDSQL() string
 
 	RenderLinearInsert(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn))
 	RenderLinearUpdate(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn), renderWhere func())

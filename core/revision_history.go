@@ -39,6 +39,11 @@ func (g *GraphJin) ReadRowRevision(ctx context.Context, query string, vars json.
 	if err != nil {
 		return RowRevision{}, err
 	}
+	return s.readRowRevision(ctx, root, revision)
+}
+
+func (s *gstate) readRowRevision(ctx context.Context, root qcode.Select, revision string) (RowRevision, error) {
+	rc := s.r.requestconfig
 	db := s.getTargetDBCtx()
 	if s.tx() != nil {
 		return RowRevision{}, errors.New("revision history reads own their transaction")
@@ -101,7 +106,16 @@ func (g *GraphJin) ReadRowRevision(ctx context.Context, query string, vars json.
 	default:
 		return RowRevision{}, fmt.Errorf("%w: %s history reads", ErrRevisionHistoryUnavailable, db.dbtype)
 	}
-	tx, err := db.beginReviewedTransaction(ctx)
+	// The visibility check and audit lookup need a single committed
+	// snapshot. InnoDB SERIALIZABLE can take shared range locks on
+	// history and deadlock with writers appending unrelated revisions.
+	// Keep the stronger review transaction for confirmations that write.
+	var tx *sql.Tx
+	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+		tx, err = db.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	} else {
+		tx, err = db.beginReviewedTransaction(ctx)
+	}
 	if err != nil {
 		return RowRevision{}, err
 	}
@@ -298,13 +312,17 @@ func (g *GraphJin) prepareRevisionSelection(ctx context.Context, query string, v
 	if err != nil || !doc.IsQuery() {
 		return nil, qcode.Select{}, errors.New("revision history needs a query by primary key")
 	}
-	op := graph.Unwrap(doc)
-	if len(op.Fields) == 0 || op.Fields[0].ParentID != -1 || len(op.Fields[0].Args) != 1 || op.Fields[0].Args[0].Name != "id" {
-		return nil, qcode.Select{}, errors.New("revision history needs a query by primary key")
-	}
 	req, err := engine.documentRequest(doc, vars, rc)
 	if err != nil {
 		return nil, qcode.Select{}, err
+	}
+	return engine.revisionSelection(ctx, req)
+}
+
+func (engine *graphjinEngine) revisionSelection(ctx context.Context, req GraphqlReq) (*gstate, qcode.Select, error) {
+	op := req.document
+	if len(op.Fields) == 0 || op.Fields[0].ParentID != -1 || len(op.Fields[0].Args) != 1 || op.Fields[0].Args[0].Name != "id" {
+		return nil, qcode.Select{}, errors.New("revision history needs a query by primary key")
 	}
 	s, err := newGState(ctx, engine, req)
 	if err != nil {

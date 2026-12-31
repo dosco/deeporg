@@ -515,6 +515,12 @@ func (gj *graphjinEngine) initSub(c context.Context, sub *sub) (err error) {
 	if err = sub.s.compile(); err != nil {
 		return
 	}
+	// The subscription poller executes one compiled statement. Multiple
+	// roots have no single statement, and a joined fragment still contains
+	// private lookup keys until the other sources have been read.
+	if sub.s.multiDB || countDatabaseJoins(sub.s.qcode()) != 0 {
+		return errors.New("subscription: use WatchQueryChanges for cross-source queries")
+	}
 	if err := gj.checkRequestSources(c, sub.s.database, sub.s.qcode()); err != nil {
 		return err
 	}

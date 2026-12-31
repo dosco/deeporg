@@ -50,7 +50,12 @@ func (g *GraphJin) Prepare(ctx context.Context, doc Document) (*PreparedQuery, e
 	if err != nil {
 		return nil, err
 	}
-	s.routeOperation()
+	if _, err := s.dataDirectives(); err != nil {
+		return nil, err
+	}
+	if err := s.routeOperation(); err != nil {
+		return nil, err
+	}
 	if s.multiDB {
 		if err = s.authorizeParallelRoots(ctx); err != nil {
 			return nil, err

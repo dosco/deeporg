@@ -1107,3 +1107,30 @@ func TestConfigRecipeApplyValuesArePlaceholders(t *testing.T) {
 		t.Fatalf("checked %d apply mutations, want every recipe that has one", checked)
 	}
 }
+
+func TestMutationHelpLinksResolve(t *testing.T) {
+	snap := BuildWithOptions(nil, nil, BuildOptions{EnabledTools: []string{"query_catalog"}})
+	help, ok := findCatalogCard(snap, "help:mutations")
+	if !ok {
+		t.Fatal("missing mutation help")
+	}
+	var examples []string
+	if err := json.Unmarshal([]byte(help.ExamplesJSON), &examples); err != nil {
+		t.Fatal(err)
+	}
+	links := regexp.MustCompile(`query_catalog\(id: "([^"]+)"\)`)
+	seen := make(map[string]bool)
+	for _, example := range examples {
+		if match := links.FindStringSubmatch(example); match != nil {
+			if _, ok := findCatalogCard(snap, match[1]); !ok {
+				t.Errorf("help points to missing catalog entry %s", match[1])
+			}
+			seen[match[1]] = true
+		}
+	}
+	for _, id := range []string{"language:mutation.require", "language:mutation.revision", "language:mutation.restore", "language:directive.fresh", "language:directive.permissions", "language:directive.history", "language:directive.merge", "language:directive.receipt"} {
+		if !seen[id] {
+			t.Errorf("missing example for %s", id)
+		}
+	}
+}

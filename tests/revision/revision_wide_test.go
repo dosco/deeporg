@@ -147,6 +147,7 @@ func TestWideRevisionUpdates(t *testing.T) {
 			if err != nil || string(snapshot.Before) != `{"val":"old"}` || string(snapshot.After) != `{"val":"win"}` || snapshot.Previous != "start" {
 				t.Fatalf("revision snapshot %+v: %v", snapshot, err)
 			}
+			checkRevisionDirectives(t, ctx, a, "items", first, "start")
 			if _, err := a.MergeRow(ctx, point, nil, nil, "start", []byte(`{"val":"conflict"}`)); !errors.Is(err, core.ErrRevisionConflict) {
 				t.Fatalf("stale overlapping merge: %v", err)
 			}

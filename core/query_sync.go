@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"weak"
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
@@ -30,8 +31,9 @@ type ListChanges struct {
 // query, identity and namespace. Keep it with the caller's view. A nil
 // checkpoint requests a complete initial view.
 type QuerySyncState struct {
-	binding string
-	roots   map[string]listSyncState
+	generation weak.Pointer[graphjinEngine]
+	binding    string
+	roots      map[string]listSyncState
 }
 
 type listSyncState struct {
@@ -52,7 +54,7 @@ func (g *GraphJin) SyncQuery(ctx context.Context, query string, vars json.RawMes
 	if err != nil {
 		return reset, nil, err
 	}
-	namespace, scope, err := mutationReviewScope(ctx, rc)
+	scope, err := mutationReviewScope(ctx, rc)
 	if err != nil {
 		return reset, nil, err
 	}
@@ -60,15 +62,25 @@ func (g *GraphJin) SyncQuery(ctx context.Context, query string, vars json.RawMes
 	if err != nil || qcode.GetQTypeByName(op.Operation) != qcode.QTQuery {
 		return reset, nil, errors.New("query synchronization needs a read operation")
 	}
-	signature, err := json.Marshal([]any{queryHash, namespace, scope, keys})
+	engine, err := g.getEngine()
 	if err != nil {
 		return reset, nil, err
 	}
-	state := &QuerySyncState{binding: receiptHash(signature), roots: make(map[string]listSyncState, len(keys))}
-	changes := QueryChanges{Reset: previous == nil || previous.binding != state.binding, Roots: make(map[string]ListChanges)}
-	res, err := g.GraphQL(WithoutDataCache(ctx), query, vars, rc)
+	req := engine.newGraphqlReq(rc, qcode.QTQuery, op.Name, []byte(query), vars)
+	ctx, span := engine.spanStart(ctx, "GraphJin Query")
+	defer span.End()
+	res, err := engine.queryWithResult(WithoutDataCache(ctx), req)
 	if err != nil {
 		return reset, nil, err
+	}
+	signature, err := json.Marshal([]any{queryHash, req.namespace, scope, res.Role(), keys})
+	if err != nil {
+		return reset, nil, err
+	}
+	state := &QuerySyncState{generation: weak.Make(engine), binding: receiptHash(signature), roots: make(map[string]listSyncState, len(keys))}
+	changes := QueryChanges{
+		Reset: previous == nil || previous.generation != state.generation || previous.binding != state.binding,
+		Roots: make(map[string]ListChanges),
 	}
 	var roots map[string]json.RawMessage
 	if err := json.Unmarshal(res.Data, &roots); err != nil {

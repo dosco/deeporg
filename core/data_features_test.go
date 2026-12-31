@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWritePreconditionsAndRowPermissions(t *testing.T) {
@@ -102,5 +103,98 @@ func TestSyncQueryAcrossSources(t *testing.T) {
 	result, next, err := e.gj.SyncQuery(removed, read, nil, nil, keys, last)
 	if err == nil || !result.Reset || next != nil || len(result.Roots) != 0 {
 		t.Fatalf("revoked scope: %+v, %v", result, err)
+	}
+}
+
+func TestPreviewAndCheckpointStayWithCallerAndEngine(t *testing.T) {
+	a := newCrossDatabaseEngine(t, nil, OptionSetDBSchemaWatcherDisabled(true))
+	b := newCrossDatabaseEngine(t, nil, OptionSetDBSchemaWatcherDisabled(true))
+	ctx := mutationContext(t)
+	const read = `query { tickets(order_by:{id:asc}) {id status} }`
+	const write = `mutation { tickets(id:1,update:{status:"changed"}){id} }`
+	keys := map[string]string{"tickets": "id"}
+	preview, err := a.gj.PreviewMutation(ctx, ReviewQuery{Query: read}, write, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, checkpoint, err := a.gj.SyncQuery(ctx, read, nil, nil, keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, e crossDatabaseEngine, caller context.Context) {
+		t.Helper()
+		if _, err := e.gj.ApplyReviewedMutation(caller, preview); !errors.Is(err, ErrReviewedDataChanged) || e.ticketStatus(t, 1) != "open" {
+			t.Fatalf("applied a preview outside its original scope: %v", err)
+		}
+		delta, _, err := e.gj.SyncQuery(caller, read, nil, nil, keys, checkpoint)
+		if err != nil || !delta.Reset || len(delta.Roots["tickets"].Upserted) != 2 {
+			t.Fatalf("checkpoint carried over to another scope: %+v, %v", delta, err)
+		}
+	}
+	t.Run("same source name on another engine", func(t *testing.T) { check(t, b, ctx) })
+	t.Run("different membership", func(t *testing.T) {
+		check(t, a, context.WithValue(ctx, IdentityVarsKey, map[string]any{"account_id": 1, "user_ref": "other"}))
+	})
+	t.Run("changed source policy", func(t *testing.T) {
+		check(t, a, WithRequestAccess(ctx, RequestAccess{Version: "new"}))
+	})
+	t.Run("reloaded engine", func(t *testing.T) {
+		if err := a.gj.Reload(); err != nil {
+			t.Fatal(err)
+		}
+		check(t, a, ctx)
+	})
+}
+
+func TestWatchQueryChangesAcrossSources(t *testing.T) {
+	e := newJoinedTicketEngine(t)
+	ctx, cancel := context.WithTimeout(mutationContext(t), 5*time.Second)
+	defer cancel()
+	const read = `query LiveView {
+		tickets(order_by:{id:asc}){id notes{body}}
+		notes(order_by:{id:asc}){id body}
+	}`
+	keys := map[string]string{"tickets": "id", "notes": "id"}
+	watch := func(last *QuerySyncState) QueryChangeBatch {
+		t.Helper()
+		child, stop := context.WithCancel(ctx)
+		defer stop()
+		stream := e.gj.WatchQueryChanges(child, read, nil, keys, last, time.Hour)
+		var b QueryChangeBatch
+		select {
+		case b = <-stream:
+			if b.Err != nil || b.Checkpoint == nil {
+				t.Fatalf("missing watch checkpoint: %+v", b)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		stop()
+		select {
+		case _, open := <-stream:
+			if open {
+				t.Fatal("watch kept sending after cancellation")
+			}
+		case <-ctx.Done():
+			t.Fatal("watch did not close after cancellation")
+		}
+		return b
+	}
+	first := watch(nil)
+	if !first.Changes.Reset || len(first.Changes.Roots["tickets"].Upserted) != 2 {
+		t.Fatalf("initial watch: %+v", first.Changes)
+	}
+	if _, err := e.ledger.Exec("UPDATE notes SET body='edited' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	next := watch(first.Checkpoint)
+	if next.Changes.Reset {
+		t.Fatal("resuming an unchanged scope reset the whole view")
+	}
+	for _, root := range []string{"tickets", "notes"} {
+		rows := next.Changes.Roots[root].Upserted
+		if len(rows) != 1 || !strings.Contains(string(rows[0]), `"body":"edited"`) {
+			t.Fatalf("%s missed the child edit: %s", root, rows)
+		}
 	}
 }

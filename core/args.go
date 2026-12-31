@@ -186,6 +186,8 @@ func (gj *graphjinEngine) argList(c context.Context,
 					default:
 						vl[i] = convertBoolIfNeeded(pc, v)
 					}
+				} else {
+					return ar, argErr(p)
 				}
 			} else {
 				return ar, argErr(p)

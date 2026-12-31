@@ -22,11 +22,6 @@ func (co *Compiler) compileFields(
 	sel.Fields = make([]Field, 0, len(field.Children))
 	sel.BCols = make([]Column, 0, len(field.Children))
 
-	if sel.Rel.Type == sdata.RelDatabaseJoin {
-		co.compileDatabaseJoinPassthroughFields(st, op, sel, field)
-		return co.addColumns(qc, sel)
-	}
-
 	if err = co.compileChildColumns(st, op, qc, sel, field, tr, role); err != nil {
 		return
 	}
@@ -67,44 +62,6 @@ func (co *Compiler) compileFields(
 	}
 
 	return nil
-}
-
-func (co *Compiler) compileDatabaseJoinPassthroughFields(
-	st *util.StackInt32,
-	op *graph.Operation,
-	sel *Select,
-	gf graph.Field,
-) {
-	for _, cid := range gf.Children {
-		f := op.Fields[cid]
-		if f.Type == graph.FieldKeyword {
-			continue
-		}
-		name := co.ParseName(f.Name)
-		if len(f.Children) != 0 {
-			val := f.ID | (sel.ID << 16)
-			st.Push(val)
-			continue
-		}
-
-		fieldName, sourceName := f.Name, ""
-		if f.Alias != "" {
-			fieldName, sourceName = f.Alias, f.Name
-		}
-		sel.Fields = append(sel.Fields, Field{
-			ID:         int32(len(sel.Fields)),
-			ParentID:   sel.ID,
-			Type:       FieldTypeCol,
-			FieldName:  fieldName,
-			SourceName: sourceName,
-			Col: sdata.DBColumn{
-				Name:     name,
-				Schema:   sel.Ti.Schema,
-				Table:    sel.Ti.Name,
-				Database: sel.Ti.Database,
-			},
-		})
-	}
 }
 
 func (co *Compiler) compileChildColumns(
@@ -458,17 +415,6 @@ func (co *Compiler) addRelColumns(qc *QCode, sel *Select, rel sdata.DBRel) error
 		f := Field{Type: FieldTypeCol, Col: rel.Right.Col, FieldName: rel.Left.Col.Name}
 		psel.addField(f)
 		sel.SkipRender = SkipTypeRemote
-
-	case sdata.RelDatabaseJoin:
-		// Cross-database join: add the foreign key column to parent for ID extraction,
-		// and mark this select to be handled by the database join execution path.
-		// Use a synthetic placeholder name (__%s_db_join) so it's unique and matches
-		// what databaseJoinFieldIds() searches for during result stitching.
-		placeholderName := fmt.Sprintf("__%s_db_join", sel.FieldName)
-		f := Field{Type: FieldTypeCol, Col: rel.Right.Col, FieldName: placeholderName}
-		psel.addField(f)
-		sel.SkipRender = SkipTypeDatabaseJoin
-		sel.Database = sel.Ti.Database
 
 	case sdata.RelPolymorphic:
 		typeCol := rel.Left.Col

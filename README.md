@@ -103,7 +103,7 @@ in through an identity provider: [MCP OAuth](https://deeporg.io/agentic/oauth/).
 | The agent | [How it works](https://deeporg.io/agentic/server-agent/) · [Conversations](https://deeporg.io/agentic/lead-agent/) · [Documents](docs/DOCUMENTS.md) · [Watches](https://deeporg.io/agentic/watches/) · [Workflows](https://deeporg.io/agentic/workflows/) |
 | Connect your systems | [Databases](https://deeporg.io/reference/database-support/) · [APIs](https://deeporg.io/integrations/openapi/) · [Files](https://deeporg.io/integrations/filesystem-uploads/) · [Source code](https://deeporg.io/integrations/codesql/) |
 | Run it in production | [Production](https://deeporg.io/configure/environment-production/) · [Access rules](https://deeporg.io/configure/auth-rbac/) · [Config reference](CONFIG.md) |
-| GraphQL and Go | [Query language](https://deeporg.io/core/) · [Embedding the Go compiler](docs/GO.md) |
+| GraphQL and Go | [Query language](https://deeporg.io/core/) · [Embedding the Go compiler](docs/GO.md) · [Data features and database support](core/DATA_FEATURES.md) |
 | Measure agents | [Benchmark](https://deeporg.io/benchmarks/deeporg/) · [Agent environment](https://deeporg.io/environment/) |
 
 Works with PostgreSQL, MySQL, SQLite, MongoDB, Oracle, SQL Server, Snowflake,

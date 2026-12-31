@@ -41,6 +41,11 @@ func (g *GraphJin) InspectRowPermissions(ctx context.Context, query string, vars
 	if err != nil {
 		return RowPermissions{}, err
 	}
+	return s.inspectRowPermissions(ctx)
+}
+
+func (s *gstate) inspectRowPermissions(ctx context.Context) (RowPermissions, error) {
+	engine := s.gj
 	op, err := s.parsedOperation()
 	if err != nil {
 		return RowPermissions{}, err

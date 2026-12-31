@@ -45,6 +45,36 @@ func cloneFeatures(in []Feature) []Feature {
 
 var languageFeatures = []Feature{
 	{
+		ID: "directive.fresh", Kind: "directive", Name: "@fresh", Scope: "query",
+		Summary: "Bypass data cache reads and fills for this query, including joined sources.",
+
+		Examples: []string{`query Latest @fresh { orders(id: $id) { id status } }`},
+	},
+	{
+		ID: "directive.permissions", Kind: "directive", Name: "@permissions", Scope: "query",
+		Summary: "Return the current row and extensions.permissions for one flat read by id. The mutation checks permissions again.",
+
+		Examples: []string{`query Access @permissions { orders(id: $id) { id status } }`},
+	},
+	{
+		ID: "directive.history", Kind: "directive", Name: "@history", Scope: "query",
+		Summary:   "Read one visible row by id and return its selected recorded fields at a revision in extensions.history. Requires configured history.",
+		Arguments: []FeatureArg{{Name: "revision", Type: "string", Required: true}},
+		Examples:  []string{`query History @history(revision: $seen) { items(id: $id) { id title revision } }`},
+	},
+	{
+		ID: "directive.merge", Kind: "directive", Name: "@merge", Scope: "mutation",
+		Summary:   "Merge if selected edited fields and their dependent groups are unchanged since base. Requires revision history. On conflict resolve the fields in errors[].extensions.fields.",
+		Arguments: []FeatureArg{{Name: "base", Type: "string", Required: true}, {Name: "groups", Type: "[[string]]", Summary: "Lists of fields to compare together."}},
+		Examples:  []string{`mutation Merge @merge(base: $seen) { items(id: $id, update: $patch) { id title revision } }`},
+	},
+	{
+		ID: "directive.receipt", Kind: "directive", Name: "@receipt", Scope: "mutation",
+		Summary:   "Use a provisioned single-source receipt store. Retry with the same authenticated identity, key, document and variables. A replay returns extensions.receipt without the original data.",
+		Arguments: []FeatureArg{{Name: "key", Type: "string", Required: true}},
+		Examples:  []string{`mutation Save @receipt(key: $key) { orders(id: $id, require_one: true, update: $patch) { id } }`},
+	},
+	{
 		ID:      "directive.object",
 		Kind:    "directive",
 		Name:    "@object",
@@ -84,10 +114,10 @@ var languageFeatures = []Feature{
 		ID:        "directive.database",
 		Kind:      "directive",
 		Name:      "@database",
-		Scope:     "schema",
-		Summary:   "Assign a GraphQL schema type/table to a named configured database.",
+		Scope:     "schema_or_selector",
+		Summary:   "Route a root read or write to a named source with a literal name. Give same-named roots distinct aliases. A nested selector must follow the configured relationship. In a schema definition this assigns the table to its source.",
 		Arguments: []FeatureArg{{Name: "name", Type: "string", Required: true}},
-		Examples:  []string{`type users @database(name: "warehouse") { id: ID! }`},
+		Examples:  []string{`query { east: orders @database(name: "east") { id } west: orders @database(name: "west") { id } }`, `type users @database(name: "warehouse") { id: ID! }`},
 	},
 	{
 		ID:      "directive.include",
@@ -350,7 +380,32 @@ var languageFeatures = []Feature{
 		Examples: []string{
 			`mutation { orders(id: $id, require: {status: {eq: $expected}}, update: {status: "shipped"}) { id status } }`,
 		},
-		DialectSupport: "Available on sources with an atomic match check. Some sources limit the check to a complete primary key or to updates.",
+		DialectSupport: "ClickHouse rejects this check. Cassandra requires a complete key and standalone MongoDB requires an exact scalar ID. Keep the guard if a request fails.",
+	},
+	{
+		ID:      "mutation.revision",
+		Kind:    "mutation_pattern",
+		Name:    "if_revision / undo",
+		Scope:   "mutation",
+		Summary: "On a revision-enabled table, read the token and supply it for a single keyed update. Undo uses the current token and requires recorded history. Both operations return a new revision when selected. On conflict reread and reconcile.",
+		Arguments: []FeatureArg{
+			{Name: "if_revision", Type: "string", Summary: "Revision from the row that was edited."},
+			{Name: "undo", Type: "string", Summary: "Revision produced by the edit to reverse."},
+		},
+		Examples: []string{
+			`mutation { items(id: $id, if_revision: $seen, update: $patch) { id revision } }`,
+			`mutation { items(id: $id, undo: $seen) { id revision } }`,
+		},
+	},
+	{
+		ID:             "mutation.restore",
+		Kind:           "mutation_pattern",
+		Name:           "soft delete / restore",
+		Scope:          "mutation",
+		Summary:        "On a table with a soft delete policy, delete hides the row and restore makes it visible again. Both require delete permission. Verify the policy before deleting.",
+		Arguments:      []FeatureArg{{Name: "restore", Type: "boolean", Summary: "Use true with the archived row's key."}},
+		Examples:       []string{`mutation { items(id: $id, restore: true) { id } }`},
+		DialectSupport: "Separate from revision history. ClickHouse does not support this policy.",
 	},
 	{
 		ID:      "mutation.insert_conflict_get",

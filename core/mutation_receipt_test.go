@@ -119,3 +119,28 @@ func TestMutationReceiptCrossDatabase(t *testing.T) {
 		id = receipt.ID
 	}
 }
+
+func TestMutationReceiptUsesEffectiveNamespace(t *testing.T) {
+	e := newCrossDatabaseEngine(t, nil, OptionSetNamespace("shop"), OptionSetDBSchemaWatcherDisabled(true))
+	prepareReceiptFixture(t, e.app)
+	if err := e.gj.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := mutationContext(t)
+	const query = `mutation {tickets(id:1,update:{status:"resolved"}){id}}`
+	_, first, err := e.gj.GraphQLWithReceipt(ctx, "checkout", query, nil, nil)
+	if err != nil || first.Replay {
+		t.Fatalf("initial receipt %+v: %v", first, err)
+	}
+	rc := &RequestConfig{}
+	rc.SetNamespace("shop")
+	_, retry, err := e.gj.GraphQLWithReceipt(ctx, "checkout", query, nil, rc)
+	if err != nil || !retry.Replay || retry.ID != first.ID {
+		t.Errorf("explicit default repeated the write: %+v %+v %v", first, retry, err)
+	}
+	rc.SetNamespace("another")
+	_, other, err := e.gj.GraphQLWithReceipt(ctx, "checkout", query, nil, rc)
+	if err != nil || other.Replay || other.ID == first.ID {
+		t.Errorf("receipt carried over to another namespace: %+v %v", other, err)
+	}
+}

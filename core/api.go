@@ -660,6 +660,35 @@ type Error struct {
 	Extensions map[string]any `json:"extensions,omitempty"`
 }
 
+// SourceWriteStatus reports the outcome of a dispatched source's mutation.
+type SourceWriteStatus string
+
+const (
+	// SourceWriteNotRun means the write never reached this source.
+	SourceWriteNotRun SourceWriteStatus = "not_run"
+	// SourceWriteApplied means the source acknowledged the write. The
+	// acknowledgement has the same guarantees as a write to that source alone.
+	SourceWriteApplied SourceWriteStatus = "applied"
+	// SourceWriteUnknown means the source reported an error after dispatch.
+	// A network failure or a failed statement in a script can leave writes applied.
+	SourceWriteUnknown SourceWriteStatus = "unknown"
+)
+
+type SourceWriteOutcome struct {
+	Source         string            `json:"source"`
+	Status         SourceWriteStatus `json:"status"`
+	ResponseFailed bool              `json:"responseFailed,omitempty"`
+}
+
+type ResultExtensions struct {
+	Permissions *RowPermissions  `json:"permissions,omitempty"`
+	History     *RowRevision     `json:"history,omitempty"`
+	Receipt     *MutationReceipt `json:"receipt,omitempty"`
+	// SourceWrites is available on routed multi-source mutations and is
+	// ordered by source name. Use it even when the mutation returns an error.
+	SourceWrites []SourceWriteOutcome `json:"sourceWrites,omitempty"`
+}
+
 // Result struct contains the output of the GraphQL function this includes resulting json from the
 // database query and any error information
 type Result struct {
@@ -681,7 +710,7 @@ type Result struct {
 	Hash       [sha256.Size]byte `json:"-"`
 	Errors     []Error           `json:"errors,omitempty"`
 	Validation []qcode.ValidErr  `json:"validation,omitempty"`
-	// Extensions   *extensions     `json:"extensions,omitempty"`
+	Extensions *ResultExtensions `json:"extensions,omitempty"`
 }
 
 // RequestConfig is used to pass request specific config values to the GraphQL and Subscribe functions. Dynamic variables can be set here.
@@ -893,7 +922,7 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 	if err != nil {
 		return
 	}
-	err = s.compileAndExecuteWrapper(c)
+	err = s.runDataOperation(c)
 	if errors.Is(err, errUnavailableSourceTable) {
 		// A nested or parallel plan can wrap the policy error with its
 		// target. Keep details about that target off the caller's response.
@@ -905,6 +934,12 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 		err = errors.New("account source access changed during execution")
 	}
 
+	// A failed join may still contain internal keys. A write can produce a
+	// row before its transaction fails at commit. Discard both the partial
+	// payload and its digest, retaining any per-source acknowledgements.
+	if err != nil && (s.databaseJoins != nil || r.operation == qcode.QTMutation || len(s.data) == 0) {
+		s.data, s.dhash = nil, [32]byte{}
+	}
 	resp.qc = s.qcode()
 	resp.res.rootLimits = rootLimitInfoFromQCode(resp.qc, s.vmap)
 	resp.res.namingGaps = namingGapsFromQCode(resp.qc, gj.namingLookup)
@@ -914,13 +949,45 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 	resp.res.Vars = r.vars
 	// Strip internal __gj_id fields unconditionally when cache tracking is enabled.
 	// This handles all code paths: cache hits, multi-DB queries, and regular queries.
+	originalLen := len(s.data)
 	if gj.conf.CacheTrackingEnabled {
 		s.data = stripGjIdFields(s.data)
+	}
+	// The HTTP ETag must follow the final response. A root fragment hash
+	// misses edits to children, and parallel roots have no single hash.
+	if err == nil && len(s.data) != 0 && (s.multiDB || s.databaseJoins != nil ||
+		originalLen != len(s.data) || (resp.qc != nil && resp.qc.Remotes != 0)) {
+		s.dhash = sha256.Sum256(s.data)
 	}
 	resp.res.Data = json.RawMessage(s.data)
 	resp.res.Hash = s.dhash
 	resp.res.role = s.role
 	resp.res.cacheHit = s.cacheHit || (s.fragmentHits.Load() > 0 && s.fragmentMisses.Load() == 0)
+
+	if s.writeStatus != "" && !s.multiDB {
+		source := s.getTargetDBCtx().name
+		if SourceAccessAllowed(c, source, true) {
+			s.sourceWrites = []SourceWriteOutcome{{
+				Source: source, Status: s.writeStatus,
+				ResponseFailed: err != nil && s.writeStatus == SourceWriteApplied,
+			}}
+		}
+	}
+	if err == nil && s.dataExtensions != nil {
+		resp.res.Extensions = s.dataExtensions
+		// Metadata can change independently of the row (e.g. after a role edit).
+		metadata, _ := json.Marshal(s.dataExtensions)
+		h := sha256.New()
+		h.Write(resp.res.Hash[:])
+		h.Write(metadata)
+		h.Sum(resp.res.Hash[:0])
+	}
+	if len(s.sourceWrites) != 0 {
+		if resp.res.Extensions == nil {
+			resp.res.Extensions = &ResultExtensions{}
+		}
+		resp.res.Extensions.SourceWrites = s.sourceWrites
+	}
 
 	if err != nil {
 		resp.res.Errors = newError(string(r.query), err)
@@ -1427,6 +1494,16 @@ func newError(query string, err error) (errList []Error) {
 			e.Extensions = make(map[string]any)
 		}
 		e.Extensions["code"] = "PRECONDITION_FAILED"
+		var conflict *MergeConflict
+		if errors.As(err, &conflict) {
+			e.Extensions["fields"] = conflict.Fields
+		}
+	}
+	if errors.Is(err, ErrIdempotencyConflict) {
+		if e.Extensions == nil {
+			e.Extensions = make(map[string]any)
+		}
+		e.Extensions["code"] = "IDEMPOTENCY_CONFLICT"
 	}
 	errList = []Error{e}
 	return
@@ -2368,7 +2445,9 @@ func (gj *graphjinEngine) explainQuery(query string, vars json.RawMessage, role 
 		s.role = role
 	}
 
-	err = s.compileQueryForRole()
+	if err = s.explainDataDirectives(); err == nil {
+		err = s.compileQueryForRole()
+	}
 	if err != nil {
 		return &QueryExplanation{
 			Operation: h.Operation,
@@ -2501,7 +2580,10 @@ func (gj *graphjinEngine) explainQueryForDatabase(database, query string, vars j
 		compileVars = s.vmap
 	}
 
-	if err := s.compileForDatabase(st, compileVars, dbCtx); err != nil {
+	if err = s.explainDataDirectives(); err == nil {
+		err = s.compileForDatabase(st, compileVars, dbCtx)
+	}
+	if err != nil {
 		return &QueryExplanation{
 			Operation: h.Operation,
 			Name:      h.Name,
@@ -2569,7 +2651,7 @@ func queryExplanationFromState(s *gstate) *QueryExplanation {
 }
 
 // explainForDatabase compiles a sub-query for a single database and returns its explanation.
-func (gj *graphjinEngine) explainForDatabase(s *gstate, dbName string, rootFields []string) *QueryExplanation {
+func (gj *graphjinEngine) explainForDatabase(s *gstate, dbName string, rootFields []int32) *QueryExplanation {
 	// Get compilers for the target database
 	dbCtx, ok := gj.GetDatabase(dbName)
 	if !ok {

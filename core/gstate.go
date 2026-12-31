@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,9 +41,14 @@ type gstate struct {
 	// multiDB is true when the query spans multiple databases and requires
 	// parallel execution with result merging.
 	multiDB bool
-	// dbGroups maps database names to their root field names for multi-DB queries.
-	// Only populated when multiDB is true.
-	dbGroups map[string][]string
+	// Keep the root indices, since aliases of one table can target different databases.
+	dbGroups       map[string][]int32
+	databaseJoins  *databaseJoinTree
+	joinMemo       *sync.Map
+	sourceWrites   []SourceWriteOutcome
+	dataExtensions *ResultExtensions
+	freshRead      bool
+	writeStatus    SourceWriteStatus
 	// Per-request visibility checks for projected managed roots, by select ID.
 	nanoFilters map[int32]func(NanoRow) bool
 
@@ -329,7 +335,9 @@ func (s *gstate) compileQueryForRole() (err error) {
 		vars = s.vmap
 	}
 
-	s.routeOperation()
+	if err := s.routeOperation(); err != nil {
+		return err
+	}
 	if s.multiDB {
 		// Execution and Explain compile the selected roots per database.
 		s.cs = &cstate{st: st}
@@ -417,54 +425,49 @@ func (s *gstate) parsedOperation() (*graph.Operation, error) {
 	return s.r.document, s.r.parseErr
 }
 
-func (s *gstate) extractAllRootFields() []string {
-	op, err := s.parsedOperation()
-	if err != nil {
+func (s *gstate) routeOperation() error {
+	if !s.gj.isMultiDB() || s.dbGroups != nil {
 		return nil
 	}
-
-	var roots []string
-	for _, f := range op.Fields {
-		// Root fields have ParentID == -1
-		if f.ParentID == -1 && f.Type != graph.FieldKeyword {
-			roots = append(roots, f.Name)
+	op, err := s.parsedOperation()
+	if err != nil {
+		return err
+	}
+	groups := make(map[string][]int32)
+	for i := range op.Fields {
+		f := &op.Fields[i]
+		if f.ParentID != -1 || f.Type == graph.FieldKeyword {
+			continue
 		}
+		db, err := qcode.DatabaseDirective(f.Directives)
+		if err != nil {
+			return err
+		}
+		if db == "" {
+			db = s.rootDatabase(f.Name)
+		} else if _, ok := s.gj.GetDatabase(db); !ok {
+			return errUnavailableSourceTable
+		}
+		groups[db] = append(groups[db], int32(i))
 	}
-	return roots
-}
-
-func (s *gstate) routeOperation() {
-	if !s.gj.isMultiDB() || s.dbGroups != nil {
-		return
-	}
-	s.dbGroups = s.groupRootsByDatabase(s.extractAllRootFields())
-	s.multiDB = len(s.dbGroups) > 1
-	if len(s.dbGroups) == 1 {
-		for name := range s.dbGroups {
+	s.dbGroups = groups
+	s.multiDB = len(groups) > 1
+	if len(groups) == 1 {
+		for name := range groups {
 			s.database = name
 		}
 	}
+	return nil
 }
 
-// groupRootsByDatabase maps root field names to their target databases.
-// Returns a map of database name to list of root field names.
-// After normalization, gj.defaultDB is always set and all tables have Database set.
-func (s *gstate) groupRootsByDatabase(roots []string) map[string][]string {
-	byDB := make(map[string][]string)
-
-	for _, root := range roots {
-		db := s.gj.defaultDB
-
-		// Look up the table's database from config
-		for _, t := range s.gj.conf.Tables {
-			if t.Name == root && t.Database != "" {
-				db = t.Database
-				break
-			}
+// Only unqualified roots use the configured or discovered table route.
+func (s *gstate) rootDatabase(root string) string {
+	for _, t := range s.gj.conf.Tables {
+		if t.Name == root && t.Database != "" {
+			return t.Database
 		}
-		byDB[db] = append(byDB[db], root)
 	}
-	return byDB
+	return s.gj.defaultDB
 }
 
 // getTargetDBCtx returns the dbContext for the target database.
@@ -513,7 +516,9 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	// Record query start time for cache race condition detection
 	s.queryStarted = time.Now()
 
-	s.routeOperation()
+	if err := s.routeOperation(); err != nil {
+		return err
+	}
 	if s.multiDB && operationRequiresOne(s.r.document) {
 		return errors.New("require_one needs one database table mutation")
 	}
@@ -545,6 +550,11 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	}
 	if err = s.compileAndExecute(c); err != nil {
 		return
+	}
+	// The SQL root has finished, including any event transaction. A later
+	// error while assembling the cross-source response cannot undo it.
+	if s.writeStatus == SourceWriteUnknown {
+		s.writeStatus = SourceWriteApplied
 	}
 
 	if s.gj.conf.Debug {
@@ -702,6 +712,18 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	}
 	if source, ok := c.Value(reportSourceKey{}).(string); ok && !s.reportRead(c, source) {
 		return errReportRead
+	}
+	if s.databaseJoins, err = s.planDatabaseJoins(c, s.qcode()); err != nil {
+		return err
+	}
+	if s.databaseJoins != nil {
+		s.setDefaultVars()
+		if err = s.databaseJoins.bind(c, s); err != nil {
+			if s.r.operation == qcode.QTMutation {
+				s.writeStatus = SourceWriteNotRun
+			}
+			return err
+		}
 	}
 	markJournaledExecution(c)
 
@@ -887,17 +909,11 @@ func (s *gstate) applyDefaultVars(defaults []qcode.Var) {
 }
 
 func (s *gstate) execute(c context.Context) (err error) {
-
-	if err = s.validateAndUpdateVars(c); err != nil {
-		return
+	if s.r.operation == qcode.QTMutation && s.databaseJoins != nil {
+		s.writeStatus = SourceWriteNotRun
 	}
-
-	if s.cs.st.qc != nil {
-		for i := range s.cs.st.qc.Selects {
-			if msg := s.cs.st.qc.Selects[i].PartitionFilterRequired; msg != "" {
-				return errors.New(msg)
-			}
-		}
+	if err = s.validateDatabaseInputs(s.qcode()); err != nil {
+		return err
 	}
 
 	var args args
@@ -905,6 +921,11 @@ func (s *gstate) execute(c context.Context) (err error) {
 		return
 	}
 
+	// Request variables can run application code. Check the grant again
+	// after binding and before handing a write to the driver.
+	if s.r.operation == qcode.QTMutation && !s.trustedReservedRole && !SourceAccessStillCurrent(c) {
+		return errors.New("account source access changed before mutation")
+	}
 	cs := s.cs
 	dbType := s.getTargetDBCtx().dbtype
 	if dbType == "sqlite" && cs.st.qc.InsertConflictFallback {
@@ -925,6 +946,9 @@ func (s *gstate) execute(c context.Context) (err error) {
 			defer conn.Close() //nolint:errcheck
 		}
 		defer s.trackCacheWrite(c, s.getTargetDBCtx().name, cs.st.qc)()
+		if s.writeStatus == SourceWriteNotRun {
+			s.writeStatus = SourceWriteUnknown
+		}
 		s.data, err = s.executeScript(c, conn, s.tx(), dbType, parts, args.values, cs.st.qc)
 		if err == nil {
 			s.dhash = sha256.Sum256(s.data)
@@ -1000,6 +1024,9 @@ func (s *gstate) execute(c context.Context) (err error) {
 		defer s.trackCacheWrite(c, dbName, cs.st.qc)()
 		fillCtx := s.beginFragmentFill(c1, cacheKey)
 		start := time.Now()
+		if s.writeStatus == SourceWriteNotRun {
+			s.writeStatus = SourceWriteUnknown
+		}
 		s.data, s.dhash, err = produce(c1, conn)
 		s.audit.plan(dbName, "database", cs.st.qc, false, err)
 		if err == nil {
@@ -1162,9 +1189,9 @@ func (s *gstate) executeScript(
 						// b is JSON object from RETURNING json_object(...)
 
 						// Parse ID from JSON
-						var rowMap map[string]interface{}
-						if err = json.Unmarshal(b, &rowMap); err != nil {
-							return data, err
+						rowMap, decodeErr := decodeJSONObject(b)
+						if decodeErr != nil {
+							return data, decodeErr
 						}
 
 						if idVal, ok := rowMap["id"]; ok {
@@ -1300,52 +1327,48 @@ func (s *gstate) argListForSub(c context.Context,
 	return
 }
 
-func (s *gstate) setLocalUserID(c context.Context, conn *sql.Conn) (err error) {
-	if v := c.Value(UserIDKey); v == nil {
+func (s *gstate) setLocalUserID(c context.Context, conn *sql.Conn) error {
+	q := s.getTargetPsqlCompiler().GetDialect().SessionUserIDSQL()
+	if q == "" {
 		return nil
-	} else {
-		var val string
-		switch v1 := v.(type) {
-		case string:
-			val = v1
-		case int:
-			val = strconv.Itoa(v1)
-		case int64:
-			val = strconv.FormatInt(v1, 10)
-		}
-
-		q := s.getTargetPsqlCompiler().RenderSetSessionVar("user.id", val)
-		if q == "" {
-			return nil
-		}
-
-		if tx := s.tx(); tx != nil {
-			_, err = tx.ExecContext(c, q)
-		} else {
-			_, err = conn.ExecContext(c, q)
-		}
 	}
-	return
+	// Always bind a value, including NULL to clear the previous borrower's
+	// identity on a pooled connection.
+	var id any
+	switch v := c.Value(UserIDKey).(type) {
+	case string:
+		id = v
+	case int:
+		id = strconv.Itoa(v)
+	case int64:
+		id = strconv.FormatInt(v, 10)
+	}
+	if tx := s.tx(); tx != nil {
+		_, err := tx.ExecContext(c, q, id)
+		return err
+	}
+	_, err := conn.ExecContext(c, q, id)
+	return err
 }
 
 var errValidationFailed = errors.New("validation failed")
 
-func (s *gstate) validateAndUpdateVars(c context.Context) (err error) {
-	cs := s.cs
-	qc := cs.st.qc
-
+func (s *gstate) validateDatabaseInputs(qc *qcode.QCode) error {
 	if qc == nil {
 		return nil
 	}
-
+	for i := range qc.Selects {
+		if msg := qc.Selects[i].PartitionFilterRequired; msg != "" {
+			return errors.New(msg)
+		}
+	}
 	if len(qc.Consts) != 0 {
 		s.verrs = qc.ProcessConstraints(s.vmap)
 		if len(s.verrs) != 0 {
-			err = errValidationFailed
-			return
+			return errValidationFailed
 		}
 	}
-	return
+	return nil
 }
 
 func (s *gstate) sql() (sql string) {
@@ -1356,6 +1379,9 @@ func (s *gstate) sql() (sql string) {
 }
 
 func (s *gstate) cacheHeader() (ch string) {
+	if s.freshRead {
+		return "private, no-store"
+	}
 	if s.cs != nil && s.cs.st.qc != nil {
 		ch = s.cs.st.qc.Cache.Header
 	}
@@ -1412,6 +1438,11 @@ func (s *gstate) tryCacheGet(c context.Context) bool {
 }
 
 func (s *gstate) cacheDatabaseScope() string {
+	if s.gj != nil && s.dbGroups == nil && s.database == "" {
+		if err := s.routeOperation(); err != nil {
+			return ""
+		}
+	}
 	if s.multiDB && len(s.dbGroups) > 0 {
 		dbs := make([]string, 0, len(s.dbGroups))
 		for db := range s.dbGroups {
@@ -1422,23 +1453,6 @@ func (s *gstate) cacheDatabaseScope() string {
 	}
 	if s.database != "" {
 		return s.database
-	}
-	if s.gj != nil && s.gj.isMultiDB() {
-		roots := s.extractAllRootFields()
-		if len(roots) != 0 {
-			byDB := s.groupRootsByDatabase(roots)
-			if len(byDB) > 1 {
-				dbs := make([]string, 0, len(byDB))
-				for db := range byDB {
-					dbs = append(dbs, db)
-				}
-				sort.Strings(dbs)
-				return strings.Join(dbs, ",")
-			}
-			for db := range byDB {
-				return db
-			}
-		}
 	}
 	if s.gj != nil {
 		return s.gj.defaultDB
@@ -1499,7 +1513,9 @@ func (s *gstate) runForRefresh(c context.Context) ([]byte, []RowRef, error) {
 	s.skipCache = true
 	s.queryStarted = time.Now()
 
-	s.routeOperation()
+	if err := s.routeOperation(); err != nil {
+		return nil, nil, err
+	}
 	if s.multiDB {
 		if err := s.executeParallelRoots(c); err != nil {
 			return nil, nil, err

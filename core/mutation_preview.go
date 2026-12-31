@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"weak"
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
@@ -35,13 +36,14 @@ type MutationPreview struct {
 }
 
 type reviewProof struct {
-	review    ReviewQuery
-	mutation  string
-	variables json.RawMessage
-	namespace string
-	scope     string
-	source    string
-	digest    string
+	generation weak.Pointer[graphjinEngine]
+	review     ReviewQuery
+	mutation   string
+	variables  json.RawMessage
+	namespace  *string
+	scope      string
+	source     string
+	digest     string
 }
 
 type reviewedMutationPointKey struct{}
@@ -88,13 +90,18 @@ func (s *gstate) checkReviewedPoint(ctx context.Context, expected reviewedMutati
 // functions have no external effects. Sequences can advance on rollback.
 func (g *GraphJin) PreviewMutation(ctx context.Context, review ReviewQuery, mutation string, vars json.RawMessage, rc *RequestConfig) (MutationPreview, error) {
 	var preview MutationPreview
-	namespace, scope, err := mutationReviewScope(ctx, rc)
+	scope, err := mutationReviewScope(ctx, rc)
 	if err != nil {
 		return preview, err
 	}
 	proof := &reviewProof{
 		review:   ReviewQuery{Query: review.Query, Variables: cloneBytes(review.Variables)},
-		mutation: mutation, variables: cloneBytes(vars), namespace: namespace, scope: scope,
+		mutation: mutation, variables: cloneBytes(vars), scope: scope,
+	}
+	if rc != nil {
+		if ns, ok := rc.GetNamespace(); ok {
+			proof.namespace = &ns
+		}
 	}
 	_, err = g.runReviewedMutation(ctx, proof, func(ctx context.Context, engine *graphjinEngine, db *dbContext, tx *sql.Tx, run func(*sql.DB, *sql.Tx) (*Result, error)) error {
 		return RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
@@ -110,6 +117,7 @@ func (g *GraphJin) PreviewMutation(ctx context.Context, review ReviewQuery, muta
 			if err != nil {
 				return err
 			}
+			proof.generation = weak.Make(engine)
 			proof.source, proof.digest = db.name, receiptHash(before)
 			preview.Before = before
 			preview.After = after
@@ -133,7 +141,7 @@ func (g *GraphJin) ApplyReviewedMutation(ctx context.Context, preview MutationPr
 	if proof == nil {
 		return nil, ErrReviewedDataChanged
 	}
-	_, scope, err := mutationReviewScope(ctx, nil)
+	scope, err := mutationReviewScope(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +175,11 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 	engine, err := g.getEngine()
 	if err != nil {
 		return nil, err
+	}
+	// A reload or another GraphJin instance can point the same source name
+	// at a different database, even when the reviewed rows look identical.
+	if proof.digest != "" && proof.generation.Value() != engine {
+		return nil, ErrReviewedDataChanged
 	}
 	header, err := graph.FastParseBytes([]byte(proof.mutation))
 	if err != nil {
@@ -212,8 +225,7 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 		used = true
 		return true, callback(ctx, engine, db, tx, run)
 	}, func() error { return ErrMutationPreviewUnavailable })
-	rc := &RequestConfig{}
-	rc.SetNamespace(proof.namespace)
+	rc := &RequestConfig{ns: proof.namespace}
 	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(proof.mutation), proof.variables)
 	res, err := engine.queryWithResult(ctx, req)
 	if !used && err == nil {
@@ -248,14 +260,15 @@ func (engine *graphjinEngine) readReviewedData(ctx context.Context, db *dbContex
 	if qcode.GetQTypeByName(header.Operation) != qcode.QTQuery {
 		return nil, errors.New("review selection must be a query")
 	}
-	rc := &RequestConfig{Tx: tx}
-	rc.SetNamespace(proof.namespace)
+	rc := &RequestConfig{Tx: tx, ns: proof.namespace}
 	req := engine.newGraphqlReq(rc, qcode.QTQuery, header.Name, []byte(read.Query), read.Variables)
 	s, err := newGState(ctx, engine, req)
 	if err != nil {
 		return nil, err
 	}
-	s.routeOperation()
+	if err := s.routeOperation(); err != nil {
+		return nil, err
+	}
 	if s.multiDB || s.getTargetDBCtx() != db {
 		return nil, errors.New("review selection must use the mutation's source")
 	}
@@ -308,20 +321,20 @@ func (engine *graphjinEngine) readReviewedData(ctx context.Context, db *dbContex
 	return normalized.Bytes(), nil
 }
 
-func mutationReviewScope(ctx context.Context, rc *RequestConfig) (namespace, scope string, err error) {
+// A change in membership or source scope invalidates both an outstanding
+// review and a sync checkpoint, even if the visible rows are identical.
+func mutationReviewScope(ctx context.Context, rc *RequestConfig) (string, error) {
 	if rc != nil && (rc.Tx != nil || len(rc.Vars) != 0) {
-		return "", "", ErrMutationPreviewUnavailable
+		return "", ErrMutationPreviewUnavailable
 	}
-	account, err := revisionAccountScope(ctx)
+	if _, err := revisionAccountScope(ctx); err != nil {
+		return "", err
+	}
+	access := requestSourceScope(ctx)
+	b, err := json.Marshal([]any{requestIdentity(ctx), access.version, access.sources,
+		access.roles, access.fixedRole, access.managementRole})
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	b, err := json.Marshal([]any{account, ctx.Value(UserIDKey)})
-	if err != nil {
-		return "", "", err
-	}
-	if rc != nil {
-		namespace, _ = rc.GetNamespace()
-	}
-	return namespace, receiptHash(b), nil
+	return receiptHash(b), nil
 }

@@ -17,6 +17,7 @@ type sourceAccessKey struct{}
 
 type sourceAccessScope struct {
 	sources        map[string]bool
+	version        string
 	fixedRole      bool
 	roles          map[string]struct{}
 	managementRole string
@@ -65,7 +66,7 @@ func WithRequestAccess(ctx context.Context, access RequestAccess) context.Contex
 			roles[strings.ToLower(role)] = struct{}{}
 		}
 	}
-	return context.WithValue(ctx, sourceAccessKey{}, sourceAccessScope{sources: allowed, fixedRole: access.Role != "", roles: roles, managementRole: access.ManagementRole, current: check})
+	return context.WithValue(ctx, sourceAccessKey{}, sourceAccessScope{version: access.Version, sources: allowed, fixedRole: access.Role != "", roles: roles, managementRole: access.ManagementRole, current: check})
 }
 
 func installationManagementRoot(name string) bool {

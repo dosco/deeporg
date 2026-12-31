@@ -224,6 +224,7 @@ func TestRevisionUpdates(t *testing.T) {
 	if err != nil || !strings.Contains(string(audit.Before), "initial") || !strings.Contains(string(audit.After), val) {
 		t.Fatalf("read current audit: %+v, %v", audit, err)
 	}
+	checkRevisionDirectives(t, ctx, a, name, rev, "initial-revision")
 	if _, err := a.MergeRow(ctx, selection, nil, nil, "initial-revision", []byte(`{"val":"stale addition"}`)); !errors.Is(err, core.ErrRevisionConflict) {
 		t.Fatalf("merge against an earlier edited field: %v", err)
 	}

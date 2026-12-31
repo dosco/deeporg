@@ -54,9 +54,6 @@ func MutationReceiptDDL(kind string) (string, error) {
 // source and key. The caller must reuse the same operation and variables on
 // retry. The source commits the receipt and the write in one transaction.
 func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig) (*Result, MutationReceipt, error) {
-	if len(key) > 256 || strings.TrimSpace(key) == "" {
-		return nil, MutationReceipt{}, errors.New("provide an idempotency key of at most 256 bytes")
-	}
 	header, err := graph.FastParseBytes([]byte(query))
 	if err != nil {
 		return nil, MutationReceipt{}, err
@@ -65,30 +62,45 @@ func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, va
 		header.Name == "IntrospectionQuery" || rc != nil && (rc.Tx != nil || len(rc.Vars) != 0) {
 		return nil, MutationReceipt{}, ErrIdempotencyUnavailable
 	}
+	engine, err := g.getEngine()
+	if err != nil {
+		return nil, MutationReceipt{}, err
+	}
+	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(query), vars)
+	ctx, receipt, err := engine.receiptContext(ctx, req, key)
+	if err != nil {
+		return nil, MutationReceipt{}, err
+	}
+	ctx, span := engine.spanStart(ctx, "GraphJin Mutation With Receipt")
+	defer span.End()
+	result, err := engine.queryWithResult(ctx, req)
+	return result, *receipt, err
+}
+
+func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq, key string) (context.Context, *MutationReceipt, error) {
+	if len(key) > 256 || strings.TrimSpace(key) == "" {
+		return ctx, nil, errors.New("provide an idempotency key of at most 256 bytes")
+	}
+	if _, observing := ctx.Value(operationJournalKey{}).(operationJournal); observing {
+		return ctx, nil, ErrIdempotencyUnavailable
+	}
+	query, vars := string(req.query), req.vars
 	user := ctx.Value(UserIDKey)
 	switch user.(type) {
 	case string, int, int64:
 		if fmt.Sprint(user) == "" {
-			return nil, MutationReceipt{}, errors.New("idempotent mutation requires an authenticated identity")
+			return ctx, nil, errors.New("idempotent mutation requires an authenticated identity")
 		}
 	default:
-		return nil, MutationReceipt{}, errors.New("idempotent mutation requires an authenticated identity")
+		return ctx, nil, errors.New("idempotent mutation requires an authenticated identity")
 	}
 	scope, err := revisionAccountScope(ctx)
 	if err != nil {
-		return nil, MutationReceipt{}, err
-	}
-	namespace := ""
-	if rc != nil {
-		namespace, _ = rc.GetNamespace()
+		return ctx, nil, err
 	}
 	request, err := receiptRequestHash(query, vars)
 	if err != nil {
-		return nil, MutationReceipt{}, err
-	}
-	engine, err := g.getEngine()
-	if err != nil {
-		return nil, MutationReceipt{}, err
+		return ctx, nil, err
 	}
 	var receipt MutationReceipt
 	journal := func(ctx context.Context, source, kind string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
@@ -100,7 +112,7 @@ func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, va
 		if err != nil {
 			return true, err
 		}
-		namedScope, _ := json.Marshal([]string{source, namespace, scope, fmt.Sprint(user), key})
+		namedScope, _ := json.Marshal([]string{source, req.namespace, scope, fmt.Sprint(user), key})
 		id := receiptHash(namedScope)
 		replayed, err := commands.execute(ctx, db.db, kind, id, request, run)
 		if err == nil {
@@ -109,11 +121,7 @@ func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, va
 		return true, err
 	}
 	ctx = withCoreMutationJournal(ctx, query, journal, func() error { return ErrIdempotencyUnavailable })
-	ctx, span := engine.spanStart(ctx, "GraphJin Mutation With Receipt")
-	defer span.End()
-	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(query), vars)
-	result, err := engine.queryWithResult(ctx, req)
-	return result, receipt, err
+	return ctx, &receipt, nil
 }
 
 func receiptRequestHash(query string, vars json.RawMessage) (string, error) {

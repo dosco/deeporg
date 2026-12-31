@@ -325,3 +325,15 @@ func TestCacheKeysFollowAccountMembership(t *testing.T) {
 		}
 	}
 }
+
+func TestFragmentIdentityIncludesProviderAndSubject(t *testing.T) {
+	ctx := mutationContext(t)
+	key := func(provider, subject string) string {
+		c := context.WithValue(ctx, UserIDProviderKey, provider)
+		c = context.WithValue(c, UserIDRawKey, subject)
+		return NewCacheKeyBuilder().BuildFragment(c, "remote", "user", nil)
+	}
+	if first := key("a", "1"); first == "" || first == key("b", "1") || first == key("a", "2") {
+		t.Fatal("fragment shared across distinct login identities")
+	}
+}

@@ -16,6 +16,8 @@ type SnowflakeDialect struct {
 
 var _ Dialect = (*SnowflakeDialect)(nil)
 
+func (d *SnowflakeDialect) SessionUserIDSQL() string { return "" }
+
 func (d *SnowflakeDialect) Name() string {
 	return "snowflake"
 }
@@ -777,6 +779,12 @@ func (d *SnowflakeDialect) RenderLinearInsert(ctx Context, m *qcode.Mutate, qc *
 }
 
 func (d *SnowflakeDialect) RenderLinearUpdate(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn), renderWhere func()) {
+	d.renderLinearUpdate(ctx, m, qc, varName, renderColVal, renderWhere, d)
+}
+
+// Use the concrete warehouse's record-set and cast syntax. Calling the
+// embedded Snowflake methods directly emits GET_PATH for every warehouse.
+func (d *SnowflakeDialect) renderLinearUpdate(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn), renderWhere func(), dialect Dialect) {
 	if m.ParentID != -1 && m.IsJSON && !d.mutationHasExplicitPK(m) {
 		d.renderChildUpdate(ctx, m, qc, varName, renderWhere)
 		return
@@ -786,15 +794,15 @@ func (d *SnowflakeDialect) RenderLinearUpdate(ctx Context, m *qcode.Mutate, qc *
 	ctx.WriteString(d.idsTableName(ctx))
 	ctx.WriteString(` (k, id) SELECT '`)
 	ctx.WriteString(strings.ReplaceAll(varName, "'", "''"))
-	ctx.WriteString(`', TO_VARCHAR(`)
-	ctx.ColWithTable(m.Ti.Name, m.Ti.PrimaryCol.Name)
-	ctx.WriteString(`) FROM `)
+	ctx.WriteString(`', `)
+	dialect.RenderCast(ctx, func() { ctx.ColWithTable(m.Ti.Name, m.Ti.PrimaryCol.Name) }, "varchar")
+	ctx.WriteString(` FROM `)
 	d.renderTableRef(ctx, m.Ti.Schema, m.Ti.Name)
 	ctx.WriteString(` AS `)
 	ctx.Quote(m.Ti.SQLName())
 	if m.IsJSON {
 		ctx.WriteString(`, `)
-		d.RenderMutateToRecordSet(ctx, m, 0, func() {
+		dialect.RenderMutateToRecordSet(ctx, m, 0, func() {
 			ctx.AddParam(Param{Name: qc.ActionVar, Type: "json"})
 		})
 	}
@@ -829,7 +837,7 @@ func (d *SnowflakeDialect) RenderLinearUpdate(ctx Context, m *qcode.Mutate, qc *
 
 	if m.IsJSON {
 		ctx.WriteString(` FROM `)
-		d.RenderMutateToRecordSet(ctx, m, 0, func() {
+		dialect.RenderMutateToRecordSet(ctx, m, 0, func() {
 			ctx.AddParam(Param{Name: qc.ActionVar, Type: "json"})
 		})
 	}

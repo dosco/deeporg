@@ -23,9 +23,9 @@ import (
 func newMatchEngine(t *testing.T, kind string, pool *sql.DB, tables ...core.Table) *core.GraphJin {
 	t.Helper()
 	t.Cleanup(func() { pool.Close() })
-	conf := core.Config{Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: kind,
+	conf := core.Config{CacheTrackingEnabled: true, Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: kind,
 		Access: core.SourceAccessConfig{Read: "authenticated", Write: "authenticated", Delete: "authenticated"}}}, Tables: tables}
-	gj, err := core.NewGraphJin(&conf, pool, core.OptionSetDBSchemaWatcherDisabled(true))
+	gj, err := core.NewGraphJin(&conf, pool, core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetResponseCache(testCaches(t)()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +50,18 @@ func checkNativeFeatureRead(t *testing.T, ctx context.Context, gj *core.GraphJin
 		changes, _, err := gj.SyncQuery(ctx, list, nil, nil, keys, checkpoint)
 		if err != nil || changes.Reset || len(changes.Roots["items"].Upserted) != want {
 			t.Fatalf("incremental sync %+v: %v", changes, err)
+		}
+	}
+}
+
+// Use the same query as checkColdWarm so an archived row must evict the
+// old value and restoring the row must evict a cached miss.
+func checkHiddenArchive(t *testing.T, ctx context.Context, gj *core.GraphJin) {
+	t.Helper()
+	for _, hit := range []bool{false, true} {
+		res, err := gj.GraphQL(ctx, "query RevisionValue { archives(id:1){val} }", nil, nil)
+		if err != nil || res.CacheHit() != hit || !matchResultHas(t, res, `"archives":null`) {
+			t.Fatalf("hidden archive, want cache hit %t: %+v, %v", hit, res, err)
 		}
 	}
 }
@@ -101,6 +113,7 @@ func TestRequireOneMongo(t *testing.T) {
 			gj := newMatchEngine(t, "mongodb", sql.OpenDB(mongodriver.NewConnector(client, schema)),
 				core.Table{Name: "archives", Source: "app", SoftDelete: &core.SoftDeletePolicy{Column: "archived"}},
 				core.Table{Name: "object_archives", Source: "app", SoftDelete: &core.SoftDeletePolicy{Column: "archived"}})
+			checkColdWarm(t, ctx, gj, "archives", "before")
 			const archive = `mutation {archives(id:1,delete:true){id val}}`
 			const restore = `mutation {archives(id:1,restore:true){id val}}`
 			const list = `query {archives {id val}}`
@@ -112,10 +125,12 @@ func TestRequireOneMongo(t *testing.T) {
 					!matchResultHas(t, res, `"val":"unset marker"`) || strings.Contains(string(res.Data), "before") {
 					t.Fatalf("archived row visibility %+v: %v", res, err)
 				}
+				checkHiddenArchive(t, ctx, gj)
 				if res, err := gj.GraphQL(ctx, restore, nil, nil); err != nil || !matchResultHas(t, res, `"val":"before"`) {
 					t.Fatalf("restored row %+v: %v", res, err)
 				}
 			}
+			checkColdWarm(t, ctx, gj, "archives", "before")
 			objectVars, _ := json.Marshal(map[string]string{"key": objectKey.Hex()})
 			if res, err := gj.GraphQL(ctx, `mutation {object_archives(id:$key,delete:true){id val}}`, objectVars, nil); err != nil ||
 				!matchResultHas(t, res, `"val":"ObjectId image"`) {
@@ -124,6 +139,7 @@ func TestRequireOneMongo(t *testing.T) {
 			if _, err := gj.GraphQL(ctx, `mutation {object_archives(id:$key,delete:true){id}}`, objectVars, nil); !errors.Is(err, core.ErrMatchCount) {
 				t.Fatalf("ObjectId archived twice: %v", err)
 			}
+			checkColdWarm(t, ctx, gj, "items", "old")
 			verifySync := checkNativeFeatureRead(t, ctx, gj)
 			update := func(where string) (*core.Result, error) {
 				return gj.GraphQL(ctx, "mutation { items(require_one:true,where:"+where+",update:$patch){id grp val} }",
@@ -152,6 +168,7 @@ func TestRequireOneMongo(t *testing.T) {
 				t.Fatalf("single match failed, data %v, error %v", result, err)
 			}
 			verifySync(1)
+			checkColdWarm(t, ctx, gj, "items", "new")
 			if _, err := gj.GraphQL(ctx, `mutation {items(id:1,require:{val:{eq:"old"}},update:{val:"never"}){id}}`, nil, nil); !errors.Is(err, core.ErrMatchCount) {
 				t.Fatalf("stale dynamic requirement: %v", err)
 			}
@@ -235,6 +252,7 @@ func TestRequireOneCassandra(t *testing.T) {
 	ctx := context.WithValue(t.Context(), core.UserIDKey, "alice")
 	gj := newMatchEngine(t, "cassandra", sql.OpenDB(cassandradriver.NewConnector(session, schema)),
 		core.Table{Name: "archives", Source: "app", Cassandra: &core.CassandraConfig{AllowFiltering: true}, SoftDelete: &core.SoftDeletePolicy{Column: "archived"}})
+	checkColdWarm(t, ctx, gj, "items", "old")
 	verifySync := checkNativeFeatureRead(t, ctx, gj)
 	update := func(where string) (*core.Result, error) {
 		return gj.GraphQL(ctx, "mutation { items(require_one:true,where:"+where+",update:{val:\"new\"}){id val} }", nil, nil)
@@ -253,6 +271,7 @@ func TestRequireOneCassandra(t *testing.T) {
 		t.Fatalf("single match failed, data %v, error %v", result, err)
 	}
 	verifySync(1)
+	checkColdWarm(t, ctx, gj, "items", "new")
 	if _, err := gj.GraphQL(ctx, `mutation {items(id:1,require:{val:{eq:"old"}},update:{val:"never"}){id}}`, nil, nil); !errors.Is(err, core.ErrMatchCount) {
 		t.Fatalf("stale dynamic requirement: %v", err)
 	}
@@ -294,15 +313,18 @@ func TestRequireOneCassandra(t *testing.T) {
 	if err := session.Query("SELECT val FROM " + schema + ".clustered WHERE tenant=1 AND id=2").Scan(&val); !errors.Is(err, gocql.ErrNotFound) {
 		t.Fatalf("guard matched a partition-only value: %v", err)
 	}
+	checkColdWarm(t, ctx, gj, "archives", "before")
 	if res, err := gj.GraphQL(ctx, `mutation {archives(id:1,delete:true){id val}}`, nil, nil); err != nil || !matchResultHas(t, res, `"val":"before"`) {
 		t.Fatalf("soft delete preimage: %v, %v", res, err)
 	}
 	if res, err := gj.GraphQL(ctx, `query {archives(id:1){id}}`, nil, nil); err != nil || !matchResultHas(t, res, `"archives":null`) {
 		t.Fatalf("archived row visibility: %v, %v", res, err)
 	}
+	checkHiddenArchive(t, ctx, gj)
 	if res, err := gj.GraphQL(ctx, `mutation {archives(id:1,restore:true){id val}}`, nil, nil); err != nil || !matchResultHas(t, res, `"val":"before"`) {
 		t.Fatalf("restore: %v, %v", res, err)
 	}
+	checkColdWarm(t, ctx, gj, "archives", "before")
 	if _, err := gj.GraphQL(ctx, `mutation {archives(insert:$data){id}}`, []byte(`{"data":{"id":2,"val":"new archive"}}`), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -335,6 +357,7 @@ func TestRequireOneClickHouseFailsClosed(t *testing.T) {
 	exec("INSERT INTO " + table + " VALUES(1,'only'),(2,'both'),(2,'both')")
 	ctx := context.WithValue(t.Context(), core.UserIDKey, "alice")
 	gj := newMatchEngine(t, "clickhouse", sql.OpenDB(clickhousedriver.NewConnector(db, schema)))
+	checkColdWarm(t, ctx, gj, "items", "only")
 	verifySync := checkNativeFeatureRead(t, ctx, gj)
 	for _, value := range []string{"none", "only", "both"} {
 		query := "mutation { items(require:{val:{eq:$val}},where:{val:{eq:$val}},update:{val:\"never\"}){id val} }"

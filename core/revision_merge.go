@@ -31,63 +31,9 @@ func (g *GraphJin) MergeRow(ctx context.Context, selection string, vars json.Raw
 	if err != nil {
 		return nil, err
 	}
-	policy, ok := s.getTargetDBCtx().qcodeCompiler.RevisionPolicy(root.Ti.Schema, root.Ti.Name)
-	if !ok || len(policy.HistoryColumns) == 0 || base == "" {
-		return nil, ErrRevisionHistoryUnavailable
-	}
-	var changes map[string]json.RawMessage
-	if err := json.Unmarshal(patch, &changes); err != nil || len(changes) == 0 {
-		return nil, errors.New("merge needs a nonempty object patch")
-	}
-	watched := make(map[string]bool, len(changes))
-	for name := range changes {
-		watched[name] = true
-	}
-	for _, group := range atomicGroups {
-		if slices.ContainsFunc(group, func(name string) bool { _, changed := changes[name]; return changed }) {
-			for _, name := range group {
-				watched[name] = true
-			}
-		}
-	}
-	for name := range watched {
-		if !slices.Contains(policy.HistoryColumns, name) || !slices.ContainsFunc(root.Fields, func(f qcode.Field) bool {
-			return f.Col.Name == name && f.FieldName == name && f.SkipRender == qcode.SkipTypeNone && f.FieldFilter.Exp == nil
-		}) {
-			return nil, fmt.Errorf("merge field %s must be selected and recorded in revision history", name)
-		}
-	}
-	if err := s.execute(WithoutDataCache(ctx)); err != nil {
+	seen, err := s.mergeRevision(ctx, root, base, patch, atomicGroups)
+	if err != nil {
 		return nil, err
-	}
-	var response map[string]map[string]json.RawMessage
-	if err := json.Unmarshal(s.data, &response); err != nil {
-		return nil, err
-	}
-	current := response[root.FieldName]
-	var seen string
-	if err := json.Unmarshal(current[policy.Column], &seen); err != nil || seen == "" {
-		return nil, errors.New("merge needs the current revision field in the row selection")
-	}
-	if seen != base {
-		snapshot, err := g.ReadRowRevision(ctx, selection, vars, rc, base)
-		if err != nil {
-			return nil, err
-		}
-		var previous map[string]json.RawMessage
-		if err := json.Unmarshal(snapshot.After, &previous); err != nil {
-			return nil, err
-		}
-		conflicts := []string{}
-		for name := range watched {
-			if !sameRevisionValue(current[name], previous[name]) {
-				conflicts = append(conflicts, name)
-			}
-		}
-		if len(conflicts) != 0 {
-			slices.Sort(conflicts)
-			return nil, &MergeConflict{Fields: conflicts}
-		}
 	}
 	// The final edit uses the ordinary revision compare-and-set. A writer
 	// that committed while we read history cannot have its changes replaced.
@@ -113,6 +59,84 @@ func (g *GraphJin) MergeRow(ctx context.Context, selection string, vars json.Raw
 		return nil, err
 	}
 	return g.Execute(ctx, graph.NewDocument(&op), bound, rc)
+}
+
+// Both public APIs use the same comparison. Only a successful comparison
+// supplies the token for the final conditional update.
+func (s *gstate) mergeRevision(ctx context.Context, root qcode.Select, base string, patch json.RawMessage, atomicGroups [][]string) (string, error) {
+	policy, ok := s.getTargetDBCtx().qcodeCompiler.RevisionPolicy(root.Ti.Schema, root.Ti.Name)
+	if !ok || len(policy.HistoryColumns) == 0 || base == "" {
+		return "", ErrRevisionHistoryUnavailable
+	}
+	var changes map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &changes); err != nil || len(changes) == 0 {
+		return "", errors.New("merge needs a nonempty object patch")
+	}
+	watched := make(map[string]bool, len(changes))
+	for name := range changes {
+		watched[name] = true
+	}
+	for _, group := range atomicGroups {
+		if slices.ContainsFunc(group, func(name string) bool { _, changed := changes[name]; return changed }) {
+			for _, name := range group {
+				watched[name] = true
+			}
+		}
+	}
+	selected := func(name string) bool {
+		found := false
+		for _, field := range root.Fields {
+			if field.FieldName != name {
+				continue
+			}
+			if found || field.Type != qcode.FieldTypeCol || field.Col.Name != name || field.SkipRender != qcode.SkipTypeNone || field.FieldFilter.Exp != nil {
+				return false
+			}
+			found = true
+		}
+		return found
+	}
+	if !selected(policy.Column) {
+		return "", errors.New("merge needs the current revision field in the row selection")
+	}
+	for name := range watched {
+		if !slices.Contains(policy.HistoryColumns, name) || !selected(name) {
+			return "", fmt.Errorf("merge field %s must be selected and recorded in revision history", name)
+		}
+	}
+	if err := s.execute(WithoutDataCache(ctx)); err != nil {
+		return "", err
+	}
+	var response map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(s.data, &response); err != nil {
+		return "", err
+	}
+	current := response[root.FieldName]
+	var seen string
+	if err := json.Unmarshal(current[policy.Column], &seen); err != nil || seen == "" {
+		return "", errors.New("merge needs the current revision field in the row selection")
+	}
+	if seen != base {
+		snapshot, err := s.readRowRevision(ctx, root, base)
+		if err != nil {
+			return "", err
+		}
+		var previous map[string]json.RawMessage
+		if err := json.Unmarshal(snapshot.After, &previous); err != nil {
+			return "", err
+		}
+		conflicts := []string{}
+		for name := range watched {
+			if !sameRevisionValue(current[name], previous[name]) {
+				conflicts = append(conflicts, name)
+			}
+		}
+		if len(conflicts) != 0 {
+			slices.Sort(conflicts)
+			return "", &MergeConflict{Fields: conflicts}
+		}
+	}
+	return seen, nil
 }
 
 func reserveMergeVar(vars map[string]json.RawMessage, name string) string {

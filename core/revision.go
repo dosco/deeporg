@@ -186,7 +186,7 @@ func revisionAccountScope(ctx context.Context) (string, error) {
 }
 
 func (s *gstate) executeRevision(ctx context.Context) error {
-	if err := s.validateAndUpdateVars(ctx); err != nil {
+	if err := s.validateDatabaseInputs(s.qcode()); err != nil {
 		return err
 	}
 	qc := s.qcode()

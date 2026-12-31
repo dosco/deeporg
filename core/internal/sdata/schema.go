@@ -294,7 +294,7 @@ func (s *DBSchema) addColumnRels(t DBTable) error {
 			continue
 		}
 
-		if c.FKeySchema == "" {
+		if c.FKeySchema == "" && c.FKeyDatabase == "" {
 			c.FKeySchema = t.Schema
 		}
 

@@ -34,7 +34,7 @@ mutation UndoEdit($id: ID!, $seen: String!) {
 
 Undo is a new conditional update. It restores the recorded fields and issues a fresh token. It requires the current write permissions, the same account scope and history configuration, and the revision produced by the change being undone. A stale revision, a missing row, or a row excluded by the write filter produces `core.ErrRevisionConflict` and the GraphQL error code `PRECONDITION_FAILED`. A database or history failure returns its own error.
 
-The Go fluent builder provides `ByID(...).IfRevision(...).Update(...)` and `ByID(...).Undo(...)`. Embedding applications can use `ReadRowRevision` for authorized snapshots and `MergeRow` to apply a nonoverlapping edit. [Core data features](DATA_FEATURES.md)
+The Go fluent builder provides `ByID(...).IfRevision(...).Update(...)` and `ByID(...).Undo(...)`. For a snapshot, use `query @history(revision: $seen)` or `History(seen)`. To apply a nonoverlapping edit, use `mutation @merge(base: $seen)` or `MergeFrom(seen)`. Embeddings can also use `ReadRowRevision` and `MergeRow` directly. [Core data features](DATA_FEATURES.md)
 
 ## Preparing a source
 
@@ -71,6 +71,12 @@ Use the target database's timestamp and string types. Startup checks the history
 
 History kept in a document or row grows with the number of edits to that row. The database's document or value size limit bounds how much history it can hold.
 
+## Reading history under load
+
+On MySQL and MariaDB, GraphJin checks visibility and selects the requested history inside one read-only InnoDB transaction at `REPEATABLE READ`. Both reads see a consistent snapshot, even while a writer holds uncommitted history changes. A merge still checks the current token at write time. Reviewed writes retain their serializable transaction. [MySQL isolation levels](https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html) [MariaDB transaction isolation](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)
+
+The [data feature stress test](DATA_FEATURES.md#stress-testing-data-features) checks for contention during history reads and verifies that an open writer cannot expose its uncommitted snapshot.
+
 ## Execution boundaries
 
 This slice covers the public GraphQL path for updates by complete primary key. A protected table accepts a single update or undo per mutation. History-enabled updates may change fields in the history policy. The engine rejects assignments to key and revision columns, bulk updates, nested writes, and operations that mix sources. Removing a field from the history policy, adding another one, or changing its recorded type prevents restoration from the old shape. Clearing `HistoryColumns` enables revision checks alone. BigQuery JSON patches can assign arrays of non-null scalar elements. Wide-column update policies can compare scalar fields for equality with the required row key. Cassandra records assigned values using their CQL JSON input representation and reads the prior values from the database.
@@ -84,6 +90,8 @@ With Redis, a mutation during a cache fill can cause that fill to be discarded, 
 Core marks the start of each source read using `CacheFillStarter.BeginCacheFill`. Applications that populate the Redis provider directly can pass the returned context to `Set`. Without that marker, the provider can skip the first fill after it learns of a write from another replica.
 
 ## Reproducing the contract tests
+
+Run `./scripts/test-data-stress.sh` for the [disposable driver and cross-source matrix](DATA_FEATURES.md#all-mutation-drivers-and-all-66-pairs) with memory and Redis. For individual contracts or other MongoDB topologies, use the settings below.
 
 `go test -race ./tests/revision` runs the SQLite contract with the memory cache. Set `GJ_REVISION_DB` and `GJ_REVISION_DSN` for a disposable PostgreSQL, MySQL, MariaDB, SQL Server or Oracle schema. Set `GJ_REVISION_DB=snowflake` or `bigquery` for the strict DuckDB-backed simulators. The Snowflake simulator serializes writers and lets other sessions read committed data. The BigQuery simulator implements the transaction scripting statements used by this feature. The `redshift` test exercises the legacy simulator. The native Redshift connector and Databricks are read-only.
 

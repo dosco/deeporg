@@ -138,14 +138,15 @@ type Select struct {
 	Schema   string
 	// Database is the target database for this select (multi-database support).
 	// Empty string means the default database.
-	Database   string
-	Fields     []Field
-	BCols      []Column
-	IArgs      []Arg
-	Where      Filter
-	OrderBy    []OrderBy
-	DistinctOn []sdata.DBColumn
-	GroupCols  bool
+	Database     string
+	DatabaseJoin *DatabaseJoin
+	Fields       []Field
+	BCols        []Column
+	IArgs        []Arg
+	Where        Filter
+	OrderBy      []OrderBy
+	DistinctOn   []sdata.DBColumn
+	GroupCols    bool
 	// GlobalAgg collapses a selection of only aggregates to one row.
 	// The SQL compiler omits grouping columns and row-level cache keys.
 	GlobalAgg bool
@@ -692,12 +693,12 @@ func qualifiedGraphQLRootError(query []byte, parseErr error) error {
 	return fmt.Errorf("invalid GraphQL root %q: %s", qualified, message)
 }
 
-// checkDuplicateSelections refuses two sibling selections of a table or
+// CheckDuplicateSelections refuses two sibling selections of a table or
 // relationship that share a response name. A result is a JSON object, so both
 // cannot be returned under one key: the key was written twice and a reader
 // kept only one, so a query for a table's aggregate and one of its rows lost
 // the row without a word. Columns selected twice are harmless and allowed.
-func checkDuplicateSelections(op *graph.Operation) error {
+func CheckDuplicateSelections(op *graph.Operation) error {
 	type key struct {
 		parent int32
 		name   string
@@ -737,7 +738,7 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		return err
 	}
 
-	if err := checkDuplicateSelections(op); err != nil {
+	if err := CheckDuplicateSelections(op); err != nil {
 		return err
 	}
 
@@ -803,22 +804,6 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 			return err
 		}
 
-		if parentID != -1 && int(parentID) < len(qc.Selects) && qc.Selects[parentID].SkipRender == SkipTypeDatabaseJoin {
-			psel := &qc.Selects[parentID]
-			psel.Children = append(psel.Children, sel.ID)
-			sel.SkipRender = SkipTypeDatabaseJoin
-			if field.Alias != "" {
-				sel.SourceName = field.Name
-			}
-			sel.Database = psel.Database
-			sel.Table = name
-			sel.Ti = sdata.DBTable{Name: name, Database: psel.Database}
-			co.compileDatabaseJoinPassthroughFields(st, op, sel, field)
-			qc.Selects = append(qc.Selects, s1)
-			id++
-			continue
-		}
-
 		if err := co.addRelInfo(name, op, qc, sel, field, role); err != nil {
 			return err
 		}
@@ -831,6 +816,15 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		tr, err := co.setSelectorRoleConfig(role, name, qc, sel)
 		if err != nil {
 			return err
+		}
+
+		if sel.Rel.Type == sdata.RelDatabaseJoin {
+			if err := co.compileDatabaseJoin(qc, op, sel, field); err != nil {
+				return err
+			}
+			qc.Selects = append(qc.Selects, s1)
+			id++
+			continue
 		}
 
 		if err := co.compileSelectArgs(qc, sel, field.Args, role); err != nil {
@@ -1093,6 +1087,9 @@ func (co *Compiler) addRelInfo(
 
 	// Unqualified lookups can use the only match in another schema.
 	// An explicit @schema must never silently retarget a query or write.
+	if sel.Database != "" && sel.Ti.Database != "" && sel.Database != sel.Ti.Database {
+		return fmt.Errorf("table %q is unavailable on the requested database", name)
+	}
 	if sel.Schema != "" && sel.Ti.Schema != sel.Schema {
 		return co.tableNotFoundError(role, name, co.s.TableNotFound(schema, co.trimSingularSuffix(name)))
 	}

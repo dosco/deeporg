@@ -52,7 +52,7 @@ func (co *Compiler) compileSelectorDirectives(qc *QCode,
 			err = co.compileDirectiveSchema(sel, d)
 
 		case "database":
-			err = co.compileDirectiveDatabase(sel, d)
+			sel.Database, err = DatabaseDirective(dirs)
 
 		case "notRelated", "not_related":
 			err = co.compileDirectiveNotRelated(sel, d)
@@ -117,13 +117,24 @@ func (co *Compiler) compileDirectiveSchema(sel *Select, d graph.Directive) (err 
 	return
 }
 
-func (co *Compiler) compileDirectiveDatabase(sel *Select, d graph.Directive) (err error) {
-	arg, err := getArg(d.Args, "name", graph.NodeStr)
-	if err != nil {
-		return
+// DatabaseDirective is shared by routing and selection compilation. The
+// target must be known before the operation is split or prepared.
+func DatabaseDirective(dirs []graph.Directive) (string, error) {
+	var name string
+	for _, d := range dirs {
+		if d.Name != "database" {
+			continue
+		}
+		if name != "" || len(d.Args) != 1 {
+			return "", fmt.Errorf("@database expects one literal name and may appear only once")
+		}
+		arg, err := getArg(d.Args, "name", graph.NodeStr)
+		if err != nil {
+			return "", fmt.Errorf("@database: %w", err)
+		}
+		name = arg.Val.Val
 	}
-	sel.Database = arg.Val.Val
-	return
+	return name, nil
 }
 
 func (co *Compiler) compileDirectiveAddRemove(

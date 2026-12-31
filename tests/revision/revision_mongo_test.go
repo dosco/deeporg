@@ -138,6 +138,7 @@ func mongoContract(t *testing.T, uri string, standalone bool) {
 	if err != nil || !strings.Contains(string(history.After), "win") || history.Previous != "start" {
 		t.Fatalf("MongoDB history: %+v, %v", history, err)
 	}
+	checkRevisionDirectives(t, ctx, a, "items", first, "start")
 	if _, err := a.MergeRow(ctx, selection, nil, nil, history.Previous, []byte(`{"val":"stale value"}`)); !errors.Is(err, core.ErrRevisionConflict) {
 		t.Fatalf("MongoDB stale merge: %v", err)
 	}

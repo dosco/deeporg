@@ -117,6 +117,26 @@ func (r *Resolver) resolveRead(ctx context.Context, node *Node) ([]byte, error) 
 	return marshalRoot(node, rows)
 }
 
+// Project after grouping by the physical join key. Read all values before
+// assigning aliases so selecting a column twice or swapping names is safe.
+func projectOutputs(node *Node, rows []map[string]any) {
+	if len(node.Outputs) == 0 {
+		return
+	}
+	values := make(map[string]any, len(node.Outputs))
+	for _, row := range rows {
+		for alias, col := range node.Outputs {
+			values[alias] = row[col]
+		}
+		for _, col := range node.Outputs {
+			delete(row, col)
+		}
+		for alias, v := range values {
+			row[alias] = v
+		}
+	}
+}
+
 func marshalRoot(node *Node, rows []map[string]any) ([]byte, error) {
 	var data any
 	if node.Singular {
@@ -130,6 +150,7 @@ func marshalRoot(node *Node, rows []map[string]any) ([]byte, error) {
 	if node.Keyset != nil && len(rows) > 0 {
 		out[node.FieldName+"_cursor"] = encodeCursor(node.Keyset, rows[len(rows)-1])
 	}
+	projectOutputs(node, rows)
 	return json.Marshal(out)
 }
 
@@ -226,6 +247,7 @@ func (r *Resolver) attachChild(ctx context.Context, child *Node, parentRows []ma
 		k := fmt.Sprint(cr[child.Rel.ChildCol])
 		groups[k] = append(groups[k], cr)
 	}
+	projectOutputs(child, childRows)
 
 	for _, pr := range parentRows {
 		v, ok := pr[child.Rel.ParentCol]

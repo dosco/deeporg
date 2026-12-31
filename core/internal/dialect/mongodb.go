@@ -747,8 +747,8 @@ func (d *MongoDBDialect) RenderMutateToRecordSet(ctx Context, m *qcode.Mutate, n
 	renderRoot()
 }
 
-func (d *MongoDBDialect) RenderSetSessionVar(ctx Context, name, value string) bool {
-	return false
+func (d *MongoDBDialect) SessionUserIDSQL() string {
+	return ""
 }
 
 func (d *MongoDBDialect) RenderLinearInsert(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn)) {
@@ -2639,7 +2639,7 @@ func (d *MongoDBDialect) renderLookupStageWithQC(ctx Context, parent, child *qco
 			if f.Type == qcode.FieldTypeFunc {
 				continue
 			}
-			if f.FieldName == "id" || f.Col.Name == "id" {
+			if f.FieldName == "id" {
 				// Only count as "has id" if it will be rendered normally
 				if f.SkipRender != qcode.SkipTypeDrop &&
 					f.SkipRender != qcode.SkipTypeNulled &&
@@ -3304,7 +3304,7 @@ func (d *MongoDBDialect) renderProjectStageWithChildren(ctx Context, sel *qcode.
 	// Check if id field is requested AND not dropped/nulled/conditional
 	hasIdField := false
 	for _, f := range sel.Fields {
-		if f.Type != qcode.FieldTypeFunc && f.Col.Name == "id" {
+		if f.Type != qcode.FieldTypeFunc && f.FieldName == "id" {
 			// Only count as "has id" if it will be rendered normally
 			if f.SkipRender != qcode.SkipTypeDrop &&
 				f.SkipRender != qcode.SkipTypeNulled &&
@@ -3340,12 +3340,8 @@ func (d *MongoDBDialect) renderProjectStageWithChildren(ctx Context, sel *qcode.
 			sourceCol = "_id"
 		}
 
-		// Output field name - use FieldName for remote ID fields (prefixed with __)
-		// Remote ID fields have FieldName like "__payments_stripe_id" but Col.Name is "stripe_id"
-		outputName := f.Col.Name
-		if strings.HasPrefix(f.FieldName, "__") {
-			outputName = f.FieldName
-		}
+		// Output names include user aliases and hidden cross-source join keys.
+		outputName := f.FieldName
 		if outputName == "id" {
 			outputName = "_id"
 		}
@@ -3380,7 +3376,9 @@ func (d *MongoDBDialect) renderProjectStageWithChildren(ctx Context, sel *qcode.
 		// Track which columns are already projected
 		projectedCols := make(map[string]bool)
 		for _, f := range sel.Fields {
-			projectedCols[f.Col.Name] = true
+			if f.FieldName == f.Col.Name && f.SkipRender == qcode.SkipTypeNone && f.FieldFilter.Exp == nil {
+				projectedCols[f.Col.Name] = true
+			}
 		}
 
 		for _, ob := range sel.OrderBy {

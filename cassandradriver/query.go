@@ -43,6 +43,8 @@ type Node struct {
 	Table    string   `json:"table"`
 	Columns  []string `json:"columns"`
 
+	Outputs map[string]string `json:"outputs,omitempty"`
+
 	Filters  []Filter  `json:"filters,omitempty"` // implicit AND across entries
 	OrderBy  []OrderBy `json:"order_by,omitempty"`
 	Limit    int       `json:"limit,omitempty"`

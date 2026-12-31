@@ -136,6 +136,12 @@ func TestCoreDataFeaturesSQL(t *testing.T) {
 	if err != nil || !closed.Visible || closed.Update {
 		t.Fatalf("guarded job permission %+v: %v", closed, err)
 	}
+	for _, id := range []int{1, 2} {
+		got, err := gql.From("feature_jobs").Database("app").ByID(id).Select("id", "phase").Permissions().Fresh().Run(ctx, gj)
+		if err != nil || got.CacheHit() || got.Extensions == nil || got.Extensions.Permissions == nil || got.Extensions.Permissions.Update != (id == 1) {
+			t.Fatalf("row permission %d %+v %v", id, got, err)
+		}
+	}
 	const blocked = `mutation {feature_jobs(require:{phase:{eq:"closed"}},id:2,update:{note:"never"}){id}}`
 	if _, err := gj.GraphQL(ctx, blocked, nil, nil); !errors.Is(err, core.ErrMatchCount) {
 		t.Fatalf("table guard: %v", err)
@@ -249,9 +255,28 @@ func TestCoreDataFeaturesSQL(t *testing.T) {
 	if err != nil || !strings.Contains(string(start.After), "old title") {
 		t.Fatalf("revision %+v: %v", start, err)
 	}
-	merged, err := gj.MergeRow(ctx, revisionRead, nil, nil, "start", []byte(`{"note":"merged"}`))
+	row := gql.From("feature_revisions").ByID(1).Select("id", "title", "note", "revision")
+	view, err := row.History("start").Run(ctx, gj)
+	if err != nil || view.Extensions == nil || view.Extensions.History == nil || !strings.Contains(string(view.Extensions.History.After), "old title") {
+		t.Fatalf("fluent history %+v %v", view, err)
+	}
+	editNote := row.Update(gql.Values{"note": "merged"})
+	if _, err := editNote.MergeFrom("start", []string{"title", "note"}).Run(ctx, gj); !errors.Is(err, core.ErrRevisionConflict) {
+		t.Fatalf("dependent field merge %v", err)
+	}
+	merged, err := editNote.MergeFrom("start").Run(ctx, gj)
 	if err != nil || !matchResultHas(t, merged, `"title":"new title"`, `"note":"merged"`) {
 		t.Fatalf("merge %+v: %v", merged, err)
+	}
+	const once = `mutation Save @receipt(key:$key) {feature_jobs(id:1,update:{note:"once"},require_one:true){id}}`
+	for _, replay := range []bool{false, true} {
+		res, err := withEvents.GraphQL(ctx, once, []byte(`{"key":"save-job"}`), nil)
+		if err != nil || res.Extensions == nil || res.Extensions.Receipt == nil || res.Extensions.Receipt.Replay != replay {
+			t.Fatalf("receipt replay=%v %+v %v", replay, res, err)
+		}
+	}
+	if out, err := withEvents.ReadMutationEvents(ctx, "app", 5); err != nil || len(out) != 1 {
+		t.Fatalf("duplicate events %+v %v", out, err)
 	}
 }
 
@@ -333,5 +358,24 @@ func TestCoreFeaturesMixedSources(t *testing.T) {
 	var val string
 	if err := pg.QueryRow("SELECT val FROM feature_pg WHERE id=1").Scan(&val); err != nil || val != "changed" {
 		t.Fatalf("preview wrote %q %v", val, err)
+	}
+}
+
+func checkRevisionDirectives(t *testing.T, ctx context.Context, engine *core.GraphJin, table, token, base string) {
+	t.Helper()
+	row := gql.From(table).ByID(1).Select("id", "val", "revision")
+	for _, operation := range []gql.Query{row.History(token).Fresh(), row.MergeFrom(base).Update(gql.Values{"val": "blocked"})} {
+		doc, vars, err := operation.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := engine.GraphQL(ctx, doc.String(), vars, nil)
+		if doc.IsQuery() {
+			if err != nil || res.Extensions == nil || res.Extensions.History == nil || res.Extensions.History.Previous != base || res.CacheHit() || res.CacheControl() != "private, no-store" {
+				t.Fatalf("revision query %s %+v %v", doc, res, err)
+			}
+		} else if !errors.Is(err, core.ErrRevisionConflict) {
+			t.Fatalf("merge should detect overlapping changes %s %v", doc, err)
+		}
 	}
 }

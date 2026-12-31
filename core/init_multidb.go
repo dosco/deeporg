@@ -213,7 +213,7 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	}
 
 	// Ensure conf.Tables has entries for all discovered tables in this database.
-	// Without this, groupRootsByDatabase cannot route queries/mutations to
+	// Without this, rootDatabase cannot route queries/mutations to
 	// non-default databases because it only checks conf.Tables.
 	// This runs on both init and Reload(), so dynamic config changes are covered.
 	gj.ensureDiscoveredTablesInConfig(ctx)
@@ -520,7 +520,7 @@ func (gj *graphjinEngine) expandSchemaTables(ctx *dbContext) (*Config, error) {
 
 // ensureDiscoveredTablesInConfig adds minimal conf.Tables entries for tables
 // discovered in a database's schema that don't already have config entries.
-// This ensures groupRootsByDatabase can route queries/mutations to the correct
+// This ensures rootDatabase can route queries/mutations to the correct
 // database even when the user hasn't explicitly configured every table.
 func (gj *graphjinEngine) ensureDiscoveredTablesInConfig(ctx *dbContext) {
 	if ctx.dbinfo == nil || len(ctx.dbinfo.Tables) == 0 {
@@ -546,7 +546,7 @@ func (gj *graphjinEngine) ensureDiscoveredTablesInConfig(ctx *dbContext) {
 		}
 		seen[key] = struct{}{}
 
-		// Add a minimal config entry so groupRootsByDatabase can find it
+		// Add a minimal config entry so rootDatabase can find it
 		gj.conf.Tables = append(gj.conf.Tables, Table{
 			Name:     dt.Name,
 			Schema:   dt.Schema,

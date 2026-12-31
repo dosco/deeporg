@@ -57,6 +57,44 @@ func TestReadAndMergeRowRevisions(t *testing.T) {
 	if _, err := g.ReadRowRevision(context.WithValue(ctx, UserIDKey, "bob"), read, vars, nil, first); !errors.Is(err, ErrRevisionHistoryUnavailable) {
 		t.Fatalf("unreadable row history: %v", err)
 	}
+	const view = `query History @history(revision:$token) @permissions {items(id:1){id title revision}}`
+	doc, err := ParseDocument(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := g.Prepare(ctx, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, caller := range []context.Context{ctx, other, context.WithValue(ctx, UserIDKey, "bob"), ctx} {
+		res, err := plan.Run(caller, []byte(`{"token":"start"}`), nil)
+		if caller != ctx {
+			if !errors.Is(err, ErrRevisionHistoryUnavailable) || res.Extensions != nil || len(res.Data) != 0 {
+				t.Fatalf("leaked history %+v %v", res, err)
+			}
+			continue
+		}
+		if err != nil || res.Extensions == nil || res.Extensions.History == nil || res.Extensions.Permissions == nil || !strings.Contains(string(res.Data), "new title") || !strings.Contains(string(res.Extensions.History.After), "old title") || strings.Contains(string(res.Extensions.History.After), "note") {
+			t.Fatalf("history projection %+v %v", res, err)
+		}
+	}
+	if _, err := g.GraphQL(ctx, `mutation Edit @merge(base:"start") {items(id:1,update:{note:"blocked"}){note revision:title}}`, nil, nil); err == nil || !strings.Contains(err.Error(), "revision field") {
+		t.Fatalf("accepted fake revision field %v", err)
+	}
+	const grouped = `mutation Edit @merge(base:"start",groups:[["title","note"]]) {items(id:1,update:{note:"blocked"}){id title note revision}}`
+	for _, explain := range []func() (*QueryExplanation, error){
+		func() (*QueryExplanation, error) { return g.ExplainQuery(grouped, nil, "user") },
+		func() (*QueryExplanation, error) { return g.ExplainQueryForDatabase("app", grouped, nil, "user") },
+	} {
+		info, err := explain()
+		if err != nil || info == nil || len(info.Errors) > 0 {
+			t.Fatalf("explain merge %+v %v", info, err)
+		}
+	}
+	rejected, err := g.GraphQL(ctx, grouped, nil, nil)
+	if !errors.Is(err, ErrRevisionConflict) || len(rejected.Errors) != 1 || rejected.Errors[0].Extensions["code"] != "PRECONDITION_FAILED" || rejected.Errors[0].Extensions["fields"] == nil {
+		t.Fatalf("grouped merge %+v %v", rejected, err)
+	}
 	var conflict *MergeConflict
 	if _, err := g.MergeRow(ctx, read, vars, nil, "start", json.RawMessage(`{"note":"grouped"}`), []string{"note", "title"}); !errors.As(err, &conflict) || len(conflict.Fields) != 1 || conflict.Fields[0] != "title" {
 		t.Fatalf("atomic group conflict %+v %v", conflict, err)
