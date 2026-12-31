@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -284,6 +285,11 @@ func (c *Config) clone() *Config {
 				policy := *table.Revision
 				policy.HistoryColumns = append([]string(nil), policy.HistoryColumns...)
 				out.Tables[i].Revision = &policy
+			}
+			out.Tables[i].Computed = maps.Clone(table.Computed)
+			if table.Temporal != nil {
+				t := *table.Temporal
+				out.Tables[i].Temporal = &t
 			}
 			if table.WritePreconditions != nil {
 				conditions := *table.WritePreconditions
@@ -1791,6 +1797,8 @@ type Table struct {
 	Database           string              `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Database"`
 	ReadOnly           bool                `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
 	Revision           *RevisionPolicy     `mapstructure:"revision" json:"revision,omitempty" yaml:"revision,omitempty"`
+	Computed           map[string]string   `mapstructure:"computed" json:"computed,omitempty" yaml:"computed,omitempty"`
+	Temporal           *TemporalPolicy     `mapstructure:"temporal" json:"temporal,omitempty" yaml:"temporal,omitempty"`
 	WritePreconditions *WritePreconditions `mapstructure:"write_preconditions" json:"write_preconditions,omitempty" yaml:"write_preconditions,omitempty"`
 	SoftDelete         *SoftDeletePolicy   `mapstructure:"soft_delete" json:"soft_delete,omitempty" yaml:"soft_delete,omitempty"`
 	Blocklist          []string

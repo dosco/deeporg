@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
@@ -66,6 +67,8 @@ func TestMutationDriverLoad(t *testing.T) {
 			var memory *serv.MemoryCache
 			for i := range engines {
 				cfg := core.Config{CacheTrackingEnabled: true}
+				var actions []core.Action
+				var machines []core.StateMachine
 				pools := map[string]*sql.DB{}
 				for _, s := range sources {
 					pools[s.kind] = s.pools[i]
@@ -79,7 +82,35 @@ func TestMutationDriverLoad(t *testing.T) {
 							links.Columns = append(links.Columns, core.Column{Name: "to" + target.kind, ForeignKey: target.kind + ":" + target.nodes + ".id"})
 						}
 					}
-					cfg.Tables = append(cfg.Tables, links, core.Table{Name: s.edits, Source: s.kind, Revision: &core.RevisionPolicy{Column: "revision", HistoryColumns: []string{"val"}}})
+					nodes := core.Table{Name: s.nodes, Source: s.kind, Temporal: &core.TemporalPolicy{From: "valid_from", To: "valid_to"}}
+					if hasComputed(s.kind) {
+						nodes.Computed = map[string]string{"next_id": "{add:[id,1]}"}
+					}
+					cfg.Tables = append(cfg.Tables, links, nodes, core.Table{Name: s.edits, Source: s.kind, Revision: &core.RevisionPolicy{Column: "revision", HistoryColumns: []string{"val"}}})
+					action, err := gql.Action("edit"+s.kind, gql.From(s.edits).Database(s.kind).
+						ByID(gql.Param("id")).IfRevision(gql.Param("seen")).
+						Update(gql.Values{"val": "action"}).Returning("id", "revision"), "id", "seen")
+					if err != nil {
+						t.Fatal(err)
+					}
+					actions = append(actions, action)
+					machines = append(machines, core.StateMachine{Source: s.kind, Table: s.nodes, Column: "state", Initial: "new",
+						Transitions: []core.StateTransition{{Name: "finish" + s.kind, From: "new", To: "done"}}})
+					if hasActionChecks(s.kind) {
+						change := gql.From(s.edits).Database(s.kind).ByID(gql.Param("id")).
+							IfRevision(gql.Param("seen")).Update(gql.Values{"val": "checked"}).Returning("id", "revision")
+						check, err := gql.ActionCheck(gql.From(s.edits).Database(s.kind).As("verified").Select("id").
+							Where(gql.Eq("id", gql.Param("id")), gql.Eq("val", gql.Param("expected"))).Limit(1), "verified", true, false)
+						if err != nil {
+							t.Fatal(err)
+						}
+						checked, err := gql.Action("check"+s.kind, gql.ChangeSet(change), "id", "seen", "expected")
+						if err != nil {
+							t.Fatal(err)
+						}
+						checked.Checks = []core.MutationCheck{check}
+						actions = append(actions, checked)
+					}
 				}
 				conf := serv.CachingConfig{TTL: 900}
 				var cache serv.ResponseCache
@@ -98,7 +129,7 @@ func TestMutationDriverLoad(t *testing.T) {
 				if i == 0 || backend == "redis" {
 					t.Cleanup(func() { cache.Close() })
 				}
-				engines[i], err = core.NewGraphJin(&cfg, sources[0].pools[i], core.OptionSetDatabases(pools), core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetResponseCache(cache))
+				engines[i], err = core.NewGraphJin(&cfg, sources[0].pools[i], core.OptionSetDatabases(pools), core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetResponseCache(cache), core.OptionSetActions(actions...), core.OptionSetStateMachines(machines...))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -294,6 +325,157 @@ func stressEdits(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, g
 			}
 		}
 	}
+	// A stale second root must roll back the first root without invalidating
+	// the warm response or advancing its audit token.
+	readRevision := func(id int) record {
+		t.Helper()
+		got, err := decode(plans[1].Run(ctx, gql.Vars{"id": id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	generation.Lock()
+	before := readRevision(1)
+	right := readRevision(2)
+	readRevision(1)
+	leftOp := row.As("leftEdit").ByID(1).IfRevision(before.Revision).Update(gql.Values{"val": "atomic"})
+	rightOp := row.As("rightEdit").ByID(2).IfRevision(right.Revision).Update(gql.Values{"val": "atomic"})
+	stale := row.As("rightEdit").ByID(2).IfRevision("stale").Update(gql.Values{"val": "rejected"})
+	_, err := gql.ChangeSet(leftOp, stale).Run(ctx, engines[0])
+	rollbackHit, rollbackReadErr := read(1, 1, before)
+	generation.Unlock()
+	if s.kind == "cassandra" || s.kind == "clickhouse" {
+		if !errors.Is(err, core.ErrAtomicChangeSetUnavailable) {
+			t.Fatalf("expected unsupported atomic change set: %v", err)
+		}
+	} else {
+		if !errors.Is(err, core.ErrRevisionConflict) {
+			t.Fatalf("expected change set rollback: %v", err)
+		}
+		if rollbackReadErr != nil || !rollbackHit {
+			t.Fatalf("rollback disturbed the warm cache: hit=%t %v", rollbackHit, rollbackReadErr)
+		}
+		generation.Lock()
+		_, err := gql.ChangeSet(leftOp, rightOp).Run(ctx, engines[0])
+		generation.Unlock()
+		if err != nil {
+			t.Fatalf("atomic change set: %v", err)
+		}
+		for _, old := range []record{before, right} {
+			got := readRevision(old.ID)
+			if got.Val != "atomic" || got.Revision == old.Revision {
+				t.Fatalf("cached row after change set: %+v", got)
+			}
+		}
+	}
+
+	final := readRevision(1)
+	contract, err := row.ByID(1).Contract().Run(ctx, engines[1])
+	if err != nil || contract.Extensions == nil || contract.Extensions.Contract == nil ||
+		!contract.Extensions.Contract.RevisionRequired || !contract.Extensions.Contract.Undo {
+		t.Fatalf("revision contract: %+v %v", contract, err)
+	}
+	preview := row.ByID(1).IfRevision(final.Revision).Update(gql.Values{"val": "explain"})
+	plan, err := preview.Explain(ctx, engines[0])
+	if err != nil || len(plan.Roots) != 1 || !plan.Roots[0].Revision {
+		t.Fatalf("revision plan: %+v %v", plan, err)
+	}
+	liveCtx, cancelLive := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelLive()
+	view, err := row.Where(gql.Eq("id", 1)).Limit(1).Live(liveCtx, engines[0], map[string]string{s.edits: "id"}, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := <-view; first.Err != nil || !first.Changes.Reset || len(first.Changes.Roots[s.edits].Upserted) != 1 {
+		t.Fatalf("initial live view %+v", first)
+	}
+	generation.Lock()
+	_, err = gql.Call(ctx, engines[0], "edit"+s.kind, gql.Vars{"id": 1, "seen": final.Revision})
+	generation.Unlock()
+	if err != nil {
+		t.Fatalf("named action: %v", err)
+	}
+	select {
+	case next := <-view:
+		if next.Err != nil || next.Changes.Reset ||
+			len(next.Changes.Roots[s.edits].Upserted) != 1 ||
+			!jsonFieldMatches(next.Changes.Roots[s.edits].Upserted[0], "val", "action") {
+			t.Fatalf("action did not refresh live query: %+v", next)
+		}
+	case <-liveCtx.Done():
+		t.Fatal("action did not notify live query")
+	}
+
+	temporal := gql.From(s.nodes).ByID(1).Select("id").AsOf(10)
+	if hasComputed(s.kind) {
+		temporal = temporal.Select("next_id")
+	}
+	result, err := temporal.Run(ctx, engines[1])
+	if s.kind == "cassandra" {
+		if err == nil || !strings.Contains(err.Error(), "validity intervals") {
+			t.Fatalf("expected explicit temporal limit: %v", err)
+		}
+	} else {
+		var obj map[string]json.RawMessage
+		if err != nil || json.Unmarshal(result.Data, &obj) != nil || !jsonFieldMatches(obj[s.nodes], "id", 1.0) {
+			t.Fatalf("temporal point read: %+v %v", result, err)
+		}
+		if hasComputed(s.kind) && !jsonFieldMatches(obj[s.nodes], "next_id", 2.0) {
+			t.Fatalf("computed result: %s", result.Data)
+		}
+		// The upper bound is exclusive. A plan that silently drops as_of
+		// would also return the expected row in the positive case above.
+		expired, err := gql.From(s.nodes).Where(gql.Eq("id", 1)).Select("id").AsOf(100).Run(ctx, engines[1])
+		var lists map[string][]json.RawMessage
+		if err != nil || json.Unmarshal(expired.Data, &lists) != nil {
+			t.Fatalf("expired interval read: %+v %v", expired, err)
+		}
+		// ClickHouse serializes an empty root list as null. In every case
+		// require the actual root and reject even one matching row.
+		if rows, present := lists[s.nodes]; !present || len(rows) != 0 || rows == nil && s.kind != "clickhouse" {
+			t.Fatalf("unexpected expired interval result: %s", expired.Data)
+		}
+	}
+
+	// State guards and postconditions are exercised after the cache timing
+	// assertions so their writes do not disturb another workload.
+	generation.Lock()
+	defer generation.Unlock()
+	if hasActionChecks(s.kind) {
+		start := readRevision(2)
+		args := gql.Vars{"id": 2, "seen": start.Revision, "expected": "unmet"}
+		if _, err := gql.Call(ctx, engines[0], "check"+s.kind, args); !errors.Is(err, core.ErrMatchCount) {
+			t.Fatalf("failed postcondition: %v", err)
+		}
+		if got := readRevision(2); got != start {
+			t.Fatalf("failed postcondition changed state: %+v", got)
+		}
+		args["expected"] = "checked"
+		if _, err := gql.Call(ctx, engines[0], "check"+s.kind, args); err != nil {
+			t.Fatalf("passed postcondition: %v", err)
+		}
+	}
+	if _, err := gql.From(s.nodes).ByID(1).Update(gql.Values{"state": "done"}).Returning("id").Run(ctx, engines[0]); err == nil {
+		t.Fatal("ordinary mutation bypassed the state machine")
+	}
+	transition := func() error {
+		_, err := gql.Call(ctx, engines[0], "finish"+s.kind, gql.Vars{"id": 1})
+		return err
+	}
+	if err := transition(); s.kind == "clickhouse" {
+		if err == nil || !strings.Contains(err.Error(), "cannot enforce") {
+			t.Fatalf("unsupported transition: %v", err)
+		}
+	} else {
+		if err != nil {
+			t.Fatalf("state transition: %v", err)
+		}
+		if err := transition(); !errors.Is(err, core.ErrMatchCount) {
+			t.Fatalf("repeated transition: %v", err)
+		}
+	}
+
 	t.Logf("%d writes, %d winners, %d/%d hits, %d stale undos rejected", hot*contenders, hot, hits.Load(), reads, hot)
 }
 
@@ -303,6 +485,11 @@ func stressPair(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, ge
   forward:%s(limit:%d){id child:%s{id label:val}}
   reverse:%s(limit:%d){id child:%s{id label:val}}
  }`, a.links, rows, b.nodes, b.links, rows, a.nodes)
+	explained, err := engines[0].GraphQL(ctx, strings.Replace(query, "query Linked", "query Linked @explain", 1), nil, nil)
+	if err != nil || explained.Extensions == nil || explained.Extensions.Plan == nil ||
+		!explained.Extensions.Plan.CrossSource || len(explained.Extensions.Plan.Sources) != 2 || len(explained.Data) != 0 {
+		t.Fatalf("cross-source plan: %+v %v", explained, err)
+	}
 	plan, err := gql.Prepare(ctx, engines[0], query)
 	if err != nil {
 		t.Fatal(err)
@@ -423,15 +610,125 @@ func stressPair(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, ge
 	outcomes(rejected, core.SourceWriteNotRun)
 	read(nil, false, false)
 	write := fmt.Sprintf(`mutation Apply { %s(id:%d,update:$left){id val} %s(id:%d,update:$right){id val} }`, a.nodes, b.index*keys+1, b.nodes, a.index*keys+1)
+	atomic := strings.Replace(write, "mutation Apply", "mutation Apply @atomic", 1)
+	vars := json.RawMessage(`{"left":{"val":"left"},"right":{"val":"right"}}`)
+	if _, err := engines[1].GraphQL(ctx, atomic, vars, nil); err == nil || !strings.Contains(err.Error(), "can only cover one database") {
+		t.Fatalf("atomic cross-source write: %v", err)
+	}
+	read(nil, false, false)
+
+	liveDoc := fmt.Sprintf(`query LivePair {
+		forward:%s(where:{id:{eq:1}}) {id child:%s{id val}}
+		reverse:%s(where:{id:{eq:1}}) {id child:%s{id val}}
+	}`, a.links, b.nodes, b.links, a.nodes)
+	liveCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	live, err := engines[1].LiveQuery(liveCtx, liveDoc, nil, map[string]string{"forward": "id", "reverse": "id"}, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := <-live; first.Err != nil || !first.Changes.Reset {
+		t.Fatalf("cross-source live snapshot: %+v", first)
+	}
+
 	generation.Lock()
-	res, err := engines[1].GraphQL(ctx, write, []byte(`{"left":{"val":"left"},"right":{"val":"right"}}`), nil)
+	res, err := engines[1].GraphQL(ctx, write, vars, nil)
 	generation.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	outcomes(res, core.SourceWriteApplied)
+	seen := make(map[string]bool)
+	for len(seen) != 2 {
+		select {
+		case update, open := <-live:
+			if !open || update.Err != nil || update.Changes.Reset {
+				t.Fatalf("cross-source live update: %+v", update)
+			}
+			for root, delta := range update.Changes.Roots {
+				for _, item := range delta.Upserted {
+					var parent struct{ Child []struct{ Val string } }
+					if json.Unmarshal(item, &parent) != nil || len(parent.Child) != 1 {
+						t.Fatalf("unexpected live row: %s", item)
+					}
+					if parent.Child[0].Val == map[string]string{"forward": "right", "reverse": "left"}[root] {
+						seen[root] = true
+					}
+				}
+			}
+		case <-liveCtx.Done():
+			t.Fatalf("cross-source live changes only arrived from %v", seen)
+		}
+	}
+	cancel()
+
 	// A worker must neither serve stale data nor repopulate the shared cache.
 	read(nil, false, true)
 	read(fresh, false, true)
 	checkCache(true)
+	stressRecovery(t, ctx, engines, generation, a, b, keys)
+}
+
+func stressRecovery(t *testing.T, ctx context.Context, engines [2]*core.GraphJin, generation *sync.RWMutex, a, b loadSource, keys int) {
+	t.Helper()
+	left := gql.From(a.nodes).Database(a.kind).As("left").ByID(b.index*keys+2).
+		RequireOne().Update(gql.Values{"val": "recovered"}).Returning("id", "val")
+	rightRow := gql.From(b.nodes).Database(b.kind).As("right").ByID(a.index*keys + 2)
+	right := rightRow.Require(gql.Eq("val", "ready")).
+		Update(gql.Values{"val": "recovered"}).Returning("id", "val")
+	op := gql.Roots(left, right).Recoverable(a.kind, "matrix:"+a.kind+":"+b.kind)
+	generation.Lock()
+	defer generation.Unlock()
+	run := func(e *core.GraphJin) (*core.Result, error) { return op.Run(ctx, e) }
+	first, err := run(engines[0])
+	unsupported := func(s loadSource) bool { return s.kind == "cassandra" || s.kind == "clickhouse" }
+	if unsupported(a) || unsupported(b) {
+		if !errors.Is(err, core.ErrIdempotencyUnavailable) {
+			t.Fatalf("recovery must fail before dispatch: %v", err)
+		}
+		return
+	}
+	if !errors.Is(err, core.ErrMatchCount) || first.Extensions == nil || len(first.Extensions.ChangeSetWrites) != 2 ||
+		first.Extensions.ChangeSetWrites[0].Status != core.SourceWriteApplied || first.Extensions.ChangeSetWrites[1].Status != core.SourceWriteNotRun {
+		t.Fatalf("interrupted change set: %+v %v", first, err)
+	}
+	if _, err := rightRow.Update(gql.Values{"val": "ready"}).Returning("id").Run(ctx, engines[1]); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := run(engines[1])
+	if err != nil || resumed.Extensions == nil || len(resumed.Extensions.ChangeSetWrites) != 2 ||
+		!resumed.Extensions.ChangeSetWrites[0].Replay || resumed.Extensions.ChangeSetWrites[1].Replay ||
+		resumed.Extensions.ChangeSetWrites[1].Status != core.SourceWriteApplied {
+		t.Fatalf("resume change set: %+v %v", resumed, err)
+	}
+	replay, err := run(engines[0])
+	if err != nil || replay.Extensions == nil || len(replay.Extensions.ChangeSetWrites) != 2 ||
+		!replay.Extensions.ChangeSetWrites[0].Replay || !replay.Extensions.ChangeSetWrites[1].Replay ||
+		string(replay.Data) != "{}" {
+		t.Fatalf("completed replay: %+v %v", replay, err)
+	}
+	other := rightRow.Require(gql.Eq("val", "ready")).
+		Update(gql.Values{"val": "changed"}).Returning("id", "val")
+	conflict := gql.Roots(left, other).Recoverable(a.kind, "matrix:"+a.kind+":"+b.kind)
+	if _, err := conflict.Run(ctx, engines[1]); !errors.Is(err, core.ErrIdempotencyConflict) {
+		t.Fatalf("changed inputs reused a recovery key: %v", err)
+	}
+}
+
+func jsonFieldMatches(raw json.RawMessage, field string, want any) bool {
+	var obj map[string]any
+	return json.Unmarshal(raw, &obj) == nil && obj[field] == want
+}
+
+func hasComputed(kind string) bool {
+	return kind != "cassandra" && kind != "mongodb" && kind != "clickhouse"
+}
+
+func hasActionChecks(kind string) bool {
+	switch kind {
+	case "sqlite", "postgres", "mysql", "mariadb", "mssql", "oracle":
+		return true
+	default:
+		return false
+	}
 }

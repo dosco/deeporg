@@ -73,6 +73,9 @@ type dbContext struct {
 type graphjinEngine struct {
 	conf                       *Config
 	mutationEventSources       map[string]bool
+	actions                    map[string]registeredAction
+	stateMachines              map[stateTarget]registeredStateMachine
+	liveQueries                liveQueries
 	catalogConf                *Config
 	log                        *_log.Logger
 	schemaCache                SchemaCache
@@ -285,6 +288,7 @@ func (g *GraphJin) InvalidateCacheRefs(ctx context.Context, refs []RowRef) error
 	if err != nil {
 		return err
 	}
+	gj.liveQueries.invalidate(refs)
 	if gj.responseCache == nil || len(refs) == 0 {
 		return nil
 	}
@@ -388,6 +392,10 @@ func (g *GraphJin) newGraphJin(conf *Config,
 
 	// Phase 4: Finalize schemas and compilers for all databases
 	if err = gj.finalizeAllDatabases(); err != nil {
+		return
+	}
+
+	if err = gj.validateStateMachines(); err != nil {
 		return
 	}
 
@@ -681,9 +689,12 @@ type SourceWriteOutcome struct {
 }
 
 type ResultExtensions struct {
-	Permissions *RowPermissions  `json:"permissions,omitempty"`
-	History     *RowRevision     `json:"history,omitempty"`
-	Receipt     *MutationReceipt `json:"receipt,omitempty"`
+	ChangeSetWrites []ChangeSetWrite `json:"changeSetWrites,omitempty"`
+	Contract        *RowDataContract `json:"contract,omitempty"`
+	Plan            *OperationPlan   `json:"plan,omitempty"`
+	Permissions     *RowPermissions  `json:"permissions,omitempty"`
+	History         *RowRevision     `json:"history,omitempty"`
+	Receipt         *MutationReceipt `json:"receipt,omitempty"`
 	// SourceWrites is available on routed multi-source mutations and is
 	// ordered by source name. Use it even when the mutation returns an error.
 	SourceWrites []SourceWriteOutcome `json:"sourceWrites,omitempty"`
@@ -704,13 +715,14 @@ type Result struct {
 	namingGaps   []namingGapCandidate
 	// qc is the compiled query, kept so Columns can describe the result on
 	// request instead of on every query.
-	qc         *qcode.QCode
-	Vars       json.RawMessage   `json:"-"`
-	Data       json.RawMessage   `json:"data,omitempty"`
-	Hash       [sha256.Size]byte `json:"-"`
-	Errors     []Error           `json:"errors,omitempty"`
-	Validation []qcode.ValidErr  `json:"validation,omitempty"`
-	Extensions *ResultExtensions `json:"extensions,omitempty"`
+	qc              *qcode.QCode
+	mutationTargets []MutationEventTarget
+	Vars            json.RawMessage   `json:"-"`
+	Data            json.RawMessage   `json:"data,omitempty"`
+	Hash            [sha256.Size]byte `json:"-"`
+	Errors          []Error           `json:"errors,omitempty"`
+	Validation      []qcode.ValidErr  `json:"validation,omitempty"`
+	Extensions      *ResultExtensions `json:"extensions,omitempty"`
 }
 
 // RequestConfig is used to pass request specific config values to the GraphQL and Subscribe functions. Dynamic variables can be set here.
@@ -981,6 +993,9 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 		h.Write(resp.res.Hash[:])
 		h.Write(metadata)
 		h.Sum(resp.res.Hash[:0])
+	}
+	if err != nil && s.dataExtensions != nil && len(s.dataExtensions.ChangeSetWrites) != 0 {
+		resp.res.Extensions = &ResultExtensions{ChangeSetWrites: s.dataExtensions.ChangeSetWrites}
 	}
 	if len(s.sourceWrites) != 0 {
 		if resp.res.Extensions == nil {

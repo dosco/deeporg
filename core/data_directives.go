@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
@@ -16,8 +18,9 @@ import (
 // These directives control execution of the entire request. Extract them once,
 // before partitioning roots. The compiler still sees every ordinary directive.
 type dataDirectives struct {
-	fresh, permissions              bool
-	history, receipt, merge, groups *graph.Node
+	fresh, permissions, atomic, action, contract, explain, budget bool
+	maxRoots, timeoutMS                                           int
+	history, receipt, merge, groups, recover, coordinator         *graph.Node
 }
 
 func (s *gstate) dataDirectives() (d dataDirectives, err error) {
@@ -37,10 +40,26 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		switch dir.Name {
 		case "fresh":
 			duplicate, d.fresh = d.fresh, true
+		case "action":
+			kind = qcode.QTMutation
+			duplicate, d.action = d.action, true
+		case "atomic":
+			kind = qcode.QTMutation
+			duplicate, d.atomic = d.atomic, true
+		case "contract":
+			duplicate, d.contract = d.contract, true
+		case "budget":
+			kind = qcode.GetQType(op.Type)
+			duplicate, d.budget = d.budget, true
+		case "explain":
+			kind = qcode.GetQType(op.Type)
+			duplicate, d.explain = d.explain, true
 		case "permissions":
 			duplicate, d.permissions = d.permissions, true
 		case "history":
 			target, key = &d.history, "revision"
+		case "recover":
+			kind, target, key = qcode.QTMutation, &d.recover, "key"
 		case "receipt":
 			kind, target, key = qcode.QTMutation, &d.receipt, "key"
 		case "merge":
@@ -58,11 +77,28 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 			switch {
 			case target != nil && a.Name == key && *target == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeStr):
 				*target = a.Val
+			case dir.Name == "budget" && a.Val.Type == graph.NodeNum && a.Name == "max_roots" && d.maxRoots == 0:
+				value, err := strconv.Atoi(a.Val.Val)
+				if err != nil || value <= 0 {
+					return d, errors.New("@budget max_roots must be a positive integer")
+				}
+				d.maxRoots = value
+			case dir.Name == "budget" && a.Val.Type == graph.NodeNum && a.Name == "timeout_ms" && d.timeoutMS == 0:
+				value, err := strconv.Atoi(a.Val.Val)
+				if err != nil || value <= 0 || value > 2147483647 {
+					return d, errors.New("@budget timeout_ms must be a positive GraphQL Int")
+				}
+				d.timeoutMS = value
+			case dir.Name == "recover" && a.Name == "coordinator" && d.coordinator == nil && a.Val.Type == graph.NodeStr:
+				d.coordinator = a.Val
 			case dir.Name == "merge" && a.Name == "groups" && d.groups == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeList):
 				d.groups = a.Val
 			default:
 				return d, fmt.Errorf("unexpected or invalid argument %s on @%s", a.Name, dir.Name)
 			}
+		}
+		if dir.Name == "budget" && d.maxRoots == 0 && d.timeoutMS == 0 {
+			return d, errors.New("@budget needs max_roots or timeout_ms")
 		}
 		if target != nil && *target == nil {
 			return d, fmt.Errorf("@%s requires %s", dir.Name, key)
@@ -76,6 +112,18 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 	if local != nil {
 		if d.receipt != nil && d.merge != nil {
 			return d, errors.New("use @receipt and @merge on separate operations")
+		}
+		if d.recover != nil && (d.atomic || d.action || d.merge != nil || d.receipt != nil || d.explain || d.coordinator == nil) {
+			return d, errors.New("@recover requires a literal coordinator and exclusive mutation execution")
+		}
+		if d.explain && (d.action || d.atomic || d.contract || d.history != nil || d.merge != nil || d.receipt != nil || d.permissions) {
+			return d, errors.New("@explain requires an ordinary document")
+		}
+		if d.action && (d.atomic || d.merge != nil || d.receipt != nil) {
+			return d, errors.New("declare mutation directives on the registered action document")
+		}
+		if d.atomic && d.merge != nil {
+			return d, errors.New("@merge requires a single revision update")
 		}
 		s.r.document = local
 	}
@@ -109,11 +157,49 @@ func (s *gstate) runDataOperation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if d.fresh || d.permissions || d.history != nil {
+	if d.maxRoots != 0 {
+		var roots int
+		for _, f := range s.r.document.Fields {
+			if f.ParentID == -1 && f.Type != graph.FieldKeyword {
+				roots++
+			}
+		}
+		if roots > d.maxRoots {
+			return fmt.Errorf("operation has %d roots and exceeds @budget max_roots: %d", roots, d.maxRoots)
+		}
+	}
+	if d.timeoutMS != 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(d.timeoutMS)*time.Millisecond)
+		defer cancel()
+	}
+	if d.recover != nil {
+		key, err := s.dataString(d.recover)
+		if err != nil {
+			return err
+		}
+		coordinator, err := s.dataString(d.coordinator)
+		if err != nil {
+			return err
+		}
+		return s.runRecoverableChangeSet(ctx, key, coordinator)
+	}
+	if d.action {
+		return s.runAction(ctx, d.maxRoots)
+	}
+	if d.explain {
+		plan, err := s.explainOperation(ctx, d.fresh)
+		if err == nil {
+			s.freshRead = true
+			s.dataExtensions = &ResultExtensions{Plan: &plan}
+		}
+		return err
+	}
+	if d.fresh || d.permissions || d.contract || d.history != nil {
 		s.freshRead = true
 		ctx = WithoutDataCache(ctx)
 	}
-	if d.permissions || d.history != nil || d.merge != nil {
+	if d.permissions || d.contract || d.history != nil || d.merge != nil {
 		// The second authorized selection must use stable inputs. Restricted
 		// report reads are only allowed to run the original report plan.
 		if ctx.Value(reportSourceKey{}) != nil {
@@ -123,9 +209,22 @@ func (s *gstate) runDataOperation(ctx context.Context) error {
 			return errors.New("row directives require bound GraphQL variables")
 		}
 	}
-	if d.permissions || d.history != nil {
+	if d.permissions || d.contract || d.history != nil {
 		s.dataExtensions = &ResultExtensions{}
-		if d.permissions {
+		if d.contract {
+			probe, err := newGState(ctx, s.gj, s.r)
+			if err != nil {
+				return err
+			}
+			contract, err := probe.inspectDataContract(ctx)
+			if err != nil {
+				return err
+			}
+			s.dataExtensions.Contract = &contract
+			if d.permissions {
+				s.dataExtensions.Permissions = &contract.Permissions
+			}
+		} else if d.permissions {
 			probe, err := newGState(ctx, s.gj, s.r)
 			if err != nil {
 				return err
@@ -171,6 +270,9 @@ func (s *gstate) runDataOperation(ctx context.Context) error {
 			return err
 		}
 		s.dataExtensions = &ResultExtensions{Receipt: receipt}
+	}
+	if d.atomic {
+		return s.runAtomicChangeSet(ctx)
 	}
 	return s.compileAndExecuteWrapper(ctx)
 }

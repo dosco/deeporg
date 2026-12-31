@@ -67,11 +67,15 @@ func (q Query) buildOperation(rowMutation bool) (core.Document, map[string]json.
 	b.op.Directives = b.directives(op.dirs)
 	b.text.WriteString(" { ")
 	b.selection(q, -1, false)
+	ordered := false
+	for _, directive := range b.op.Directives {
+		ordered = ordered || directive.Name == "atomic" || directive.Name == "recover"
+	}
 	for _, root := range op.roots {
 		if b.err != nil {
 			break
 		}
-		if root.action != q.action {
+		if root.action != q.action && (!ordered || root.action == "" || q.action == "") {
 			b.err = fmt.Errorf("roots must all be reads or use the same mutation action")
 			break
 		}

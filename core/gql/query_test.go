@@ -13,7 +13,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func fixture(t testing.TB) (*core.GraphJin, *sql.DB, context.Context) {
+func fixture(t testing.TB, options ...core.Option) (*core.GraphJin, *sql.DB, context.Context) {
 	t.Helper()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
@@ -31,7 +31,7 @@ INSERT INTO orders VALUES (1,1,'new'),(2,2,'paid');`); err != nil {
 		Name: "main", Kind: "database", Type: "sqlite", Default: true,
 		Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"},
 	}}}
-	g, err := core.NewGraphJin(conf, db)
+	g, err := core.NewGraphJin(conf, db, options...)
 	if err != nil {
 		t.Fatal(err)
 	}

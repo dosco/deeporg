@@ -11,6 +11,9 @@ import (
 func (co *Compiler) isFunction(sel *Select, name string, f graph.Field) (
 	fn Function, isFunc bool, err error,
 ) {
+	if fn, isFunc, err = co.compileComputed(sel, name, f.Args); isFunc || err != nil {
+		return
+	}
 	// New path: any field carrying an `expr:` argument is treated as a
 	// scalar-expression aggregate (`<aggregate>(expr: ...)`) regardless
 	// of the legacy `<fn>_<col>` naming convention. This must be checked

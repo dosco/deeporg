@@ -2,6 +2,8 @@
 
 These features are opt-in on a GraphJin engine or table. Always use the current caller's identity and source permissions for queries and mutations. The database remains responsible for constraints that must also apply to writers outside GraphJin.
 
+See [reusable data operations](DATA_OPERATIONS.md) for actions, change sets, live views and recovery.
+
 ## Choosing a feature
 
 A remote client can send the GraphQL operations below. The Go builder in `github.com/dosco/graphjin/core/v4/gql` produces the same documents. The application supplies database connections, permissions, migrations and any state that needs to survive a request.

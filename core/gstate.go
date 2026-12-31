@@ -698,6 +698,11 @@ func (s *gstate) compileAndAuthorize(c context.Context) (err error) {
 	if err = s.gj.checkRequestSources(c, s.database, s.qcode()); err != nil {
 		return
 	}
+	if db := s.getTargetDBCtx(); db != nil {
+		if err = s.gj.checkStateWrites(c, db.name, s.qcode(), s.vmap); err != nil {
+			return
+		}
+	}
 	// A nested cross-database join also needs another connection. Check the
 	// compiled selection before executing even the parent mutation.
 	if qc := s.qcode(); s.tx() != nil && qc != nil && countDatabaseJoins(qc) != 0 {

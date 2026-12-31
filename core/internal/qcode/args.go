@@ -13,10 +13,18 @@ import (
 
 func (co *Compiler) compileSelectArgs(qc *QCode, sel *Select, args []graph.Arg, role string) (err error) {
 	var requirement *graph.Arg
+	asOf := false
 	for _, a := range args {
 		switch a.Name {
 		case "id":
 			err = co.compileArgID(sel, a)
+
+		case "as_of", "asOf":
+			if asOf {
+				return errors.New("as_of may appear only once per selection")
+			}
+			asOf = true
+			err = co.compileAsOf(qc, sel, a, role)
 
 		case "search":
 			err = co.compileArgSearch(sel, a)

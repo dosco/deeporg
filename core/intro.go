@@ -344,6 +344,24 @@ func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[stri
 		}
 	}
 
+	if policy != nil {
+		root := in.types["Mutation"]
+		for _, action := range gj.visibleActions(ctx, *policy) {
+			if slices.ContainsFunc(root.Fields, func(f FieldObject) bool { return f.Name == action.Name }) {
+				continue
+			}
+			field := FieldObject{Name: action.Name, Description: action.Description, Type: newTypeRef("", TYPE_JSON, nil)}
+			if field.Description == "" {
+				field.Description = "Invoke this registered mutation with @action."
+			}
+			for _, arg := range action.Arguments {
+				field.Args = append(field.Args, InputValue{Name: arg, Type: newTypeRef("NON_NULL", "", newTypeRef("", TYPE_JSON, nil))})
+			}
+			root.Fields = append(root.Fields, field)
+		}
+		in.types["Mutation"] = root
+	}
+
 	// Finalize the tables enum type
 	in.finalizeTablesEnum()
 
@@ -560,6 +578,9 @@ func remoteArgType(t string) *TypeRef {
 // addTypeTo adds a type to the introspection schema
 func (in *Introspection) addTypeTo(op string, ft FullType) {
 	qt := in.types[op]
+	if op != "Query" && slices.ContainsFunc(ft.InputFields, func(a InputValue) bool { return a.Name == "as_of" }) {
+		ft.InputFields = slices.DeleteFunc(slices.Clone(ft.InputFields), func(a InputValue) bool { return a.Name == "as_of" })
+	}
 	qt.Fields = append(qt.Fields, FieldObject{
 		Name:        ft.Name,
 		Description: ft.Description,
@@ -673,6 +694,15 @@ func (in *Introspection) addTableTypeWithDepth(
 		ft.Fields = append(ft.Fields, f1)
 	}
 
+	if in.compiler != nil && in.schema.DBType() != "cassandra" && in.schema.DBType() != "mongodb" && in.schema.DBType() != "clickhouse" {
+		var role string
+		if in.metadata != nil {
+			role = in.metadata.role
+		}
+		for _, name := range in.compiler.ComputedFields(table.Schema, table.Name, role) {
+			ft.Fields = append(ft.Fields, FieldObject{Name: in.getName(name), Type: newTypeRef("", "Float", nil)})
+		}
+	}
 	for _, name := range fnNames {
 		f1 := in.getFunctionField(table, functions[name])
 		ft.Fields = append(ft.Fields, f1)
@@ -716,6 +746,18 @@ func (in *Introspection) addTableTypeWithDepth(
 
 	in.addOrderByType(table, &ft)
 	in.addWhereType(table, &ft)
+	if in.compiler != nil && in.schema.DBType() != "cassandra" {
+		if temporal, ok := in.compiler.TemporalPolicy(table.Schema, table.Name); ok {
+			visible := func(name string) bool {
+				return slices.ContainsFunc(table.Columns, func(c sdata.DBColumn) bool {
+					return c.Name == name && (in.metadata == nil || in.metadata.column(in.database, table, c))
+				})
+			}
+			if visible(temporal.From) && visible(temporal.To) {
+				ft.addArg("as_of", newTypeRef("", TYPE_JSON, nil))
+			}
+		}
+	}
 	in.addTableArgsType(table, &ft)
 
 	if hasSearch {

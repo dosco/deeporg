@@ -123,6 +123,10 @@ func (s *gstate) inspectRowPermissions(ctx context.Context) (RowPermissions, err
 		return read()
 	}
 	update := db.qcodeCompiler.RowWritePermission(root, s.role, qcode.QTUpdate)
+	if policy, ok := engine.stateMachines[stateTarget{db.name, root.Ti.Schema, root.Ti.Name}]; ok {
+		update.Columns = slices.DeleteFunc(update.Columns, func(name string) bool { return name == policy.column })
+		update.Allowed = update.Allowed && len(update.Columns) != 0
+	}
 	p.Update, err = probe(update)
 	if err != nil {
 		return RowPermissions{}, err

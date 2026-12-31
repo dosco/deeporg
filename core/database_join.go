@@ -452,6 +452,9 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 	if err := s.gj.checkRequestSources(ctx, dbName, qc); err != nil {
 		return nil, err
 	}
+	if err := s.gj.checkStateWrites(ctx, dbName, qc, s.vmap); err != nil {
+		return nil, err
+	}
 	s.databaseJoins, err = s.planDatabaseJoins(ctx, qc)
 	if err != nil {
 		return nil, err

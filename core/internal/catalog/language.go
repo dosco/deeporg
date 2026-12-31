@@ -45,6 +45,43 @@ func cloneFeatures(in []Feature) []Feature {
 
 var languageFeatures = []Feature{
 	{
+		ID: "directive.contract", Kind: "directive", Name: "@contract", Scope: "query",
+		Summary:  "Include a visible row's permission flags and configured data policies in extensions.contract.",
+		Examples: []string{`query Edit @contract { orders(id: $id) { id status } }`},
+	},
+	{
+		ID: "directive.explain", Kind: "directive", Name: "@explain", Scope: "operation",
+		Summary:  "Compile and authorize a query or mutation, then return extensions.plan without executing roots.",
+		Examples: []string{`query Orders @explain { orders { id } }`},
+	},
+	{
+		ID: "directive.budget", Kind: "directive", Name: "@budget", Scope: "operation",
+		Summary:   "Reject an operation with too many roots or set a deadline in milliseconds.",
+		Arguments: []FeatureArg{{Name: "max_roots", Type: "integer"}, {Name: "timeout_ms", Type: "integer"}},
+		Examples:  []string{`query Orders @budget(max_roots: 1, timeout_ms: 500) { orders { id } }`},
+	},
+	{
+		ID: "directive.recover", Kind: "directive", Name: "@recover", Scope: "mutation",
+		Summary:   "Commit roots with durable receipts. Replay the identical operation to resume. The coordinator and every write source require provisioned receipt storage.",
+		Arguments: []FeatureArg{{Name: "key", Type: "string", Required: true}, {Name: "coordinator", Type: "string", Required: true}},
+		Examples:  []string{`mutation Close @recover(key: $key, coordinator: "east") { a: orders(id: 1, require_one: true, update: {status:"closed"}) @database(name: "east") { id } b: orders(id: 2, require_one: true, update: {status:"closed"}) @database(name: "west") { id } }`},
+	},
+	{
+		ID: "selector.as_of", Kind: "selector_arg", Name: "as_of", Scope: "query",
+		Summary:  "Select intervals containing a point on a table with a configured validity range.",
+		Examples: []string{`query Past { ledger(as_of: $instant) { id } }`},
+	},
+	{
+		ID: "directive.action", Kind: "directive", Name: "@action", Scope: "mutation",
+		Summary:  "Invoke one registered action with its declared arguments. The registered mutation determines its result and runs with the caller's permissions.",
+		Examples: []string{`mutation Ship @action { shipOrder(id: $id) }`},
+	},
+	{
+		ID: "directive.atomic", Kind: "directive", Name: "@atomic", Scope: "mutation",
+		Summary:  "Run mutation roots in document order in one source transaction. Rolls back all roots on failure. Requires a transactional source and local tables.",
+		Examples: []string{`mutation Close @atomic { first: orders(id: 1, require_one: true, update: {status: "closed"}) { id } second: orders(id: 2, require_one: true, update: {status: "closed"}) { id } }`},
+	},
+	{
 		ID: "directive.fresh", Kind: "directive", Name: "@fresh", Scope: "query",
 		Summary: "Bypass data cache reads and fills for this query, including joined sources.",
 

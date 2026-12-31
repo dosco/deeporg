@@ -229,6 +229,9 @@ func (c mutationReceiptCommands) execute(ctx context.Context, db *sql.DB, kind, 
 	if required, _ := ctx.Value(matchTransactionRequiredKey{}).(bool); required {
 		options = matchTransactionOptions(kind)
 	}
+	if ctx.Value(strictActionIsolationKey{}) != nil && kind != "oracle" {
+		options = &sql.TxOptions{Isolation: sql.LevelSerializable}
+	}
 	if kind == "mongodb" || kind == "bigquery" {
 		options = &sql.TxOptions{Isolation: sql.LevelSnapshot}
 	}

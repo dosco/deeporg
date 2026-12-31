@@ -29,6 +29,7 @@ type RevisionPolicy struct {
 	HistoryColumns []string `json:"history_columns,omitempty" yaml:"history_columns,omitempty" mapstructure:"history_columns"`
 }
 
+// ErrRevisionConflict indicates that a guarded update did not affect the expected revision.
 var ErrRevisionConflict = errors.New("revision precondition failed")
 var revisionIdentifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 

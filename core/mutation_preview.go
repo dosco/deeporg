@@ -122,7 +122,10 @@ func (g *GraphJin) PreviewMutation(ctx context.Context, review ReviewQuery, muta
 			preview.Before = before
 			preview.After = after
 			preview.Mutation = cloneBytes(res.Data)
-			preview.Targets = mutationTargets(res.qc)
+			preview.Targets = res.mutationTargets
+			if preview.Targets == nil {
+				preview.Targets = mutationTargets(res.qc)
+			}
 			return nil
 		})
 	})

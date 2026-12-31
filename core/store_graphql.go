@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -153,9 +152,6 @@ func (s StoreStatement) Exec(ctx context.Context, db storeExecer, args ...any) (
 	}
 	return db.ExecContext(ctx, s.query, v...)
 }
-
-// ErrRevisionConflict indicates that a guarded update did not affect exactly one row.
-var ErrRevisionConflict = errors.New("revision precondition failed")
 
 // ExecRevision runs a trusted single-row update. The document must match the
 // primary key and expected revision and assign a fresh revision in the same

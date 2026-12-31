@@ -12,6 +12,7 @@ import (
 
 	"github.com/dosco/graphjin/cassandradriver"
 	"github.com/dosco/graphjin/clickhousedriver"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/mongodriver"
 	"github.com/dosco/graphjin/tests/v4/hostedemu"
 	"github.com/dosco/graphjin/tests/v4/hostedemu/bigquery"
@@ -57,13 +58,13 @@ func (s loadSource) fixture(t *testing.T, sources []loadSource, rows, keys, hot 
 	tables := []string{s.links, s.nodes, s.edits}
 	counts := []int{rows, len(sources) * keys, hot}
 	linkCols := "id," + strings.Join(peers, ",")
-	columns := []string{linkCols, "id,val", "id,val,revision"}
+	columns := []string{linkCols, "id,val,valid_from,valid_to,state", "id,val,revision"}
 	tuples := func(k, id int) string {
 		switch k {
 		case 0:
 			return strconv.Itoa(id) + strings.Repeat(","+strconv.Itoa(links(id)), len(peers))
 		case 1:
-			return fmt.Sprintf("%d,'seed%d'", id, id)
+			return fmt.Sprintf("%d,'seed%d',0,100,'new'", id, id)
 		default:
 			return fmt.Sprintf("%d,'start','rev%d'", id, id)
 		}
@@ -99,6 +100,9 @@ func (s loadSource) fixture(t *testing.T, sources []loadSource, rows, keys, hot 
 		}
 		db := client.Database(schema)
 		t.Cleanup(func() { db.Drop(context.Background()); client.Disconnect(context.Background()) })
+		if err := db.CreateCollection(ctx, "_graphjin_mutation_receipts"); err != nil {
+			t.Fatal(err)
+		}
 		if err := db.CreateCollection(ctx, "_gj_revision_"+s.edits); err != nil {
 			t.Fatal(err)
 		}
@@ -114,6 +118,7 @@ func (s loadSource) fixture(t *testing.T, sources []loadSource, rows, keys, hot 
 					}
 				case 1:
 					doc["val"] = fmt.Sprintf("seed%d", id)
+					doc["valid_from"], doc["valid_to"], doc["state"] = 0, 100, "new"
 				case 2:
 					doc["val"] = "start"
 					doc["revision"] = fmt.Sprintf("rev%d", id)
@@ -140,7 +145,7 @@ func (s loadSource) fixture(t *testing.T, sources []loadSource, rows, keys, hot 
 		}
 		run("CREATE KEYSPACE " + schema + " WITH replication={'class':'SimpleStrategy','replication_factor':1}")
 		t.Cleanup(func() { run("DROP KEYSPACE " + schema) })
-		defs := []string{strings.Join(peers, " int,") + " int", "val text", `val text,revision text,"_gj_revision_history" text`}
+		defs := []string{strings.Join(peers, " int,") + " int", "val text,valid_from int,valid_to int,state text", `val text,revision text,"_gj_revision_history" text`}
 		for k, table := range tables {
 			run("CREATE TABLE " + schema + "." + table + " (id int PRIMARY KEY," + defs[k] + ")")
 			for i := 1; i <= counts[k]; {
@@ -172,7 +177,7 @@ func (s loadSource) fixture(t *testing.T, sources []loadSource, rows, keys, hot 
 	if s.kind == "mssql" {
 		ts = "DATETIME2"
 	}
-	defs := []string{strings.Join(peers, " INTEGER,") + " INTEGER", "val VARCHAR(64)", "val VARCHAR(64),revision VARCHAR(64) NOT NULL"}
+	defs := []string{strings.Join(peers, " INTEGER,") + " INTEGER", "val VARCHAR(64),valid_from INTEGER,valid_to INTEGER,state VARCHAR(64)", "val VARCHAR(64),revision VARCHAR(64) NOT NULL"}
 	var ddl []string
 	for k, name := range tables {
 		def := "id INTEGER NOT NULL PRIMARY KEY," + defs[k]
@@ -243,6 +248,24 @@ func (s loadSource) fixture(t *testing.T, sources []loadSource, rows, keys, hot 
 				table = tables[i]
 			}
 			t.Cleanup(func() {
+				if _, err := db.Exec("DROP TABLE " + table); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	if s.kind != "clickhouse" {
+		receipt, err := core.MutationReceiptDDL(s.kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(db, receipt)
+		if adapter == nil {
+			t.Cleanup(func() {
+				table := "_graphjin_mutation_receipts"
+				if s.kind == "oracle" {
+					table = `"_GRAPHJIN_MUTATION_RECEIPTS"`
+				}
 				if _, err := db.Exec("DROP TABLE " + table); err != nil {
 					t.Error(err)
 				}

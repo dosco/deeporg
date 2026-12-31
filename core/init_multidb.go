@@ -278,6 +278,25 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		HideUnreadableTables: true,
 	}
 
+	qcc.Computed = make(map[[2]string]map[string]string)
+	for _, table := range gj.conf.Tables {
+		if table.Database != ctx.name || len(table.Computed) == 0 {
+			continue
+		}
+		ti, err := ctx.schema.Find(table.Schema, table.Name)
+		if err != nil {
+			return err
+		}
+		key := [2]string{ti.Schema, ti.Name}
+		if qcc.Computed[key] != nil || ti.Type != "" || ctx.nano != nil {
+			return fmt.Errorf("invalid computed fields for %s.%s", ctx.name, table.Name)
+		}
+		qcc.Computed[key] = table.Computed
+	}
+	qcc.Temporal, err = gj.temporalPolicies(ctx)
+	if err != nil {
+		return err
+	}
 	qcc.Revisions, err = gj.revisionPolicies(ctx)
 	if err != nil {
 		return err
@@ -295,6 +314,9 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		return fmt.Errorf("database %s: qcode compiler failed: %w", ctx.name, err)
 	}
 
+	if err := ctx.qcodeCompiler.ValidateComputedFields(); err != nil {
+		return err
+	}
 	// Add roles to the compiler
 	if err := addRoles(gj.conf, ctx.qcodeCompiler, ctx.name, ctx.dbinfo); err != nil {
 		return fmt.Errorf("database %s: add roles failed: %w", ctx.name, err)

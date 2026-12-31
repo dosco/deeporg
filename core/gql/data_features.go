@@ -2,10 +2,19 @@ package gql
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
 )
+
+// ChangeSet groups mutation roots for ordered execution in one source transaction.
+func ChangeSet(first Query, rest ...Query) Query {
+	return Roots(append([]Query{first}, rest...)...).Atomic()
+}
+
+// Atomic requests one transaction for the mutation's roots.
+func (q Query) Atomic() Query { return q.OperationDirective("atomic") }
 
 // Fresh bypasses data cache lookups and fills for the entire query.
 func (q Query) Fresh() Query { return q.OperationDirective("fresh") }
@@ -69,4 +78,52 @@ func (q Query) WatchQueryChanges(ctx context.Context, engine *core.GraphJin, key
 		return nil, err
 	}
 	return engine.WatchQueryChanges(ctx, doc.String(), raw, keys, previous, interval), nil
+}
+
+// Live refreshes a keyed list when local writes touch its dependencies and
+// periodically reconciles the view with its sources.
+func (q Query) Live(ctx context.Context, engine *core.GraphJin, keys map[string]string, previous *core.QuerySyncState, interval time.Duration, vars ...Vars) (<-chan core.QueryChangeBatch, error) {
+	doc, raw, err := q.Build(vars...)
+	if err != nil {
+		return nil, err
+	}
+	return engine.LiveQuery(ctx, doc.String(), raw, keys, previous, interval)
+}
+
+// AsOf selects rows whose configured validity interval contains instant.
+func (q Query) AsOf(instant any) Query { return q.Arg("as_of", Bind(instant)) }
+
+// Contract adds the selected row's configured data policies to extensions.
+func (q Query) Contract() Query { return q.OperationDirective("contract") }
+
+// Explain returns an authorized operation plan without executing its roots.
+func (q Query) Explain(ctx context.Context, engine *core.GraphJin, vars ...Vars) (core.OperationPlan, error) {
+	result, err := q.OperationDirective("explain").Run(ctx, engine, vars...)
+	if err != nil {
+		return core.OperationPlan{}, err
+	}
+	if result == nil || result.Extensions == nil || result.Extensions.Plan == nil {
+		return core.OperationPlan{}, errors.New("operation did not return a plan")
+	}
+	return *result.Extensions.Plan, nil
+}
+
+// Recoverable commits the mutation's roots with individual durable receipts.
+// Resubmit the same document and variables to resume. The coordinator and
+// every write source need the mutation receipt schema.
+func (q Query) Recoverable(coordinator string, key any) Query {
+	return q.OperationDirective("recover", Arg("key", Bind(key)), Arg("coordinator", coordinator))
+}
+
+// Budget bounds the number of roots and sets a deadline. Pass zero for an
+// omitted limit. A deadline may leave a nontransactional write ambiguous.
+func (q Query) Budget(maxRoots, timeoutMS int) Query {
+	var args []Argument
+	if maxRoots != 0 {
+		args = append(args, Arg("max_roots", maxRoots))
+	}
+	if timeoutMS != 0 {
+		args = append(args, Arg("timeout_ms", timeoutMS))
+	}
+	return q.OperationDirective("budget", args...)
 }

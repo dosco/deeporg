@@ -49,6 +49,10 @@ result, err := ship.Run(ctx, engine, gql.Vars{"id": id, "expected": "paid"})
 - For list deltas use `.SyncQuery` or `.WatchQueryChanges` with one selected unique key per root alias. Keep checkpoints per caller, clear the view on reset and apply the full order. Use a single-source subscription for a full live result.
 - For durable events provision `MutationEventDDL`, enable `OptionSetMutationEvents` and consume `ReadMutationEvents` in trusted Go. Save the position after processing. Keep private history, receipt and event tables out of client queries.
 
+## Discover reusable operations
+
+Read core/DATA_OPERATIONS.md for the versioned guarantees. Use @atomic for all-or-nothing writes on one source. Use @action for a mutation the application registered with known arguments. Preserve the original @recover document, identity, coordinator, key and variables. Inspect extensions.changeSetWrites even on errors. Use @contract and @explain to inspect permissions and the plan. The as_of argument requires a configured validity-range table.
+
 ## Verify before shipping
 
 In a GraphJin source checkout, use `./scripts/test-data-stress.sh` to check all 12 mutation drivers and 66 pairs with memory and Redis. Use `GJ_STRESS_QUICK=1` for a smaller workload or `GJ_STRESS_DBS=postgres,mongodb` to isolate a pair. The runner uses Docker and strict simulators for BigQuery, Snowflake and legacy SQL Redshift. Check live warehouse behavior separately.

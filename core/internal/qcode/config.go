@@ -10,6 +10,8 @@ type RevisionPolicy struct {
 }
 
 type Config struct {
+	Computed           map[[2]string]map[string]string
+	Temporal           map[[2]string]TemporalPolicy
 	Revisions          map[[2]string]RevisionPolicy
 	WritePreconditions map[[2]string]WritePreconditions
 	SoftDeletes        map[[2]string]SoftDeletePolicy

@@ -201,14 +201,28 @@ func (s *gstate) dbWriteRefs(dbName string, qc *qcode.QCode) []RowRef {
 // cache entries for its write dependencies unless its owner supplies one.
 func (s *gstate) trackCacheWrite(ctx context.Context, dbName string, qc *qcode.QCode) func() {
 	cache := s.gj.responseCache
-	if cache == nil || qc == nil || qc.Type != qcode.QTMutation {
+	if qc == nil || qc.Type != qcode.QTMutation {
 		return func() {}
 	}
-	refs := s.dbWriteRefs(dbName, qc)
-	if len(refs) == 0 {
-		return func() {}
+	var refs []RowRef
+	if cache != nil {
+		refs = s.dbWriteRefs(dbName, qc)
+		if len(refs) == 0 {
+			return func() {}
+		}
 	}
-	invalidate := func(c context.Context) { _ = cache.InvalidateRows(c, refs) }
+	invalidate := func(c context.Context) {
+		if cache != nil {
+			s.gj.liveQueries.invalidate(refs)
+			_ = cache.InvalidateRows(c, refs)
+			return
+		}
+		// A view may have attached after the write started and before its
+		// transaction committed. Resolve its dependencies at publication.
+		if s.gj.liveQueries.active.Load() != 0 {
+			s.gj.liveQueries.invalidate(s.dbWriteRefs(dbName, qc))
+		}
+	}
 	tx := s.tx()
 	if tx == nil {
 		return func() { invalidate(context.WithoutCancel(ctx)) }
@@ -223,6 +237,9 @@ func (s *gstate) trackCacheWrite(ctx context.Context, dbName string, qc *qcode.Q
 		pending.writes = append(pending.writes, invalidate)
 		pending.mu.Unlock()
 		return func() {}
+	}
+	if cache == nil {
+		return func() {} // Raw transactions are reconciled by the live view timer.
 	}
 	for _, ref := range refs {
 		s.gj.uncertainCacheWrites.Store(ref.DependencyKey(), struct{}{})
