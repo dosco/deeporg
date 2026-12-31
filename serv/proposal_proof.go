@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/queryshape"
 )
 
@@ -14,9 +15,11 @@ import (
 // can justify a conditional change. Neither the model's summary nor the
 // proposal worker's own lookups and dry run can supply missing evidence.
 type proposalRead struct {
-	Scope  string
-	Fields []string
-	Rows   []string
+	Scope    string
+	Fields   []string
+	Rows     []string
+	Schema   string              `json:",omitempty"`
+	GoalRows []map[string]string `json:",omitempty"`
 }
 type proposalProof struct {
 	withinHours float64
@@ -120,6 +123,13 @@ func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map
 			database = plan.Database
 		}
 	}
+	goalTables := make(map[core.ActionTarget]bool)
+	registered, _ := s.gj().Actions(ctx)
+	for _, action := range registered {
+		if len(action.Targets) == 1 {
+			goalTables[action.Targets[0]] = true
+		}
+	}
 	for _, root := range shape.Roots {
 		if len(root.Fields) < 2 || len(root.Fields) > 32 {
 			continue
@@ -138,8 +148,12 @@ func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map
 		// A grouped query can return the actual key and state alongside
 		// count_id. Compare only the visible source columns, never a computed
 		// aggregate or its alias. Aggregate-only reads still prove no target.
-		meta, err := s.gj().GetTableSchemaFor(ctx, database, root.Name)
-		if err != nil || meta == nil || meta.Blocked {
+		table := root.Name
+		if root.Schema != "" {
+			table = root.Schema + "." + table
+		}
+		meta, err := s.gj().GetTableSchemaFor(ctx, database, table)
+		if err != nil || meta == nil || meta.Blocked || meta.Database != database || root.Schema != "" && meta.Schema != root.Schema {
 			continue
 		}
 		columns := make(map[string]bool, len(meta.Columns))
@@ -166,10 +180,92 @@ func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map
 			}
 		}
 		slices.Sort(read.Rows)
+		if goalTables[core.ActionTarget{Source: database, Schema: meta.Schema, Table: meta.Name}] {
+			read.Schema = meta.Schema
+			read.GoalRows = goalEvidenceRows(result.Data[root.Key], fields)
+		}
 		if len(read.Rows) > 0 {
 			p.add(read)
 		}
 	}
+}
+
+// Keep only digests in the worker checkpoint. Goal steps may inspect a
+// subset of the original projection, so keep a digest per visible field.
+func goalEvidenceRows(raw json.RawMessage, fields []queryshape.Field) []map[string]string {
+	var exact []map[string]json.RawMessage
+	if json.Unmarshal(raw, &exact) != nil {
+		var singleton map[string]json.RawMessage
+		if json.Unmarshal(raw, &singleton) == nil {
+			exact = []map[string]json.RawMessage{singleton}
+		}
+	}
+	rows := make([]map[string]string, 0, len(exact))
+	for _, row := range exact {
+		values := make(map[string]string, len(fields))
+		for _, field := range fields {
+			if val := row[field.Key]; len(val) != 0 {
+				values[field.Name] = documentHash(val)
+			}
+		}
+		rows = append(rows, values)
+	}
+	return rows
+}
+
+// A measured plan must have the same fresh evidence as a measured mutation.
+// Compare the first observed value of each field, before earlier plan steps
+// can change it. All values for a target must come from one observed row.
+func (s *graphjinService) goalEvidenceCurrent(ctx context.Context, ns string, plan core.GoalPlan, proof *proposalProof) bool {
+	reads := proof.snapshot()
+	if len(reads) == 0 {
+		return false
+	}
+	type targetEvidence struct {
+		scope, schema string
+		values        map[string]string
+	}
+	targets := make(map[string]*targetEvidence)
+	for _, step := range plan.Steps {
+		t := targets[step.Target]
+		if t == nil {
+			table := step.Table
+			if step.Schema != "" {
+				table = step.Schema + "." + table
+			}
+			meta, err := s.gj().GetTableSchemaFor(ctx, step.Source, table)
+			if err != nil || meta == nil || meta.Schema != step.Schema || meta.PrimaryKey == "" {
+				return false
+			}
+			t = &targetEvidence{proposalScope(ctx, step.Source, step.Table, ns), step.Schema,
+				map[string]string{meta.PrimaryKey: documentHash(step.ID)}}
+			targets[step.Target] = t
+		}
+		for col, value := range step.Before {
+			if _, ok := t.values[col]; !ok {
+				t.values[col] = documentHash(value)
+			}
+		}
+	}
+	for _, t := range targets {
+		supported := slices.ContainsFunc(reads, func(read proposalRead) bool {
+			if read.Scope != t.scope || read.Schema != t.schema {
+				return false
+			}
+			return slices.ContainsFunc(read.GoalRows, func(row map[string]string) bool {
+				for field, val := range t.values {
+					if row[field] != val {
+						return false
+					}
+				}
+				return true
+			})
+		})
+		if !supported {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *proposalProof) supports(t *approvalTargets, row map[string]any) bool {

@@ -59,6 +59,21 @@ it("reviews typed values locally and proposes once before the owner decides", as
   expect(calls.filter(c=>c.decision)).toEqual([{decision:"approve",hash:"pin"}]);
   expect(calls.filter(c=>c.action==="live")).toHaveLength(2);
 });
+
+it("shows when the row already satisfies a goal form", async () => {
+  const user = userEvent.setup();
+  const goal = { ...form, form: { ...form.form, operation:"goal", submit:"Plan change", fields:form.form.fields.slice(0, 2) } };
+  const calls = mount(body => {
+    if (body.action === "submit") return Response.json({ status:"satisfied", actor:"38" });
+  }, view([goal]));
+  await user.type(await screen.findByLabelText("Order number"), "12");
+  await user.click(screen.getByText("Review changes"));
+  expect(screen.getByText("Submitting prepares the steps for your approval.")).toBeInTheDocument();
+  await user.click(screen.getByText("Plan change"));
+  expect(await screen.findByText("The row already has the requested values.")).toBeInTheDocument();
+  expect(calls.filter(call => call.action === "submit")).toHaveLength(1);
+  expect(screen.queryByText("Approve")).toBeNull();
+});
 it("retries a lost response with the same request id and clears protected state on denial", async () => {
   const user=userEvent.setup();let count=0;
   const calls=mount(body=>body.action==="submit" ? Response.json({error:"Unavailable"},{status:++count===1?503:403}):null);

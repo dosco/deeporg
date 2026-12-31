@@ -281,9 +281,17 @@ func (s *gstate) actionValue(n *graph.Node, constant bool) (json.RawMessage, err
 // ActionInfo is the public signature of a registered mutation. The action
 // performs its own authorization and checks at execution time.
 type ActionInfo struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Arguments   []string `json:"arguments,omitempty"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Arguments   []string       `json:"arguments,omitempty"`
+	Targets     []ActionTarget `json:"targets,omitempty"`
+}
+
+// ActionTarget identifies a visible root of a registered action.
+type ActionTarget struct {
+	Source string `json:"source"`
+	Schema string `json:"schema,omitempty"`
+	Table  string `json:"table"`
 }
 
 // Actions returns signatures whose target roots are visible to the caller.
@@ -318,6 +326,7 @@ func (e *graphjinEngine) visibleActions(ctx context.Context, vis metadataVisibil
 			continue
 		}
 		visible := true
+		var targets []ActionTarget
 		for _, root := range req.document.Fields {
 			if root.ParentID != -1 {
 				continue
@@ -333,9 +342,10 @@ func (e *graphjinEngine) visibleActions(ctx context.Context, vis metadataVisibil
 				visible = false
 				break
 			}
+			targets = append(targets, ActionTarget{Source: db.name, Schema: t.Schema, Table: t.Name})
 		}
 		if visible {
-			out = append(out, ActionInfo{Name: name, Description: a.Description, Arguments: slices.Clone(a.Arguments)})
+			out = append(out, ActionInfo{Name: name, Description: a.Description, Arguments: slices.Clone(a.Arguments), Targets: targets})
 		}
 	}
 	return out

@@ -37,6 +37,7 @@ type DocumentFormTarget struct {
 	Table   string   `json:"table"`
 	Key     string   `json:"key"`
 	Columns []string `json:"columns"`
+	Goal    bool     `json:"goal,omitempty"`
 }
 
 var formName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z_0-9]{0,62}$`)
@@ -102,8 +103,8 @@ func (f DocumentForm) validate() error {
 	if !formName.MatchString(f.Table) || strings.HasPrefix(strings.ToLower(f.Table), "gj_") || len(f.Fields) == 0 || len(f.Fields) > 16 || strings.TrimSpace(f.Submit) == "" || len(f.Submit) > 80 {
 		return errors.New("use one business table, a submit label and 1 to 16 fields")
 	}
-	if f.Operation != "insert" && f.Operation != "update" || f.Operation == "insert" && f.Key != "" {
-		return errors.New("use insert without a key or update by primary key")
+	if !slices.Contains([]string{"insert", "update", "goal"}, f.Operation) || f.Operation == "insert" && f.Key != "" {
+		return errors.New("use insert without a key, or update or goal by primary key")
 	}
 	seen := map[string]bool{}
 	for _, field := range f.Fields {
@@ -118,7 +119,7 @@ func (f DocumentForm) validate() error {
 			return errors.New("use a required integer, text or select key")
 		}
 	}
-	if f.Operation == "update" && (!seen[f.Key] || len(seen) < 2) {
+	if f.Operation != "insert" && (!seen[f.Key] || len(seen) < 2) {
 		return errors.New("include the primary key field and at least one changed column")
 	}
 	return nil
@@ -132,8 +133,11 @@ func (f DocumentForm) CheckTarget(targets []DocumentFormTarget) error {
 		if f.Table != target.Table {
 			continue
 		}
-		if f.Operation == "update" && target.Key != f.Key {
-			return errors.New("update must match the listed primary key")
+		if f.Operation != "insert" && target.Key != f.Key {
+			return errors.New("update and goal must match the listed primary key")
+		}
+		if f.Operation == "goal" && !target.Goal {
+			return errors.New("choose a table with registered actions for a goal form")
 		}
 		for _, v := range f.Fields {
 			if !slices.Contains(target.Columns, v.Column) {
@@ -162,7 +166,7 @@ func (f DocumentForm) Values(inputs map[string]any) (map[string]any, error) {
 		}
 		out[field.Column] = x
 	}
-	if len(out) != len(inputs) || len(out) == 0 || f.Operation == "update" && len(out) < 2 {
+	if len(out) != len(inputs) || len(out) == 0 || f.Operation != "insert" && len(out) < 2 {
 		return nil, errors.New("unexpected or missing form inputs")
 	}
 	return out, nil
@@ -170,4 +174,4 @@ func (f DocumentForm) Values(inputs map[string]any) (map[string]any, error) {
 
 const documentFormContract = `Use kind form with a title and nested form. The form describes an explicit submit only. It never executes during authoring. Example:
 {"id":"change","kind":"form","title":"Change priority","form":{"table":"tickets","operation":"update","key":"id","submit":"Save priority","fields":[{"column":"id","type":"integer","label":"Ticket"},{"column":"priority","type":"select","label":"Priority","options":["Low","High"],"default":"Low"}]}}
-Copy table and column names from form_targets. For update set key to the primary key and include its required field plus changes. For insert omit key. Keep fields in requested order. Types: text, integer, number, date (YYYY-MM-DD), checkbox (boolean), select (options array). All required unless optional:true. Omit defaults unless requested. Numeric min and max are inclusive. Use put with the complete block and existing id to edit. Preserve every unspecified setting. Never add a query, source, hidden value or approval setting to a form. Form inputs are separate from filters and spreadsheet cells.`
+Copy table and column names from form_targets. For insert omit key. For update or goal set key to the primary key and include its required field plus the requested values. Use operation goal only when the user wants to reach a desired state through registered actions and the target has goal:true. Goal forms always prepare a plan for approval. Keep fields in requested order. Types: text, integer, number, date (YYYY-MM-DD), checkbox (boolean), select (options array). All required unless optional:true. Omit defaults unless requested. Numeric min and max are inclusive. Use put with the complete block and existing id to edit. Preserve every unspecified setting. Never add a query, source, hidden value or approval setting to a form. Form inputs are separate from filters and spreadsheet cells.`

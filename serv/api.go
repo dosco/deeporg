@@ -228,6 +228,11 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		core.OptionSetReservedRoleAuthorizer(live.authorizeReservedRole),
 	}
 	opts = append(opts, s.coreOptions...)
+	goalOptions, err := s.conf().goalPlanningOptions()
+	if err != nil {
+		opts = append(opts, core.OptionSetAction(core.Action{}, err))
+	}
+	opts = append(opts, goalOptions...)
 	opts = append(opts, s.storeOperationOptions()...)
 	if s.conf() != nil && len(s.conf().Caching.MutationEventSources) != 0 {
 		opts = append(opts, core.OptionSetMutationEvents(s.conf().Caching.MutationEventSources...))

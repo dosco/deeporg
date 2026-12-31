@@ -36,6 +36,7 @@ function FormField({ field, value, change }) {
 
 export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
   const { fields, operation, table, key, submit } = block.form;
+  const goal = operation === "goal";
   const [draft, setDraft] = useState(() => initialValues(fields));
   const [review, setReview] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,7 @@ export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const request_id = Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
     const submission = { block: block.id, request_id, values };
-    if (operation === "update") {
+    if (operation !== "insert") {
       const controller = new AbortController();
       pending.current = controller;
       setBusy(true);
@@ -108,7 +109,7 @@ export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
     }
   }
   return <section className="grid min-w-0 gap-3 rounded-lg border border-border p-4">
-    <p className="break-words text-sm font-medium">{operation === "update" ? "Update one row in " : "Insert one row into "}
+    <p className="break-words text-sm font-medium">{goal ? "Plan a change to one row in " : operation === "update" ? "Update one row in " : "Insert one row into "}
       <code>{table}</code>{key && <> by <code>{key}</code></>} · Revision {review?.revision ?? doc.revision}</p>
     {!review ? <form onSubmit={prepare}>
       <fieldset className="grid gap-3 sm:grid-cols-2" disabled={disabled || busy}>
@@ -123,16 +124,16 @@ export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
         </React.Fragment>)}
       </dl>
       {!receipt ? <>
-        <p className="text-sm text-muted-foreground">Submitting can apply this change immediately. If approval is required, you’ll see a proposal first.</p>
+        <p className="text-sm text-muted-foreground">{goal ? "Submitting prepares the steps for your approval." : "Submitting can apply this change immediately. If approval is required, you’ll see a proposal first."}</p>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => { setReview(null); setError(""); }}>Back</Button>
           <Button size="sm" disabled={disabled || busy} onClick={send}>{busy ? "Submitting…" : submit}</Button>
         </div>
       </> : <>
-        <p className="break-all text-xs text-muted-foreground">Submitted by member {receipt.actor} · {receipt.approval.id}</p>
-        {receipt.status === "pending" ?
+        {receipt.approval?.id && <p className="break-all text-xs text-muted-foreground">Submitted by member {receipt.actor} · {receipt.approval.id}</p>}
+        {receipt.status === "pending" || (goal && receipt.approval?.id) ?
           <ApprovalCard approval={receipt.approval} onDecided={onApplied || undefined} /> :
-          <p role="status">{receipt.status === "executed" ? "Change applied." : "Submission status · " + receipt.status}</p>}
+          <p role="status">{receipt.status === "satisfied" ? "The row already has the requested values." : receipt.status === "executed" ? "Change applied." : "Submission status · " + receipt.status}</p>}
         {receipt.status === "approved" ? <>
           <p className="text-sm">The change was claimed. Check its status or verify the record before submitting again.</p>
           <Button className="w-fit" size="sm" variant="outline" disabled={disabled || busy} onClick={send}>Check status</Button>

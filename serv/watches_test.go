@@ -2436,6 +2436,11 @@ func startSQLiteWatchCore(t testing.TB, svc *graphjinService, db *sql.DB) {
 		core.OptionSetManagedMutationHandler("app", watches),
 	}
 	opts = append(opts, svc.storeOperationOptions()...)
+	goals, err := svc.conf().goalPlanningOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts = append(opts, goals...)
 	if svc.tasksEnabled() {
 		opts = append(opts,
 			core.OptionSetManagedQueryHandler("app", tasks),

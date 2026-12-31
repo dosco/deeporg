@@ -14,7 +14,7 @@ import (
 	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
-func formFixture(t *testing.T, mode string) (*shareFixture, context.Context) {
+func formFixture(t *testing.T, mode string, configure ...func(*Config)) (*shareFixture, context.Context) {
 	t.Helper()
 	db, s := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
 		c.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 3}
@@ -24,6 +24,9 @@ func formFixture(t *testing.T, mode string) (*shareFixture, context.Context) {
 		c.MCP.AllowRawQueries = true
 		c.Core.Sources[0].Access.Write = core.AccessModeAuthenticated
 		c.Core.Sources[0].Capabilities = map[string]bool{sourcecap.KeyDataWrite: true}
+		for _, apply := range configure {
+			apply(c)
+		}
 	})
 	if err := s.initArtifactsBeforeCore(); err != nil {
 		t.Fatal(err)
@@ -33,6 +36,70 @@ func formFixture(t *testing.T, mode string) (*shareFixture, context.Context) {
 	s.setMetadataDB("")
 	grantFormWrites(t, f, true)
 	return f, f.scoped(t, f.manager)
+}
+
+func TestGoalDocumentForm(t *testing.T) {
+	f, ctx := formFixture(t, gjagent.WriteApprovalRequired, func(c *Config) {
+		c.GoalPlanning.Actions = []GoalActionConfig{{
+			GoalTableConfig: GoalTableConfig{Source: "app", Table: "orders"},
+			Name:            "holdQueuedOrder", Require: map[string]any{"status": "open"}, Set: map[string]any{"status": "held"},
+		}}
+	})
+	s := f.svc
+	db := s.dbs()["app"]
+	if _, err := db.Exec("INSERT INTO orders(id,status) VALUES(1,'open')"); err != nil {
+		t.Fatal(err)
+	}
+	create := orderForm()
+	create.Patch.Put[0].Form.Operation = "goal"
+	direct := orderForm().Patch.Put[0]
+	direct.ID = "direct"
+	create.Patch.Put = append(create.Patch.Put, direct)
+	v, err := s.documentCommand(ctx, "", create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := documentCommand{Action: "submit", DocumentRef: v.(documentView).Document.DocumentRef,
+		Submission: &documentSubmission{"route", "request-1234567890", map[string]any{"id": 1.0, "status": "held"}}}
+	submit := func() documentActionReceipt {
+		t.Helper()
+		result, err := s.documentCommand(ctx, "", sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(documentActionReceipt)
+	}
+	held := submit()
+	if held.Status != "pending" || held.Approval.Preview["kind"] != "goal" || orderStatus(t, db, 1) != "open" {
+		t.Fatalf("incorrect preview %+v", held)
+	}
+	if retry := submit(); retry.Approval.ID != held.Approval.ID || retry.Approval.Hash != held.Approval.Hash {
+		t.Fatalf("retry changed the decision %+v", retry)
+	}
+	duplicate := sub
+	duplicate.Submission = &documentSubmission{"direct", sub.Submission.RequestID, sub.Submission.Values}
+	if _, err := s.documentCommand(ctx, "", duplicate); !errors.Is(err, errDocumentConflict) {
+		t.Fatalf("accepted a goal submission ID for a direct write: %v", err)
+	}
+	// A pending goal created by an earlier build also occupies this submission ID.
+	legacy := legacyGoalDocumentApprovalPrefix + held.Approval.ID[len(documentApprovalPrefix):]
+	if _, err := db.Exec("UPDATE _graphjin_approvals SET id = ? WHERE id = ?", legacy, held.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if retry := submit(); retry.Approval.ID != legacy || retry.Approval.Hash != held.Approval.Hash {
+		t.Fatalf("retry lost the existing goal approval %+v", retry)
+	}
+	if _, err := s.documentCommand(ctx, "", duplicate); !errors.Is(err, errDocumentConflict) {
+		t.Fatalf("accepted a legacy goal submission ID for a direct write: %v", err)
+	}
+	result, err := s.decideApproval(ctx, legacy, "approve", held.Approval.Hash)
+	if err != nil || result["status"] != "executed" || orderStatus(t, db, 1) != "held" {
+		t.Fatalf("incorrect approval outcome %+v %v", result, err)
+	}
+	sub.Submission.RequestID = "request-next-123456"
+	if already := submit(); already.Status != "satisfied" || already.Approval.ID != "" {
+		t.Fatalf("already satisfied %+v", already)
+	}
 }
 func grantFormWrites(t *testing.T, f *shareFixture, write bool) {
 	t.Helper()

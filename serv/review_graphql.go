@@ -304,7 +304,7 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 		if strings.HasPrefix(stringMapValue(row, "id"), connectorApprovalPrefix) {
 			out["error"] = row["error"]
 		}
-		if strings.HasPrefix(stringMapValue(row, "id"), goalApprovalPrefix) {
+		if isGoalApproval(row) {
 			out["error"], out["result"] = row["error"], row["result"]
 		}
 		result = out

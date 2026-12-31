@@ -540,7 +540,7 @@ func watchRoutineInstruction(def watchRuntimeDefinition, prompt string, data map
 	if rows := watchRoutineEventRows(data); rows != "" {
 		out += " The rows it returned: " + rows
 	}
-	return out
+	return out + "\nFor a requested desired-state change on specific business rows, first read their current keys, guarded fields and values to change. Propose a route through registered actions for the owner's approval. Include the measurable outcome and follow-up window."
 }
 
 const watchRoutineEventRowsMaxBytes = 3000

@@ -10,9 +10,9 @@ func formCases() []documentCase {
 	type field = DocumentFormField
 	limit := func(n float64) *float64 { return &n }
 	targets := []DocumentFormTarget{
-		{"orders", "id", []string{"id", "status", "priority", "notes", "due", "rush"}},
-		{"adjustments", "id", []string{"id", "sku", "units", "reason", "effective", "approved", "amount"}},
-		{"returns", "id", []string{"id", "status", "notes", "amount"}},
+		{Table: "orders", Key: "id", Columns: []string{"id", "status", "priority", "notes", "due", "rush"}},
+		{Table: "adjustments", Key: "id", Columns: []string{"id", "sku", "units", "reason", "effective", "approved", "amount"}},
+		{Table: "returns", Key: "id", Columns: []string{"id", "status", "notes", "amount"}},
 	}
 	form := func(id, title, table, op, key, button string, fields ...field) DocumentBlock {
 		return DocumentBlock{ID: id, Kind: "form", Title: title, Form: &DocumentForm{Table: table, Operation: op, Key: key, Submit: button, Fields: fields}}
