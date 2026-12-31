@@ -97,8 +97,23 @@ goal_planning:
 	if err != nil || !ok || len(result.Actions) != 1 || result.Actions[0].Name != "flagAccount" {
 		t.Fatalf("catalog actions %+v %v", out, err)
 	}
+	investigator, err := newServiceAgentRuntime(s, readOnlyAgentConfig(agentConfigFromService(s.conf())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = investigator.QueryCatalog(agentCtx, map[string]any{"id": accounts.Cards[0].ID})
+	result, ok = out.(agentCatalogResult)
+	if err != nil || !ok || len(result.Actions) != 1 || result.Actions[0].Name != "flagAccount" {
+		t.Fatalf("read-only catalog actions %+v %v", out, err)
+	}
+	out, err = investigator.QueryCatalog(agentCtx, map[string]any{"id": accounts.Cards[0].ID, "goal_row_id": 1})
+	result, ok = out.(agentCatalogResult)
+	if err != nil || !ok || result.GoalOptions == nil || result.GoalOptions.Limited || len(result.GoalOptions.Options) != 1 ||
+		result.GoalOptions.Options[0].Want["status"] != "review" || len(result.GoalOptions.Options[0].Steps) != 1 {
+		t.Fatalf("reachable outcomes %+v %v", out, err)
+	}
 	goal := gql.Goal(
-		gql.From("orders").As("order").Database("erp").ByID(1).Want(gql.Values{"status": "paused"}).Arg("after", "account"),
+		gql.From("orders").As("order").Database("erp").ByID(1).Want(gql.Values{"status": "paused"}).After("account"),
 		gql.From("accounts").As("account").Database("crm").ByID(1).Want(gql.Values{"status": "review"}),
 	).BudgetWithDatabaseCalls(2, 5000, 80)
 	doc, vars, err := goal.Build()

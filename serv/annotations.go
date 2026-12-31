@@ -216,7 +216,7 @@ func (h artifactControlPlane) upsertAnnotation(ctx context.Context, root core.Ma
 		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
 			delete(update, field)
 		}
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
+		rows, err = s.updateArtifactAtRevision(ctx, existing, update)
 	}
 	if err != nil {
 		return nil, err

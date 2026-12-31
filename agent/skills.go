@@ -473,7 +473,7 @@ const dataWriteInstruction = `Skill: data_write. ` +
 	`Inspect table details or a mutation_pattern by exact catalog IDs. Discovery alone returns no inserted rows. For a clear, permitted write, call execute_graphql before final() and report its result. Omit generated IDs on insert. Never repeat an uncertain write. ` +
 	`Use GraphJin table-root mutation syntax: mutation { support_tickets(where:{id:{eq:2}},update:{status:"resolved"}){id status} }; never invent Hasura update_<table>_by_pk, pk_columns, or _set. ` +
 	`Core enforces role/RLS. If unavailable, return blocked with the missing capability. ` +
-	`Asked to propose, suggest or queue a change, run its mutation: where writes need approval GraphJin holds it for the user and nothing changes until they approve. A change only described in the answer is not proposed; never write a proposal row yourself.`
+	`For a direct change, run its mutation: where writes need approval GraphJin holds it for the user and nothing changes until they approve. A change only described in the answer is not proposed; never write a proposal row yourself.`
 
 const codeReadInstruction = `Skill: code_read (gj_code / CodeSQL source). ` +
 	`Query gj_code symbols, references, db_references, and docs; help:code has the shapes. Trace symbol to reference to schema and answer from that evidence.`

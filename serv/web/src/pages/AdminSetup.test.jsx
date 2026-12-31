@@ -50,6 +50,27 @@ function rule(text) {
 }
 
 describe("admin setup", () => {
+  it("saves goal definitions with the loaded settings revision and exact values", async () => {
+    const fetchMock = stubFetch((method, url) => {
+      if (url !== "/api/v1/setup/goals") return { status: 200, body: details };
+      return method === "PATCH" ? { status: 200, body: { version: "8" } }
+        : { status: 200, body: { version: "7", actions: [], state_machines: [] } };
+    });
+    renderPage(admin);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit goal planning" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.change(screen.getByLabelText("Table"), { target: { value: "orders" } });
+    fireEvent.change(screen.getByLabelText("Action name"), { target: { value: "releaseOrder" } });
+    fireEvent.change(screen.getByLabelText("Required values"), { target: { value: '{"amount":9007199254740993}' } });
+    fireEvent.change(screen.getByLabelText("New values"), { target: { value: '{"status":"released"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Save goal planning" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/setup/goals", expect.objectContaining({ method: "PATCH" })));
+    const [, request] = fetchMock.mock.calls.find(([, options]) => options?.method === "PATCH");
+    expect(JSON.parse(request.body)).toMatchObject({
+      version: "7", actions: [{ source: "sample", table: "orders", name: "releaseOrder", require: '{"amount":9007199254740993}', set: '{"status":"released"}' }],
+    });
+  });
+
   it("shows what is connected and who can sign in", async () => {
     stubFetch(() => ({ status: 200, body: details }));
     renderPage(admin);

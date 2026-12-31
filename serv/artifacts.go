@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -382,7 +383,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		update := cloneMap(input)
 		delete(update, "id")
 		delete(update, "created_at")
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
+		rows, err = s.updateArtifactAtRevision(ctx, existing, update)
 	}
 	if err != nil {
 		return nil, err
@@ -395,6 +396,20 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		return artifactProjectionRow(rows[0], admin), nil
 	}
 	return artifactProjectionRow(input, admin), nil
+}
+
+func (s *graphjinService) artifactAtRevision(row map[string]any, fields string) gql.Query {
+	return s.storeQuery("artifacts", fields).Where(gql.Eq("id", row["id"])).
+		Require(gql.Eq("account_id", row["account_id"]), gql.Eq("owner_id", row["owner_id"]),
+			gql.Eq("created_at", row["created_at"]), gql.Eq("revision", row["revision"]))
+}
+
+func (s *graphjinService) updateArtifactAtRevision(ctx context.Context, base, update map[string]any) ([]map[string]any, error) {
+	rows, err := s.internalStoreRows(ctx, s.artifactAtRevision(base, artifactStoreFields).Update(update))
+	if errors.Is(err, core.ErrMatchCount) {
+		return nil, core.ErrRevisionConflict
+	}
+	return rows, err
 }
 
 func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
@@ -458,7 +473,10 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 		})
 		return nil, err
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.artifactAtRevision(existing, "id").Delete()); err != nil {
+		if errors.Is(err, core.ErrMatchCount) {
+			return nil, core.ErrRevisionConflict
+		}
 		return nil, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {

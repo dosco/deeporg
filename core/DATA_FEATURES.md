@@ -69,7 +69,7 @@ return core.RunSQLiteTransaction(ctx, db, nil, func(c context.Context, tx *sql.T
 
 For a transaction you already opened, `core.RunCacheTransaction(ctx, tx, run)` manages commit, rollback and cache invalidation. A bare `*sql.Tx` gives Core no way to reclaim a SQLite connection after a failed commit. Use the pool-based helper above for SQLite.
 
-The installation configuration has its own [revision and polling protocol](../docs/STORE.md#config-revisions-and-polling). It checks the live revision and can reuse a sealed snapshot. Use `deeporg config history`, `deeporg config export --revision REVISION`, `deeporg config apply --expect CURRENT` and `deeporg config undo REVISION --expect CURRENT` for those settings. Keep the installation tables private.
+The installation configuration has its own [revision and polling protocol](../docs/STORE.md#config-revisions-and-polling). It checks the live revision and can reuse a sealed snapshot. Use `deeporg config export` and `deeporg config apply` to edit those settings. Open **Settings history** in Setup to review and restore earlier revisions. Keep the installation tables private.
 
 ## Conditional mutations
 

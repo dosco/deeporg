@@ -16,6 +16,8 @@ import (
 
 const goalApprovalPrefix = "apr_goal_"
 
+type goalProposalOnlyKey struct{}
+
 // Document submissions share one request-ID namespace. Recognize their plan
 // by the server-generated query, which the approval hash binds to the decision.
 func isGoalApproval(row map[string]any) bool {

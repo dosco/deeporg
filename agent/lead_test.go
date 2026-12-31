@@ -95,6 +95,32 @@ var leadTestAnswers = map[string]Response{
 
 // Independent questions run at once and come back in the order they were
 // asked.
+func TestLeadGoalDelegationKeepsPreviewReadOnly(t *testing.T) {
+	var requests []DelegateRequest
+	lead := &Lead{delegate: func(_ context.Context, req DelegateRequest) (Response, error) {
+		requests = append(requests, req)
+		return Response{Status: StatusAnswered, Answer: "Goal checked."}, nil
+	}}
+	run := &leadRun{lead: lead, answered: map[string]leadDelegation{}}
+	ask := func(mode, question string) error {
+		_, err := run.ask(t.Context(), map[string]ax.Value{"mode": mode, "questions": []any{question}})
+		return err
+	}
+	if err := ask("plan_goal", "How can ticket 1 become urgent?"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask("propose_goal", "Hold the route to urgent for ticket 1."); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask("propose_goal", "Hold the route for a different ticket."); err == nil {
+		t.Fatal("accepted a second proposal in the same turn")
+	}
+	if len(requests) != 2 || !requests[0].Goal || !requests[0].ReadOnly || requests[0].Proposal ||
+		!requests[1].Goal || !requests[1].Proposal || requests[1].ReadOnly {
+		t.Fatalf("unexpected goal delegations: %+v", requests)
+	}
+}
+
 func TestLeadFansOutQuestionsInParallel(t *testing.T) {
 	questions := []string{"How many open tickets are there?", "How many roast batches ran this week?", "Which customer ordered most this month?"}
 	client := &scriptedLeadClient{responses: []ax.Value{

@@ -146,9 +146,11 @@ type DelegateRequest struct {
 	Index    int
 	Question string
 	ReadOnly bool
-	// Proposal requires an approval and a measurable expectation, even
-	// if an autonomy rule would allow immediate execution.
+	// Proposal requires owner approval even if autonomy would allow an
+	// immediate write. Goal routes verify their requested state in Core.
 	Proposal bool
+	// Goal asks the worker for a registered route to the desired state.
+	Goal bool
 	// StatedChange is the reply's decision following an unattended investigation.
 	StatedChange bool
 	Observer     func(ActionEvent)
@@ -214,7 +216,7 @@ Skills include built-in guides and the user's preferred ways of doing recurring 
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. If the user explicitly asks to propose a data change for approval or verify its effect, call ask_graphjin with mode "propose" and a single precise change. Include its intended measurable outcome and time window in the question. This mode requires approval and a database check. Never retry a refused proposal as a direct write. A pending approval is not an outcome. When the service has scheduled verification, do not schedule another check-back for the same measurement. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
 
-const leadDesiredStateRules = `When a user wants specific business records to reach a state through permitted steps, describe the desired state and ask the data agent to plan from the current records and registered actions. Preserve the affected records, final values and required order. Use investigate mode for preview requests. Follow this turn's rules for changes when asking to hold a plan for approval. If the route is impossible, report that result. Core verifies the visible row state after execution. A linked task still uses its saved verification query on closure.`
+const leadDesiredStateRules = `When the user explicitly asks to hold a plan through registered actions, call ask_graphjin with mode "propose_goal" and one question that gives the records, desired final values and any required order. This mode previews and holds the plan in one delegation. Use mode "plan_goal" when asked for a route, whether a route exists, or which allowed steps reach a specified state. Read-only planning determines the result even when the row already has the requested value. That displays the route without creating an approval. Choose "propose_goal" only for an explicit request to hold it for approval. For a question about possible changes to a record, delegate a check of reachable outcomes. Give each record's final outcome once. The planner chooses intermediate steps. Report a held plan only when the delegate returns an approval. Core checks the final row state at execution. Include delayed outcome checks when requested. A linked task still uses its saved verification on closure.`
 
 // leadUnattendedChangeRules are the rules for a turn nobody is watching that
 // may propose a change: a routine's, a check-back's, or the turn after one of
@@ -1372,10 +1374,11 @@ type leadRun struct {
 }
 
 type leadDelegation struct {
-	index    int
-	question string
-	resp     Response
-	err      error
+	index       int
+	question    string
+	resp        Response
+	err         error
+	goalPreview bool
 }
 
 func (r *leadRun) askTool(ctx context.Context) ax.Tool {
@@ -1384,7 +1387,7 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 	})
 	tool.Description = "Ask the GraphJin data agent one or more self-contained questions. Questions in one call run in parallel. Returns one result per question, in order: {question, status, answer, data, errors}. status is one of " + leadResultStatuses + "."
 	tool.Args = map[string]ax.Field{
-		"mode": {Name: "mode", IsOptional: true, Type: ax.FieldType{Name: "string"}, Description: "Optional. investigate for read-only evidence, propose for one explicitly requested data change with approval and outcome verification. Omit for ordinary questions."},
+		"mode": {Name: "mode", IsOptional: true, Type: ax.FieldType{Name: "string"}, Description: "Optional. plan_goal previews a goal. propose_goal creates an approval for a goal when explicitly requested. investigate reads evidence. propose holds a direct edit. Omit for ordinary questions."},
 		"questions": {
 			Name:        "questions",
 			Type:        ax.FieldType{Name: "string", IsArray: true},
@@ -1449,8 +1452,8 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 
 	mode := strings.TrimSpace(stringValue(normalizeValue(args["mode"])))
 	switch mode {
-	case "", "investigate":
-	case "propose":
+	case "", "investigate", "plan_goal":
+	case "propose", "propose_goal":
 		if len(questions) != 1 || r.codeOnlyReads() {
 			return nil, errors.New("a proposal needs one authorized change and no pending approval")
 		}
@@ -1469,7 +1472,8 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	if mode != "" {
 		r.investigating = true
 	}
-	readOnly = readOnly || (r.investigating && mode != "propose")
+	proposal := mode == "propose" || mode == "propose_goal"
+	readOnly = readOnly || (r.investigating && !proposal)
 	for i, question := range questions {
 		if prior, ok := r.answered[leadQuestionKey(question)]; ok {
 			view := prior.modelView()
@@ -1499,7 +1503,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		dropped = len(fresh) - remaining
 		fresh, freshAt = fresh[:remaining], freshAt[:remaining]
 	}
-	if mode == "propose" && len(fresh) > 0 {
+	if proposal && len(fresh) > 0 {
 		if r.proposalStarted {
 			r.mu.Unlock()
 			return nil, errors.New("only one proposal per turn")
@@ -1524,7 +1528,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 				return
 			}
 			defer func() { <-sem }()
-			results[i] = r.runDelegate(ctx, DelegateRequest{Index: first + i, Question: question, ReadOnly: readOnly, Proposal: mode == "propose"})
+			results[i] = r.runDelegate(ctx, DelegateRequest{Index: first + i, Question: question, ReadOnly: readOnly, Proposal: proposal, Goal: mode == "propose_goal" || mode == "plan_goal"})
 		}(i, question)
 	}
 	wg.Wait()
@@ -1572,6 +1576,14 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 	index, question := request.Index, request.Question
 	start := r.emit(ActionEvent{Source: "lead", Tool: toolAskGraphJin, Status: "running", Delegate: index, Question: question})
 	lookup := question
+	if request.Goal {
+		lookup += "\nInspect the target table's exact catalog detail. Call execute_graphql with goal listing each record and its final desired values once. Report already satisfied when status is found with zero steps. If Core reports impossible or limited, explain that result using its reason. A failed query or a catalog example does not establish that a route exists."
+		if request.Proposal {
+			lookup += " Set propose_goal to true to hold the whole route for approval."
+		} else {
+			lookup += " Omit propose_goal to preview the route."
+		}
+	}
 	if r.documentStream {
 		lookup += "\n" + documentReadInstruction
 	}
@@ -1579,6 +1591,12 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 	request.Observer = func(event ActionEvent) { event.Delegate = index; r.forward(event) }
 	resp, err := r.lead.delegate(ctx, request)
 	d := leadDelegation{index: index, question: question, resp: resp, err: err}
+	if request.Goal && err == nil && resp.Status == StatusAnswered && resp.Approval == nil {
+		if answer := goalPreviewAnswer(resp.Evidence); answer != "" {
+			d.resp.Answer = answer
+			d.goalPreview = true
+		}
+	}
 	r.mu.Lock()
 	r.grounding.Add(question, resp.Answer, resp.Data, resp.Errors)
 	r.mu.Unlock()
@@ -1722,6 +1740,19 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	usage = mergedUsage(usage, r.docUsage)
 	r.docMu.Unlock()
 	delegations := r.results()
+	if resp.Status == StatusAnswered && resp.Approval == nil && resp.ReportSchedule == nil && capture == "" {
+		var answers []string
+		goalPreview := false
+		for _, d := range delegations {
+			goalPreview = goalPreview || d.goalPreview
+			if d.status() == StatusAnswered && d.resp.Answer != "" {
+				answers = appendUniqueString(answers, d.resp.Answer)
+			}
+		}
+		if goalPreview {
+			resp.Answer = strings.Join(answers, "\n\n")
+		}
+	}
 	data := make([]any, 0, len(delegations))
 	evidence := make([]any, 0, len(delegations))
 	var actions []any

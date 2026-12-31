@@ -187,6 +187,9 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
 	verified, _ := ctx.Value(verifiedProposalKey{}).(bool)
 	goal, _ := args["propose_goal"].(bool)
+	if only, _ := ctx.Value(goalProposalOnlyKey{}).(bool); only && !goal {
+		return nil, nil, errors.New("this delegation holds goal plans only. Supply the records and their final values using goal and propose_goal")
+	}
 	if goal {
 		if r.conf.ReadOnly || !s.approvalsEnabled() || doc != nil && !strings.HasPrefix(id, documentApprovalPrefix) || gjagent.ContainsMutationOperation(query) {
 			return nil, nil, errors.New("a goal proposal requires a goal query, write access and owner approval")
@@ -259,7 +262,10 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 			return map[string]any{"data": map[string]any{"goal": plan}}, nil, nil
 		}
 		origin := runOriginFrom(ctx).Origin
-		if verified || origin == approvalOriginRoutine || origin == approvalOriginContinuation {
+		// An interactive proposal holds Core's freshly computed plan and
+		// verifies it again on approval. Unattended runs also need evidence
+		// from their investigation to justify proposing the change.
+		if origin == approvalOriginRoutine || origin == approvalOriginContinuation {
 			if !s.goalEvidenceCurrent(ctx, namespace, plan, proofFrom(ctx)) {
 				return nil, nil, gjagent.ErrProposalEvidence
 			}
@@ -285,7 +291,9 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	// A change proposed with nobody watching must say what it should achieve:
 	// that is how its owner, and the ledger, learn whether it worked.
 	expectation, expectJSON, err := s.prepareExpectation(ctx, args["expect"])
-	if verified && err == nil && expectation == nil {
+	// Reviewed goals verify the requested row state in Core. An unattended
+	// run still needs an explicit outcome and follow-up window below.
+	if verified && !goal && err == nil && expectation == nil {
 		return nil, nil, fmt.Errorf("this proposal needs a measurable outcome. Pass expect, for example expect: %s", expectationExample(table))
 	}
 	if origin := runOriginFrom(ctx); err == nil && expectation == nil && (origin.Origin == approvalOriginRoutine || origin.Origin == approvalOriginContinuation) {

@@ -507,28 +507,7 @@ func validationSelectField(schema *core.TableSchema) string {
 }
 
 func buildWhereValidationQuery(table, database, whereLiteral, field string, where map[string]any) (string, error) {
-	if !catalogValidName(table) {
-		return "", fmt.Errorf("unsupported table name %q", table)
-	}
-	if !catalogValidName(field) {
-		return "", fmt.Errorf("no selectable scalar field found for table %q", table)
-	}
-	if where != nil {
-		query := gql.From(table).Named("__gj_validate_where").Arg("where", where).Arg("limit", 1).Select(field)
-		if database != "" {
-			query = query.Database(database)
-		}
-		document, _, err := query.Build()
-		if err != nil {
-			return "", err
-		}
-		return document.String(), nil
-	}
-	directive := ""
-	if database != "" {
-		directive = fmt.Sprintf(" @database(name: %s)", catalogQuote(database))
-	}
-	return fmt.Sprintf("query __gj_validate_where { %s(where: %s, limit: 1)%s { %s } }", table, whereLiteral, directive, field), nil
+	return gql.FilterProbe(table, database, field, whereLiteral, where)
 }
 
 // validateWhereClause recursively validates a where clause structure
