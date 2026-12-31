@@ -4,7 +4,7 @@ Describe the values you want specific records to have. DeepORG reads those recor
 
 ## Register the actions
 
-Set `goal_planning` in the installation configuration using `deeporg config export` and `deeporg config apply`. An embedded Go host can register definitions using `serv.OptionSetGoalPlanning`. Test configured actions against the connected tables with the roles that will use them.
+In Setup, open **Goal planning** to add actions and state machines for connected databases. Each save checks the active settings revision and records the new definitions in Settings history. You can also edit `goal_planning` using `deeporg config export` and `deeporg config apply`. An embedded Go host can register definitions using `serv.OptionSetGoalPlanning`. Test configured actions against the connected tables with the roles that will use them.
 
 ```yaml
 goal_planning:
@@ -40,6 +40,10 @@ Use writable SQL base tables with a single-column primary key. Callers need read
 | Multiple sources | Ask to flag an account in CRM and then pause a named order in ERP. The worker passes the explicit ordering to Core. Each source that receives a write needs a durable receipt. |
 
 The public MCP endpoint takes a plain-language instruction through `ask_graphjin_agent`. The internal worker builds the database request and displays the ordered steps in the existing approval flow. Use Core's reviewed mutation for a direct edit, a named action for a prescribed operation, and an atomic change set for writes that must commit together.
+
+To see available options, ask “What changes can this work order go through from its current status?” The worker checks configured outcomes for the specific row through Core. Its answer reflects current values and the caller's permissions. An investigation creates no approval. If the search is limited, the result can omit reachable outcomes.
+
+Time-limited record tasks remain scoped to the exact transition their owner granted. Use a regular watch with owner approval for a plan that may take several steps.
 
 ## Continue an interrupted plan
 

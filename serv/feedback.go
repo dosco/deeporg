@@ -115,7 +115,7 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 			delete(update, field)
 		}
 		update["revision"] = int64MapValue(existing, "revision") + 1
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
+		rows, err = s.updateArtifactAtRevision(ctx, existing, update)
 	}
 	if err != nil {
 		return nil, err

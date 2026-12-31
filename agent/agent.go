@@ -164,6 +164,8 @@ type Request struct {
 	// arguments; the service populates it after unmarshalling the wire request.
 	// It is read-only policy input and is not forwarded into the LLM prompt.
 	Capabilities *CapabilityProfile `json:"-"`
+	// GoalMode is set by the lead for a goal preview or approval delegation.
+	GoalMode string `json:"-"`
 
 	// Observer receives one ActionEvent per executed tool action (progress
 	// streaming). Server-populated only; never part of the wire request.
@@ -717,6 +719,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	protocol.writeApproval = strings.TrimSpace(cfg.WriteApproval) == WriteApprovalRequired
 	protocol.readOnly = readOnly
 	protocol.heldWritesOnly = cfg.HeldWritesOnly
+	protocol.state.goal.mode = req.GoalMode
 	protocol.state.observeHandedRows(req.ObservedRows)
 	permittedSkills := append(allowedSkills(readOnly, req.Capabilities), req.Operating.guides()...)
 	prep := a.startPreparation(ctx, req, permittedSkills)
@@ -1240,6 +1243,7 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 	catalogArgs := []ax.Field{
 		field("id", "string", "Optional catalog item id for a detailed row.", true),
 		field("ids", "json", "Optional list of catalog item ids for batched detail rows in one call.", true),
+		field("goal_row_id", "json", "With one exact table catalog id, check which outcomes are reachable for this record's primary key. This is read-only. Omit when searching for catalog items.", true),
 		field("search", "string", "Optional full-text search based on the user's goal.", true),
 		field("where", "json", "Optional GraphJin-style filter object.", true),
 		field("order_by", "json", "Optional sort object.", true),
@@ -1279,16 +1283,19 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 				return a.call(ctx, req.Namespace, args, rt.ValidateWhereClause)
 			}),
 	}
-	tools = append(tools, a.tool("execute_graphql", "Execute raw GraphJin GraphQL after catalog discovery and validation. Every query runs under the caller's role and row-level security; mutations are rejected when the agent is in read-only mode, and workflow execution requires a prior workflow detail lookup.",
+	tools = append(tools, a.tool("execute_graphql", "Execute GraphJin GraphQL after catalog discovery and validation. A query @goal without propose_goal previews the route even in read-only runs. Mutations are rejected in read-only runs, and workflow execution requires a prior workflow detail lookup.",
 		[]ax.Field{
-			field("query", "string", "GraphJin GraphQL query or mutation.", false),
+			field("query", "string", "GraphJin GraphQL query or mutation. Omit when using goal.", true),
+			field("goal", "json", "Read-only goal preview. List targets as [{table, id, want: {field: value}}]. Optional database, schema, alias and after (another target's alias). Inspect each table's catalog first. Include each record once with its final values. The planner chooses all intermediate steps. Set propose_goal separately only when asked to hold the route for approval.", true),
 			field("variables", "json", "Optional variables object.", true),
 			field("namespace", "string", "Optional namespace override.", true),
-			field("propose_goal", "boolean", "Use @goal when the user wants a specific state for existing rows and the route depends on registered actions. Inspect each table detail and its actions, then preview query @goal with id and want. See graphql_help({id:\"language:directive.goal\"}). Set true to hold a found route for human approval. Report already satisfied, impossible or limited plans accurately. Use a reviewed mutation for a specified direct edit, a named action for a specified operation, and an atomic change set for all-or-nothing writes. Never bypass an impossible goal by changing the same state directly.", true),
+			field("propose_goal", "boolean", "Set true only to hold a goal route for human approval. Reuse the preview's final target values. Omit for a preview. Report already satisfied, impossible or limited plans accurately. A direct edit uses a reviewed mutation. Never bypass an impossible goal by editing the same state directly.", true),
 			field("expect", "json", "Optional, for a data change: what it should achieve, so GraphJin can check later whether it worked. {query: a read query that measures it, path: dot path to one number in its result, op: gte|lte|eq|increase|decrease, value: number, within_hours: number}. increase and decrease compare with the number before the change.", true),
 		},
 		func(args map[string]ax.Value) (ax.Value, error) {
-			return a.call(ctx, req.Namespace, args, rt.ExecuteGraphQL)
+			return a.call(ctx, req.Namespace, args, func(ctx context.Context, args map[string]any) (any, error) {
+				return executeGoalInput(ctx, rt, args)
+			})
 		}))
 	return tools
 }
@@ -2512,8 +2519,8 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 	return result, nil
 }
 
-// heldWritesNote tells a run that may only propose changes how a change is
-// proposed here: by running its mutation, which GraphJin holds.
+// heldWritesNote tells an approval-only worker how to hold a direct change
+// or a route through registered actions.
 //
 // A routine's data agent starts with its table's catalog detail and the rows
 // the watch fired on, so nothing makes it run a query before it answers.
@@ -2529,8 +2536,9 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 // The shape of expect is spelled out because a model told only to pass one
 // guessed it ({table, operation, where}) and spent its steps being corrected.
 const heldWritesNote = "GraphJin: this worker can only propose changes for the owner's approval. Nothing changes until approval. " +
-	"If this asks you to make, propose or suggest a change to the data, run its mutation with execute_graphql: that is how the change is proposed. " +
-	"Describing a change in your answer proposes nothing. Pass expect with the mutation, a read query and the number it should reach once the change has worked: " +
+	"For a plan through registered actions, call execute_graphql with goal and propose_goal: true. Supply each record's final values once. The planner supplies the steps. " +
+	"For a direct data edit, pass its mutation to execute_graphql to hold it. Describing a change in your answer proposes nothing. " +
+	"Pass expect when the request needs follow-up verification or the run is unattended. Supply a read query and the number it should reach once the change has worked: " +
 	`execute_graphql({query: "mutation { ... }", expect: {query: "query { <table>(where: { <the condition the change brings about> }) { count_id } }", path: "<table>.0.count_id", op: "increase", value: 1, within_hours: <requested delay in hours>}}). For a specific record reaching a status, count rows matching both its ID and the intended status with op "eq" and value 1. Convert the requested delay to a number of hours. Only if no delay was specified, use 24. Catalog samples can be stale. If a requested value is missing from a sample, attempt the proposal so the service can check current data. Never claim a sampled list is a schema constraint.`
 
 // shownInstruction is the instruction as the model reads it. The catalog
@@ -2821,28 +2829,7 @@ func resolvedValidationTarget(table, database string, schema *core.TableSchema) 
 }
 
 func buildWhereValidationQuery(table, database, whereLiteral, field string, where map[string]any) (string, error) {
-	if !validGraphQLName(table) {
-		return "", fmt.Errorf("unsupported table name %q", table)
-	}
-	if !validGraphQLName(field) {
-		return "", fmt.Errorf("no selectable scalar field found for table %q", table)
-	}
-	if where != nil {
-		query := gql.From(table).Named("__gj_validate_where").Arg("where", where).Arg("limit", 1).Select(field)
-		if database != "" {
-			query = query.Database(database)
-		}
-		document, _, err := query.Build()
-		if err != nil {
-			return "", err
-		}
-		return document.String(), nil
-	}
-	directive := ""
-	if database != "" {
-		directive = fmt.Sprintf(" @database(name: %s)", quoteGraphQL(database))
-	}
-	return fmt.Sprintf("query __gj_validate_where { %s(where: %s, limit: 1)%s { %s } }", table, whereLiteral, directive, field), nil
+	return gql.FilterProbe(table, database, field, whereLiteral, where)
 }
 
 func validateWhereClause(where map[string]any, columns map[string]core.ColumnInfo, path string) []whereValidationError {
@@ -2917,11 +2904,6 @@ func hasWhereOperator(m map[string]any) bool {
 
 func validOperators(typ string, array bool) []string {
 	return whereop.Operators(typ, array)
-}
-
-func quoteGraphQL(value string) string {
-	data, _ := json.Marshal(value)
-	return string(data)
 }
 
 func validGraphQLName(value string) bool {

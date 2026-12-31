@@ -107,6 +107,18 @@ export function setupDetails() {
   return fetchJSON("/api/v1/setup/details");
 }
 
+export function setupGoals() {
+  return fetchJSON("/api/v1/setup/goals");
+}
+
+export function saveSetupGoals({ version, actions, state_machines }) {
+  return fetchJSON("/api/v1/setup/goals", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version, actions, state_machines }),
+  });
+}
+
 export function setupConfigHistory(before, signal) {
   const query = before ? `?before=${encodeURIComponent(before)}` : "";
   return fetchJSON(`/api/v1/setup/history${query}`, { signal });

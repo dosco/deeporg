@@ -1197,6 +1197,40 @@ func TestWatchRunnerSkipsPersistForDeletedWatch(t *testing.T) {
 	}
 }
 
+func TestWatchRunnerRejectsAnEditedDefinition(t *testing.T) {
+	db, svc := newSQLiteWatchService(t, 20)
+	if err := svc.initArtifactsBeforeCore(); err != nil {
+		t.Fatal(err)
+	}
+	startSQLiteWatchCore(t, svc, db)
+	ctx := artifactUserCtx("user_1")
+	def := watchRuntimeDefinition{ID: "watch_1", AccountID: "acct_1", OwnerID: "user_1", OwnerRole: "user"}
+	_, err := db.Exec(`INSERT INTO "_graphjin_watches"
+		(id,name,query,account_id,owner_id,owner_role,status,approval,enabled,edit_revision)
+		VALUES (?, 'orders', ?, ?, ?, 'user', 'active', 'approved', true, 'original')`,
+		def.ID, cursorOrdersWatchQuery("orders"), def.AccountID, def.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := svc.internalWatchStoreRow(ctx, def.ID)
+	if err != nil || row == nil {
+		t.Fatalf("read watch: %v", err)
+	}
+	snapshot := watchSnapshot(row)
+	def.snapshot = &snapshot
+	if _, err := svc.internalStoreRows(ctx, svc.watchRuntimeWriteTarget(row).Update(gql.Values{"edit_revision": "edited"})); err != nil {
+		t.Fatal(err)
+	}
+	result := &core.Result{Data: json.RawMessage(`{"orders":[{"id":1}]}`)}
+	if _, inserted, err := svc.persistWatchResult(ctx, &def, result); err != nil || inserted {
+		t.Fatalf("stale result inserted=%v err=%v", inserted, err)
+	}
+	row, err = svc.internalWatchStoreRow(ctx, def.ID)
+	if err != nil || stringMapValue(row, "last_data_hash") != "" || len(watchEventIDs(t, db)) > 0 {
+		t.Fatalf("stale result advanced a checkpoint or left an event: %+v %v", row, err)
+	}
+}
+
 func TestWatchRunnerCapsStoredSnapshotButHashesFullData(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
 	svc.conf().Core.Watches.SnapshotMaxBytes = 96

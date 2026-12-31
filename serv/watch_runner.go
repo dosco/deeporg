@@ -85,8 +85,22 @@ type watchRuntimeDefinition struct {
 	ActionRequired     bool
 	ActionApproved     bool
 	WorkflowSourceHash string
+	snapshot           *watchRunSnapshot
 	lease              watchLease
 	key                string
+}
+
+type watchRunSnapshot struct {
+	createdAt string
+	revision  string
+}
+
+func watchSnapshot(row map[string]any) watchRunSnapshot {
+	return watchRunSnapshot{createdAt: stringMapValue(row, "created_at"), revision: stringMapValue(row, "edit_revision")}
+}
+
+func (d watchRuntimeDefinition) matchesSnapshot(row map[string]any) bool {
+	return row != nil && (d.snapshot == nil || *d.snapshot == watchSnapshot(row) && watchRowRunnable(row))
 }
 
 type activeWatchRuntime struct {
@@ -281,23 +295,25 @@ func (s *graphjinService) loadRunnableWatches(ctx context.Context) ([]watchRunti
 			// Schedule watches have no subscription; the schedule runner fires them.
 			continue
 		}
+		snapshot := watchSnapshot(row)
 		def := watchRuntimeDefinition{
-			ID:             stringMapValue(row, "id"),
-			Name:           stringMapValue(row, "name"),
-			Query:          stringMapValue(row, "query"),
-			SavedQueryName: stringMapValue(row, "saved_query_name"),
-			VariablesJSON:  jsonMapString(row, "variables_json"),
-			DeliveryJSON:   jsonMapString(row, "delivery_json"),
-			EnrichJSON:     jsonMapString(row, "enrich_json"),
-			AbsenceJSON:    jsonMapString(row, "absence_json"),
-			Lifecycle:      watchLifecycle(stringMapValue(row, "lifecycle")),
-			LeaseExpiresAt: stringMapValue(row, "lease_expires_at"),
-			LeaseOwnerID:   stringMapValue(row, "lease_owner_id"),
-			AccountID:      stringMapValue(row, "account_id"),
-			OwnerID:        stringMapValue(row, "owner_id"),
-			OwnerRole:      stringMapValue(row, "owner_role"),
-			LastDataHash:   stringMapValue(row, "last_data_hash"),
-			LastCursorJSON: jsonMapString(row, "last_cursor_json"),
+			ID:                 stringMapValue(row, "id"),
+			Name:               stringMapValue(row, "name"),
+			Query:              stringMapValue(row, "query"),
+			SavedQueryName:     stringMapValue(row, "saved_query_name"),
+			VariablesJSON:      jsonMapString(row, "variables_json"),
+			DeliveryJSON:       jsonMapString(row, "delivery_json"),
+			EnrichJSON:         jsonMapString(row, "enrich_json"),
+			AbsenceJSON:        jsonMapString(row, "absence_json"),
+			Lifecycle:          watchLifecycle(stringMapValue(row, "lifecycle")),
+			LeaseExpiresAt:     stringMapValue(row, "lease_expires_at"),
+			LeaseOwnerID:       stringMapValue(row, "lease_owner_id"),
+			AccountID:          stringMapValue(row, "account_id"),
+			OwnerID:            stringMapValue(row, "owner_id"),
+			OwnerRole:          stringMapValue(row, "owner_role"),
+			LastDataHash:       stringMapValue(row, "last_data_hash"),
+			LastCursorJSON:     jsonMapString(row, "last_cursor_json"),
+			snapshot:           &snapshot,
 		}
 		if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 			continue
@@ -400,7 +416,7 @@ func (s *graphjinService) expireEphemeralWatches(ctx context.Context) error {
 }
 
 func (d watchRuntimeDefinition) runtimeKey() string {
-	return hashString(strings.Join([]string{
+	parts := []string{
 		d.ID,
 		d.Query,
 		d.SavedQueryName,
@@ -414,7 +430,11 @@ func (d watchRuntimeDefinition) runtimeKey() string {
 		d.OwnerID,
 		d.OwnerRole,
 		d.ActionHash,
-	}, "\x00"))
+	}
+	if d.snapshot != nil {
+		parts = append(parts, d.snapshot.createdAt, d.snapshot.revision)
+	}
+	return hashString(strings.Join(parts, "\x00"))
 }
 
 func normalizeWatchAbsenceJSON(raw string) (string, watchAbsenceConfig, bool, error) {
@@ -808,9 +828,6 @@ func (s *graphjinService) watchSubscriptionSession(
 			if dataHash != "" {
 				current.LastDataHash = dataHash
 			}
-			if cursorJSON := watchCursorJSONString(res.SubscriptionCursors()); cursorJSON != "" {
-				current.LastCursorJSON = cursorJSON
-			}
 			if inserted {
 				s.recordRuntimeEvent(ctx, runtimeEvent{
 					Phase:      "watch",
@@ -992,28 +1009,35 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 	data := string(res.Data)
 	dataHash := hashString(data)
 	cursorJSON := watchCursorJSONString(res.SubscriptionCursors())
-	if dataHash == def.LastDataHash {
-		if cursorJSON != "" && cursorJSON != def.LastCursorJSON {
-			if !s.watchLeaseCurrent(ctx, def) {
-				return dataHash, false, nil
-			}
-			if err := s.updateWatchCursorCheckpoint(ctx, def.ID, cursorJSON); err != nil {
-				return "", false, err
-			}
-			def.LastCursorJSON = cursorJSON
-		}
-		return dataHash, false, nil
-	}
-	dataJSON, dataTruncated := s.watchSnapshotJSON(data)
-	if _, _, _, _, ok := s.watchDB(); !ok {
-		return "", false, fmt.Errorf("watch store database is not configured")
-	}
 	watchRow, err := s.internalWatchStoreRow(ctx, def.ID)
 	if err != nil {
 		return "", false, err
 	}
 	if watchRow == nil {
 		return dataHash, false, nil
+	}
+	if !def.matchesSnapshot(watchRow) {
+		return "", false, nil
+	}
+	target := s.watchRuntimeWriteTarget(watchRow)
+	if dataHash == def.LastDataHash {
+		if cursorJSON != "" && cursorJSON != def.LastCursorJSON {
+			if !s.watchLeaseCurrent(ctx, def) {
+				return "", false, nil
+			}
+			saved, err := s.saveWatchCursorCheckpoint(ctx, target, cursorJSON)
+			if err != nil {
+				return "", false, err
+			}
+			if saved {
+				def.LastCursorJSON = cursorJSON
+			}
+		}
+		return dataHash, false, nil
+	}
+	dataJSON, dataTruncated := s.watchSnapshotJSON(data)
+	if _, _, _, _, ok := s.watchDB(); !ok {
+		return "", false, fmt.Errorf("watch store database is not configured")
 	}
 	watchEvidence := mapFromAny(parseJSONValue(jsonMapString(watchRow, "evidence_json")))
 	if watchEvidence == nil {
@@ -1081,10 +1105,15 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 	if enrichEnabled {
 		deliveryStatus = "enriching"
 	}
+	update := map[string]any{"last_data_hash": dataHash, "last_fired_at": now, "last_error": "", "failure_count": 0, "updated_at": storeNow()}
+	if cursorJSON != "" {
+		update["last_cursor_json"] = nullableJSONString(cursorJSON)
+	}
+	if !s.watchLeaseCurrent(ctx, def) {
+		return "", false, nil
+	}
+	write := target.Update(update)
 	if inserted {
-		if !s.watchLeaseCurrent(ctx, def) {
-			return dataHash, false, nil
-		}
 		input := map[string]any{
 			"id": eventID, "watch_id": def.ID, "data_hash": dataHash, "data_json": nullableJSONString(dataJSON),
 			"data_truncated": dataTruncated, "evidence_json": nullableJSONString(evidenceJSON),
@@ -1092,7 +1121,11 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 			"receipt_json": nil, "enrichment_json": nil, "seen": false, "account_id": def.AccountID, "owner_id": def.OwnerID,
 			"created_at": now, "updated_at": now,
 		}
-		if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Insert(input)); err != nil {
+		insert := s.storeQuery("watch_events", "id").As("event").Insert(input)
+		if _, err := s.internalStoreRows(ctx, gql.ChangeSet(write, insert)); err != nil {
+			if errors.Is(err, core.ErrMatchCount) {
+				return "", false, nil
+			}
 			existing, loadErr := s.internalWatchEventStoreRow(ctx, eventID)
 			if loadErr != nil {
 				return "", false, loadErr
@@ -1102,38 +1135,24 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 			}
 			inserted = false
 		}
-		if inserted && enrichEnabled {
-			var enrichErr error
-			notifyEvent, enrichErr = s.enrichWatchEvent(ctx, def, eventID, dataJSON, evidenceJSON, enrichCfg)
-			if enrichErr != nil {
-				s.recordWatchRunnerError("enrich watch event", enrichErr, map[string]any{"watch_id": def.ID, "event_id": eventID})
+	}
+	if !inserted {
+		if _, err := s.internalStoreRows(ctx, write); err != nil {
+			if errors.Is(err, core.ErrMatchCount) {
+				return "", false, nil
 			}
+			return "", false, err
 		}
 	}
-	update := map[string]any{"last_data_hash": dataHash, "last_fired_at": now, "last_error": "", "failure_count": 0, "updated_at": now}
 	if cursorJSON != "" {
-		update["last_cursor_json"] = nullableJSONString(cursorJSON)
 		def.LastCursorJSON = cursorJSON
 	}
-	if !s.watchLeaseCurrent(ctx, def) {
-		return dataHash, inserted, nil
-	}
-	watchRows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", def.ID)).Update(update))
-	if err != nil {
-		return "", inserted, err
-	}
-	if len(watchRows) == 0 {
-		deletedEvents, err := s.deleteWatchEvents(ctx, def.ID)
-		if err != nil {
-			return "", inserted, err
+	if inserted && enrichEnabled {
+		var enrichErr error
+		notifyEvent, enrichErr = s.enrichWatchEvent(ctx, def, eventID, dataJSON, evidenceJSON, enrichCfg)
+		if enrichErr != nil {
+			s.recordWatchRunnerError("enrich watch event", enrichErr, map[string]any{"watch_id": def.ID, "event_id": eventID})
 		}
-		if deletedEvents != 0 {
-			if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
-				return "", inserted, err
-			}
-			s.markWatchChanged("watch event cleanup")
-		}
-		return dataHash, false, nil
 	}
 	if err := s.pruneWatchEvents(ctx, def); err != nil {
 		return "", inserted, err
@@ -1207,6 +1226,11 @@ func capWatchSnapshotJSON(data string, maxBytes int) (string, bool) {
 }
 
 func (s *graphjinService) updateWatchRunnerError(ctx context.Context, id string, err error) {
+	s.updateWatchError(ctx, watchRuntimeDefinition{ID: id}, err)
+}
+
+func (s *graphjinService) updateWatchError(ctx context.Context, def watchRuntimeDefinition, err error) {
+	id := def.ID
 	if err == nil {
 		return
 	}
@@ -1219,13 +1243,15 @@ func (s *graphjinService) updateWatchRunnerError(ctx context.Context, id string,
 		s.recordWatchRunnerError("update watch error", loadErr, map[string]any{"watch_id": id, "source_error": err.Error()})
 		return
 	}
-	failureCount := int64(1)
-	if row != nil {
-		failureCount = int64MapValue(row, "failure_count") + 1
+	if !def.matchesSnapshot(row) {
+		return
 	}
-	if _, execErr := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
-		Where(gql.Eq("id", id)).
+	failureCount := int64MapValue(row, "failure_count") + 1
+	if _, execErr := s.internalStoreRows(ctx, s.watchRuntimeWriteTarget(row).
 		Update(map[string]any{"status": "error", "last_error": err.Error(), "failure_count": failureCount, "updated_at": now})); execErr != nil {
+		if errors.Is(execErr, core.ErrMatchCount) {
+			return
+		}
 		s.recordWatchRunnerError("update watch error", execErr, map[string]any{"watch_id": id, "source_error": err.Error()})
 		return
 	}
@@ -1242,7 +1268,7 @@ func (s *graphjinService) updateWatchRunnerErrorForWatch(ctx context.Context, de
 	if !s.watchLeaseCurrent(ctx, &def) {
 		return
 	}
-	s.updateWatchRunnerError(ctx, def.ID, err)
+	s.updateWatchError(ctx, def, err)
 }
 
 func (s *graphjinService) updateWatchRunnerTransientError(
@@ -1261,7 +1287,7 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 		s.recordWatchRunnerError("update watch retry", err, map[string]any{"watch_id": def.ID, "source_error": runErr.Error()})
 		return watchRetryBaseBackoff, false
 	}
-	if row == nil {
+	if !def.matchesSnapshot(row) {
 		return watchRetryBaseBackoff, false
 	}
 	failureCount := int64MapValue(row, "failure_count") + 1
@@ -1286,8 +1312,7 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 		"next_retry_at": nowTime.Add(backoff).Format(time.RFC3339Nano),
 		"backoff_ms":    backoff.Milliseconds(),
 	}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
-		Where(gql.Eq("id", def.ID), gql.Eq("updated_at", stringMapValue(row, "updated_at"))).
+	rows, err := s.internalStoreRows(ctx, s.watchRuntimeWriteTarget(row).
 		Update(map[string]any{
 			"status":        "active",
 			"last_error":    runErr.Error(),
@@ -1296,6 +1321,9 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 			"updated_at":    now,
 		}))
 	if err != nil {
+		if errors.Is(err, core.ErrMatchCount) {
+			return backoff, false
+		}
 		s.recordWatchRunnerError("update watch retry", err, map[string]any{"watch_id": def.ID, "source_error": runErr.Error()})
 		return backoff, false
 	}
@@ -1473,26 +1501,40 @@ func (s *graphjinService) updateWatchCursorCheckpoint(ctx context.Context, id, c
 	if strings.TrimSpace(id) == "" || strings.TrimSpace(cursorJSON) == "" {
 		return nil
 	}
-	if _, _, _, _, ok := s.watchDB(); !ok {
-		return fmt.Errorf("watch store database is not configured")
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
-		Where(gql.Eq("id", id)).
-		Update(map[string]any{
-			"last_cursor_json": nullableJSONString(cursorJSON),
-			"last_error":       "",
-			"failure_count":    0,
-			"updated_at":       now,
-		}))
-	if err != nil || len(rows) == 0 {
+	row, err := s.internalWatchStoreRow(ctx, id)
+	if err != nil || row == nil {
 		return err
+	}
+	_, err = s.saveWatchCursorCheckpoint(ctx, s.watchRuntimeWriteTarget(row), cursorJSON)
+	return err
+}
+
+func (s *graphjinService) watchRuntimeWriteTarget(row map[string]any) gql.Query {
+	return s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", row["id"])).
+		Require(gql.Eq("account_id", row["account_id"]), gql.Eq("owner_id", row["owner_id"]),
+			gql.Eq("created_at", row["created_at"]), gql.Eq("edit_revision", row["edit_revision"]),
+			gql.Eq("status", row["status"]), gql.Eq("enabled", row["enabled"]),
+			gql.Eq("updated_at", row["updated_at"]))
+}
+
+func (s *graphjinService) saveWatchCursorCheckpoint(ctx context.Context, target gql.Query, cursorJSON string) (bool, error) {
+	rows, err := s.internalStoreRows(ctx, target.Update(map[string]any{
+		"last_cursor_json": nullableJSONString(cursorJSON),
+		"last_error":       "",
+		"failure_count":    0,
+		"updated_at":       storeNow(),
+	}))
+	if errors.Is(err, core.ErrMatchCount) {
+		return false, nil
+	}
+	if err != nil || len(rows) == 0 {
+		return false, err
 	}
 	if err := s.bumpWorkRevision(ctx, "watches", stringMapValue(rows[0], "account_id"), stringMapValue(rows[0], "owner_id")); err != nil {
-		return err
+		return true, err
 	}
 	s.markWatchChanged("watch cursor checkpoint")
-	return nil
+	return true, nil
 }
 
 func (s *graphjinService) recordWatchRunnerError(action string, err error, details map[string]any) {

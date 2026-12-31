@@ -650,6 +650,9 @@ func (r *preparationResult) revalidate(ctx context.Context, rt GraphRuntime, nam
 // The existing protocol records consumption and guards exactly as it would
 // for a fresh lookup; incomplete batches fall back to the live runtime.
 func (r *preparationResult) exactDetail(args map[string]any) (any, bool) {
+	if _, ok := args["goal_row_id"]; ok {
+		return nil, false
+	}
 	ids := detailIDsFromArgs(args)
 	if len(ids) == 0 || len(ids) > MaxCatalogBatchIDs {
 		return nil, false
@@ -658,14 +661,22 @@ func (r *preparationResult) exactDetail(args map[string]any) (any, bool) {
 	for _, id := range ids {
 		wanted[id] = true
 	}
-	var cards, details, edges []any
+	var cards, details, edges, actions []any
 	found := map[string]bool{}
+	tables := map[core.ActionTarget]bool{}
 	for _, read := range r.reads {
 		for _, card := range catalogCards(read.out) {
 			id := stringFromMap(card, "id")
 			if wanted[id] && !found[id] {
 				cards = append(cards, card)
 				found[id] = true
+				if stringFromMap(card, "kind") == "table" {
+					tables[core.ActionTarget{
+						Source: stringFromMap(card, "database_name"),
+						Schema: stringFromMap(card, "schema_name"),
+						Table:  stringFromMap(card, "table_name"),
+					}] = true
+				}
 			}
 		}
 		for _, detail := range anySlice(mapValue(read.out)["details"]) {
@@ -683,9 +694,35 @@ func (r *preparationResult) exactDetail(args map[string]any) (any, bool) {
 	if len(found) != len(wanted) {
 		return nil, false
 	}
+	seen := map[string]bool{}
+	for _, read := range r.reads {
+		for _, item := range anySlice(mapValue(read.out)["actions"]) {
+			action := mapValue(item)
+			name := stringFromMap(action, "name")
+			if seen[name] {
+				continue
+			}
+			for _, item := range anySlice(action["targets"]) {
+				target := mapValue(item)
+				if tables[core.ActionTarget{
+					Source: stringFromMap(target, "source"),
+					Schema: stringFromMap(target, "schema"),
+					Table:  stringFromMap(target, "table"),
+				}] {
+					actions = append(actions, action)
+					seen[name] = true
+					break
+				}
+			}
+		}
+	}
 	r.stats.DetailCacheHits++
 	r.stats.Consumed = true
-	return map[string]any{"revision": r.revision, "count": len(cards), "cards": cards, "details": details, "edges": edges, "prefetched": true}, true
+	result := map[string]any{"revision": r.revision, "count": len(cards), "cards": cards, "details": details, "edges": edges, "prefetched": true}
+	if len(actions) != 0 {
+		result["actions"] = actions
+	}
+	return result, true
 }
 
 // digest exposes only a few schema references, never full detail bodies, rows,

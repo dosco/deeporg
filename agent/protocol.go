@@ -78,13 +78,15 @@ type discoveryState struct {
 	annotationMutated      bool
 	// Tables and workflows read by id or validated in THIS run (search hits
 	// never count); they map a Hasura-style root back to its table.
-	tablesDetailed    map[string]bool
-	tablesValidated   map[string]bool
-	workflowsDetailed map[string]bool
-	actions           []protocolAction
-	helpTopics        []string
-	catalogSearches   []map[string]any
-	catalogDetails    []string
+	tablesDetailed     map[string]bool
+	goalTablesDetailed map[core.ActionTarget]bool
+	goal               goalEvidence
+	tablesValidated    map[string]bool
+	workflowsDetailed  map[string]bool
+	actions            []protocolAction
+	helpTopics         []string
+	catalogSearches    []map[string]any
+	catalogDetails     []string
 	// lastCatalogDetail retains the most recent successful exact detail result
 	// for the runtime-only distiller -> executor handoff. It is never rendered
 	// into a prompt or accepted as authorization by itself.
@@ -982,7 +984,7 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 	}
 	proposeGoal, _ := args["propose_goal"].(bool)
 	if proposeGoal {
-		if err := r.checkGoalProposal(query); err != nil {
+		if err := r.checkGoalProposal(ctx, query); err != nil {
 			action := r.state.startAction("model", "execute_graphql", args)
 			r.state.finishAction(action, "execute_graphql", args, nil, err)
 			return nil, err
@@ -1473,6 +1475,14 @@ func (s *discoveryState) recordDetailEvidence(ids []string, out any) {
 			if table := strings.ToLower(stringFromMap(card, "table_name")); table != "" {
 				s.tablesDetailed[table] = true
 			}
+			target := core.ActionTarget{Source: stringFromMap(card, "database_name"),
+				Schema: stringFromMap(card, "schema_name"), Table: stringFromMap(card, "table_name")}
+			if target.Source != "" && target.Table != "" {
+				if s.goalTablesDetailed == nil {
+					s.goalTablesDetailed = map[core.ActionTarget]bool{}
+				}
+				s.goalTablesDetailed[target] = true
+			}
 		case "workflow":
 			name := stringFromMap(card, "name")
 			if name == "" {
@@ -1635,6 +1645,15 @@ func (s *discoveryState) recordExecution(tool string, args map[string]any, out a
 	item["tool"] = tool
 	if tool == "execute_graphql" {
 		item["query"] = stringArg(args, "query")
+		if status := stringFromMap(item, "goal_status"); status != "" {
+			s.goal.status = status
+			s.goal.steps, _ = item["goal_steps"].(int)
+			if s.goal.mode != "" {
+				plan := cloneAnyMap(goalResult(args, mapValue(out)["data"]))
+				delete(plan, "fingerprint")
+				s.goal.preview, _ = json.Marshal(plan)
+			}
+		}
 	}
 	s.executions = append(s.executions, item)
 	if item["has_data"] == true {
@@ -1937,6 +1956,9 @@ func (s *discoveryState) pendingRequiredFinalization() string {
 	if s.pendingFailedQueryKey != "" {
 		return "execution_repair_required: the first GraphQL execution failed. Read errors[].extensions.graphjin_repair and result.recovery, then execute one distinct repaired query before finalizing; an identical retry is rejected."
 	}
+	if pending := s.goal.pending(s.pendingApproval); pending != "" {
+		return pending
+	}
 	return s.pendingDatabaseComputation()
 }
 
@@ -2233,6 +2255,10 @@ func (s *discoveryState) finalize(resp Response) Response {
 		case !s.modelDiscoveryAction && !s.handedRows && len(s.skillCoveredDiscovery()) == 0:
 			s.addViolation("model_discovery_required", "agent answered without a model-driven catalog/help/detail discovery action", "", true, s.discoveryCoverageDetails())
 			resp = blockResponse(resp)
+		case s.goal.pending(s.pendingApproval) != "":
+			s.addViolation("goal_execution_required", s.goal.pending(s.pendingApproval), "", true, nil)
+			resp.Status = StatusBlocked
+			resp.Answer = "I could not complete the goal check or hold a plan for approval."
 		case s.pendingApproval != nil:
 			// The write is held, not failed, and the engine writes this reply's
 			// answer, so neither the failed-write gate nor answer grounding
@@ -2654,6 +2680,9 @@ func (s *discoveryState) mergeEvidence(model any) any {
 		"suggested_next":     s.suggestedNext,
 		"violations":         s.violations,
 	}
+	if len(s.goal.preview) != 0 {
+		protocol["goal_preview"] = s.goal.preview
+	}
 	if len(s.observedValueLookups) != 0 {
 		protocol["observed_value_lookups"] = s.observedValueLookups
 	}
@@ -2781,6 +2810,13 @@ func resultSummary(tool string, args map[string]any, out any) map[string]any {
 				summary["has_data"] = true
 				summary["data_shape"] = dataShape(data)
 				summary["database_aggregate"] = resultContainsAggregateField(data)
+				if plan := goalResult(args, data); plan != nil {
+					summary["goal_status"] = plan["status"]
+					summary["goal_steps"] = len(anySlice(plan["steps"]))
+					if reason := stringFromMap(plan, "reason"); reason != "" {
+						summary["goal_reason"] = reason
+					}
+				}
 				// Which roots answered with nothing. Scoring could not tell a
 				// read that returned the policy file from one that returned an
 				// empty list, so a query naming the right root counted as

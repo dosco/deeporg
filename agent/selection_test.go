@@ -521,6 +521,24 @@ func TestCompletedSkillSelectionSurvivesCatalogTimeout(t *testing.T) {
 	}
 }
 
+func TestPreparedCatalogReturnsActionsOnlyForRequestedTables(t *testing.T) {
+	detail := func(id, table string) map[string]any {
+		return map[string]any{"id": id, "kind": "table", "database_name": "app", "schema_name": "main", "table_name": table}
+	}
+	action := func(name, table string) core.ActionInfo {
+		return core.ActionInfo{Name: name, Targets: []core.ActionTarget{{Source: "app", Schema: "main", Table: table}}}
+	}
+	result := preparationResult{reads: []preparedRead{{out: map[string]any{
+		"cards":   []any{detail("invoices", "invoices"), detail("orders", "orders")},
+		"actions": []core.ActionInfo{action("payInvoice", "invoices"), action("shipOrder", "orders")},
+	}}}}
+	out, ok := result.exactDetail(map[string]any{"id": "invoices"})
+	actions := anySlice(mapValue(out)["actions"])
+	if !ok || len(actions) != 1 || stringFromMap(mapValue(actions[0]), "name") != "payInvoice" {
+		t.Fatalf("prepared invoice detail = %+v", out)
+	}
+}
+
 func TestCompletedSkillSelectionSurvivesChangedCatalogRevision(t *testing.T) {
 	rt := selectionFixture()
 	rt.detailRevision = "revision-2"

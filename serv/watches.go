@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -354,11 +355,8 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			return nil, fmt.Errorf("watch id must match the watch being edited")
 		}
 		root.Input = watchUpdateInput(base, root.Input)
-		if base["metric_json"] != nil {
-			// Bind the write to the same row we used to fill omitted fields.
-			// A later read could silently discard another editor's changes.
-			editBase = base
-		}
+		// Bind the write to the row we used to fill omitted fields.
+		editBase = base
 	}
 	name := strings.TrimSpace(stringInput(root.Input, "name", ""))
 	if name == "" {
@@ -368,7 +366,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	id := watchID(ownerID, name)
 	if editBase != nil {
 		if name != stringMapValue(editBase, "name") {
-			return nil, fmt.Errorf("the metric watch name must match the watch being edited")
+			return nil, fmt.Errorf("the watch name must match the watch being edited")
 		}
 		id = stringMapValue(editBase, "id")
 	} else if admin {
@@ -702,9 +700,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		"last_data_hash": lastDataHash, "last_cursor_json": nullableJSONString(lastCursorJSON), "last_fired_at": nullableJSONString(lastFiredAt), "last_error": lastError, "failure_count": failureCount,
 		"created_at": createdAt, "updated_at": now,
 	}
-	if metered {
-		input["edit_revision"] = taskRandomHex()
-	}
+	input["edit_revision"] = taskRandomHex()
 	var rows []map[string]any
 	if existing == nil && scheduledView != nil {
 		rows, err = s.saveReportSchedule(ctx, nil, input, scheduledView)
@@ -741,10 +737,17 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			input["definition_revision"] = update["definition_revision"]
 		} else if existing["metric_json"] != nil {
 			// Converting the watch ends this definition's revision chain.
-			update["definition_id"], update["definition_revision"], update["edit_revision"] = "", "", ""
+			update["definition_id"], update["definition_revision"] = "", ""
 			err = updateMetricWatchAtRevision(ctx, db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, existing, update)
 		} else {
-			rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update))
+			target := s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).
+				Require(gql.Eq("account_id", existing["account_id"]), gql.Eq("owner_id", existing["owner_id"]),
+					gql.Eq("created_at", existing["created_at"]), gql.Eq("updated_at", existing["updated_at"]),
+					gql.Eq("edit_revision", existing["edit_revision"]))
+			rows, err = s.internalStoreRows(ctx, target.Update(update))
+			if errors.Is(err, core.ErrMatchCount) {
+				return nil, core.ErrRevisionConflict
+			}
 		}
 	}
 	if err != nil {

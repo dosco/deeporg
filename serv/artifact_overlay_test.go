@@ -130,6 +130,32 @@ func TestArtifactOwnerCapBlocksNewWritesButAllowsUpdates(t *testing.T) {
 
 }
 
+func TestArtifactRejectsStaleRevision(t *testing.T) {
+	svc := newArtifactOverlayTestService(t, nil)
+	ctx := artifactUserCtx("user_1")
+	const first = "query versioned { users { id } }"
+	projected, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "versioned", first, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := stringMapValue(projected, "id")
+	old, err := svc.internalArtifactStoreRow(ctx, id)
+	if err != nil || old == nil {
+		t.Fatalf("load updated artifact: %v", err)
+	}
+	const winner = "query versioned { users { id name } }"
+	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "versioned", winner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.updateArtifactAtRevision(ctx, old, map[string]any{"content": first, "revision": 2}); !errors.Is(err, core.ErrRevisionConflict) {
+		t.Fatalf("stale edit: %v", err)
+	}
+	row, err := svc.internalArtifactStoreRow(ctx, id)
+	if err != nil || stringMapValue(row, "content") != winner || int64MapValue(row, "revision") != 2 {
+		t.Fatalf("winning edit lost: %+v %v", row, err)
+	}
+}
+
 func TestUserArtifactSavedQueryOverridesGlobalOnlyForOwner(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, map[string]string{
 		"/queries/user_lookup.gql": `query user_lookup { users(where: { id: { eq: 1 } }) { id name } }`,

@@ -64,6 +64,8 @@ make gen      # Generate code (stringer, etc.)
 
 For [metric watch edits](serv/metric_watch_history.go), keep runtime readings separate from the journal. Use `CheckRowMerge` when the combined edit must pass domain validation before the guarded save. Keep [archived documents](serv/document_archive.go) behind the owner and evidence checks. Include the active-row guard in private compiler writes, which bypass Core soft delete. Reuse [Inbox synchronization](serv/inbox_sync.go) for the authorized notification list and recheck membership before sending changes.
 
+Bind artifact edits to the observed revision and owner scope. Pin subscription work to the watch definition it started from. Commit the event and checkpoint together before dispatching any enrichment or delivery. Goal previews can discover caller-visible action signatures even in investigation mode. Preserve those signatures in prepared catalog detail. Use `ResolveGoalTargets` to match discovery by source, schema and table, and verify reachable outcomes with Core.
+
 Keep domain guarantees such as encrypted multi-table settings history, approval evidence across restarts and replay of external results. Core receipt replays acknowledge the commit and omit the original payload. For a missing reusable database operation, extend Core and test the affected dialects. Explain any necessary driver-specific exception at the call site. Verify scope, stale writes, rollback and replay as applicable.
 
 ### 1. Adding New SQL Features

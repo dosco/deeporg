@@ -96,7 +96,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       {approval.expect && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
       )}
-      {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} />}
+      {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} status={state.status} />}
       {!goal && sample.length > 0 && (
         <div className="grid gap-1 font-mono text-[0.6875rem] text-muted-foreground">
           {sample.map((row, index) => (
@@ -178,12 +178,14 @@ function goalLiteral(value) {
   return String(value).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
-function GoalSteps({ steps, cost, result }) {
+function GoalSteps({ steps, cost, result, status }) {
   if (!steps.length) return <p role="alert">The plan is unavailable. Request a fresh proposal.</p>;
   const completed = result?.completed?.length ?? 0;
   return (
     <div className="min-w-0">
       <p className="text-xs text-muted-foreground">{steps.length} {steps.length === 1 ? "step" : "steps"} · Total cost {cost}</p>
+      {result?.verified && <p className="text-xs text-success">Requested state verified</p>}
+      {result?.replan && <p className="text-xs text-muted-foreground">Review a fresh plan before applying further changes.</p>}
       <ol aria-label="Planned changes" className="divide-y">
         {steps.map((step, index) => (
           <li key={index} className="grid gap-1 break-all py-2" dir="ltr">
@@ -196,6 +198,8 @@ function GoalSteps({ steps, cost, result }) {
             ))}
             {index < completed && <p className="text-xs text-success">Committed</p>}
             {index === completed && result?.unconfirmed && <p className="text-xs text-destructive">Commit unconfirmed</p>}
+            {result && index >= completed + (result.unconfirmed ? 1 : 0) && !result.verified &&
+              <p className="text-xs text-muted-foreground">{status === "failed" || status === "expired" ? "Skipped" : "Awaiting execution"}</p>}
           </li>
         ))}
       </ol>

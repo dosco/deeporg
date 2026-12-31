@@ -2500,9 +2500,13 @@ func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, s
 func (ms *mcpServer) stagedCoreOptions(stagedCore *core.Config, stage *stagedRuntimeState) []core.Option {
 	scopedConf := *ms.service.conf()
 	scopedConf.Core = *stagedCore
+	return ms.stagedServiceOptions(&scopedConf, stage)
+}
+
+func (ms *mcpServer) stagedServiceOptions(conf *Config, stage *stagedRuntimeState) []core.Option {
 	// The managed installation database exists only in the staged runtime
 	// config. Resolve private action tables with its actual dialect.
-	return ms.service.stagedViewOf(&scopedConf, stage).buildCoreOptions()
+	return ms.service.stagedViewOf(conf, stage).buildCoreOptions()
 }
 
 func (st *stagedRuntimeState) close() {
@@ -2842,6 +2846,13 @@ func newSourceDatabaseConfig(source core.SourceConfig) core.DatabaseConfig {
 }
 
 func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotExists bool) (*stagedRuntimeState, error) {
+	conf := *ms.service.conf()
+	conf.Core = *stagedCore
+	return ms.prepareStagedService(&conf, createIfNotExists)
+}
+
+func (ms *mcpServer) prepareStagedService(conf *Config, createIfNotExists bool) (*stagedRuntimeState, error) {
+	stagedCore := &conf.Core
 	runtimeCore := cloneCoreConfig(*stagedCore)
 	if err := ms.service.hydrateCoreConfigSecrets(&runtimeCore); err != nil {
 		return nil, err
@@ -2930,7 +2941,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 	}
 	ms.injectStagedInternalStoreRole(stagedCore, stage)
 
-	gj, err := core.NewGraphJin(stage.runtimeCore, anyDBFromMap(stage.runtimeCore, stage.dbs), ms.stagedCoreOptions(stagedCore, stage)...)
+	gj, err := core.NewGraphJin(stage.runtimeCore, anyDBFromMap(stage.runtimeCore, stage.dbs), ms.stagedServiceOptions(conf, stage)...)
 	if err != nil {
 		return stage, err
 	}
@@ -2958,9 +2969,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 		}
 	}
 	if stage.systemNanoDB != nil {
-		scopedConf := *ms.service.conf()
-		scopedConf.Core = *stagedCore
-		scoped := ms.service.stagedViewOf(&scopedConf, stage)
+		scoped := ms.service.stagedViewOf(conf, stage)
 		if err := scoped.refreshSystemNanoDB(); err != nil {
 			return stage, err
 		}
@@ -3273,6 +3282,12 @@ func securityFindingKey(finding map[string]any) string {
 }
 
 func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRuntimeState) {
+	next := *ms.service.conf()
+	next.Core = stagedCore
+	ms.commitStagedService(next, stage)
+}
+
+func (ms *mcpServer) commitStagedService(nextConf Config, stage *stagedRuntimeState) {
 	oldGJ := ms.service.gj()
 	oldRuntime := ms.service.runtime()
 	oldDBs := ms.service.dbs()
@@ -3280,9 +3295,6 @@ func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRu
 
 	ms.service.runtimeSwapMu.Lock()
 	ms.service.runtimeEventsMu.Lock()
-	// The next config is a copy: requests may be reading the live one.
-	nextConf := *ms.service.conf()
-	nextConf.Core = stagedCore
 	nextConf.DB = Database{}
 	nextConf.Resolved.DBType = ""
 	syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)

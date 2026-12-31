@@ -17,6 +17,7 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 type CatalogRow struct {
@@ -91,17 +92,14 @@ func (s HTTPCatalogSource) Snapshot(ctx context.Context) (CatalogSnapshot, error
 	// Keep this anonymous. Named dynamic operations are discoverable as saved
 	// queries, so naming the generator's own catalog read makes it generate a
 	// benchmark task about itself and changes the catalog it is measuring.
-	query := `{
-  gj_catalog(
-    where: { kind: { in: ["table", "column", "relationship", "saved_query", "query", "annotation"] } }
-    order_by: { id: asc }
-    limit: 5000
-  ) {
-    id kind name title summary database_name schema_name table_name column_name
-    details_json edges_json examples_json
-  }
-}`
-	data, err := postGraphQL(ctx, client, s.BaseURL, s.Headers, query, nil)
+	doc, _, err := gql.From("gj_catalog").
+		Arg("where", map[string]any{"kind": map[string]any{"in": []any{"table", "column", "relationship", "saved_query", "query", "annotation"}}}).
+		OrderBy(gql.Asc("id")).Arg("limit", 5000).
+		Select(strings.Fields("id kind name title summary database_name schema_name table_name column_name details_json edges_json examples_json")).Build()
+	if err != nil {
+		return CatalogSnapshot{}, err
+	}
+	data, err := postGraphQL(ctx, client, s.BaseURL, s.Headers, doc.String(), nil)
 	if err != nil {
 		return CatalogSnapshot{}, fmt.Errorf("read gj_catalog: %w", err)
 	}
@@ -581,11 +579,11 @@ func generateCatalogCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 		}
 		tasks = append(tasks, generatedTask(seed, table.ID, table.ID, CategoryAggregate, DifficultyT1,
 			fmt.Sprintf("How many records are in %s?", humanize(table.Name)),
-			fmt.Sprintf("query { %s { count_%s } }", table.Name, pk), table.Name+".0.count_"+pk,
+			generatedRead(gql.From(table.Name).Select("count_"+pk)), table.Name+".0.count_"+pk,
 			"number", []string{aggregateMethodPattern("count", pk)}))
 		for _, column := range table.Columns {
 			if !isIdentifierColumn(table, column) {
-				completenessQuery := fmt.Sprintf("query { %s(where: {not: {%s: {is_null: true}}}) { count_%s } }", table.Name, column.Name, pk)
+				completenessQuery := generatedRead(gql.From(table.Name).Arg("where", map[string]any{"not": map[string]any{column.Name: map[string]any{"is_null": true}}}).Select("count_" + pk))
 				tasks = append(tasks, generatedTask(seed, table.ID+":"+column.Name, column.ID, CategoryDiscovery, DifficultyT2,
 					fmt.Sprintf("How many records in %s have a known %s?", humanize(table.Name), humanize(column.Name)),
 					completenessQuery, table.Name+".0.count_"+pk, "number", []string{knownCountMethodPattern(table.Name, column.Name, pk, column.NotNull)}))
@@ -595,7 +593,7 @@ func generateCatalogCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 					field := fn + "_" + column.Name
 					tasks = append(tasks, generatedTask(seed, table.ID+":"+column.Name, column.ID, CategoryAggregate, DifficultyT1,
 						fmt.Sprintf("What is the %s %s across all %s?", aggregatePhrase(fn), humanize(column.Name), humanize(table.Name)),
-						fmt.Sprintf("query { %s { %s } }", table.Name, field), table.Name+".0."+field,
+						generatedRead(gql.From(table.Name).Select(field)), table.Name+".0."+field,
 						"number", []string{aggregateMethodPattern(fn, column.Name)}))
 				}
 				label := table.LabelColumn
@@ -613,7 +611,7 @@ func generateCatalogCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 				// composition describe what the database is actually asked to do.
 				tasks = append(tasks, generatedTask(seed, table.ID+":"+column.Name, column.ID, CategoryAggregate, DifficultyT2,
 					fmt.Sprintf("What is the latest date recorded in %s.%s?", table.Name, column.Name),
-					fmt.Sprintf("query { %s { %s } }", table.Name, field), table.Name+".0."+field,
+					generatedRead(gql.From(table.Name).Select(field)), table.Name+".0."+field,
 					"date", []string{latestDateMethodPattern(column.Name)}))
 				if table.LabelColumn != "" && table.LabelColumn != column.Name && !table.CompositeKey {
 					tasks = append(tasks,
@@ -622,11 +620,11 @@ func generateCatalogCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 					)
 				}
 				for _, days := range []int{7, 14, 30, 60, 90, 120, 180} {
-					query := fmt.Sprintf("{ %s(where: {%s: {gte: %q}}) { count_%s } }", table.Name, column.Name, oracleVariableMarker("from"), pk)
+					query := generatedRead(gql.From(table.Name).Arg("where", map[string]any{column.Name: map[string]any{"gte": oracleVariableMarker("from")}}).Select("count_" + pk))
 					task := generatedTask(seed, table.ID+":"+column.Name, column.ID, CategoryWindow, DifficultyT2,
 						fmt.Sprintf("Using the latest recorded %s as the anchor, how many records in %s have %s on or after the date exactly %d days before that anchor?", column.Name, table.Name, column.Name, days),
 						query, table.Name+".0.count_"+pk, "number", []string{filteredCountMethodPattern(column.Name, `gte\s*:`, pk)})
-					task.Oracle.AnchorQuery = fmt.Sprintf("query { %s { max_%s } }", table.Name, column.Name)
+					task.Oracle.AnchorQuery = generatedRead(gql.From(table.Name).Select("max_" + column.Name))
 					task.Oracle.AnchorExtract = table.Name + ".0.max_" + column.Name
 					task.Oracle.Variables = map[string]any{"from": fmt.Sprintf("{{anchor-%dd}}", days)}
 					tasks = append(tasks, task)
@@ -1164,6 +1162,16 @@ func latestDateMethodPattern(column string) string {
 
 // generatedTask builds a catalog-derived task. slugKey names the task for humans
 // and may be a composite; sourceID must be a resolvable catalog card id.
+// A candidate with an unsupported identifier has no runnable oracle and
+// is discarded during verification.
+func generatedRead(q gql.Query) string {
+	doc, _, err := q.Build()
+	if err != nil {
+		return ""
+	}
+	return doc.String()
+}
+
 func generatedTask(seed int64, slugKey, sourceID string, category Category, difficulty Difficulty, prompt, query, extract, answerKind string, method []string) Task {
 	if strings.TrimSpace(sourceID) == "" {
 		sourceID = slugKey
@@ -1203,7 +1211,11 @@ func generatedRankingTask(seed int64, table generatorTable, value generatorColum
 		projection = pk + " " + projection
 		alternates = append(alternates, table.Name+".0."+pk)
 	}
-	query := fmt.Sprintf("query { %s(order_by: {%s: %s}, limit: 1) { %s } }", table.Name, value.Name, direction, projection)
+	order := gql.Desc(value.Name)
+	if direction == "asc" {
+		order = gql.Asc(value.Name)
+	}
+	query := generatedRead(gql.From(table.Name).OrderBy(order).Arg("limit", 1).Select(strings.Fields(projection)))
 	answerKind := "number"
 	if isDateColumn(value) {
 		answerKind = "date"

@@ -192,7 +192,7 @@ func buildTableSample(ctx context.Context, gj *core.GraphJin, database string, s
 		fillMostCommonCountsFromFractions(profile.ColumnStats, *profile.RowCountApprox)
 	}
 
-	rows, _ := directSampleRows(qctx, db, dbtype, schema, sampleCols)
+	rows, _ := directSampleRows(qctx, db, dbtype, store, schema, sampleCols)
 	profile.SampleRows = rows
 	return profile, nil
 }
@@ -294,7 +294,7 @@ func directEnumProfile(ctx context.Context, db *sql.DB, kind string, store *core
 	return prof, true
 }
 
-func directSampleRows(ctx context.Context, db *sql.DB, dbtype string, schema *core.TableSchema, cols []core.ColumnInfo) ([]map[string]any, bool) {
+func directSampleRows(ctx context.Context, db *sql.DB, dbtype string, store *core.StoreCompiler, schema *core.TableSchema, cols []core.ColumnInfo) ([]map[string]any, bool) {
 	if len(cols) == 0 {
 		return nil, false
 	}
@@ -305,18 +305,28 @@ func directSampleRows(ctx context.Context, db *sql.DB, dbtype string, schema *co
 	colList := strings.Join(names, ", ")
 	tableRef := qualifiedTable(dbtype, schema)
 
+	// Randomized sampling uses backend-specific table sampling or ordering.
 	q := buildSampleQuery(dbtype, colList, tableRef, 5)
 	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		// Fallback for views and backends that reject TABLESAMPLE/random().
+	if err != nil && store != nil {
+		fields := make([]any, 0, len(cols))
+		for _, col := range cols {
+			fields = append(fields, col.Name)
+		}
+		doc, buildErr := gql.Rows(schema.Name).Select(fields...).Limit(5).Build()
+		if buildErr != nil {
+			return nil, false
+		}
+		rows, err = store.PrepareDocument(doc).Query(ctx, db)
+	} else if err != nil {
 		fallback := fmt.Sprintf("SELECT %s FROM %s %s", colList, tableRef, limitClause(dbtype, 5))
 		if strings.Contains(strings.ToLower(dbtype), "mssql") {
 			fallback = fmt.Sprintf("SELECT TOP 5 %s FROM %s", colList, tableRef)
 		}
 		rows, err = db.QueryContext(ctx, fallback)
-		if err != nil {
-			return nil, false
-		}
+	}
+	if err != nil {
+		return nil, false
 	}
 	defer rows.Close()
 

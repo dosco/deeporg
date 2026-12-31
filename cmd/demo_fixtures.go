@@ -31,6 +31,21 @@ cors_allowed_origins: ["*"]
 default_block: false
 default_limit: 50
 
+goal_planning:
+  actions:
+    - name: planQueuedWorkOrder
+      source: erp
+      table: work_orders
+      description: Move a queued work order into planning.
+      require: {status: queued}
+      set: {status: planned}
+    - name: markPlannedWorkOrderReady
+      source: erp
+      table: work_orders
+      description: Mark a planned work order ready for production.
+      require: {status: planned}
+      set: {status: ready}
+
 artifacts:
   locked: ["runbook"]
 

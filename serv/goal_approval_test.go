@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +23,7 @@ func goalApprovalService(t *testing.T) (*graphjinService, *serviceAgentRuntime) 
 	return goalApprovalServiceAt(t, createSQLiteDBFile(t, "goals.sqlite3", true), filepath.Join(t.TempDir(), "config"))
 }
 
-func goalApprovalServiceAt(t *testing.T, path, dir string) (*graphjinService, *serviceAgentRuntime) {
+func goalApprovalServiceAt(t *testing.T, path, dir string, configure ...func(*Config)) (*graphjinService, *serviceAgentRuntime) {
 	t.Helper()
 	conf := &Config{Core: core.Config{Sources: []core.SourceConfig{{Name: "main", Kind: "database", Type: "sqlite", Default: true, Path: path,
 		Access: core.SourceAccessConfig{Read: "public", Write: "authenticated"}, Capabilities: map[string]bool{sourcecap.KeyDataWrite: true}}},
@@ -29,6 +31,9 @@ func goalApprovalServiceAt(t *testing.T, path, dir string) (*graphjinService, *s
 		Serv: Serv{DataDir: dir, MCP: MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true}}}
 	allowAgenticGraphJinConfigWrite(conf)
 	conf.Agent.WriteApproval = gjagent.WriteApprovalRequired
+	for _, edit := range configure {
+		edit(conf)
+	}
 	machine := core.StateMachine{Source: "main", Table: "users", Column: "name", Initial: "Ada", Transitions: []core.StateTransition{
 		{Name: "firstRename", From: "Ada", To: "Mary"}, {Name: "lastRename", From: "Mary", To: "Grace"},
 	}}
@@ -42,6 +47,87 @@ func goalApprovalServiceAt(t *testing.T, path, dir string) (*graphjinService, *s
 		t.Fatal(err)
 	}
 	return svc, rt.(*serviceAgentRuntime)
+}
+
+func TestLiveReviewLeadGoal(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("scripts/agent-review-eval.sh")
+	}
+	s, _ := goalApprovalServiceAt(t, createSQLiteDBFile(t, "goal-eval.sqlite3", true), t.TempDir(), liveReviewConfig)
+	ctx := approvalUserCtx("user_1")
+	runner, err := s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(instruction string) gjagent.Response {
+		t.Helper()
+		trace := true
+		resp, err := runner.Run(ctx, gjagent.Request{Instruction: instruction, Capabilities: s.agentCapabilityProfile(ctx), ReturnTrace: &trace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s: %s", resp.Status, resp.Answer)
+		t.Log(jsonText(resp.Actions))
+		return resp
+	}
+	name := func() string {
+		t.Helper()
+		var name string
+		if err := s.dbs()["main"].QueryRowContext(ctx, "SELECT name FROM users WHERE id=1").Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	preview := run("User 1 needs to end up named Grace. What sequence of allowed changes would get there? Show me the plan only.")
+	if preview.Status != gjagent.StatusAnswered || preview.Approval != nil || name() != "Ada" ||
+		!strings.Contains(preview.Answer, "Mary") || !strings.Contains(preview.Answer, "Grace") {
+		t.Fatalf("expected the read-only route through Mary to Grace, got %s", preview.Answer)
+	}
+	held := run("Please prepare the allowed changes to get user 1 from their current name to Grace. Hold the entire plan for my approval.")
+	if held.Status != gjagent.StatusNeedsApproval || held.Approval == nil || name() != "Ada" {
+		t.Fatalf("expected an approval with the source unchanged, got %s", held.Answer)
+	}
+	ap := held.Approval
+	steps, ok := ap.Preview["steps"].([]map[string]any)
+	if !ok || len(steps) != 2 || steps[0]["action"] != "firstRename" || steps[1]["action"] != "lastRename" {
+		t.Fatalf("unexpected held route %+v", ap.Preview)
+	}
+	if _, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if name() != "Grace" {
+		t.Fatalf("approved route left user named %s", name())
+	}
+	for _, tc := range []struct {
+		want   string
+		status string
+		answer []string
+	}{
+		{"Grace", "found", []string{"already", "no changes are needed", "no steps needed"}},
+		{"Pat", "impossible", []string{"no eligible", "no permitted", "no allowed", "no route", "no sequence", "no valid", "impossible", "unreachable", "cannot", "can't", "not possible", "could not find"}},
+	} {
+		resp := run("Plan the permitted steps to get user 1 named " + tc.want + ". Show only the plan, including if the requested state already holds or no route exists.")
+		if resp.Status != gjagent.StatusAnswered || resp.Approval != nil || name() != "Grace" {
+			t.Fatalf("unexpected plan response for %s: %s", tc.want, resp.Answer)
+		}
+		var actions []struct {
+			Tool    string
+			Status  string
+			Summary map[string]any
+		}
+		if err := json.Unmarshal([]byte(jsonText(resp.Actions)), &actions); err != nil {
+			t.Fatal(err)
+		}
+		planned := false
+		for _, action := range actions {
+			planned = planned || action.Tool == "execute_graphql" && action.Status == "ok" &&
+				stringMapValue(action.Summary, "goal_status") == tc.status && int64MapValue(action.Summary, "goal_steps") == 0
+		}
+		answer := strings.ToLower(resp.Answer)
+		if !planned || !slices.ContainsFunc(tc.answer, func(text string) bool { return strings.Contains(answer, text) }) {
+			t.Fatalf("missing planner result for %s: %s", tc.want, resp.Answer)
+		}
+	}
 }
 
 func TestGoalApproval(t *testing.T) {
@@ -64,7 +150,11 @@ func TestGoalApproval(t *testing.T) {
 				query = strings.Replace(query, "Grace", "Impossible", 1)
 			}
 			args := map[string]any{"query": query, "variables": map[string]any{"id": 1}, "propose_goal": true}
-			out, approval, err := rt.ProposeWrite(withAgentCaller(ctx), args)
+			proposalCtx := withAgentCaller(ctx)
+			if mode == "approve" {
+				proposalCtx = context.WithValue(proposalCtx, verifiedProposalKey{}, true)
+			}
+			out, approval, err := rt.ProposeWrite(proposalCtx, args)
 			if mode == "no route" {
 				if err != nil || approval != nil || get() != "Ada" {
 					t.Fatalf("unexpected approval %+v: %v", approval, err)

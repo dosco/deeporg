@@ -246,6 +246,16 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		if d.Proposal {
 			ctx = context.WithValue(ctx, verifiedProposalKey{}, true)
 		}
+		if d.Goal && d.Proposal {
+			ctx = context.WithValue(ctx, goalProposalOnlyKey{}, true)
+		}
+		goalMode := ""
+		if d.Goal {
+			goalMode = "plan_goal"
+			if d.Proposal {
+				goalMode = "propose_goal"
+			}
+		}
 		ctx = context.WithValue(ctx, auditDelegateKey{}, d.Index)
 		if d.Proposal || d.StatedChange {
 			proof := investigation.proof()
@@ -257,6 +267,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		resp, err := checkpointWorker(ctx, d, worker, gjagent.Request{
 			Operating: req.Operating.Worker(), Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: req.Capabilities,
 			Observer: d.Observer, PrefetchCatalogIDs: req.PrefetchCatalogIDs, ObservedRows: req.ObservedRows,
+			GoalMode: goalMode,
 		})
 		if err == nil && resp.Status == gjagent.StatusAnswered && len(resp.Errors) == 0 {
 			investigation.answered(d.Index, workerReads(ctx).snapshot())
@@ -338,6 +349,7 @@ type agentCatalogResult struct {
 	Retrieval   *catalogRetrievalMetadata    `json:"retrieval,omitempty"`
 	Coverage    []agentCatalogCoverageGroup  `json:"coverage,omitempty"`
 	Actions     []core.ActionInfo            `json:"actions,omitempty"`
+	GoalOptions *goalOptionsResult           `json:"goal_options,omitempty"`
 	Next        any                          `json:"next,omitempty"`
 }
 
@@ -454,6 +466,10 @@ func (r *serviceAgentRuntime) CatalogDiscovery(ctx context.Context, args map[str
 // authorization and visibility have produced a scoped snapshot. Keeping the
 // batch path here makes it testable without exposing `searches` through MCP.
 func (r *serviceAgentRuntime) queryCatalogSnapshot(ctx context.Context, snap *core.CatalogSnapshot, args map[string]any) (any, error) {
+	goalID, checkGoals := args["goal_row_id"]
+	if checkGoals && len(agentDetailIDs(args)) != 1 {
+		return nil, fmt.Errorf("check goal outcomes with one exact table catalog id")
+	}
 	if ids := agentDetailIDs(args); len(ids) != 0 {
 		detail, err := r.service.measureDetails(ctx, agentCatalogDetailResult(snap, ids))
 		if err != nil {
@@ -461,6 +477,15 @@ func (r *serviceAgentRuntime) queryCatalogSnapshot(ctx context.Context, snap *co
 		}
 		if err := r.addCatalogActions(ctx, &detail); err != nil {
 			return nil, err
+		}
+		if checkGoals {
+			if len(detail.Cards) != 1 || detail.Cards[0].Kind != "table" {
+				return nil, fmt.Errorf("check goal outcomes with one visible table")
+			}
+			detail.GoalOptions, err = r.goalOptions(ctx, detail.Cards[0], detail.Actions, goalID, stringArg(args, "namespace"))
+			if err != nil {
+				return nil, err
+			}
 		}
 		return r.service.catalogDefinitions(ctx, snap, detail)
 	}
@@ -541,7 +566,9 @@ func (r *serviceAgentRuntime) addCatalogActions(ctx context.Context, detail *age
 			tables[core.ActionTarget{Source: card.DatabaseName, Schema: card.SchemaName, Table: card.TableName}] = true
 		}
 	}
-	if r.conf.ReadOnly || !r.service.conf().MCP.AllowMutations || len(tables) == 0 {
+	// Investigation workers can use these signatures to plan without writing.
+	// Core scopes discovery to the caller. Proposal and execution gates are separate.
+	if !r.service.conf().MCP.AllowMutations || len(tables) == 0 {
 		return nil
 	}
 	actions, err := r.service.gj().Actions(ctx)
@@ -692,6 +719,10 @@ func agentCatalogDetailResult(snap *core.CatalogSnapshot, ids []string) agentCat
 
 func (r *serviceAgentRuntime) ValidateWhereClause(ctx context.Context, args map[string]any) (any, error) {
 	return gjagent.Checkpoint(ctx, "validateWhere", args, false, func() (any, error) { return r.base.ValidateWhereClause(ctx, args) })
+}
+
+func (r *serviceAgentRuntime) ResolveGoalTargets(ctx context.Context, doc core.Document) ([]core.ActionTarget, error) {
+	return r.service.gj().ResolveGoalTargets(withAgentCaller(ctx), doc)
 }
 
 // ExecuteGraphQL runs through the service-level mutation kill switch before

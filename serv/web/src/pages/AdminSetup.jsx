@@ -16,6 +16,7 @@ import OperatingContext from "./OperatingContext";
 import SetupDatabase from "./SetupDatabase";
 import SetupModel from "./SetupModel";
 import SetupConfigHistory from "./SetupConfigHistory";
+import SetupGoals from "./SetupGoals";
 
 function SetupConnectionAlert() {
   const query = useExtensions(true);
@@ -85,6 +86,10 @@ const AdminSetup = () => {
   }
 
   const { databases = [], model = {}, people = [], invites = [], roles = [], access_revision, access_history = [] } = details.data || {};
+  if (editing === "goals") {
+    return <SetupGoals databases={databases} onClose={() => setEditing("")}
+      onSaved={() => { setEditing(""); queryClient.invalidateQueries(); }} />;
+  }
   const roleNames = roles.map((role) => role.name);
   return (
     <div className="ui-stack max-w-3xl">
@@ -130,6 +135,11 @@ const AdminSetup = () => {
       )}
 
       {storeBacked && <SetupConfigHistory onRestarted={changed} />}
+
+      {storeBacked && databases.length > 0 && <Panel title="Goal planning">
+        <p className="my-2 text-sm text-muted-foreground">Define the actions the agent can use to plan changes to business records.</p>
+        <Button variant="secondary" onClick={() => setEditing("goals")}>Edit goal planning</Button>
+      </Panel>}
 
       {storeBacked && databases.length > 0 && (
         <Roles roles={roles} databases={databases} revision={access_revision} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
