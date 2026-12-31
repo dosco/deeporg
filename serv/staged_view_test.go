@@ -64,6 +64,7 @@ var stagedViewFields = map[string]string{
 	"watchCoordMu":         "fresh",
 	"watchCoord":           "copy",
 	"dispatch":             "fresh", // Only the live service owns the workers and Redis client.
+	"dependencyPilot":      "fresh", // Staged options use the live service's write-hint collector.
 	"watchSnoozeMu":        "fresh",
 	"watchSnoozeLastSweep": "fresh",
 	"discoveryBgMu":        "fresh",
@@ -134,6 +135,7 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 		columnValues:        map[string][]string{"main.deals.region": {"EMEA"}},
 		storeSeenVersion:    "v9",
 		storeReads:          storeReadCache{engine: &core.GraphJin{}},
+		dependencyPilot:     newDependencyWatchPilot("live-watch"),
 		documentRooms:       documentHub{rooms: make(map[documentRoomKey]map[string]*documentPeer)},
 		documentCache:       documentCache{entries: []documentCacheEntry{{key: "private"}}},
 		catalogCache:        &catalogCacheEntry{revision: "r1"},
@@ -141,6 +143,9 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 	view := live.stagedView()
 	if view.conf() != conf || view.metadataDB() != "main" || !view.columnValuesSampled || view.columnValues["main.deals.region"][0] != "EMEA" {
 		t.Fatalf("view did not copy the live settings: %+v", view)
+	}
+	if view.dependencyPilot != nil || view.liveService().dependencyPilot != live.dependencyPilot {
+		t.Fatal("the staged engine must use the live pilot's write-hint collector")
 	}
 	view.setMetadataDB("staged")
 	if live.metadataDB() != "main" {
