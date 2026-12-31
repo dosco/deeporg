@@ -7,7 +7,7 @@ import "github.com/spf13/cobra"
 func mcpAuditCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "audit [role]",
-		Short: "Show permission matrix for a role (or all) (MCP: audit_role_permissions)",
+		Short: "Show permission matrix for a role (or all)",
 		Long: `Return a complete permission matrix for one role or every role.
 
 With no argument, audits every role. Pass a role name (e.g. anon, user) to

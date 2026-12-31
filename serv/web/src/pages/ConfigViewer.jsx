@@ -1,14 +1,9 @@
+import * as operations from "../services/operations.generated";
 import React from "react";
 import { useQuery } from "@/lib/query";
 
 import { graphqlRequest, parseJSON, relativeTime } from "../services/graphql";
 import { DataErrorState, EmptyState, LoadingState, Metric, PageHeader, Panel } from "../components/ui";
-
-const configQuery = `query ConfigViewer {
-  current: gj_config(id: "current") {
-    id active_database sources relationships tables roles blocklist functions resolvers mcp config_json redacted_paths updated_at catalog_revision
-  }
-}`;
 
 const sections = [
   ["Sources", "sources"],
@@ -23,7 +18,7 @@ const sections = [
 const ConfigViewer = () => {
   const { data, isLoading, error } = useQuery({
     queryKey: ["config-viewer"],
-    queryFn: () => graphqlRequest(configQuery),
+    queryFn: () => graphqlRequest(operations.configViewer),
     staleTime: 30000,
   });
   // gj_config(id:) comes back as a one-row list.

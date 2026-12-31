@@ -7,7 +7,7 @@ import "github.com/spf13/cobra"
 func mcpHealthCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "health",
-		Short: "Check database connectivity and pool stats (MCP: check_health)",
+		Short: "Check database connectivity and pool stats",
 		Long: `Report DB connection health and pool statistics for the running server.
 
 Exits non-zero when the server returns an error (useful for CI gating).

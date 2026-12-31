@@ -176,16 +176,9 @@ func (s *graphjinService) updatePublicationRevision(ctx context.Context, row map
 	if dbType == "postgres" || dbType == "" {
 		updatedAt, _ = time.Parse(time.RFC3339Nano, stringMapValue(row, "updated_at"))
 	}
-	result, err := s.internalStoreExec(ctx, db, dbType, skillUpdate, row["name"], row["content"], row["metadata_json"],
+	err := s.internalStoreRevision(ctx, db, dbType, skillUpdate, row["name"], row["content"], row["metadata_json"],
 		row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], row["kind"], expected)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err == nil && n != 1 {
-		return errSkillChanged
-	}
-	return err
+	return storeRevisionError(err, errSkillChanged)
 }
 
 func validateSkillText(name, description, content string) error {

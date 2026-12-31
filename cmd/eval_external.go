@@ -243,7 +243,7 @@ func (s *externalServer) handleStart(w http.ResponseWriter, r *http.Request) {
 		EpisodeID: episode.id, TaskID: task.ID, Slug: task.Slug,
 		Prompt: task.Prompt, Turns: task.Turns,
 		Headers:    gjeval.EpisodeHeaders(instance, task),
-		MCPURL:     base + externalWorldPrefix(episode.id) + "/api/v1/mcp",
+		MCPURL:     base + externalWorldPrefix(episode.id) + "/api/v1/eval/tools",
 		GraphQLURL: base + externalWorldPrefix(episode.id) + "/api/v1/graphql",
 		Deadline:   episode.deadline.UTC().Format(time.RFC3339),
 		Note:       note,

@@ -228,6 +228,10 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		core.OptionSetReservedRoleAuthorizer(live.authorizeReservedRole),
 	}
 	opts = append(opts, s.coreOptions...)
+	opts = append(opts, s.storeOperationOptions()...)
+	if s.conf() != nil && len(s.conf().Caching.MutationEventSources) != 0 {
+		opts = append(opts, core.OptionSetMutationEvents(s.conf().Caching.MutationEventSources...))
+	}
 	if s.conf() != nil && (s.conf().systemControlPlaneEnabled() || s.conf().workflowsEnabled()) {
 		targetDB := s.metadataDB()
 		if targetDB == "" {
@@ -342,20 +346,6 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 	// core itself and is always available.
 	opts = append(opts, filesystemBackendOptions()...)
 	return opts
-}
-
-func (s *graphjinService) buildCoreOptionsForState(
-	dbs map[string]*sql.DB,
-	managedDBs map[string]managedDB,
-	conf *Config,
-	metadataDB string,
-	managedArtifactDB string,
-	systemNanoDB *core.NanoDB,
-) []core.Option {
-	if s == nil {
-		return nil
-	}
-	return s.scopedCopy(conf, metadataDB, managedArtifactDB, systemNanoDB).buildCoreOptionsFor(dbs, managedDBs)
 }
 
 // scopedCopy returns a view of the service for a staged runtime, with the
@@ -528,6 +518,26 @@ func (s *graphjinService) closeServResources() {
 				s.log.Infof("closed database connection: %s", name)
 			}
 		}
+	}
+}
+
+// OptionSetActions installs application-owned actions on the service and on
+// later engine reloads. A compensating action must declare a guarded inverse
+// per source write. Execution always uses the current caller's permissions.
+func OptionSetActions(actions ...core.Action) Option {
+	register := core.OptionSetActions(actions...)
+	return func(s *graphjinService) error {
+		s.coreOptions = append(s.coreOptions, register)
+		return nil
+	}
+}
+
+// OptionSetStateMachines registers transition actions for application tables.
+func OptionSetStateMachines(machines ...core.StateMachine) Option {
+	register := core.OptionSetStateMachines(machines...)
+	return func(s *graphjinService) error {
+		s.coreOptions = append(s.coreOptions, register)
+		return nil
 	}
 }
 
@@ -844,6 +854,7 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	// once the service is built: applying one commits a new runtime, and the
 	// steps above still change the runtime in place (see
 	// runtimeConstructionWriters).
+	s.startMutationEventReplay()
 	s.startStoreWatch()
 
 	s.state = servStarted

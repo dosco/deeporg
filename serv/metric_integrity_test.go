@@ -13,6 +13,27 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 )
 
+func TestFluentMetricPreservesStoredChecksAndPins(t *testing.T) {
+	s, _, ctx := newMetricService(t)
+	m, _, err := s.learnMetric(ctx, "", "How many paid plans?", "count subscriptions where status = active and plan = pro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Check.Query, m.Check.Variables = m.Rule.legacyQuery()
+	if verdict := s.checkPersonalMetric(ctx, "", m); verdict != "passed" {
+		t.Fatalf("saved check returned %q", verdict)
+	}
+	link := workMetric{Formula: metricFormulaKey(m.Rule, m.Check.Query, string(m.Check.Variables))}
+	if !link.matchesFormula(m.Rule) {
+		t.Fatal("stored routine pin no longer matches")
+	}
+	different := m.Rule
+	different.Filters = nil
+	if link.matchesFormula(different) {
+		t.Fatal("stored routine pin matched a different calculation")
+	}
+}
+
 // Use separate database handles across restarts, so passing this test
 // requires the selection, undo target and check to come from disk.
 func openMetricStore(t *testing.T, dsn string, setup string) (*graphjinService, *sql.DB) {

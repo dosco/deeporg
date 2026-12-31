@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Enum-like column values are sampled here rather than in the catalog build,
@@ -111,6 +112,8 @@ func (s *graphjinService) sampleObservedColumnValues(ctx context.Context, md *co
 	defer cancel()
 
 	out := map[string][]string{}
+	type sourceTable struct{ database, schema, table string }
+	compilers := make(map[sourceTable]*core.StoreCompiler)
 	for _, column := range md.Columns {
 		if !enumLikeColumn(column.ColumnName, column.Type, column.Array) {
 			continue
@@ -119,7 +122,19 @@ func (s *graphjinService) sampleObservedColumnValues(ctx context.Context, md *co
 		if db == nil {
 			continue
 		}
-		values, ok := sampleDistinctValues(ctx, db, column.SchemaName, column.TableName, column.ColumnName)
+		key := sourceTable{column.DatabaseName, column.SchemaName, column.TableName}
+		store, known := compilers[key]
+		if !known {
+			store, _ = s.gj().StoreCompilerForSource(key.database, key.schema, key.table)
+			compilers[key] = store
+		}
+		var values []string
+		var ok bool
+		if store != nil {
+			values, ok = sampleStoreDistinctValues(ctx, db, store, key.table, column.ColumnName)
+		} else {
+			values, ok = sampleDistinctValues(ctx, db, key.schema, key.table, column.ColumnName)
+		}
 		if !ok {
 			continue
 		}
@@ -180,6 +195,23 @@ func sampleDistinctValues(ctx context.Context, db *sql.DB, schema, table, column
 	if err != nil {
 		return nil, false
 	}
+	return readDistinctValues(rows)
+}
+
+func sampleStoreDistinctValues(ctx context.Context, db *sql.DB, store *core.StoreCompiler, table, column string) ([]string, bool) {
+	doc, err := gql.Rows(table).Where(gql.Match(column, "is_null", false)).
+		Select(column).Distinct().Limit(columnValueSampleRows).Build()
+	if err != nil {
+		return nil, false
+	}
+	rows, err := store.PrepareDocument(doc).Query(ctx, db)
+	if err != nil {
+		return nil, false
+	}
+	return readDistinctValues(rows)
+}
+
+func readDistinctValues(rows *sql.Rows) ([]string, bool) {
 	defer rows.Close()
 
 	values := make([]string, 0, columnValueSampleRows)

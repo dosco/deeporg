@@ -47,7 +47,7 @@ QCode is DeepORG's intermediate representation. It records selected roots, field
 That boundary matters for features like multi-database support. A nested relationship in the same SQL database can stay inside one generated statement; a cross-database child is marked as a database join and resolved after the parent result exists.
 
 {{< verified by="TestSkipTypeDatabaseJoin" file="core/internal/qcode/multidb_test.go" line="22" >}}
-{{< verified by="TestAddRelColumnsForDatabaseJoin" file="core/internal/qcode/multidb_test.go" line="159" >}}
+{{< verified by="TestCompileDatabaseJoinPreservesSelection" file="core/internal/qcode/multidb_test.go" line="156" >}}
 
 ## Dialect interface
 

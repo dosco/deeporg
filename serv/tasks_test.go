@@ -120,6 +120,111 @@ func TestTaskControlPlaneLifecycleScopeAndTrail(t *testing.T) {
 	}
 }
 
+func TestTaskEntryAndParentCommitTogether(t *testing.T) {
+	svc, cp := newSQLiteTaskService(t, 5, 20)
+	ctx := core.WithRequestAccess(artifactUserCtx("user_1"), core.RequestAccess{
+		Role: "user", Sources: map[string]bool{},
+	})
+	task := insertTaskForTest(t, cp, ctx, "Check an incoming delivery")
+	id := task["id"].(string)
+	// Even a caller who names the internal role can't use its store privileges.
+	forged := contextWithUserRole(ctx, graphjinInternalStoreRole)
+	write := svc.storeQuery("tasks", "id").Where(gql.Eq("id", id)).Update(gql.Values{"status": "closed"})
+	if _, err := gql.ChangeSet(write).Run(forged, svc.gj()); err == nil {
+		t.Fatal("untrusted caller changed a private table")
+	}
+	spec := taskEntrySpec{TaskID: id, Origin: "caller", Body: "Checked"}
+	if _, inserted, err := cp.appendTaskEntry(ctx, spec); err != nil || !inserted {
+		t.Fatalf("authorized store append: inserted %t, err %v", inserted, err)
+	}
+	// Force a state change after the insert, before the parent guard runs.
+	db := svc.dbs()["app"]
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER close_before_touch AFTER INSERT ON _graphjin_task_entries
+		BEGIN UPDATE _graphjin_tasks SET status = 'closed' WHERE id = NEW.task_id; END`); err != nil {
+		t.Fatal(err)
+	}
+	spec.Body = "Second note"
+	if _, inserted, err := cp.appendTaskEntry(ctx, spec); !errors.Is(err, errTaskNotFoundOrClosed) || inserted {
+		t.Fatalf("stale append: inserted %t, err %v", inserted, err)
+	}
+	rows, err := svc.internalStoreRows(ctx, svc.storeQuery("task_entries", "body").Where(gql.Eq("task_id", id)))
+	if err != nil || len(rows) != 1 || rows[0]["body"] != "Checked" {
+		t.Fatalf("partial entry write: %+v, err %v", rows, err)
+	}
+	if row, err := svc.internalTaskStoreRow(ctx, id); err != nil || row["status"] != "open" {
+		t.Fatalf("parent change survived rollback: %+v, err %v", row, err)
+	}
+}
+
+// Exercise the service's physical store tables on every GJ_TEST_CHAT_DB
+// backend, including its timestamp, JSON, and changed-row conventions.
+func TestGuardedStoreOperations(t *testing.T) {
+	d := startTestStoreServer(t).databases(t.TempDir(), "guarded")
+	db := d.create(t, d.store)
+	dsn := d.dsn(d.store, false)
+	_, svc := newSQLiteWatchServiceWithDBAndOptions(t, db, dsn, 10, func(c *Config) {
+		c.Core.Sources[0] = d.source("app", dsn)
+		c.Core.Sources[0].Default = true
+		c.Core.Tasks.Enabled = true
+		c.Core.Threads.Enabled = true
+	})
+	if err := svc.initArtifactsBeforeCore(); err != nil {
+		t.Fatal(err)
+	}
+	startSQLiteWatchCore(t, svc, db)
+	ctx := contextWithUserRole(artifactUserCtx("store_owner"), "analyst")
+	cp := newTaskControlPlane(svc)
+	id := insertTaskForTest(t, cp, ctx, "Check a shipment")["id"].(string)
+	if _, ok, err := cp.appendTaskEntry(ctx, taskEntrySpec{TaskID: id, Origin: "caller", Body: "Received"}); err != nil || !ok {
+		t.Fatalf("append note: inserted=%t err=%v", ok, err)
+	}
+	before, err := svc.internalTaskStoreRow(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
+		Table: tasksRootTable, Operation: "update", Where: map[string]any{"id": id},
+		Input: map[string]any{"status": "closed", "snapshot_json": map[string]any{"tracking": "123"}},
+	})
+	if err != nil || row["status"] != "closed" || !reflect.DeepEqual(row["snapshot_json"], map[string]any{"tracking": "123"}) {
+		t.Fatalf("close task: row=%+v err=%v", row, err)
+	}
+	if _, err := svc.internalStoreRows(ctx, svc.taskWriteTarget(before, "id").Update(gql.Values{"status": "open"})); !errors.Is(err, core.ErrMatchCount) {
+		t.Fatalf("stale task transition: %v", err)
+	}
+	if _, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
+		Table: tasksRootTable, Operation: "delete", Where: map[string]any{"id": id},
+	}); err != nil {
+		t.Fatalf("delete task with note: %v", err)
+	}
+	if rows, err := svc.internalStoreRows(ctx, svc.storeQuery("task_entries", "id").Where(gql.Eq("task_id", id))); err != nil || len(rows) != 0 {
+		t.Fatalf("task notes after delete: rows=%v err=%v", rows, err)
+	}
+	thread, err := svc.createThread(ctx, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := thread["id"].(string)
+	if err := svc.claimThreadRun(ctx, tid, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.claimThreadRun(ctx, tid, "second"); !errors.Is(err, errThreadBusy) {
+		t.Fatalf("second thread claim: %v", err)
+	}
+	if _, err := svc.appendMessage(ctx, messageSpec{ThreadID: tid, Role: "user", OwnerID: "store_owner", Content: "Received"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.releaseThreadRun(ctx, tid, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.deleteThread(ctx, tid); err != nil {
+		t.Fatalf("delete idle thread: %v", err)
+	}
+
+	checkPrivateStoreActions(t, svc, ctx)
+	checkReportScheduleGuard(t, svc, ctx)
+}
+
 func TestTaskAgentTrailDedupesAndWarmStarts(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 5, 20)
 	const secretEnv = "GRAPHJIN_TASK_TRAIL_PROVIDER_SECRET"

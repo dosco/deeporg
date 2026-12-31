@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"sync"
 	"time"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Options configures a managed CodeSQL index.
@@ -48,6 +50,7 @@ type Managed struct {
 	reconciler reconciler
 	notifier   sourceChangeNotifier
 
+	store       *core.StoreCompiler
 	writeMu     *sync.Mutex
 	lockMu      sync.Mutex
 	locksLoaded bool

@@ -400,59 +400,32 @@ mcp_tool() {
   printf '%s\n' "$out"
 }
 
-# mcp_tool_as_identity initializes, calls, and terminates a dedicated MCP
-# session with one explicit principal. Stateful sessions are identity-bound, so
-# sharing the default session here would make account-isolation checks invalid.
-mcp_tool_as_identity() {
-  local user="$1"
-  local role="$2"
-  local account="$3"
-  local name="$4"
-  local args_json="$5"
-  local label="${6:-identity-${name}}"
-  local capability="${7:-}"
-  local init_raw="$TMP_DIR/mcp-${label}-initialize.raw"
-  local init_headers="$TMP_DIR/mcp-${label}-initialize.headers"
-  local raw="$TMP_DIR/mcp-${label}-call.raw"
-  local out="$TMP_DIR/mcp-${label}-call.json"
-  local init_payload payload session_id http_code
-
-  build_auth_args_for_identity "$user" "$role" "$account"
-  local identity_auth=("${AUTH_ARGS[@]}")
-  init_payload='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"gj-smoke-identity","version":"1.0"}}}'
-  http_code="$(curl -sS --max-time "$TIMEOUT" -o "$init_raw" -D "$init_headers" -w '%{http_code}' \
-    -X POST "${BASE_URL%/}/api/v1/mcp" "${identity_auth[@]}" \
-    -H "Accept: application/json, text/event-stream" --data "$init_payload")"
-  if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-    echo "HTTP $http_code from MCP initialize (${label})" >&2
-    sed -n '1,80p' "$init_raw" >&2
+run_mcp_lead_discovery() {
+  local session out
+  session="$(mcp_initialize_isolated_session lead-discovery)"
+  out="$(mcp_session_request "$session" lead-discovery '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}')" || {
+    mcp_terminate_session "$session"
     return 1
-  fi
-  session_id="$(grep -i '^mcp-session-id:' "$init_headers" | tr -d '\r' | awk '{print $2}' | head -1 || true)"
-  curl -sS --max-time "$TIMEOUT" -o /dev/null \
-    -X POST "${BASE_URL%/}/api/v1/mcp" "${identity_auth[@]}" \
-    ${session_id:+-H "Mcp-Session-Id: ${session_id}"} \
-    -H "Accept: application/json, text/event-stream" \
-    --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' || true
+  }
+  mcp_terminate_session "$session"
+  assert_jq "$out" '[.result.tools[].name] == ["ask_graphjin_agent"]' "MCP offers only the lead agent"
+}
 
-  payload="$(jq -n --arg name "$name" --argjson args "$args_json" \
-    '{jsonrpc:"2.0", id:2, method:"tools/call", params:{name:$name, arguments:$args}}')"
-  http_code="$(curl -sS --max-time "$TIMEOUT" -o "$raw" -w '%{http_code}' \
-    -X POST "${BASE_URL%/}/api/v1/mcp" "${identity_auth[@]}" \
-    ${session_id:+-H "Mcp-Session-Id: ${session_id}"} \
-    -H "Accept: application/json, text/event-stream" --data "$payload")"
-  if [ -n "$session_id" ]; then
-    curl -sS --max-time "$TIMEOUT" -o /dev/null \
-      -X DELETE "${BASE_URL%/}/api/v1/mcp" "${identity_auth[@]}" \
-      -H "Mcp-Session-Id: ${session_id}" -H "Accept: application/json, text/event-stream" || true
-  fi
-  if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-    echo "HTTP $http_code from MCP tool ${name} (${label})" >&2
-    sed -n '1,120p' "$raw" >&2
-    return 1
-  fi
-  mcp_body_json "$raw" > "$out"
-  assert_jq "$out" '(.error? | not) and (.result? != null)' "${capability:+[${capability}] }MCP ${name} returned a result for ${label}" >/dev/null
+cli_data() {
+  local name="$1" args="$2" capability="${3:-}" payload out
+  out="$TMP_DIR/cli-${name}-$(date +%s%N).json"
+  payload="$(jq -nc --arg name "$name" --argjson args "$args" '{name:$name,arguments:$args}')"
+  post_json "${BASE_URL%/}/api/v1/cli" "$payload" "$out" || return 1
+  assert_jq "$out" 'type == "object"' "${capability:+[${capability}] }CLI ${name} returned a result" >/dev/null
+  printf '%s\n' "$out"
+}
+
+cli_data_as_identity() {
+  local user="$1" role="$2" account="$3" name="$4" args="$5" label="$6" capability="${7:-}" payload out
+  out="$TMP_DIR/cli-${label}.json"
+  payload="$(jq -nc --arg name "$name" --argjson args "$args" '{name:$name,arguments:$args}')"
+  post_json_as_identity "$user" "$role" "$account" "${BASE_URL%/}/api/v1/cli" "$payload" "$out" || return 1
+  assert_jq "$out" 'type == "object"' "${capability:+[${capability}] }CLI ${name} returned a result for ${label}" >/dev/null
   printf '%s\n' "$out"
 }
 

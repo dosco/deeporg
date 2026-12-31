@@ -100,15 +100,12 @@ func (s *graphjinService) legacyContext(ctx context.Context, cmd *legacyEdit) (l
 		if !ok {
 			return legacyView{}, errChatAccess
 		}
-		result, e := s.internalStoreExec(ctx, db, dialect, classifyLegacyItem, id, t.key, storeNow(), cmd.ID, kind, owner, workAccountID(ctx), cmd.Revision)
+		e = s.internalStoreRevision(ctx, db, dialect, classifyLegacyItem, id, t.key, storeNow(), cmd.ID, kind, owner, workAccountID(ctx), cmd.Revision)
 		if e != nil {
 			if id != cmd.ID {
 				return legacyView{}, errOperatingConflict
 			}
-			return legacyView{}, e
-		}
-		if n, e := result.RowsAffected(); e != nil || n != 1 {
-			return legacyView{}, errOperatingConflict
+			return legacyView{}, storeRevisionError(e, errOperatingConflict)
 		}
 		if e = s.bumpArtifactRevision(ctx, "artifacts"); e != nil {
 			return legacyView{}, e

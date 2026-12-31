@@ -86,7 +86,7 @@ func (r workMetricRunner) Run(ctx context.Context, req gjagent.Request) (gjagent
 	if p.ID == "" {
 		return fail()
 	}
-	if m.Formula != workFormula(p.Rule) {
+	if !m.matchesFormula(p.Rule) {
 		return block()
 	}
 	prompt := req.Instruction

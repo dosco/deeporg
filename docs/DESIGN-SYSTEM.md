@@ -103,6 +103,8 @@ disabled states. Keep the chevron visible when the text truncates.
 
 Run `npm test` and `npm run build` in `serv/web`, and `npm run build && npm run check`
 in `website`. The console build updates the assets embedded by the Go service.
+When changing a first-party console GraphQL operation, run `go generate ./serv/webui.go`
+from the repository root before building. The Go definitions produce the browser's GraphQL documents.
 
 Check at 320, 390, 768, 1024 and 1280px, including a 720px tall desktop. Try light
 and dark mode, the keyboard and a coarse pointer. Follow a result from mobile

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -449,17 +450,18 @@ func taskVerificationEntrySpec(taskID string, spec taskVerifySpec, result taskVe
 	}
 }
 
-func (h taskControlPlane) insertTaskVerificationEntry(ctx context.Context, task map[string]any, spec taskVerifySpec, result taskVerificationResult, attempt int64, now string) (bool, error) {
+func (h taskControlPlane) writeVerifiedTask(ctx context.Context, update gql.Query, task map[string]any, spec taskVerifySpec, result taskVerificationResult, attempt int64, now string) ([]map[string]any, error) {
 	entrySpec := taskVerificationEntrySpec(stringMapValue(task, "id"), spec, result, attempt)
 	id := taskEntryID(entrySpec.TaskID, entrySpec.Origin, "", "", entrySpec.VerificationHash, entrySpec.VerificationAttempt)
 	if existing, err := h.service.internalTaskEntryStoreRow(ctx, id); err != nil {
-		return false, err
+		return nil, err
 	} else if existing != nil {
-		return false, nil
+		// Older versions could commit the entry before the task update.
+		return h.service.internalStoreRows(ctx, update)
 	}
 	detailJSON, err := normalizeTaskJSON(entrySpec.DetailJSON, h.service.conf().Core.EffectiveTasksConfig().SnapshotMaxBytes, "detail_json")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	input := map[string]any{
 		"id": id, "task_id": entrySpec.TaskID, "origin": entrySpec.Origin, "body": entrySpec.Body,
@@ -467,13 +469,8 @@ func (h taskControlPlane) insertTaskVerificationEntry(ctx context.Context, task 
 		"account_id": stringMapValue(task, "account_id"), "owner_id": stringMapValue(task, "owner_id"),
 		"created_at": now, "updated_at": now,
 	}
-	if _, err := h.service.internalStoreRows(ctx, h.service.storeQuery("task_entries", taskEntryStoreFields).Insert(input)); err != nil {
-		if existing, readErr := h.service.internalTaskEntryStoreRow(ctx, id); readErr == nil && existing != nil {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, nil
+	insert := h.service.storeQuery("task_entries", "id").Insert(input)
+	return h.service.internalStoreRows(ctx, gql.ChangeSet(update, insert))
 }
 
 func (s *graphjinService) startTaskVerifier(parent context.Context) {
@@ -573,70 +570,58 @@ func (s *graphjinService) verifyDueTasks(ctx context.Context, now time.Time, row
 		}
 		rawSpec := jsonMapString(claimed, "verify_json")
 		spec, err := parseTaskVerifySpec(rawSpec)
+		var result taskVerificationResult
 		if err != nil {
 			sum := sha256.Sum256([]byte(rawSpec))
 			spec.Hash = hex.EncodeToString(sum[:])
 			spec.Normalized = rawSpec
-			result := taskVerificationResult{Error: err.Error(), Observed: map[string]any{"error": boundedTaskVerifyText(err.Error(), maxVerifyObservedBytes)}}
-			if err := s.completeTaskVerification(ctx, claimed, spec, result, claimStatus, now); err != nil {
+			result = taskVerificationResult{Error: err.Error(), Observed: map[string]any{"error": boundedTaskVerifyText(err.Error(), maxVerifyObservedBytes)}}
+		} else {
+			ownerCtx := s.ownerContext(ctx, owner, role, account)
+			result, err = s.runTaskVerification(ownerCtx, spec)
+			if err != nil {
 				return completed, err
 			}
-			completed++
-			continue
 		}
-		ownerCtx := s.ownerContext(ctx, owner, role, account)
-		result, err := s.runTaskVerification(ownerCtx, spec)
+		applied, err := s.completeTaskVerification(ctx, claimed, spec, result, claimStatus, now)
 		if err != nil {
 			return completed, err
 		}
-		if err := s.completeTaskVerification(ctx, claimed, spec, result, claimStatus, now); err != nil {
-			return completed, err
+		if applied {
+			completed++
 		}
-		completed++
 	}
 	return completed, nil
 }
 
 func (s *graphjinService) claimTaskVerification(ctx context.Context, row map[string]any, now time.Time) (map[string]any, string, error) {
-	db, dbType, _, _, ok := s.taskDB()
-	if !ok {
+	if stringMapValue(row, "status") != "verifying" {
 		return nil, "", nil
 	}
 	id := stringMapValue(row, "id")
-	previous := stringMapValue(row, "verify_status")
 	claimStatus := "claimed:" + hashString(fmt.Sprintf("%s:%d", id, time.Now().UnixNano()))
-	nowText := now.Format(time.RFC3339Nano)
-	// The claim must match one row in the same statement that changes its status.
-	args := []any{claimStatus, nowText, id, previous}
-	res, err := s.internalStoreExec(ctx, db, dbType, verificationClaim, args...)
-	if err != nil {
-		return nil, "", err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil || affected != 1 {
-		return nil, "", err
-	}
-	claimed, err := s.internalTaskStoreRow(ctx, id)
-	if err != nil || claimed == nil {
-		return nil, "", err
-	}
-	if stringMapValue(claimed, "verify_status") != claimStatus {
+	rows, err := s.internalStoreRows(ctx, s.taskWriteTarget(row, taskStoreFields).
+		Require(gql.Eq("updated_at", row["updated_at"])).
+		Update(gql.Values{"verify_status": claimStatus, "updated_at": now.Format(time.RFC3339Nano)}))
+	if errors.Is(err, core.ErrMatchCount) {
 		return nil, "", nil
 	}
-	return claimed, claimStatus, nil
+	if err != nil || len(rows) == 0 {
+		return nil, "", err
+	}
+	return rows[0], claimStatus, nil
 }
 
-func (s *graphjinService) completeTaskVerification(ctx context.Context, task map[string]any, spec taskVerifySpec, result taskVerificationResult, claimStatus string, now time.Time) error {
+func (s *graphjinService) completeTaskVerification(ctx context.Context, task map[string]any, spec taskVerifySpec, result taskVerificationResult, claimStatus string, now time.Time) (bool, error) {
+	if stringMapValue(task, "status") != "verifying" || stringMapValue(task, "verify_status") != claimStatus {
+		return false, nil
+	}
 	attempt := int64MapValue(task, "verify_attempts")
 	if attempt <= 0 {
 		attempt = 1
 	}
 	nowText := now.Format(time.RFC3339Nano)
 	cp := newTaskControlPlane(s)
-	inserted, err := cp.insertTaskVerificationEntry(ctx, task, spec, result, attempt, nowText)
-	if err != nil {
-		return err
-	}
 	status := "open"
 	verifyStatus := "failed"
 	closedAt := any(nil)
@@ -647,30 +632,28 @@ func (s *graphjinService) completeTaskVerification(ctx context.Context, task map
 		closedAt = nowText
 		outcome = stringMapValue(task, "outcome")
 	}
-	db, dbType, _, _, ok := s.taskDB()
-	if !ok {
-		return nil
+	// The claim, unlike updated_at, survives new notes. Losing it to a
+	// cancellation or a new worker must also discard the verification entry.
+	update := s.taskWriteTarget(task, "id").Update(gql.Values{
+		"status": status, "outcome": outcome, "verify_status": verifyStatus,
+		"last_entry_at": nowText, "updated_at": nowText, "closed_at": closedAt, "verify_after": nil,
+	})
+	_, err := cp.writeVerifiedTask(ctx, update, task, spec, result, attempt, nowText)
+	if errors.Is(err, core.ErrMatchCount) {
+		return false, nil
 	}
-	res, err := s.internalStoreExec(ctx, db, dbType, verificationComplete, status, outcome, verifyStatus, nowText, nowText, closedAt, nil, stringMapValue(task, "id"), claimStatus)
 	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 && !inserted {
-		return nil
+		return false, err
 	}
 	if err := cp.pruneTaskEntries(ctx, stringMapValue(task, "id")); err != nil {
-		return err
+		return false, err
 	}
 	if err := s.bumpWorkRevision(ctx, "tasks", stringMapValue(task, "account_id"), stringMapValue(task, "owner_id")); err != nil {
-		return err
+		return false, err
 	}
 	s.markTaskChanged("task verification")
 	s.notifyTaskVerification(ctx, task, result.Passed, attempt)
-	return nil
+	return true, nil
 }
 
 // notifyTaskVerification tells the owner how a declared task's check came out:

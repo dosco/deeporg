@@ -33,12 +33,6 @@ var (
 				Update(storeBindings(approvalCols.OutcomeStatus, approvalCols.OutcomeValue, approvalCols.OutcomeCheckedAt)).
 				Returning("affected_rows"))
 
-	receiptCols   = storecols.WorkflowReceipts
-	receiptFinish = mustStoreDocument(gql.From(receiptCols).
-			Where(receiptCols.ID.EqParam("v4"), receiptCols.State.EqParam("v5")).
-			Update(storeBindings(receiptCols.State, receiptCols.FinishedAt, receiptCols.ResultHash)).
-			Returning("affected_rows"))
-
 	publicationCols   = storecols.MetricPublications
 	publicationUpdate = mustStoreDocument(gql.From(publicationCols).
 				Where(publicationCols.ID.EqParam("v3"), publicationCols.Version.EqParam("v4")).
@@ -55,21 +49,6 @@ var (
 	reviewRuleUpdate = mustStoreDocument(gql.From(reviewRuleCols).
 				Where(reviewRuleCols.ID.EqParam("v3"), reviewRuleCols.TeamScope.EqParam("v4"), reviewRuleCols.Version.EqParam("v5")).
 				Update(storeBindings(reviewRuleCols.Version, reviewRuleCols.Document)).Returning("affected_rows"))
-
-	taskCols          = storecols.Tasks
-	verificationClaim = mustStoreDocument(gql.From(taskCols).
-				Where(taskCols.ID.EqParam("v3"), taskCols.VerifyStatus.EqParam("v4")).
-				Update(storeBindings(taskCols.VerifyStatus, taskCols.UpdatedAt)).Returning("affected_rows"))
-	verificationComplete = mustStoreDocument(gql.From(taskCols).
-				Where(taskCols.ID.EqParam("v8"), taskCols.VerifyStatus.EqParam("v9")).
-				Update(storeBindings(taskCols.Status, taskCols.Outcome, taskCols.VerifyStatus, taskCols.LastEntryAt,
-			taskCols.UpdatedAt, taskCols.ClosedAt, taskCols.VerifyAfter)).Returning("affected_rows"))
-
-	eventCols           = storecols.WatchEvents
-	eventDeliveryUpdate = mustStoreDocument(gql.From(eventCols).
-				Where(eventCols.ID.EqParam("v5"), eventCols.DeliveryStatus.EqParam("v6")).
-				Update(storeBindings(eventCols.DeliveryStatus, eventCols.DeliveryAttempts, eventCols.ReceiptJSON, eventCols.UpdatedAt)).
-				Returning("affected_rows"))
 
 	watchCols            = storecols.Watches
 	scheduleClaims       = watchClaimDocuments(watchCols.NextFireAt)

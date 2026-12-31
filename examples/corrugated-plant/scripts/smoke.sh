@@ -184,15 +184,16 @@ run_watch_lifecycle_suite "subscription smoke_watch { work_orders(first: 25, aft
 run_watch_fire_suite "subscription smoke_fire { work_orders(first: 25, after: \$cursor) { id status } work_orders_cursor }"
 run_artifact_suite
 
-log "checking MCP discovery surfaces"
-catalog_out="$(mcp_tool query_catalog '{"kind":"saved_query","limit":10}')"
-assert_jq "$catalog_out" '[.result.structuredContent.cards[].name] | index("plant_schedule_context") != null and index("roll_stock_context") != null and index("downtime_quality_context") != null' "MCP catalog exposes saved queries"
+run_mcp_lead_discovery
+log "checking the data catalog"
+catalog_out="$(cli_data query_catalog '{"kind":"saved_query","limit":10}')"
+assert_jq "$catalog_out" '[.cards[].name] | index("plant_schedule_context") != null and index("roll_stock_context") != null and index("downtime_quality_context") != null' "CLI catalog exposes saved queries"
 
-workflow_catalog_out="$(mcp_tool query_catalog '{"kind":"workflow","limit":10}')"
-assert_jq "$workflow_catalog_out" '[.result.structuredContent.cards[].name] | index("corrugator_schedule_check") != null and index("roll_reorder_check") != null and index("downtime_triage") != null' "MCP catalog exposes workflows"
+workflow_catalog_out="$(cli_data query_catalog '{"kind":"workflow","limit":10}')"
+assert_jq "$workflow_catalog_out" '[.cards[].name] | index("corrugator_schedule_check") != null and index("roll_reorder_check") != null and index("downtime_triage") != null' "CLI catalog exposes workflows"
 
-code_catalog_out="$(mcp_tool query_catalog '{"where":{"database_name":{"eq":"plant_code"}},"limit":10}')"
-assert_jq "$code_catalog_out" '(.result.structuredContent.cards | tostring | test("plant_code")) and (.result.structuredContent.cards | tostring | test("gj_code")) and (.result.structuredContent.cards | tostring | test("code_context|symbols"))' "MCP catalog exposes plant_code code discovery"
+code_catalog_out="$(cli_data query_catalog '{"where":{"database_name":{"eq":"plant_code"}},"limit":10}')"
+assert_jq "$code_catalog_out" '(.cards | tostring | test("plant_code")) and (.cards | tostring | test("gj_code")) and (.cards | tostring | test("code_context|symbols"))' "CLI catalog exposes plant_code code discovery"
 
 case "$RUN_AGENT" in
   never)

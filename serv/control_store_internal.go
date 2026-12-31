@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -329,6 +330,26 @@ func storeAutocommit(ctx context.Context, db *sql.DB, dbType string, stmt core.S
 	return storeWithBusyRetry(ctx, dbType, func() (sql.Result, error) {
 		return stmt.Exec(ctx, db, args...)
 	})
+}
+
+func (s *graphjinService) internalStoreRevision(ctx context.Context, db *sql.DB, dbType string, doc core.Document, args ...any) error {
+	stmt := storeStatement(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, doc)
+	return storeAutocommitRevision(ctx, db, dbType, stmt, args...)
+}
+
+func storeAutocommitRevision(ctx context.Context, db *sql.DB, dbType string, stmt core.StoreStatement, args ...any) error {
+	_, err := storeWithBusyRetry(ctx, dbType, func() (struct{}, error) {
+		return struct{}{}, stmt.ExecRevision(ctx, db, args...)
+	})
+	return err
+}
+
+// Preserve the domain's stale-edit response and propagate driver errors.
+func storeRevisionError(err, conflict error) error {
+	if errors.Is(err, core.ErrRevisionConflict) {
+		return conflict
+	}
+	return err
 }
 
 // A busy SQLite COMMIT can leave the transaction open after database/sql

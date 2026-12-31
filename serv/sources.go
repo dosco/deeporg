@@ -96,7 +96,22 @@ func validateServiceSources(conf *Config) error {
 	if conf.DB.Host != "" || conf.DB.ConnString != "" || conf.DB.Path != "" || conf.DB.DBName != "" || conf.DB.Type != "" {
 		return fmt.Errorf("database is unsupported. Configure connections in sources")
 	}
-	return validateCoreSourcesWithManagedArtifacts(conf)
+	if err := validateCoreSourcesWithManagedArtifacts(conf); err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	for _, name := range conf.Caching.MutationEventSources {
+		source, ok := conf.Core.SourceByName(name)
+		if !ok || seen[name] || source.CanonicalKind() != sourcecap.KindDatabase ||
+			!conf.managedArtifactStore && conf.Core.Artifacts.Enabled && name == conf.Core.EffectiveArtifactsConfig().Source {
+			return fmt.Errorf("caching.mutation_event_sources requires distinct business database sources, got %q", name)
+		}
+		if conf.Caching.Disable {
+			return fmt.Errorf("caching.mutation_event_sources requires caching")
+		}
+		seen[name] = true
+	}
+	return nil
 }
 
 // Managed artifact stores are injected after public source validation, so the

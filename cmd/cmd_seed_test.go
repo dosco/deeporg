@@ -90,3 +90,38 @@ func TestSeedFileCannotSwitchSources(t *testing.T) {
 		}
 	}
 }
+
+func TestFluentSeedInsertUsesExistingSchema(t *testing.T) {
+	oldConf := conf
+	t.Cleanup(func() { conf = oldConf })
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{
+		Databases: map[string]core.DatabaseConfig{"app": {Type: "sqlite"}},
+	}}}
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "seed.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE entries (id INTEGER PRIMARY KEY, label TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := seedJSContext{DB: db, Source: "app"}
+	rows := []map[string]any{{"id": 1, "label": "first"}, {"id": 2}}
+	if n, err := seedInsertRows(&ctx, "entries", rows, nil); err != nil || n != 2 {
+		t.Fatalf("seeded %d rows: %v", n, err)
+	}
+	if ctx.store == nil {
+		t.Fatal("fixture should use the inspected row compiler")
+	}
+	var label sql.NullString
+	if err := db.QueryRow("SELECT label FROM entries WHERE id = 2").Scan(&label); err != nil || label.Valid {
+		t.Fatalf("expected omitted field to be NULL, got %v: %v", label, err)
+	}
+	if _, err := seedInsertRows(&ctx, "entries", []map[string]any{{"id": 3}, {"id": 1}}, nil); err == nil {
+		t.Fatal("expected a duplicate key error")
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM entries").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("expected the earlier insert to stay committed, got %d: %v", count, err)
+	}
+}

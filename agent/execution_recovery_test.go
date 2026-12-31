@@ -99,7 +99,14 @@ func TestExecuteResultFromCorePrefersStructuredErrors(t *testing.T) {
 		Message:    compileErr.Error(),
 		Extensions: map[string]any{"graphjin_repair": map[string]any{"kind": "column_not_found"}},
 	}}}
+	res.Extensions = &core.ResultExtensions{SourceWrites: []core.SourceWriteOutcome{
+		{Source: "east", Status: core.SourceWriteApplied},
+		{Source: "west", Status: core.SourceWriteNotRun},
+	}}
 	out := executeResultFromCore(res, compileErr)
+	if out.Extensions == nil || len(out.Extensions.SourceWrites) != 2 || out.Extensions.SourceWrites[0].Status != core.SourceWriteApplied {
+		t.Fatalf("missing partial write outcomes: %+v", out)
+	}
 	if len(out.Errors) != 1 {
 		t.Fatalf("structured errors must survive, got %+v", out.Errors)
 	}

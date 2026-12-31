@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
@@ -45,20 +46,22 @@ func (s *graphjinService) claimWorkflowStep(ctx context.Context, review, step, f
 func (s *graphjinService) finishWorkflowStep(parent context.Context, review, step string, result []byte, success bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
-	db, kind, ok := s.threadDB()
+	_, _, ok := s.threadDB()
 	if !ok || s.conf().artifactSourceReadOnly() {
 		return errReviewAccess
 	}
-	status, digest := "failed", ""
+	action, digest := failWorkflowStepAction, ""
 	if success {
-		status, digest = "completed", hashString(string(result))
+		action, digest = completeWorkflowStepAction, hashString(string(result))
 	}
-	r, err := s.internalStoreExec(ctx, db, kind, receiptFinish, status, storeNow(), digest, reviewKey(review, step), "running")
+	err := s.runStoreAction(ctx, action, gql.Vars{
+		"id": reviewKey(review, step), "finished_at": storeNow(), "result_hash": digest,
+	})
+	if errors.Is(err, core.ErrMatchCount) {
+		return errStepClaimed
+	}
 	if err != nil {
 		return fmt.Errorf("finish workflow step: %w", err)
-	}
-	if n, err := r.RowsAffected(); err != nil || n != 1 {
-		return errStepClaimed
 	}
 	return nil
 }

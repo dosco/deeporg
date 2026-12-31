@@ -27,10 +27,9 @@ artifacts, and migrating legacy `roles[].tables` rules. Inspect the recipe with
 Use `graphql_help(for: "discovery")` only when the intent is unclear or search
 returns no useful rows.
 
-The MCP surface is caller-aware. `tools/list`, `graphql_help`, and
-`query_catalog` show which tools, `gj_*` roots, and config/security capabilities
-are visible to the current caller; do not apply recipes that require roots the
-caller cannot see.
+Run these discovery commands through the signed-in CLI. Check that the caller
+can see every root required by a recipe before applying it. An MCP client
+sends the goal to `ask_graphjin_agent` and the lead handles discovery.
 
 ## Before And After
 

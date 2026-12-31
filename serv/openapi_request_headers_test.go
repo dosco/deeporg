@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/openapi"
@@ -93,17 +94,45 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 	}
 	const query = `query Personal { personal_widget(widgetId: "1") { id name } users(id: 1) { id personal_profile { id name } } }`
 	const mutation = `mutation PersonalWrite($call: JSON!) { create_personal_widget(call: $call) { ok response_json } }`
-	for _, transport := range []string{"graphql", "mcp"} {
+	for _, transport := range []string{"graphql", "cli", "mcp"} {
 		t.Run(transport, func(t *testing.T) {
 			handler := hs.GraphQL(ah)
-			if transport == "mcp" {
+			switch transport {
+			case "cli":
+				handler = apiV1Handler(hs, nil, hs.cliDataHandler(nil), ah)
+			case "mcp":
 				handler = hs.MCPHandlerWithAuth(ah)
+				// The client sends only a goal. A deterministic lead uses the
+				// real worker runtime and the credential on this request.
+				rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				withMCPTestLead(t, runnerFunc(func(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+					args := map[string]any{"query": query}
+					if req.Instruction == "Create a widget" {
+						args["query"] = mutation
+						args["variables"] = map[string]any{"call": map[string]any{"body": map[string]any{"name": "widget"}}}
+					}
+					out, err := rt.ExecuteGraphQL(ctx, args)
+					if err != nil {
+						return gjagent.Response{Status: gjagent.StatusError, Answer: err.Error()}, nil
+					}
+					return gjagent.Response{Status: gjagent.StatusAnswered, Data: out}, nil
+				}))
 			}
 			send := func(user, credential, gql string, vars map[string]any) string {
 				payload := map[string]any{"query": gql, "variables": vars}
-				if transport != "graphql" {
+				switch transport {
+				case "cli":
+					payload = map[string]any{"name": "execute_graphql", "arguments": payload}
+				case "mcp":
+					goal := "Show my widget"
+					if gql == mutation {
+						goal = "Create a widget"
+					}
 					payload = map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
-						"name": "execute_graphql", "arguments": payload,
+						"name": "ask_graphjin_agent", "arguments": map[string]any{"instruction": goal, "context": map[string]any{"X-Workspace-Token": "alice"}},
 						"_meta": map[string]any{
 							"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
 							"io.modelcontextprotocol/clientCapabilities": map[string]any{},
@@ -115,13 +144,13 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/"+transport, bytes.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Accept", "application/json")
-				if transport != "graphql" {
+				if transport == "mcp" {
 					req.Header.Set("Accept", "application/json, text/event-stream")
+					req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+					req.Header.Set("Mcp-Method", "tools/call")
+					req.Header.Set("Mcp-Name", "ask_graphjin_agent")
 				}
 				req.Header.Set("Authorization", "Bearer "+tokens[user])
-				req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
-				req.Header.Set("Mcp-Method", "tools/call")
-				req.Header.Set("Mcp-Name", "execute_graphql")
 				req.Header.Set("X-Unrelated-Secret", "do-not-forward")
 				req.Header.Set("Cookie", "session=do-not-forward")
 				if credential != "" {

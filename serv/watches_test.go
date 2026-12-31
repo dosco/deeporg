@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -928,6 +929,22 @@ func TestDeleteWatchCascadesEvents(t *testing.T) {
 	}
 	watchID := row["id"].(string)
 	insertWatchEventFixture(t, svc, ctx, "evt_delete_me", watchID, time.Now().UTC().Format(time.RFC3339))
+
+	if _, err := db.Exec(`CREATE TRIGGER retain_event BEFORE DELETE ON _graphjin_watch_events
+		BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
+		Table: watchesRootTable, Operation: "delete", Where: map[string]any{"id": watchID},
+	}); !errors.Is(err, core.ErrMatchCount) {
+		t.Fatalf("expected event cleanup failure: %v", err)
+	}
+	if row, err := svc.internalWatchStoreRow(ctx, watchID); err != nil || row == nil || sqliteRevision(t, db, "watches") != 1 {
+		t.Fatalf("failed cleanup changed watch: row=%v err=%v", row, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER retain_event"); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
 		Table:     watchesRootTable,
@@ -2408,6 +2425,7 @@ func startSQLiteWatchCore(t testing.TB, svc *graphjinService, db *sql.DB) {
 		core.OptionSetManagedQueryHandler("app", watches),
 		core.OptionSetManagedMutationHandler("app", watches),
 	}
+	opts = append(opts, svc.storeOperationOptions()...)
 	if svc.tasksEnabled() {
 		opts = append(opts,
 			core.OptionSetManagedQueryHandler("app", tasks),

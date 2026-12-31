@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/spf13/cobra"
 )
 
@@ -70,9 +71,9 @@ func mcpArtifactsCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:     "artifacts",
 		Aliases: []string{"artifact"},
-		Short:   "Export and import DeepORG artifacts via the configured MCP server",
+		Short:   "Export and import DeepORG artifacts via the configured DeepORG server",
 		Long: `Export and import saved queries, fragments, workflows, and watches through
-the configured DeepORG MCP server.
+the configured DeepORG server.
 
 The command uses execute_graphql, so the server must expose raw queries for
 export. Import additionally requires mutations to be allowed. Auth, role
@@ -150,7 +151,15 @@ func exportArtifacts(ctx context.Context, cmd *cobra.Command, opts artifactTrans
 	if err != nil {
 		return artifactTransferSummary{}, err
 	}
-	data, err := callArtifactGraphQL(ctx, cmd, artifactExportQuery(kinds), artifactExportVars(kinds), opts.Namespace)
+	query := gql.From("gj_artifacts").OrderBy(gql.Asc("kind"), gql.Asc("name")).
+		Select("name", "kind", "path", "source", "visibility", "read_only", "content", "content_json", "metadata_json",
+			"content_hash", "status", "revision", "created_at", "updated_at")
+	var vars gql.Vars
+	if len(kinds) != 0 {
+		query = query.Where(gql.In("kind", gql.Param("kinds")))
+		vars = gql.Vars{"kinds": kinds}
+	}
+	data, err := callArtifactGraphQL(ctx, cmd, query, vars, opts.Namespace)
 	if err != nil {
 		return artifactTransferSummary{}, err
 	}
@@ -216,25 +225,6 @@ func importArtifacts(ctx context.Context, cmd *cobra.Command, opts artifactTrans
 	return summary, nil
 }
 
-func artifactExportQuery(kinds []string) string {
-	fields := `name kind path source visibility read_only content content_json metadata_json content_hash status revision created_at updated_at`
-	if len(kinds) == 0 {
-		return fmt.Sprintf(`query { gj_artifacts(order_by: { kind: asc, name: asc }) { %s } }`, fields)
-	}
-	return fmt.Sprintf(`query { gj_artifacts(where: { kind: { in: $kinds } }, order_by: { kind: asc, name: asc }) { %s } }`, fields)
-}
-
-func artifactExportVars(kinds []string) map[string]any {
-	if len(kinds) == 0 {
-		return nil
-	}
-	vals := make([]any, len(kinds))
-	for i, kind := range kinds {
-		vals[i] = kind
-	}
-	return map[string]any{"kinds": vals}
-}
-
 func upsertArtifact(ctx context.Context, cmd *cobra.Command, row artifactImportRow, namespace string) error {
 	input := map[string]any{
 		"name":    row.Name,
@@ -251,17 +241,23 @@ func upsertArtifact(ctx context.Context, cmd *cobra.Command, row artifactImportR
 	} else if ok {
 		input["metadata_json"] = v
 	}
-	_, err := callArtifactGraphQL(ctx, cmd, `mutation { gj_artifacts(upsert: $data) { name kind content_hash status } }`, map[string]any{"data": input}, namespace)
+	query := gql.From("gj_artifacts").Where(gql.Eq("kind", row.Kind), gql.Eq("name", row.Name)).
+		Upsert(gql.Param("data")).Returning("name", "kind", "content_hash", "status")
+	_, err := callArtifactGraphQL(ctx, cmd, query, gql.Vars{"data": input}, namespace)
 	if err != nil {
 		return fmt.Errorf("upsert %s %q: %w", row.Kind, row.Name, err)
 	}
 	return nil
 }
 
-func callArtifactGraphQL(ctx context.Context, cmd *cobra.Command, query string, variables map[string]any, namespace string) (json.RawMessage, error) {
+func callArtifactGraphQL(ctx context.Context, cmd *cobra.Command, query gql.Query, variables gql.Vars, namespace string) (json.RawMessage, error) {
+	document, argsJSON, err := query.Build(variables)
+	if err != nil {
+		return nil, err
+	}
 	args := map[string]any{
-		"query":     query,
-		"variables": variables,
+		"query":     document.String(),
+		"variables": json.RawMessage(argsJSON),
 		"namespace": namespace,
 	}
 	payload, err := callTool(ctx, cmd, "execute_graphql", cleanToolArgs(args))

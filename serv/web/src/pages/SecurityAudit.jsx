@@ -1,3 +1,4 @@
+import * as operations from "../services/operations.generated";
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@/lib/query";
 
@@ -7,18 +8,6 @@ import { graphqlRequest, relativeTime } from "../services/graphql";
 import { DataErrorState, EmptyState, LoadingState, Metric, PageHeader, Panel, StatusPill } from "../components/ui";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-
-const securityQuery = `query SecurityAudit {
-  summary: gj_security(id: "summary") {
-    id kind mode status severity title summary summary_json safety_json updated_at
-  }
-  findings: gj_security(where: { kind: { eq: "finding" } }, order_by: { severity_rank: desc }, limit: 80) {
-    id scope config_id mode surface transport database_name source source_kind role capability action title summary severity severity_rank confidence status recommendation evidence_json details_json updated_at
-  }
-  policies: gj_security(where: { kind: { eq: "policy" } }, order_by: { source: asc }, limit: 100) {
-    id scope mode surface source source_kind role capability action effective default_effective weakens_default read_only override_explicit override_key evidence_json
-  }
-}`;
 
 const filters = ["all", "critical", "high", "medium", "low"];
 
@@ -30,7 +19,7 @@ const SecurityAudit = () => {
   const served = workspaceServes(bootstrap, "admin", "gj_security");
   const { data, isLoading, error } = useQuery({
     queryKey: ["security-audit"],
-    queryFn: () => graphqlRequest(securityQuery),
+    queryFn: () => graphqlRequest(operations.securityAudit),
     staleTime: 30000,
     enabled: served,
   });

@@ -90,6 +90,15 @@ func TestDocumentRealtime(t *testing.T) {
 	}
 	w1, one, _ := open(f.manager)
 	w2, two, closeEditor := open(f.reader)
+	captured, err := s.documentCommand(owner, "", documentCommand{Action: "capture", DocumentRef: ref, Digest: raw.(documentView).Snapshot.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := captured.(documentView).Capture
+	if latest == "" {
+		t.Fatal("missing capture ID")
+	}
+	w1.next(t, func(v documentPresence) bool { return v.Latest == latest })
 	if one == two {
 		t.Fatal("reused session")
 	}
@@ -130,7 +139,9 @@ func TestDocumentRealtime(t *testing.T) {
 		return result.(documentView)
 	}
 	save(owner, one, "🚚 private briefing", "A1", 4)
-	w2.next(t, func(v documentPresence) bool { return v.Head == 2 })
+	if frame := w2.next(t, func(v documentPresence) bool { return v.Head == 2 }); frame.Latest != "" {
+		t.Fatalf("owner capture exposed to editor: %+v", frame)
+	}
 	if _, err = s.documentCommand(editor, "", cursor); !errors.Is(err, errDocumentConflict) {
 		t.Fatal("accepted stale position", err)
 	}

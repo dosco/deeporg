@@ -263,13 +263,13 @@ func TestMCPServerInstructions_Disabled(t *testing.T) {
 	}
 }
 
-func TestRegisterTools_CatalogDefaultHidesLegacyDiscovery(t *testing.T) {
+func TestRegisterEvaluationTools_CatalogDefaultHidesLegacyDiscovery(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 
 	tools := ms.srv.ListTools()
-	if listed := mcpToolList(ms.service.conf()); strings.Join(listed, ",") != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
+	if listed := dataToolList(ms.service.conf()); strings.Join(listed, ",") != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
 		t.Fatalf("unexpected mcpToolList: %v", listed)
 	}
 	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause"} {
@@ -285,41 +285,6 @@ func TestRegisterTools_CatalogDefaultHidesLegacyDiscovery(t *testing.T) {
 			t.Fatalf("%s should be hidden in default MCP registration", name)
 		}
 	}
-}
-
-func TestRegisterTools_LeadAndPrimitiveTools(t *testing.T) {
-	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().MCP.IncludeToolsWithAgent = false
-	ms.service.conf().Agent.Provider = "openai"
-	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
-
-	tools := ms.srv.ListTools()
-	if _, exists := tools[mcpToolAskGraphJinAgent]; !exists {
-		t.Fatalf("%s should be registered on the MCP surface", mcpToolAskGraphJinAgent)
-	}
-	if listed := mcpToolList(ms.service.conf()); strings.Join(listed, ",") != "ask_graphjin_agent" {
-		t.Fatalf("with primitives hidden, only the lead should be exposed, got: %v", listed)
-	}
-	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause"} {
-		if _, exists := tools[name]; exists {
-			t.Fatalf("%s should be hidden when the agent is the front door (mcp.include_tools_with_agent=false)", name)
-		}
-	}
-
-	// Opt-in: mcp.include_tools_with_agent re-exposes the primitives alongside the agent.
-	ms2 := mockMcpServerWithConfig(MCPConfig{IncludeToolsWithAgent: true})
-
-	ms2.service.conf().Agent.Provider = "openai"
-	ms2.srv = server.NewMCPServer("test", "0.0.0")
-	ms2.registerTools()
-	if listed := mcpToolList(ms2.service.conf()); strings.Join(listed, ",") != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
-		t.Fatalf("with include_tools_with_agent=true, primitives + agent should be exposed, got: %v", listed)
-	}
-	if _, exists := ms2.srv.ListTools()["query_catalog"]; !exists {
-		t.Fatal("query_catalog should be registered when include_tools_with_agent=true")
-	}
-
 }
 
 func TestAgentConfigFromServiceMapsReadOnly(t *testing.T) {
@@ -346,7 +311,7 @@ func TestHandleAskGraphJinAgentRequiresInstruction(t *testing.T) {
 	assertToolError(t, res, "agent instruction is required")
 }
 
-func TestRegisterTools_LegacyDiscoveryDoesNotExpandMCPTools(t *testing.T) {
+func TestRegisterEvaluationTools_LegacyDiscoveryDoesNotExpandMCPTools(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		ms       *mcpServer
@@ -362,10 +327,10 @@ func TestRegisterTools_LegacyDiscoveryDoesNotExpandMCPTools(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ms := tc.ms
 			ms.srv = server.NewMCPServer("test", "0.0.0")
-			ms.registerTools()
+			ms.registerEvaluationTools()
 
 			tools := ms.srv.ListTools()
-			if listed := mcpToolList(ms.service.conf()); strings.Join(listed, ",") != tc.wantList {
+			if listed := dataToolList(ms.service.conf()); strings.Join(listed, ",") != tc.wantList {
 				t.Fatalf("unexpected mcpToolList with legacy discovery: %v", listed)
 			}
 			if len(tools) != tc.wantLen {
@@ -383,7 +348,7 @@ func TestRegisterTools_LegacyDiscoveryDoesNotExpandMCPTools(t *testing.T) {
 	}
 }
 
-func TestRegisterTools_SourcesUsedRawGraphQLCapabilityControlsTool(t *testing.T) {
+func TestRegisterEvaluationTools_SourcesUsedRawGraphQLCapabilityControlsTool(t *testing.T) {
 	testCases := []struct {
 		name         string
 		mcp          MCPConfig
@@ -420,10 +385,10 @@ func TestRegisterTools_SourcesUsedRawGraphQLCapabilityControlsTool(t *testing.T)
 			}
 
 			ms.srv = server.NewMCPServer("test", "0.0.0")
-			ms.registerTools()
+			ms.registerEvaluationTools()
 
 			tools := ms.srv.ListTools()
-			if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != tc.wantToolList {
+			if listed := strings.Join(dataToolList(ms.service.conf()), ","); listed != tc.wantToolList {
 				t.Fatalf("unexpected sources-used mcpToolList: %s", listed)
 			}
 			_, exists := tools["execute_graphql"]
@@ -434,14 +399,14 @@ func TestRegisterTools_SourcesUsedRawGraphQLCapabilityControlsTool(t *testing.T)
 	}
 }
 
-func TestRegisterTools_CatalogToolsAreBuiltIn(t *testing.T) {
+func TestRegisterEvaluationTools_CatalogToolsAreBuiltIn(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf().Core.Sources = []core.SourceConfig{{Name: "app", Kind: "database"}}
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 
 	tools := ms.srv.ListTools()
-	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
+	if listed := strings.Join(dataToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
 		t.Fatalf("unexpected built-in catalog tool list: %s", listed)
 	}
 	if _, exists := tools["query_catalog"]; !exists {
@@ -457,12 +422,12 @@ func TestRegisterTools_CatalogToolsAreBuiltIn(t *testing.T) {
 	}
 }
 
-func TestRegisterTools_CatalogCapabilityDisabledKeepsBootstrapAndValidation(t *testing.T) {
+func TestRegisterEvaluationTools_CatalogCapabilityDisabledKeepsBootstrapAndValidation(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf().Core.Mode = "agentic"
 	ms.service.conf().Core.System.Capabilities[featurecap.KeyCatalogRead] = false
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 
 	tools := ms.srv.ListTools()
 	if _, exists := tools["query_catalog"]; exists {
@@ -475,13 +440,13 @@ func TestRegisterTools_CatalogCapabilityDisabledKeepsBootstrapAndValidation(t *t
 	}
 }
 
-func TestRegisterTools_NonSourcesUsesCatalogFirstSurface(t *testing.T) {
+func TestRegisterEvaluationTools_NonSourcesUsesCatalogFirstSurface(t *testing.T) {
 	ms := mockLegacyMcpServerWithConfig(MCPConfig{})
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 
 	tools := ms.srv.ListTools()
-	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
+	if listed := strings.Join(dataToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
 		t.Fatalf("unexpected non-sources tool list: %s", listed)
 	}
 	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause"} {
@@ -496,11 +461,11 @@ func TestRegisterTools_NonSourcesUsesCatalogFirstSurface(t *testing.T) {
 	}
 }
 
-func TestRegisterTools_LegacyExecuteWorkflowIsRemoved(t *testing.T) {
+func TestRegisterEvaluationTools_LegacyExecuteWorkflowIsRemoved(t *testing.T) {
 	t.Run("hidden without execution gate", func(t *testing.T) {
 		ms := mockLegacyMcpServerWithConfig(MCPConfig{})
 		ms.srv = server.NewMCPServer("test", "0.0.0")
-		ms.registerTools()
+		ms.registerEvaluationTools()
 
 		if _, exists := ms.srv.ListTools()["execute_workflow"]; exists {
 			t.Fatal("execute_workflow must not be registered")
@@ -510,7 +475,7 @@ func TestRegisterTools_LegacyExecuteWorkflowIsRemoved(t *testing.T) {
 	t.Run("hidden with legacy discovery and execution gate", func(t *testing.T) {
 		ms := mockLegacyMcpServerWithConfig(MCPConfig{})
 		ms.srv = server.NewMCPServer("test", "0.0.0")
-		ms.registerTools()
+		ms.registerEvaluationTools()
 
 		if _, exists := ms.srv.ListTools()["execute_workflow"]; exists {
 			t.Fatal("execute_workflow should not be registered by MCP")
@@ -862,7 +827,7 @@ func TestMCPToolFilterAndMetadataAreCallerAware(t *testing.T) {
 
 func TestMCPToolsListUsesCallerFilterAndMetadata(t *testing.T) {
 	anonSvc := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true}).service
-	anonMS := anonSvc.newMCPServerWithContext(context.Background())
+	anonMS := anonSvc.newEvaluationMCPServer(context.Background())
 	anonTools := toolsFromServer(t, anonMS.srv, context.Background())
 	if _, ok := anonTools["query_catalog"]; ok {
 		t.Fatalf("anonymous tools/list must not include query_catalog: %+v", toolNamesFromToolMap(anonTools))
@@ -876,7 +841,7 @@ func TestMCPToolsListUsesCallerFilterAndMetadata(t *testing.T) {
 
 	userCtx := sourceModeUserTestContext()
 	userSvc := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true}).service
-	userMS := userSvc.newMCPServerWithContext(userCtx)
+	userMS := userSvc.newEvaluationMCPServer(userCtx)
 	userTools := toolsFromServer(t, userMS.srv, userCtx)
 	queryTool, ok := userTools["query_catalog"]
 	if !ok {
@@ -957,8 +922,8 @@ func TestRegisterResources_LegacyDiscoveryDoesNotExposeResources(t *testing.T) {
 	}
 }
 
-func TestMCPServerInstructions_CatalogDefaultDoesNotRecommendLegacyTools(t *testing.T) {
-	text := mcpServerInstructions(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}}})
+func TestEvaluationInstructions_CatalogDefaultDoesNotRecommendLegacyTools(t *testing.T) {
+	text := evaluationInstructions(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}}})
 	for _, required := range []string{
 		`graphql_help(for: "discovery")`,
 		`graphql_help(for: "mcp_tools")`,
@@ -1013,7 +978,7 @@ func TestMCPServerInstructions_CatalogDefaultDoesNotRecommendLegacyTools(t *test
 func TestSourcesUsedBootstrapToolDescriptions(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 
 	tools := ms.srv.ListTools()
 	helpDesc := tools["graphql_help"].Tool.Description
@@ -1056,8 +1021,8 @@ func TestSourcesUsedBootstrapToolDescriptions(t *testing.T) {
 	}
 }
 
-func TestMCPServerInstructions_SourcesUsedIgnoresLegacyDiscoveryPrompt(t *testing.T) {
-	text := mcpServerInstructions(&Config{
+func TestEvaluationInstructions_SourcesUsedIgnoresLegacyDiscoveryPrompt(t *testing.T) {
+	text := evaluationInstructions(&Config{
 		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
 		Serv: Serv{MCP: MCPConfig{}},
 	})
@@ -1082,8 +1047,8 @@ func TestMCPServerInstructions_SourcesUsedIgnoresLegacyDiscoveryPrompt(t *testin
 	}
 }
 
-func TestMCPServerInstructions_LegacyDiscoveryModeUsesCatalogInstructions(t *testing.T) {
-	text := mcpServerInstructions(&Config{Serv: Serv{MCP: MCPConfig{}}})
+func TestEvaluationInstructions_LegacyDiscoveryModeUsesCatalogInstructions(t *testing.T) {
+	text := evaluationInstructions(&Config{Serv: Serv{MCP: MCPConfig{}}})
 	for _, required := range []string{
 		`query_catalog(search: "<user instruction>")`,
 		`graphql_help(for: "discovery")`,

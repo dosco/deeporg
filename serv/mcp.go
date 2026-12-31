@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -80,32 +79,29 @@ func (ms *mcpServer) toolResultJSON(tool string, args map[string]any, payload an
 	return mcpToolResultJSONBytes(data), nil
 }
 
-// mcpToolList returns the names of MCP tools that will be registered
-// based on the current configuration flags.
+// Public transports always use the lead, including on upgraded installations.
 func mcpToolList(conf *Config) []string {
 	if conf.mcpDisabled() {
 		return nil
 	}
-
-	tools := []string{}
-	// When the agent tool is the front door it orchestrates the primitives
-	// internally, so they are hidden unless the operator opts in.
-	if !conf.agentOnlyMCP() {
-		tools = append(tools, "graphql_help")
-		if conf.catalogToolsEnabled() {
-			tools = append(tools, "query_catalog")
-		}
-		tools = append(tools, "execute_saved_query", "validate_where_clause")
-		if conf.MCP.AllowRawQueries {
-			tools = append(tools, "execute_graphql")
-		}
-	}
-	return append(tools, mcpToolAskGraphJinAgent)
+	return MCPAllToolNames()
 }
 
-// agentOnlyMCP narrows the tool list to the lead.
-func (c *Config) agentOnlyMCP() bool {
-	return !c.MCP.IncludeToolsWithAgent
+// Data workers, workflows and isolated evaluations use a separate registry.
+// Never use this list to register or advertise the public MCP endpoint.
+func dataToolList(conf *Config) []string {
+	if conf.mcpDisabled() {
+		return nil
+	}
+	tools := []string{"graphql_help"}
+	if conf.catalogToolsEnabled() {
+		tools = append(tools, "query_catalog")
+	}
+	tools = append(tools, "execute_saved_query", "validate_where_clause")
+	if conf.MCP.AllowRawQueries {
+		tools = append(tools, "execute_graphql")
+	}
+	return append(tools, mcpToolAskGraphJinAgent)
 }
 
 // mcpServer wraps the MCP server instance
@@ -115,61 +111,40 @@ type mcpServer struct {
 	ctx     context.Context // Auth context (user_id, user_role)
 }
 
-// newMCPServerWithContext creates a new MCP server with an auth context
+// The public transport has no data tools or catalog instructions. In
+// particular, a client cannot call an unlisted tool by guessing its name.
 func (s *graphjinService) newMCPServerWithContext(ctx context.Context) *mcpServer {
-	var ms *mcpServer
-
-	startupProfile := s.mcpStartupCapabilityProfile(ctx)
-	mcpSrv := server.NewMCPServer(
-		"graphjin",
-		version,
+	ms := &mcpServer{service: s, ctx: ctx}
+	ms.srv = server.NewMCPServer("graphjin", version,
+		server.WithInstructions(mcpServerInstructions(s.conf())),
 		server.WithToolFilter(func(callCtx context.Context, tools []mcp.Tool) []mcp.Tool {
-			if ms == nil {
-				return tools
+			if !ms.toolVisibleForContext(ms.effectiveContext(callCtx), mcpToolAskGraphJinAgent) {
+				return nil
 			}
-			return ms.applyCallerToolMetadata(callCtx, tools)
+			return tools
 		}),
-		server.WithSubscribeHandler(
-			func(callCtx context.Context, uri string) error {
-				if ms == nil {
-					return fmt.Errorf("MCP server is not ready")
-				}
-				return ms.subscribeWatchResource(callCtx, uri)
-			},
-			func(callCtx context.Context, uri string) error {
-				if ms == nil {
-					return fmt.Errorf("MCP server is not ready")
-				}
-				return ms.unsubscribeWatchResource(callCtx, uri)
-			},
-		),
-		server.WithInstructions(mcpServerInstructions(s.conf(), startupProfile)),
-		// One HTTP server answers every caller, so its instructions are built
-		// per connecting caller rather than once for the startup context.
-		server.WithInstructionsFunc(func(callCtx context.Context) string {
-			if ms == nil {
-				return mcpServerInstructions(s.conf(), startupProfile)
-			}
-			return ms.instructionsFor(callCtx)
-		}),
+		server.WithSubscribeHandler(ms.subscribeWatchResource, ms.unsubscribeWatchResource),
 	)
-
-	ms = &mcpServer{
-		srv:     mcpSrv,
-		service: s,
-		ctx:     ctx,
-	}
-
 	if s.mcpToolRecorder != nil {
-		installMCPToolRecorder(mcpSrv, s.mcpToolRecorder)
+		installMCPToolRecorder(ms.srv, s.mcpToolRecorder)
 	}
-
-	// Register all MCP tools
 	ms.registerTools()
-
-	// Register MCP resources
 	ms.registerResources()
+	return ms
+}
 
+// Only the isolated external-agent benchmark gives a model direct tools so
+// its own queries can be graded. Never mount this on a normal service.
+func (s *graphjinService) newEvaluationMCPServer(ctx context.Context) *mcpServer {
+	ms := &mcpServer{service: s, ctx: ctx}
+	ms.srv = server.NewMCPServer("graphjin", version,
+		server.WithToolFilter(ms.applyCallerToolMetadata),
+		server.WithInstructionsFunc(ms.evaluationInstructionsFor),
+	)
+	if s.mcpToolRecorder != nil {
+		installMCPToolRecorder(ms.srv, s.mcpToolRecorder)
+	}
+	ms.registerEvaluationTools()
 	return ms
 }
 
@@ -223,15 +198,20 @@ func (s *graphjinService) mcpHTTPTransport() *server.StreamableHTTPServer {
 	return s.mcpHTTP.handler
 }
 
-// registerTools registers all MCP tools with the server
+// registerTools is the production allowlist.
 func (ms *mcpServer) registerTools() {
 	if ms.service.conf().mcpDisabled() {
 		return
 	}
 
-	if !ms.service.conf().agentOnlyMCP() {
-		ms.registerPrimitiveTools()
+	ms.registerAgentTools()
+}
+
+func (ms *mcpServer) registerEvaluationTools() {
+	if ms.config().mcpDisabled() {
+		return
 	}
+	ms.registerPrimitiveTools()
 	ms.registerAgentTools()
 }
 
@@ -239,6 +219,22 @@ func (ms *mcpServer) registerPrimitiveTools() {
 	ms.registerCatalogTools()
 	ms.registerExecutionTools()
 	ms.registerSchemaTools()
+}
+
+// Only AttachForDataAgentEvaluation mounts this handler in a disposable
+// world with a recorder. No request header or deployment flag enables it.
+func (s *graphjinService) externalEvaluationHandler() http.Handler {
+	ms := s.newEvaluationMCPServer(context.Background())
+	transport := server.NewDualStreamableHTTPServer(ms.srv)
+	s.addCloseFn(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = transport.Shutdown(ctx)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		extendDeadlineForMCPRequest(w, r, s.conf())
+		transport.ServeHTTP(w, mcpAgentRequest(r))
+	})
 }
 
 // mcpAgentRequest marks an MCP request as an agent's on a deployed server
@@ -291,9 +287,6 @@ func extendDeadlineForMCPRequest(w http.ResponseWriter, r *http.Request, conf *C
 	extendDeadlineForWorkflow(w, conf)
 	if !conf.mcpDisabled() && mcpRequestCallsTool(r, mcpToolAskGraphJinAgent) {
 		extendDeadlineForAgent(w, conf)
-	}
-	if mcpRequestCallsTool(r, "update_current_config") {
-		extendDeadlineForConfigUpdate(w, conf)
 	}
 }
 

@@ -288,17 +288,15 @@ type MCPConfig struct {
 	// OAuth exposes standards-compatible authorization discovery for remote MCP clients.
 	OAuth MCPOAuthConfig `mapstructure:"oauth" jsonschema:"title=MCP OAuth Configuration"`
 
-	// Allow mutation operations via raw MCP GraphQL execution.
+	// Allow mutations in direct data commands, subject to source permissions.
 	AllowMutations bool `mapstructure:"allow_mutations" jsonschema:"title=Allow Mutations,default=false"`
 
-	// Allow dynamic GraphQL queries over MCP subject to source permissions.
+	// Allow direct GraphQL data commands subject to source permissions.
 	AllowRawQueries bool `mapstructure:"allow_raw_queries" jsonschema:"title=Allow Raw Queries,default=false"`
 
-	// IncludeToolsWithAgent keeps the low-level MCP tools (query_catalog,
-	// graphql_help, execute_saved_query, execute_graphql, validate_where_clause,
-	// schema tools) registered even when the ask_graphjin_agent tool is enabled.
-	// Set false to make the agent the only front-door tool.
-	IncludeToolsWithAgent bool `mapstructure:"include_tools_with_agent" jsonschema:"title=Include MCP Tools With Agent,description=DeepORG includes tools by default"`
+	// Deprecated. Retained so older settings still load. This cannot add
+	// data tools to MCP. An explicit false also keeps CLI data calls off.
+	IncludeToolsWithAgent bool `mapstructure:"include_tools_with_agent" jsonschema:"title=Legacy tool setting,description=MCP always offers only the lead agent"`
 
 	// Run in MCP-only mode - disables GraphQL, REST saved-query API, WebUI, and OpenAPI endpoints.
 	// Health check and MCP endpoints remain available.
@@ -601,6 +599,9 @@ type CachingConfig struct {
 	// Soft TTL for stale-while-revalidate in seconds (0 = disabled)
 	FreshTTL int `mapstructure:"fresh_ttl" jsonschema:"title=Fresh TTL for SWR,default=300"`
 
+	// Business sources with provisioned Core mutation event storage.
+	MutationEventSources []string `mapstructure:"mutation_event_sources" jsonschema:"title=Mutation event sources"`
+
 	// Tables to exclude from caching
 	ExcludeTables []string `mapstructure:"exclude_tables" jsonschema:"title=Exclude Tables"`
 }
@@ -768,10 +769,6 @@ func applyRuntimeModeDefaults(c *Config) {
 	}
 	if !c.settingExplicit("memory.enabled") {
 		c.Memory.Enabled = c.Core.Artifacts.Enabled
-	}
-
-	if !c.settingExplicit("mcp.include_tools_with_agent") {
-		c.MCP.IncludeToolsWithAgent = true
 	}
 }
 

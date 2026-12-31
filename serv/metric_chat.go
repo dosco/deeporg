@@ -367,7 +367,10 @@ type metricOrigin struct {
 
 func (s *graphjinService) executeSelectedMetric(ctx context.Context, req gjagent.Request, m metricRevision, origin metricOrigin) gjagent.Response {
 	d := m.Rule
-	query, vars := d.query()
+	query, vars, err := d.query()
+	if err != nil {
+		return metricFailure(errMetricUnavailable)
+	}
 	value, err := s.readMetric(ctx, req.Namespace, query, vars, d.Table, d.Operation+"_"+d.Column)
 	if err != nil {
 		return metricFailure(err)
@@ -441,14 +444,22 @@ func (s *graphjinService) checkMetricReplay(ctx context.Context, ns string, m me
 	}
 	// Compare the entire successful query and every bound value with the
 	// snapshot, including the source, typed predicates and amount unit.
-	if actions[0].Args["query"] != m.Check.Query || actions[0].Summary["parameters_hash"] != hashString(string(m.Check.Variables)) || m.Check.Unit != mapFromAny(resp.Data)["unit"] {
+	query, vars, err := m.Rule.query()
+	if err != nil || actions[0].Args["query"] != query || actions[0].Summary["parameters_hash"] != hashString(string(vars)) ||
+		m.Check.Unit != mapFromAny(resp.Data)["unit"] {
 		return "calculation_changed"
+	}
+	if m.Check.Query != query || string(m.Check.Variables) != string(vars) {
+		legacyQuery, legacyVars := m.Rule.legacyQuery()
+		if legacyQuery == "" || m.Check.Query != legacyQuery || string(m.Check.Variables) != string(legacyVars) {
+			return "calculation_changed"
+		}
 	}
 	path := strings.Split(m.Check.Extract, ".")
 	if len(path) != 3 || path[1] != "0" {
 		return "invalid_check"
 	}
-	want, err := s.readMetric(ctx, ns, m.Check.Query, m.Check.Variables, path[0], path[2])
+	want, err := s.readMetric(ctx, ns, query, vars, path[0], path[2])
 	if err != nil {
 		return "blocked"
 	}

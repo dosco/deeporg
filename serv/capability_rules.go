@@ -214,14 +214,8 @@ func (st extensionStore) putScopedRule(ctx context.Context, tx *sql.Tx, scope, i
 		_, err = st.stmt(insertCapabilityRule).Exec(ctx, tx, scope, id, next, string(raw))
 		return err
 	}
-	res, err := st.stmt(updateCapabilityRule).Exec(ctx, tx, next, string(raw), scope, id, prior)
-	if err != nil {
-		return err
-	}
-	if n, e := res.RowsAffected(); e != nil || n != 1 {
-		return errSkillChanged
-	}
-	return nil
+	err = st.stmt(updateCapabilityRule).ExecRevision(ctx, tx, next, string(raw), scope, id, prior)
+	return storeRevisionError(err, errSkillChanged)
 }
 
 // A policy edit never changes the selected tools or resets OAuth. Compare both

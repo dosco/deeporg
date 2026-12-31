@@ -8,19 +8,19 @@ import (
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 )
 
-func TestPublicMCPQueryCatalogDoesNotExposeAgentCoverageSearches(t *testing.T) {
+func TestEvaluationQueryCatalogDoesNotExposeAgentCoverageSearches(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 	tool, ok := ms.srv.ListTools()["query_catalog"]
 	if !ok {
-		t.Fatal("public query_catalog tool missing")
+		t.Fatal("evaluation query_catalog tool missing")
 	}
 	schema, err := json.Marshal(tool.Tool.InputSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(schema), `"searches"`) {
-		t.Fatalf("public MCP query_catalog exposed agent-only searches: %s", schema)
+		t.Fatalf("evaluation query_catalog exposed agent-only searches: %s", schema)
 	}
 }

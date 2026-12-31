@@ -110,11 +110,6 @@ func (ms *mcpServer) effectiveIdentityContext(ctx context.Context) context.Conte
 	return ctx
 }
 
-func (s *graphjinService) mcpStartupCapabilityProfile(ctx context.Context) *MCPCapabilityProfile {
-	ms := &mcpServer{service: s, ctx: ctx}
-	return ms.callerCapabilityProfile(ctx, false)
-}
-
 func (ms *mcpServer) callerCapabilityProfile(ctx context.Context, includeVisibleCapabilities bool) *MCPCapabilityProfile {
 	ctx = ms.effectiveContext(ctx)
 	conf := ms.config()
@@ -131,7 +126,7 @@ func (ms *mcpServer) callerCapabilityProfile(ctx context.Context, includeVisible
 	if snap, err := ms.catalogSnapshot(ctx); err == nil && snap != nil {
 		profile.CatalogRevision = snap.Revision
 	}
-	for _, tool := range mcpToolList(conf) {
+	for _, tool := range dataToolList(conf) {
 		if ms.toolVisibleForContext(ctx, tool) {
 			profile.AvailableTools = append(profile.AvailableTools, tool)
 		}
@@ -273,7 +268,7 @@ func (ms *mcpServer) toolAvailableForContext(ctx context.Context, tool string) b
 		_, ok := ms.srv.ListTools()[tool]
 		return ok
 	}
-	for _, name := range mcpToolList(ms.config()) {
+	for _, name := range dataToolList(ms.config()) {
 		if name == tool {
 			return true
 		}

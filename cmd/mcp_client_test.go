@@ -48,6 +48,16 @@ func newTestMCPServer(t *testing.T, handler func(req *jsonRPCRequest, httpReq *h
 			http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/cli") {
+			// The account API takes a JSON command without an RPC envelope.
+			if req.Method != "" || req.JSONRPC != "" {
+				t.Error("CLI command used an MCP envelope")
+			}
+			if err := json.Unmarshal(body, &req.Params); err != nil {
+				t.Error(err)
+				return
+			}
+		}
 		result, rpcErr, status := handler(&req, r)
 		if status == 0 {
 			status = http.StatusOK
@@ -56,6 +66,11 @@ func newTestMCPServer(t *testing.T, handler func(req *jsonRPCRequest, httpReq *h
 		w.WriteHeader(status)
 		if status >= 400 {
 			_, _ = w.Write([]byte(fmt.Sprintf("HTTP %d", status)))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/cli") {
+			value := result.(mcpToolResult)
+			_ = json.NewEncoder(w).Encode(value.StructuredContent)
 			return
 		}
 		envelope := map[string]any{
@@ -125,6 +140,28 @@ func newEmptyCobraCmd() *cobra.Command {
 	return &cobra.Command{Use: "test"}
 }
 
+func TestCLIDataUsesAccountHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/accounts/42/cli" || r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer account-token" || r.Header.Get("Mcp-Method") != "" || r.Header.Get("Mcp-Protocol-Version") != "" {
+			t.Errorf("unexpected account request: %s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !reflect.DeepEqual(body, map[string]any{"name": "query_catalog", "arguments": map[string]any{"search": "orders"}}) {
+			t.Errorf("unexpected data command: %v (%v)", body, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"cards":[]}`))
+	}))
+	defer srv.Close()
+	resetMCPClientFlags(srv.URL + "/api/v1/accounts/42/mcp")
+	t.Cleanup(func() { resetMCPClientFlags("") })
+	seedTestClientToken("account-token")
+	got, err := callTool(t.Context(), newEmptyCobraCmd(), "query_catalog", map[string]any{"search": "orders"})
+	if err != nil || string(got) != `{"cards":[]}` {
+		t.Fatalf("account data command: %s %v", got, err)
+	}
+}
+
 func TestDirectCLIUsesStreamableHTTP(t *testing.T) {
 	conf, err := serv.NewConfig("artifacts:\n  enabled: false\n", "yaml")
 	if err != nil {
@@ -170,11 +207,11 @@ func TestCallTool_ReturnsStructuredContent(t *testing.T) {
 		if req.Method != "tools/call" {
 			t.Fatalf("method = %q, want tools/call", req.Method)
 		}
-		if req.Params["name"] != "list_tables" {
+		if req.Params["name"] != "ask_graphjin_agent" {
 			t.Fatalf("tool name = %v, want list_tables", req.Params["name"])
 		}
 		if r.URL.Path != routeMCPPath || r.Header.Get("Mcp-Method") != req.Method ||
-			r.Header.Get("Mcp-Name") != "list_tables" || r.Header.Get("Mcp-Protocol-Version") != mcpClientProtocol {
+			r.Header.Get("Mcp-Name") != "ask_graphjin_agent" || r.Header.Get("Mcp-Protocol-Version") != mcpClientProtocol {
 			t.Error("direct CLI request did not use the canonical MCP route and protocol headers")
 		}
 		meta, _ := req.Params["_meta"].(map[string]any)
@@ -191,7 +228,7 @@ func TestCallTool_ReturnsStructuredContent(t *testing.T) {
 	defer srv.Close()
 	resetMCPClientFlags(srv.URL)
 
-	payload, err := callTool(context.Background(), newEmptyCobraCmd(), "list_tables", nil)
+	payload, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err != nil {
 		t.Fatalf("callTool: %v", err)
 	}
@@ -307,7 +344,7 @@ func TestCallTool_FallsBackToTextContent(t *testing.T) {
 	defer srv.Close()
 	resetMCPClientFlags(srv.URL)
 
-	payload, err := callTool(context.Background(), newEmptyCobraCmd(), "any_tool", nil)
+	payload, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err != nil {
 		t.Fatalf("callTool: %v", err)
 	}
@@ -326,7 +363,7 @@ func TestCallTool_SurfacesToolError(t *testing.T) {
 	defer srv.Close()
 	resetMCPClientFlags(srv.URL)
 
-	_, err := callTool(context.Background(), newEmptyCobraCmd(), "execute_graphql", map[string]any{"query": "x"})
+	_, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", map[string]any{"query": "x"})
 	if err == nil || !strings.Contains(err.Error(), "raw queries are not allowed") {
 		t.Fatalf("expected gated tool error, got %v", err)
 	}
@@ -339,7 +376,7 @@ func TestCallTool_SurfacesJSONRPCError(t *testing.T) {
 	defer srv.Close()
 	resetMCPClientFlags(srv.URL)
 
-	_, err := callTool(context.Background(), newEmptyCobraCmd(), "missing_tool", nil)
+	_, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err == nil || !strings.Contains(err.Error(), "method not found") {
 		t.Fatalf("expected RPC error, got %v", err)
 	}
@@ -352,7 +389,7 @@ func TestCallTool_SurfacesHTTP401WithHint(t *testing.T) {
 	defer srv.Close()
 	resetMCPClientFlags(srv.URL)
 
-	_, err := callTool(context.Background(), newEmptyCobraCmd(), "list_tables", nil)
+	_, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err == nil {
 		t.Fatal("expected error on 401")
 	}
@@ -373,7 +410,7 @@ func TestCallTool_ForwardsAuthAndHeaders(t *testing.T) {
 
 	mcpClientHeaders = []string{"X-Trace: abc123", "X-Env:prod"}
 
-	_, err := callTool(context.Background(), newEmptyCobraCmd(), "list_tables", nil)
+	_, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err != nil {
 		t.Fatalf("callTool: %v", err)
 	}
@@ -392,7 +429,7 @@ func TestCallTool_RejectsMalformedHeader(t *testing.T) {
 	resetMCPClientFlags("http://127.0.0.1:0/")
 	mcpClientHeaders = []string{"no-colon-here"}
 
-	_, err := callTool(context.Background(), newEmptyCobraCmd(), "list_tables", nil)
+	_, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err == nil || !strings.Contains(err.Error(), "invalid --header") {
 		t.Fatalf("expected invalid-header error, got %v", err)
 	}
@@ -417,7 +454,7 @@ func TestCallTool_HandlesSSEResponse(t *testing.T) {
 	defer srv.Close()
 	resetMCPClientFlags(srv.URL)
 
-	payload, err := callTool(context.Background(), newEmptyCobraCmd(), "list_tables", nil)
+	payload, err := callTool(context.Background(), newEmptyCobraCmd(), "ask_graphjin_agent", nil)
 	if err != nil {
 		t.Fatalf("callTool: %v", err)
 	}

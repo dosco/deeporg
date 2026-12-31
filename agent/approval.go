@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Write approvals. When a deployment requires them, the data agent never runs
@@ -267,12 +270,12 @@ func capabilityActionForRoot(apiRoots map[string]string, root, action string) st
 
 // MutationTargetCountQuery is a read that counts the rows a single-root
 // update or delete mutation targets: the same root and where clause, with the
-// mutation's variable definitions. A mutation's returned rows are not that
+// mutation's variable references and defaults. A mutation's returned rows are not that
 // count: an update filtered on a column it sets returns only the rows still
 // matching afterwards. ok is false for anything else (inserts, several roots,
 // no where clause).
 func MutationTargetCountQuery(query string) (string, bool) {
-	return mutationTargetQuery(query, "count_id")
+	return mutationTargetQuery(query, []string{"count_id"}, 0)
 }
 
 // MutationTargetReads uses the same predicate for the exact target count
@@ -281,104 +284,34 @@ func MutationTargetReads(query, key string, columns []string) (string, string, b
 	if !validGraphQLName(key) || len(columns) == 0 {
 		return "", "", false
 	}
-	for _, col := range columns {
-		if !validGraphQLName(col) {
-			return "", "", false
-		}
-	}
-	count, ok := mutationTargetQuery(query, "count_"+key)
+	count, ok := mutationTargetQuery(query, []string{"count_" + key}, 0)
 	if !ok {
 		return "", "", false
 	}
-	rows, ok := mutationTargetQueryLimit(query, strings.Join(columns, " "), ", limit: 500")
+	rows, ok := mutationTargetQuery(query, columns, 500)
 	return count, rows, ok
 }
 
-// WatchChangeTargetQuery is a query listing the watches a held watch change
-// targets, by the change's own where clause, so the person approving it sees
-// which watches it pauses, edits or deletes. ok is false for anything that is
-// not a watch change, or when the watches cannot be listed that way.
+// WatchChangeTargetQuery lists the watches a held change targets.
 func WatchChangeTargetQuery(query string) (string, bool) {
 	if !WatchChangeWrite(query) {
 		return "", false
 	}
-	return mutationTargetQuery(query, "id name status enabled")
+	return mutationTargetQuery(query, []string{"id", "name", "status", "enabled"}, 0)
 }
 
-func mutationTargetQuery(query, selection string) (string, bool) {
-	return mutationTargetQueryLimit(query, selection, "")
-}
-
-func mutationTargetQueryLimit(query, selection, limit string) (string, bool) {
-	if !ContainsMutationOperation(query) {
+func mutationTargetQuery(query string, fields []string, limit int) (string, bool) {
+	doc, err := core.ParseDocument(query)
+	if err != nil {
 		return "", false
 	}
-	roots := MutationRootFields(query)
-	if len(roots) != 1 {
+	targets, err := gql.MutationTargets(doc)
+	if err != nil {
 		return "", false
 	}
-	root := roots[0]
-	counted := false
-	for _, item := range mutationRootActions(query) {
-		switch item.action {
-		case "update", "delete":
-			counted = true
-		default:
-			return "", false
-		}
+	if limit > 0 {
+		targets = targets.Limit(limit)
 	}
-	if !counted {
-		return "", false
-	}
-	// Two aliased writes to one table share a root name: one where block each.
-	if len(mutationInputBlocks(graphQLStructure(query), root, "where")) != 1 {
-		return "", false
-	}
-	where, ok := remoteJoinWhereBody(query, root)
-	if !ok {
-		return "", false
-	}
-	return "query" + mutationVariableDefinitions(query) + " { " + root + "(where: { " + where + " }" + limit + ") { " + selection + " } }", true
-}
-
-// mutationVariableDefinitions is the "($id: Int!)" part of a mutation's
-// header, or "" when it has none.
-func mutationVariableDefinitions(query string) string {
-	clean := graphQLStructure(query)
-	start := strings.Index(strings.ToLower(clean), "mutation")
-	if start < 0 {
-		return ""
-	}
-	brace := strings.Index(clean[start:], "{")
-	if brace < 0 {
-		return ""
-	}
-	header := clean[start : start+brace]
-	open := strings.Index(header, "(")
-	close := strings.LastIndex(header, ")")
-	if open < 0 || close < open {
-		return ""
-	}
-	return query[start+open : start+close+1]
-}
-
-// remoteJoinWhereBody extracts a query's where object for root, spans and all.
-// The whole object is taken rather than rebuilt field by field: a where clause
-// nests, and the span helpers that read individual string fields deliberately
-// skip nested objects.
-func remoteJoinWhereBody(query, root string) (string, bool) {
-	clean := graphQLStructure(query)
-	blocks := mutationInputBlocks(clean, root, "where")
-	if len(blocks) == 0 {
-		return "", false
-	}
-	span := blocks[0]
-	if span[0] < 0 || span[1] > len(query) || span[0] >= span[1] {
-		return "", false
-	}
-	body := strings.TrimSpace(query[span[0]:span[1]])
-	if body == "" {
-		return "", false
-	}
-	return body, true
+	read, _, err := targets.Select(fields).Build()
+	return read.String(), err == nil
 }

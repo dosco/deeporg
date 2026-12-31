@@ -15,7 +15,7 @@ func mcpWorkflowCmd() *cobra.Command {
 	}
 	c.AddCommand(&cobra.Command{
 		Use:   "list",
-		Short: "List saved workflows (MCP: list_workflows)",
+		Short: "List saved workflows",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
 			runToolCmd(cmd, "list_workflows", nil)
@@ -34,7 +34,7 @@ var (
 func mcpWorkflowRunCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "run <name>",
-		Short: "Execute a named workflow (MCP: execute_workflow)",
+		Short: "Execute a named workflow",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			vars, err := loadVars(mcpWorkflowRunVars, mcpWorkflowRunVarsFile)

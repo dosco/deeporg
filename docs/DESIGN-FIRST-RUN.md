@@ -510,7 +510,7 @@ Two bugs found by running a real client:
 
 What it does not do:
 
-- **A connected agent gets answers by asking the built-in agent**, which needs the model step done. Running queries itself (`mcp.allow_raw_queries`) is off on a new install, as it is for every agentic config. Without a model key the agent can search the catalog and nothing more. The Connect page says so and offers the model step.
+- **A connected agent gets answers by asking the built-in agent**, which needs the model step done. The MCP endpoint only accepts requests to the lead. Without a model key the client can connect, and the Connect page explains how to choose a model before asking questions.
 - **It was checked with the MCP client library, not by clicking through Claude Code itself.**
 - **Redirects must be `https`, or `http` to the person's own computer.** A client that hands the answer back through an address of its own kind, as some editors do, is refused.
 - **There is no list of connected agents and no way to disconnect one** short of removing the account. The renewal token lasts 30 days, then the person is asked again.

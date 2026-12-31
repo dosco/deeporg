@@ -402,6 +402,14 @@
 					"description": "Soft TTL for stale-while-revalidate in seconds (0 = disabled)",
 					"default": 300
 				},
+				"mutation_event_sources": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"title": "Mutation event sources",
+					"description": "Business sources with provisioned Core mutation event storage."
+				},
 				"exclude_tables": {
 					"items": {
 						"type": "string"
@@ -737,19 +745,19 @@
 				"allow_mutations": {
 					"type": "boolean",
 					"title": "Allow Mutations",
-					"description": "Allow mutation operations via raw MCP GraphQL execution.",
+					"description": "Allow mutations in direct data commands, subject to source permissions.",
 					"default": false
 				},
 				"allow_raw_queries": {
 					"type": "boolean",
 					"title": "Allow Raw Queries",
-					"description": "Allow dynamic GraphQL queries over MCP subject to source permissions.",
+					"description": "Allow direct GraphQL data commands subject to source permissions.",
 					"default": false
 				},
 				"include_tools_with_agent": {
 					"type": "boolean",
-					"title": "Include MCP Tools With Agent",
-					"description": "DeepORG includes tools by default"
+					"title": "Legacy tool setting",
+					"description": "MCP always offers only the lead agent"
 				},
 				"only": {
 					"type": "boolean",

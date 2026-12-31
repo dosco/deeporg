@@ -699,26 +699,12 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			// The schedule runner owns the state between definition changes.
 			delete(update, "metric_state_json")
 		}
-		where := []gql.Predicate{gql.Eq("id", id)}
-		if guardedReport {
-			where = append(where, gql.Eq("updated_at", stringMapValue(existing, "updated_at")))
-		}
 		if editBase != nil {
 			err = updateMetricWatchAtRevision(ctx, db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, editBase, update)
+		} else if guardedReport {
+			rows, err = s.updateReportSchedule(ctx, existing, update)
 		} else {
-			rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(where...).Update(update))
-		}
-		if guardedReport && editBase == nil && err == nil && len(rows) == 0 {
-			// Some stores reselect the updated row with the old timestamp
-			// predicate. Verify the persisted configuration before acknowledging.
-			latest, readErr := s.internalWatchStoreRow(ctx, id)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if !matchesThreadOwner(latest, ownerID, accountID) || reportScheduleVersion(latest) != reportScheduleVersion(input) {
-				return nil, errScheduleChanged
-			}
-			rows = []map[string]any{latest}
+			rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update))
 		}
 	}
 	if err != nil {
@@ -826,14 +812,11 @@ func (h watchControlPlane) deleteWatch(ctx context.Context, root core.ManagedMut
 	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
+	deletedEvents, err := s.deleteWatchAndEvents(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
-		return nil, err
-	}
-	deletedEvents, err := s.deleteWatchEvents(ctx, id)
-	if err != nil {
 		return nil, err
 	}
 	if deletedEvents != 0 {
@@ -1256,20 +1239,35 @@ func (s *graphjinService) internalWatchEventStoreRow(ctx context.Context, id str
 	return rows[0], nil
 }
 
+func (s *graphjinService) deleteWatchAndEvents(ctx context.Context, id string) (int, error) {
+	return s.removeWatchEvents(ctx, id, true)
+}
+
+// A runner may need to discard late events after the watch is already gone.
 func (s *graphjinService) deleteWatchEvents(ctx context.Context, watchID string) (int, error) {
+	return s.removeWatchEvents(ctx, watchID, false)
+}
+
+func (s *graphjinService) removeWatchEvents(ctx context.Context, watchID string, includeWatch bool) (int, error) {
 	if strings.TrimSpace(watchID) == "" {
 		return 0, nil
 	}
+	// Capture every affected audience before deletion. A mutation response
+	// may have a row limit. Notify only after the whole write commits.
 	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watch_events", "id watch_id owner_id account_id").
 		Where(gql.Eq("watch_id", watchID)))
-	if err != nil || len(rows) == 0 {
+	if err != nil {
 		return 0, err
 	}
-	scopes := watchEventScopesFromRows(rows)
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("watch_id", watchID)).Delete()); err != nil {
+	if includeWatch {
+		err = s.runStoreAction(ctx, deleteWatchAction, gql.Vars{"watchID": watchID})
+	} else {
+		_, err = s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("watch_id", watchID)).Delete())
+	}
+	if err != nil {
 		return 0, err
 	}
-	s.notifyWatchEventScopes(scopes)
+	s.notifyWatchEventScopes(watchEventScopesFromRows(rows))
 	return len(rows), nil
 }
 

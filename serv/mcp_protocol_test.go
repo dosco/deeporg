@@ -118,6 +118,8 @@ func TestMCPModernAxDiscoveryAndCacheMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tools/list: %v", err)
 	}
+	instructions, _ := discovery["instructions"].(string)
+	assertLeadDiscovery(t, instructions, tools["tools"])
 	if tools["resultType"] != "complete" || tools["cacheScope"] != "private" {
 		t.Fatalf("modern tools/list metadata = %#v", tools)
 	}

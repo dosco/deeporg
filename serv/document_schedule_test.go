@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -28,6 +29,30 @@ func confirmReportPlan(s *graphjinService, ctx context.Context, plan *gjagent.Re
  gj_watch(insert: $input) { id enabled status schedule next_fire_at }
  }`, vars, nil)
 	return err
+}
+
+func checkReportScheduleGuard(t *testing.T, s *graphjinService, ctx context.Context) {
+	t.Helper()
+	const id = "guarded_schedule"
+	if err := s.insertStoreRow(ctx, "watches", map[string]any{
+		"id": id, "name": "Report", "owner_id": "store_owner", "account_id": "acct_1",
+		"description": "", "query": "", "condition_js": "", "last_error": "",
+		"created_at": "2025-02-01T00:00:00Z", "updated_at": "2025-02-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := s.internalWatchStoreRow(ctx, id)
+	if err != nil || base == nil {
+		t.Fatal("read schedule", err)
+	}
+	update := map[string]any{"schedule_tz": "America/Vancouver", "updated_at": "2025-02-02T00:00:00Z"}
+	if _, err = s.updateReportSchedule(ctx, base, update); err != nil {
+		t.Fatal(err)
+	}
+	// Even if another editor chose identical values, we lost the claim.
+	if _, err = s.updateReportSchedule(ctx, base, update); !errors.Is(err, errScheduleChanged) {
+		t.Fatalf("stale schedule save: %v", err)
+	}
 }
 
 func TestDocumentSchedulePlan(t *testing.T) {

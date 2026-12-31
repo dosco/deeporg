@@ -235,7 +235,7 @@ as schema or join evidence.
 ## Validate discovery quality with the coffee demo
 
 The repository includes an end-to-end comparison that starts the
-coffee-roastery demo twice and sends the same MCP `query_catalog` searches to
+coffee-roastery demo twice and sends the same CLI `query_catalog` searches to
 the lexical-only and hybrid configurations:
 
 ```bash
@@ -298,5 +298,5 @@ use the live model agent suite to evaluate a production model's judgment.
 {{< verified by="TestSemanticIndexIncrementalReuseAndWarmLoad" file="serv/semantic_index_test.go" line="319" >}}
 {{< verified by="TestHybridCatalogRetrievalFixtureAndLexicalFallback" file="serv/semantic_query_test.go" line="51" >}}
 {{< verified by="TestCoffeeRoasteryServiceRuntimeCoverageBatch" file="serv/semantic_coverage_test.go" line="169" >}}
-{{< verified by="TestPublicMCPQueryCatalogDoesNotExposeAgentCoverageSearches" file="serv/semantic_agent_surface_test.go" line="11" >}}
+{{< verified by="TestEvaluationQueryCatalogDoesNotExposeAgentCoverageSearches" file="serv/semantic_agent_surface_test.go" line="11" >}}
 {{< verified by="semantic-smoke.sh" file="examples/coffee-roastery/scripts/semantic-smoke.sh" line="1" >}}

@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -230,12 +231,13 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 	}
 	err = storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
 		ctx := withStoreTx(ctx, tx)
-		res, err := storeStatement(kind, schema, changeDocumentAccess).Exec(ctx, tx, version, c.ID, account, a.owner, a.scope, head, a.version)
+		err := storeStatement(kind, schema, changeDocumentAccess).ExecRevision(ctx, tx,
+			version, c.ID, account, a.owner, a.scope, head, a.version)
+		if errors.Is(err, core.ErrRevisionConflict) {
+			return errDocumentConflict
+		}
 		if err != nil {
 			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return errDocumentConflict
 		}
 		if _, err = s.internalStoreRows(ctx, s.storeQuery("document_shares", "id").Where(gql.Eq("id", id), workOwnerScope(ctx, a.owner), gql.Eq("document_id", c.ID)).Delete()); err != nil {
 			return err

@@ -9,18 +9,17 @@ import (
 
 // mcpQueryCmd wires `deeporg cli query ...` subcommands that call the
 // list_saved_queries / search_saved_queries / get_saved_query /
-// execute_saved_query / execute_graphql MCP tools on a running GraphJin
+// execute_saved_query / execute_graphql commands on a running DeepORG
 // server. Output is JSON on stdout by default; server-side gates (e.g.
 // AllowRawQueries for `exec`) are respected and their errors surface verbatim.
 func mcpQueryCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "query",
 		Short: "Inspect and execute saved GraphQL queries on a running DeepORG server",
-		Long: `MCP-client commands for saved queries and raw GraphQL execution.
+		Long: `Use the account API for saved queries and direct GraphQL execution.
 
 Uses the server saved in ~/.config/graphjin/client.json (set with
-` + "`deeporg cli setup <server-url>`" + `) and calls the corresponding MCP
-tool over HTTP.
+` + "`deeporg cli setup <server-url>`" + `) and signs in with your saved account token.
 
 Output is JSON on stdout so that results compose with | jq, | grep, > file.
 Use --format=table for a human-readable flat-list view where applicable.`,
@@ -37,7 +36,7 @@ Use --format=table for a human-readable flat-list view where applicable.`,
 func mcpQueryListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List all saved queries (MCP: list_saved_queries)",
+		Short: "List all saved queries",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			runToolCmd(cmd, "list_saved_queries", nil)
@@ -48,7 +47,7 @@ func mcpQueryListCmd() *cobra.Command {
 func mcpQuerySearchCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "search <term>",
-		Short: "Fuzzy-search saved queries by name or tags (MCP: search_saved_queries)",
+		Short: "Fuzzy-search saved queries by name or tags",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			runToolCmd(cmd, "search_saved_queries", map[string]any{
@@ -61,7 +60,7 @@ func mcpQuerySearchCmd() *cobra.Command {
 func mcpQueryGetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <name>",
-		Short: "Show a saved query's source and metadata (MCP: get_saved_query)",
+		Short: "Show a saved query's source and metadata",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			runToolCmd(cmd, "get_saved_query", map[string]any{
@@ -80,7 +79,7 @@ var (
 func mcpQueryRunCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "run <name>",
-		Short: "Execute a saved query by name (MCP: execute_saved_query)",
+		Short: "Execute a saved query by name",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			vars, err := loadVars(mcpQueryRunVars, mcpQueryRunVarsFile)
@@ -110,7 +109,7 @@ var (
 func mcpQueryExecCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "exec <graphql|->",
-		Short: "Execute a raw GraphQL query (MCP: execute_graphql, server-gated)",
+		Short: "Execute a raw GraphQL query",
 		Long: `Execute a raw GraphQL query or mutation against the server.
 
 The server must have mcp.allow_raw_queries enabled, otherwise this command

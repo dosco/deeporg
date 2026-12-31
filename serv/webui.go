@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+//go:generate go run ./internal/tools/consolequeries
+
 //go:embed web/build
 var webBuild embed.FS
 

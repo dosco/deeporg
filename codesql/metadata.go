@@ -6,48 +6,43 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4/gql"
+)
+
+var (
+	upsertLanguage = languageMetadataStore.PrepareDocument(codeStoreDocument(gql.Rows("code_languages").
+			Insert(codeValues("name", "extensions", "parser", "enabled")...).
+			UpdateOnConflict([]string{"name"}, "extensions", "parser", "enabled")))
+	languageIDByName = languageMetadataStore.PrepareDocument(codeStoreDocument(gql.Rows("code_languages").
+				Where(codeMatch("name", 1)).Select("id")))
+	upsertGrammar = languageMetadataStore.PrepareDocument(codeStoreDocument(gql.Rows("code_grammars").
+			Insert(codeValues("language_id", "name", "version", "abi_version")...).
+			UpdateOnConflict([]string{"language_id", "name"}, "version", "abi_version")))
+	upsertQueryPack = languageMetadataStore.PrepareDocument(codeStoreDocument(gql.Rows("code_query_packs").
+			Insert(codeValues("language_id", "kind", "hash", "source")...).
+			UpdateOnConflict([]string{"language_id", "kind"}, "hash", "source")))
 )
 
 func (idx *indexer) upsertLanguageMetadata(ctx context.Context) error {
-	tx, err := idx.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	for _, spec := range idx.languages {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO code_languages(name, extensions, parser, enabled)
-		  VALUES (?, ?, ?, 1)
-		  ON CONFLICT(name) DO UPDATE SET extensions = excluded.extensions, parser = excluded.parser, enabled = 1`,
-			spec.Name, strings.Join(spec.Extensions, ","), spec.ParserName); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
-		}
-		var languageID int64
-		if err = tx.QueryRowContext(ctx, `SELECT id FROM code_languages WHERE name = ?`, spec.Name).Scan(&languageID); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO code_grammars(language_id, name, version, abi_version)
-		  VALUES (?, ?, ?, ?)
-		  ON CONFLICT(language_id, name) DO UPDATE SET version = excluded.version, abi_version = excluded.abi_version`,
-			languageID, spec.ParserName, grammarHash(spec), spec.Language.AbiVersion()); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
-		}
-		for _, qp := range spec.QueryPacks {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO code_query_packs(language_id, kind, hash, source)
-			  VALUES (?, ?, ?, ?)
-			  ON CONFLICT(language_id, kind) DO UPDATE SET hash = excluded.hash, source = excluded.source`,
-				languageID, qp.Kind, qp.Hash, qp.Source); err != nil {
-				tx.Rollback() //nolint:errcheck
+	return runCodeTransaction(ctx, idx.db, func(ctx context.Context, tx *sql.Tx) error {
+		for _, spec := range idx.languages {
+			if _, err := upsertLanguage.Exec(ctx, tx, spec.Name, strings.Join(spec.Extensions, ","), spec.ParserName, true); err != nil {
 				return err
 			}
+			var languageID int64
+			if err := languageIDByName.Row(ctx, tx, spec.Name).Scan(&languageID); err != nil {
+				return err
+			}
+			if _, err := upsertGrammar.Exec(ctx, tx, languageID, spec.ParserName, grammarHash(spec), spec.Language.AbiVersion()); err != nil {
+				return err
+			}
+			for _, qp := range spec.QueryPacks {
+				if _, err := upsertQueryPack.Exec(ctx, tx, languageID, qp.Kind, qp.Hash, qp.Source); err != nil {
+					return err
+				}
+			}
 		}
-	}
-	return tx.Commit()
-}
-
-func hasFile(ctx context.Context, tx *sql.Tx, path string) bool {
-	var n int
-	_ = tx.QueryRowContext(ctx, `SELECT 1 FROM code_files WHERE path = ?`, path).Scan(&n)
-	return n == 1
+		return nil
+	})
 }

@@ -40,34 +40,12 @@ var mcpCLIResources = []MCPCLIResource{
 	},
 }
 
-// MCPAllToolNames returns the full superset of MCP tools GraphJin may expose.
-// This is used by the CLI to publish first-class commands for every server tool.
-func MCPAllToolNames() []string {
-	conf := &Config{}
-	conf.MCP.AllowWorkflowUpdates = true
-	conf.MCP.AllowSchemaReload = true
-	conf.MCP.AllowSchemaUpdates = true
-	conf.MCP.AllowDevTools = true
-	conf.MCP.AllowRawQueries = true
-	conf.MCP.IncludeToolsWithAgent = true
+// MCPAllToolNames lists the public tools. Data commands use normal API credentials.
+func MCPAllToolNames() []string { return []string{mcpToolAskGraphJinAgent} }
 
-	out := mcpToolList(conf)
-	// graphql_help and query_catalog are the catalog-first discovery tools the
-	// server exposes in sources mode; make sure the CLI always publishes them so
-	// `deeporg cli query_catalog` works against a sources-mode server.
-	for _, required := range []string{"graphql_help", "query_catalog"} {
-		present := false
-		for _, name := range out {
-			if name == required {
-				present = true
-				break
-			}
-		}
-		if !present {
-			out = append(out, required)
-		}
-	}
-	return append([]string(nil), out...)
+// CLIDataCommands lists the non-MCP database commands supported by the CLI.
+func CLIDataCommands() []string {
+	return []string{"graphql_help", "query_catalog", "validate_where_clause", "execute_saved_query", "execute_graphql"}
 }
 
 // MCPCLIResources returns the static resource shortcuts GraphJin CLI should expose.

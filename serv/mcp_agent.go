@@ -17,12 +17,11 @@ import (
 const mcpToolAskGraphJinAgent = "ask_graphjin_agent"
 
 func (ms *mcpServer) registerAgentTools() {
-	about := "Ask GraphJin's lead agent. It plans the request, sends self-contained questions to data agents that discover, query and change data through the governed graph, applies the caller's saved memories and skills, and returns a typed answer/result. Send a _meta.progressToken to receive notifications/progress events per agent action; pass thread_id or prior turns in history to continue a conversation."
 	ms.srv.AddTool(mcp.NewTool(mcpToolAskGraphJinAgent,
-		mcp.WithDescription(about+" Blocked responses include a structured refusal (code, because, unblock steps, policy_final/retryable): run the unblock steps and retry only when retryable. Responses may also carry notices: watch_events_unseen lists watch_ids to review, task_open_unlinked lists open task_ids that were not attached to the run, task_context_loaded confirms retained task context, and annotations_unshared lists owner-only annotation drafts awaiting review. The agent always uses GraphJin-owned provider credentials. Caller identity and permissions are unchanged."),
+		mcp.WithDescription("Ask DeepORG's lead agent a question or request work in plain language. It uses your current permissions. The result includes the answer, any required approval and notices. Supply a progress token for updates."),
 		mcp.WithString("instruction",
 			mcp.Required(),
-			mcp.Description("The user's goal or question for GraphJin."),
+			mcp.Description("The user's goal or question for DeepORG."),
 		),
 		mcp.WithObject("context",
 			mcp.Description("Optional caller-provided context or constraints."),
@@ -31,7 +30,7 @@ func (ms *mcpServer) registerAgentTools() {
 			mcp.Description("Optional namespace for multi-tenant deployments."),
 		),
 		mcp.WithString("task_id",
-			mcp.Description("Optional retained gj_task id. It loads owner-scoped declared context and journals this run; it never grants access or satisfies discovery guards."),
+			mcp.Description("Optional task ID to continue work on a task you own."),
 		),
 		mcp.WithArray("history",
 			mcp.Description("Prior conversation turns, most recent last: {role:'user'|'assistant', content, status?}. The lead resolves follow-ups against them."),
@@ -64,6 +63,9 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 	if !auth.IsAuth(ctx) {
 		return mcp.NewToolResultError(agentSignInMessage(ms.service.conf())), nil
 	}
+	if !ms.toolVisibleForContext(ctx, mcpToolAskGraphJinAgent) {
+		return mcp.NewToolResultError("The lead agent is unavailable for this account."), nil
+	}
 	args := req.GetArguments()
 	agentReq := agentRequestFromArgs(args)
 	if strings.TrimSpace(agentReq.Instruction) == "" {
@@ -86,7 +88,7 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 			_ = ms.srv.SendNotificationToClient(notifyCtx, "notifications/progress", map[string]any{
 				"progressToken": token,
 				"progress":      float64(event.Index),
-				"message":       agentProgressMessage(event, configuredAgentSecret(agentConf)),
+				"message":       agentProgressMessage(event),
 			})
 		}
 	}
@@ -219,29 +221,18 @@ func agentRequestFromArgs(args map[string]any) gjagent.Request {
 	return req
 }
 
-// agentProgressMessage renders one ActionEvent as a compact progress line,
-// e.g. `query_catalog(id=table:db.products) ok — 3 cards`.
-func agentProgressMessage(event gjagent.ActionEvent, secrets ...string) string {
-	var arg string
-	for _, key := range []string{"id", "ids", "search", "name", "table", "kind", "for"} {
-		if value, ok := event.Args[key]; ok && value != nil {
-			arg = fmt.Sprintf("%s=%v", key, value)
-			break
-		}
+// Progress is about the lead's work. Worker tool names, arguments and
+// provider errors stay in the internal trace.
+func agentProgressMessage(event gjagent.ActionEvent) string {
+	if event.Status == "error" {
+		return "The lead is reviewing a problem with this step."
 	}
-	msg := event.Tool
-	if arg != "" {
-		msg += "(" + arg + ")"
+	switch event.Tool {
+	case "query_catalog", "graphql_help", "validate_where_clause":
+		return "The lead is checking which information is available."
+	case "execute_graphql", "execute_saved_query":
+		return "The lead is checking the data."
+	default:
+		return "The lead is working on your request."
 	}
-	msg += " " + event.Status
-	if count, ok := event.Summary["card_count"]; ok {
-		msg += fmt.Sprintf(" — %v cards", count)
-	}
-	if event.Error != "" {
-		msg += " — " + event.Error
-	}
-	if len(msg) > 200 {
-		msg = msg[:200]
-	}
-	return gjagent.SanitizeText(msg, secrets...)
 }

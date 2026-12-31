@@ -1,7 +1,6 @@
 package serv
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,6 +9,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 var (
@@ -25,11 +25,10 @@ func changesExistingRows(actions []string) bool {
 // on the full set of visible records BEFORE the mutation, including records
 // that no longer match the predicate after the change.
 type approvalTargets struct {
-	database, table, namespace, countQuery, rowsQuery string
-	digest, scope                                     string
-	keys                                              []string
-	changed                                           map[string]bool
-	vars                                              json.RawMessage
+	review        core.RowReview
+	digest, scope string
+	keys          []string
+	changed       map[string]bool
 }
 
 func (s *graphjinService) approvalTargets(ctx context.Context, database, table, query, vars, ns string) (*approvalTargets, error) {
@@ -65,13 +64,26 @@ func (s *graphjinService) approvalTargets(ctx context.Context, database, table, 
 			}
 		}
 	}
-	count, rows, ok := gjagent.MutationTargetReads(query, keys[0], columns)
-	if !ok {
+	doc, err := core.ParseDocument(query)
+	if err != nil {
+		return nil, errTargetUnavailable
+	}
+	targets, err := gql.MutationTargets(doc)
+	if err != nil || targets.TableName() != table {
+		return nil, errTargetUnavailable
+	}
+	count, _, err := targets.Select("count_" + keys[0]).Build()
+	if err != nil {
+		return nil, errTargetUnavailable
+	}
+	rows, _, err := targets.Select(columns).Limit(500).Build()
+	if err != nil {
 		return nil, errTargetUnavailable
 	}
 	return &approvalTargets{
-		database: database, table: table, namespace: ns, scope: proposalScope(ctx, database, table, ns),
-		countQuery: count, rowsQuery: rows, vars: json.RawMessage(vars), keys: keys, changed: changed,
+		review: core.RowReview{Source: database, Root: table, Namespace: ns, Keys: keys,
+			Count: count, Rows: rows, Variables: json.RawMessage(vars)},
+		scope: proposalScope(ctx, database, table, ns), keys: keys, changed: changed,
 	}, nil
 }
 
@@ -82,60 +94,6 @@ func (t *approvalTargets) txOptions() *sql.TxOptions {
 		return nil
 	}
 	return &sql.TxOptions{Isolation: sql.LevelSerializable}
-}
-
-func (t *approvalTargets) read(ctx context.Context, s *graphjinService, tx *sql.Tx, query string) ([]map[string]any, error) {
-	rc := &core.RequestConfig{Tx: tx}
-	if t.namespace != "" {
-		rc.SetNamespace(t.namespace)
-	}
-	res, err := s.gj().GraphQL(core.WithReportRead(ctx, t.database), query, t.vars, rc)
-	if err != nil || res == nil || len(res.Errors) > 0 {
-		return nil, errTargetUnavailable
-	}
-	var data map[string][]map[string]any
-	dec := json.NewDecoder(bytes.NewReader(res.Data))
-	dec.UseNumber()
-	if dec.Decode(&data) != nil || data[t.table] == nil {
-		return nil, errTargetUnavailable
-	}
-	return data[t.table], nil
-}
-
-func (t *approvalTargets) snapshot(ctx context.Context, s *graphjinService, tx *sql.Tx, proof *proposalProof) (string, int64, error) {
-	count, err := t.read(ctx, s, tx, t.countQuery)
-	if err != nil || len(count) != 1 {
-		return "", 0, errTargetUnavailable
-	}
-	n, ok := count[0]["count_"+t.keys[0]].(json.Number)
-	size, err := n.Int64()
-	if !ok || err != nil || size > 500 || size < 0 {
-		return "", 0, errTargetUnavailable
-	}
-	// A list exactly at its limit also triggers TruncatedRoots. Compare
-	// against the independent count from this same snapshot so a full page
-	// is accepted only when it contains the entire target set.
-	rows, err := t.read(ctx, s, tx, t.rowsQuery)
-	if err != nil || int64(len(rows)) != size {
-		return "", 0, errTargetUnavailable
-	}
-	digests := make([]string, 0, len(rows))
-	for _, row := range rows {
-		for _, k := range t.keys {
-			if row[k] == nil {
-				return "", 0, errTargetUnavailable
-			}
-		}
-		if proof != nil && !proof.supports(t, row) {
-			return "", 0, gjagent.ErrProposalEvidence
-		}
-		digests = append(digests, documentHash(row))
-	}
-	if proof != nil && size == 0 {
-		return "", 0, gjagent.ErrProposalEvidence
-	}
-	slices.Sort(digests)
-	return documentHash(t.database, t.table, t.namespace, t.keys, digests), size, nil
 }
 
 // Recheck and execute on the same connection and serializable snapshot.
@@ -154,7 +112,7 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 		}
 		return s.gj().GraphQL(ctx, query, json.RawMessage(vars), rc)
 	}
-	dbName, table, reason, failures := s.approvalDryRunTarget(ctx, query, vars)
+	dbName, table, reason, failures := s.approvalDryRunTarget(ctx, query, vars, ns)
 	if reason != "" || len(failures) > 0 || dbName != stringMapValue(details, "database") || table != stringMapValue(details, "table") {
 		return nil, errTargetChanged
 	}
@@ -169,26 +127,27 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 	var rejected, resultErrors bool
 	err = storeTransactionWithOptions(ctx, db, kind, target.txOptions(), func(ctx context.Context, tx *sql.Tx) error {
 		ctx = withAccessTx(ctx, db, tx)
-		actual, _, err := target.snapshot(ctx, s, tx, nil)
-		if err != nil || actual != expected || !core.SourceAccessStillCurrent(ctx) {
+		engine := s.gj()
+		err := engine.ApplyReviewedRowsTx(ctx, tx, target.review, expected, func(ctx context.Context) error {
+			var err error
+			res, err = engine.GraphQLTx(ctx, tx, query, json.RawMessage(vars), rc)
+			if err != nil {
+				rejected = true
+				return err
+			}
+			if res == nil {
+				return errTargetUnavailable
+			}
+			if len(res.Errors) != 0 {
+				rejected, resultErrors = true, true
+				return errTargetUnavailable
+			}
+			return nil
+		})
+		if err != nil && !rejected {
 			return errTargetChanged
 		}
-		res, err = s.gj().GraphQLTx(ctx, tx, query, json.RawMessage(vars), rc)
-		if err != nil {
-			rejected = true
-			return err
-		}
-		if res == nil {
-			return errTargetUnavailable
-		}
-		if len(res.Errors) != 0 {
-			rejected, resultErrors = true, true
-			return errTargetUnavailable
-		}
-		if !core.SourceAccessStillCurrent(ctx) {
-			return errTargetChanged
-		}
-		return nil
+		return err
 	})
 	if resultErrors {
 		return res, nil

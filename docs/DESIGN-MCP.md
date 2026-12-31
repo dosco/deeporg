@@ -2,10 +2,10 @@
 
 ## Overview
 
-GraphJin exposes a Model Context Protocol server so AI clients can discover,
-validate, and execute governed GraphQL work through the same runtime that serves
-HTTP, REST/OpenAPI, subscriptions, workflows, and source-mode control-plane
-tables.
+DeepORG connects an MCP client to its lead agent through one tool,
+`ask_graphjin_agent`. The client sends a plain-language instruction. The
+lead can delegate database work to an internal worker using the caller's
+account and source permissions.
 
 Current public connection paths:
 
@@ -31,16 +31,12 @@ GraphJin MCP transport
   |
   | request context with user_id, claims, roles, source access
   v
-mcpServer
-  |
-  | tools, prompts, catalog resources
-  v
-graphjinService -> core.GraphJin -> configured databases/sources/workflows
+ask_graphjin_agent -> lead agent -> internal data worker -> GraphJin Core
 ```
 
-The MCP server is not a resolver layer. Tool calls route back into the compiler
-and service surfaces so RBAC, row filters, allow-lists, source capabilities,
-workflow policy, and audit/runtime events stay consistent with the HTTP API.
+The data worker calls service methods in Go. It handles discovery, validation
+and database operations under the caller's role, source policies and approval
+rules. Its instructions and catalog stay inside the service.
 
 ## Transport
 
@@ -145,15 +141,20 @@ that the token `aud` contains the MCP resource URL.
 
 ## Tool Surface
 
-The current tool surface is catalog-first:
+Use `instruction` for the goal, `context` for constraints, and `thread_id` or
+`history` for follow-ups. A `task_id` continues work on a task the caller owns.
+Both legacy initialization and modern discovery describe the lead. Legacy
+`include_tools_with_agent` settings cannot register extra tools.
 
-- `query_catalog`
-- `graphql_help`
-- `validate_where_clause`
-- execution tools for saved queries/raw GraphQL when enabled
-- `ask_graphjin_agent` for the server-side lead agent
+The CLI sends direct data commands to `POST /api/v1/cli` or its account-scoped
+path using normal API credentials. It accepts a JSON object with `name` and
+`arguments`. MCP-only credentials cannot authorize this route. The handler
+checks the command, caller, source permissions and write approvals. An
+MCP-only deployment omits the route.
 
-Use `gj_catalog` to discover operations and `gj_workflow_execution` to run a workflow. The old HTTP helpers and their compatibility switches have been removed.
+The external-agent benchmark grades queries in a disposable evaluation
+environment. Only a service attached for evaluation with a tool recorder
+mounts `/api/v1/eval/tools`. The ordinary MCP endpoint stays lead-only there too.
 
 ## Resource Surface
 
@@ -220,7 +221,8 @@ control; rollup watches correlate events across watch IDs.
 | `serv/watch_flow.go` | inline AxFlow validation, preview approval, bounded execution, and dispositions |
 | `serv/mcp_oauth.go` | OAuth metadata, DCR, CIMD, PKCE token flow, MCP audience checks |
 | `serv/auth_login.go` | OIDC device-code flow reused by builtin MCP OAuth |
-| `serv/mcp_catalog.go` | catalog-first discovery tools |
+| `serv/mcp_agent.go` | natural-language requests to the lead |
+| `serv/cli_data.go` | direct data commands using account API credentials |
 | `serv/mcp_config.go` | config and source-mode control-plane tools |
 | `serv/config.go` | `MCPConfig` and `MCPOAuthConfig` |
 
@@ -230,7 +232,7 @@ Focused checks:
 
 ```bash
 GOCACHE=/tmp/go-build go test ./cmd
-GOCACHE=/tmp/go-build go test ./serv -run 'TestMCPOAuth|TestNewMCPAuthHandler'
+GOCACHE=/tmp/go-build go test ./serv -run 'TestMCPLeadOnly|TestMCPModernAxDiscovery|TestCLIData|TestMCPOAuth|TestNewMCPAuthHandler'
 ```
 
 Full service tests include packages that open loopback `httptest` servers and

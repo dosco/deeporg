@@ -30,7 +30,7 @@ func addMCPClientFlags(c *cobra.Command) {
 	c.PersistentFlags().StringArrayVar(&mcpClientHeaders, "header", nil,
 		"Extra HTTP header 'Key: Value' (repeatable)")
 	c.PersistentFlags().DurationVar(&mcpClientTimeout, "timeout", 60*time.Second,
-		"Request timeout for MCP HTTP calls")
+		"Request timeout for HTTP calls")
 	c.PersistentFlags().StringVar(&mcpClientFormat, "format", "json",
 		"Output format for client-mode commands: json|table (default json)")
 }
@@ -121,10 +121,11 @@ type mcpContent struct {
 	Text string `json:"text,omitempty"`
 }
 
-// callTool POSTs a tools/call JSON-RPC request to the MCP server and returns
-// the tool's payload as raw JSON (structured if present, otherwise the text
-// content parsed as JSON, otherwise the raw text wrapped in a JSON string).
+// Only a natural-language lead request goes through public MCP.
 func callTool(ctx context.Context, cmd *cobra.Command, toolName string, args map[string]any) (json.RawMessage, error) {
+	if toolName != "ask_graphjin_agent" {
+		return callCLIData(ctx, cmd, toolName, args)
+	}
 	params := map[string]any{"name": toolName}
 	if args != nil {
 		params["arguments"] = args

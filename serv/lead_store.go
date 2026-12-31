@@ -9,8 +9,16 @@ import (
 	"sync/atomic"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
-	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
+
+var leadArtifactQuery = gql.From("gj_artifacts").Named("lead_artifacts").
+	Where(gql.Eq("kind", gql.Param("kind"))).OrderBy(gql.Asc("name")).Limit(maxLeadArtifactRows).
+	Select("id", "name", "kind", "description", "content", "tier", "updated_at")
+
+var leadRememberMutation = gql.From("gj_artifacts").Named("lead_remember").
+	Insert(gql.Values{"kind": artifactKindMemory, "content": gql.Param("content")}).
+	Returning("id", "content")
 
 // graphLeadStore is the lead's view of the caller's skills and memories. It
 // reads and writes them through the graph, as the caller: the same
@@ -92,9 +100,7 @@ func (st graphLeadStore) Remember(ctx context.Context, content string) (gjagent.
 	var out struct {
 		Row json.RawMessage `json:"gj_artifacts"`
 	}
-	err := st.graphql(ctx, `mutation lead_remember($content: String!) {
-		gj_artifacts(insert: { kind: "memory", content: $content }) { id content }
-	}`, map[string]any{"content": content}, &out)
+	err := st.graphql(ctx, leadRememberMutation, gql.Vars{"content": content}, &out)
 	if err != nil {
 		return gjagent.MemoryDoc{}, err
 	}
@@ -144,28 +150,20 @@ func (st graphLeadStore) artifacts(ctx context.Context, kind string) ([]map[stri
 	// document was returned. Keep the execution in the detailed audit.
 	empty := new(atomic.Bool)
 	ctx = context.WithValue(ctx, leadLookupKey{}, empty)
-	err := st.graphql(ctx, fmt.Sprintf(`query lead_artifacts($kind: String!) {
-		gj_artifacts(where: { kind: { eq: $kind } }, order_by: { name: asc }, limit: %d) {
-			id name kind description content tier updated_at
-		}
-	}`, maxLeadArtifactRows), map[string]any{"kind": kind}, &out)
+	err := st.graphql(ctx, leadArtifactQuery, gql.Vars{"kind": kind}, &out)
 	managed, _ := ctx.Value(managedSkillCatalogKey{}).(bool)
 	empty.Store(!managed && err == nil && out.Rows != nil && len(out.Rows) == 0)
 	return out.Rows, err
 }
 
-func (st graphLeadStore) graphql(ctx context.Context, query string, vars map[string]any, out any) error {
+func (st graphLeadStore) graphql(ctx context.Context, query gql.Query, vars gql.Vars, out any) error {
 	if _, ok := artifactUserID(ctx); !ok {
 		// Skills and memories are a signed-in caller's own; an anonymous
 		// caller has none, which is not an error.
 		return nil
 	}
 	ctx = st.s.applyIdentityContext(ctx)
-	raw, err := json.Marshal(vars)
-	if err != nil {
-		return err
-	}
-	res, err := st.s.gj().GraphQL(ctx, query, raw, &core.RequestConfig{})
+	res, err := query.Run(ctx, st.s.gj(), vars)
 	if err != nil {
 		return err
 	}

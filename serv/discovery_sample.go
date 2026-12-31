@@ -10,6 +10,7 @@ import (
 
 	core "github.com/dosco/graphjin/core/v4"
 	corediscovery "github.com/dosco/graphjin/core/v4/discovery"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const tableSampleQueryTimeout = 10 * time.Second
@@ -163,13 +164,14 @@ func buildTableSample(ctx context.Context, gj *core.GraphJin, database string, s
 		}
 	}
 
+	store, _ := gj.StoreCompilerForSource(database, schema.Schema, schema.Name)
 	for _, col := range dateCols {
-		if minV, maxV, ok := directMinMax(qctx, db, dbtype, schema, col); ok {
+		if minV, maxV, ok := directMinMax(qctx, db, dbtype, store, schema, col); ok {
 			profile.DateRanges[col.Name] = DateRange{Min: minV, Max: maxV}
 		}
 	}
 	for _, col := range numericCols {
-		if stats, ok := directNumericStats(qctx, db, dbtype, schema, col); ok {
+		if stats, ok := directNumericStats(qctx, db, dbtype, store, schema, col); ok {
 			profile.NumericStats[col.Name] = stats
 		}
 	}
@@ -180,7 +182,7 @@ func buildTableSample(ctx context.Context, gj *core.GraphJin, database string, s
 	}
 	if groupCol != "" {
 		for _, col := range enumCols {
-			if prof, ok := directEnumProfile(qctx, db, dbtype, schema, col); ok {
+			if prof, ok := directEnumProfile(qctx, db, dbtype, store, schema, col); ok {
 				profile.EnumValues[col.Name] = prof
 			}
 		}
@@ -195,23 +197,19 @@ func buildTableSample(ctx context.Context, gj *core.GraphJin, database string, s
 	return profile, nil
 }
 
-func directMinMax(ctx context.Context, db *sql.DB, dbtype string, schema *core.TableSchema, col core.ColumnInfo) (string, string, bool) {
-	q := fmt.Sprintf("SELECT MIN(%s), MAX(%s) FROM %s",
-		quoteIdent(dbtype, col.Name), quoteIdent(dbtype, col.Name), qualifiedTable(dbtype, schema))
+func directMinMax(ctx context.Context, db *sql.DB, kind string, store *core.StoreCompiler, schema *core.TableSchema, col core.ColumnInfo) (string, string, bool) {
 	var minV, maxV any
-	if err := db.QueryRowContext(ctx, q).Scan(&minV, &maxV); err != nil {
+	if err := scanProfileAggregates(ctx, db, kind, store, schema, col.Name, []string{"min", "max"}, &minV, &maxV); err != nil {
 		return "", "", false
 	}
 	return valueString(minV), valueString(maxV), true
 }
 
-func directNumericStats(ctx context.Context, db *sql.DB, dbtype string, schema *core.TableSchema, col core.ColumnInfo) (NumericStats, bool) {
-	qc := quoteIdent(dbtype, col.Name)
-	q := fmt.Sprintf("SELECT MIN(%s), MAX(%s), AVG(%s), SUM(%s), COUNT(%s) FROM %s",
-		qc, qc, qc, qc, qc, qualifiedTable(dbtype, schema))
+func directNumericStats(ctx context.Context, db *sql.DB, kind string, store *core.StoreCompiler, schema *core.TableSchema, col core.ColumnInfo) (NumericStats, bool) {
 	var minV, maxV, avgV, sumV any
 	var count sql.NullInt64
-	if err := db.QueryRowContext(ctx, q).Scan(&minV, &maxV, &avgV, &sumV, &count); err != nil {
+	if err := scanProfileAggregates(ctx, db, kind, store, schema, col.Name,
+		[]string{"min", "max", "avg", "sum", "count"}, &minV, &maxV, &avgV, &sumV, &count); err != nil {
 		return NumericStats{}, false
 	}
 	out := NumericStats{
@@ -226,15 +224,53 @@ func directNumericStats(ctx context.Context, db *sql.DB, dbtype string, schema *
 	return out, true
 }
 
-func directEnumProfile(ctx context.Context, db *sql.DB, dbtype string, schema *core.TableSchema, col core.ColumnInfo) (EnumProfile, bool) {
-	qc := quoteIdent(dbtype, col.Name)
-	q := fmt.Sprintf("SELECT %s, COUNT(*) FROM %s GROUP BY %s ORDER BY COUNT(*) DESC %s",
-		qc, qualifiedTable(dbtype, schema), qc, limitClause(dbtype, enumSampleCap))
-	if strings.Contains(strings.ToLower(dbtype), "mssql") {
-		q = fmt.Sprintf("SELECT TOP %d %s, COUNT(*) FROM %s GROUP BY %s ORDER BY COUNT(*) DESC",
-			enumSampleCap, qc, qualifiedTable(dbtype, schema), qc)
+func scanProfileAggregates(ctx context.Context, db *sql.DB, kind string, store *core.StoreCompiler, schema *core.TableSchema, column string, ops []string, dest ...any) error {
+	if store != nil {
+		fields := make([]any, 0, len(ops))
+		for _, op := range ops {
+			fields = append(fields, rowExpression(op, gql.Object(gql.Arg(op, gql.Enum(column)))))
+		}
+		doc, err := gql.Rows(schema.Name).Select(fields...).Build()
+		if err != nil {
+			return err
+		}
+		return store.PrepareDocument(doc).Row(ctx, db).Scan(dest...)
 	}
-	rows, err := db.QueryContext(ctx, q)
+	fields := make([]string, 0, len(ops))
+	column = quoteIdent(kind, column)
+	for _, op := range ops {
+		fields = append(fields, strings.ToUpper(op)+"("+column+")")
+	}
+	query := "SELECT " + strings.Join(fields, ", ") + " FROM " + qualifiedTable(kind, schema)
+	return db.QueryRowContext(ctx, query).Scan(dest...)
+}
+
+func directEnumProfile(ctx context.Context, db *sql.DB, kind string, store *core.StoreCompiler, schema *core.TableSchema, col core.ColumnInfo) (EnumProfile, bool) {
+	var rows *sql.Rows
+	var err error
+	if store != nil {
+		alias := "frequency"
+		if col.Name == alias {
+			alias = "value_frequency"
+		}
+		count := gql.Field(alias).As(alias).Arg("expr", gql.Object(gql.Arg("count", "*")))
+		query := gql.Rows(schema.Name).Select(col.Name, count).GroupBy(col.Name).
+			OrderBy(gql.Desc(alias)).Limit(enumSampleCap)
+		doc, buildErr := query.Build()
+		if buildErr != nil {
+			return EnumProfile{}, false
+		}
+		rows, err = store.PrepareDocument(doc).Query(ctx, db)
+	} else {
+		qc := quoteIdent(kind, col.Name)
+		q := fmt.Sprintf("SELECT %s, COUNT(*) FROM %s GROUP BY %s ORDER BY COUNT(*) DESC %s",
+			qc, qualifiedTable(kind, schema), qc, limitClause(kind, enumSampleCap))
+		if strings.Contains(strings.ToLower(kind), "mssql") {
+			q = fmt.Sprintf("SELECT TOP %d %s, COUNT(*) FROM %s GROUP BY %s ORDER BY COUNT(*) DESC",
+				enumSampleCap, qc, qualifiedTable(kind, schema), qc)
+		}
+		rows, err = db.QueryContext(ctx, q)
+	}
 	if err != nil {
 		return EnumProfile{}, false
 	}

@@ -159,12 +159,9 @@ func (s *graphjinService) reviewExtension(ctx context.Context, st extensionStore
 			return err
 		}
 		version := taskRandomHex()
-		res, err := st.stmt(changeExtension).Exec(ctx, tx, next, hashString(next+v.key()), status, queue, by, version, string(raw), v.ID, v.Version, scope)
+		err = st.stmt(changeExtension).ExecRevision(ctx, tx, next, hashString(next+v.key()), status, queue, by, version, string(raw), v.ID, v.Version, scope)
 		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return errSkillChanged
+			return storeRevisionError(err, errSkillChanged)
 		}
 		if in.Action == "publish" {
 			published := v

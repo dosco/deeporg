@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -190,18 +189,13 @@ func TestAnAgentSignsInWithAnAccount(t *testing.T) {
 		t.Fatalf("exchanging the code answered %d: %v", status, out)
 	}
 
-	// The MCP connection uses the membership's data role.
-	got := firstBootMCPCall(t, base, access, "query_catalog", map[string]any{"search": "customers and their orders"})
-	if !strings.Contains(got, "cards") {
-		t.Fatalf("the signed-in agent could not search the catalog: %s", clip(got))
-	}
-	// The role comes from the account, not from anything the token says.
-	if role := regexp.MustCompile(`role_class\W+(\w+)`).FindStringSubmatch(got); len(role) != 2 || role[1] != "user" {
-		t.Fatalf("the agent did not get the membership's data role: %v in %s", role, clip(got))
+	got := firstBootMCPTools(t, base, access)
+	if !strings.Contains(got, "ask_graphjin_agent") || strings.Contains(got, "query_catalog") || strings.Contains(got, "execute_graphql") {
+		t.Fatalf("unexpected signed-in MCP tools: %s", clip(got))
 	}
 	// Its token is good at the MCP endpoint and nowhere else: what a
 	// connected agent can do is what the MCP tools let it do.
-	for _, path := range []string{"/api/v1/graphql", "/api/v1/console/bootstrap", "/api/v1/agent/status"} {
+	for _, path := range []string{"/api/v1/cli", "/api/v1/graphql", "/api/v1/console/bootstrap", "/api/v1/agent/status"} {
 		res := firstBootRequest(t, base+path, access, "", map[string]any{"query": `query { gj_config(id: "current") { id } }`})
 		raw, _ := io.ReadAll(res.Body)
 		res.Body.Close() //nolint:errcheck

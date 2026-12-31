@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -8,7 +9,7 @@ func cliCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "cli",
 		Short: "HTTP client commands against a running DeepORG server",
-		Long: `Send commands to a running DeepORG server via the MCP HTTP/JSON-RPC API.
+		Long: `Send commands to a running DeepORG server. MCP connects to the lead agent. Data commands use the account API.
 
 Configuration is read from ~/.config/graphjin/client.json — run
 ` + "`deeporg cli setup <server-url>`" + ` once to point this CLI at a server and
@@ -41,6 +42,9 @@ Examples:
 	// Tool-name parity: every MCP tool is a top-level subcommand.
 	for _, cmd := range mcpParityToolCmds() {
 		c.AddCommand(cmd)
+	}
+	for _, name := range serv.CLIDataCommands() {
+		c.AddCommand(mcpExactToolCmd(name))
 	}
 	for _, cmd := range mcpParityResourceCmds() {
 		c.AddCommand(cmd)

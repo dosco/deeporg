@@ -278,14 +278,8 @@ func TestParsedAgenticRuntimeDefaults(t *testing.T) {
 			if !conf.Core.Tasks.Enabled {
 				t.Fatalf("task defaults = %+v", conf.Core.Tasks)
 			}
-			if !conf.MCP.IncludeToolsWithAgent {
-				t.Fatalf("service defaults: agent=%+v mcp=%+v", conf.Agent, conf.MCP)
-			}
-			listed := strings.Join(mcpToolList(conf), ",")
-			for _, tool := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause", "ask_graphjin_agent"} {
-				if !strings.Contains(","+listed+",", ","+tool+",") {
-					t.Fatalf("default MCP toolset %q is missing %q", listed, tool)
-				}
+			if conf.MCP.IncludeToolsWithAgent || strings.Join(mcpToolList(conf), ",") != "ask_graphjin_agent" {
+				t.Fatalf("unexpected default MCP tools: %v", mcpToolList(conf))
 			}
 		})
 	}

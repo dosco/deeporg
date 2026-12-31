@@ -172,3 +172,28 @@ func TestApprovalTargetLimit(t *testing.T) {
 		t.Fatalf("new match must invalidate full-page approval: %v %v", settled, err)
 	}
 }
+
+func TestApprovalReviewSurvivesReload(t *testing.T) {
+	db, s, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	_, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite})
+	if err != nil || approval == nil {
+		t.Fatalf("preview: %v %v", approval, err)
+	}
+	row, err := s.approvalRow(ctx, approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Approvals written before the Core migration use this exact digest.
+	old := documentHash("app", "orders", "", []string{"id"}, []string{documentHash(map[string]any{"id": 1, "status": "open", "updated_at": nil})})
+	if approvalDigest(row) != old {
+		t.Fatal("preview changed the durable approval digest format")
+	}
+	if err := s.gj().Reload(); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := s.decideApproval(ctx, approval.ID, "approve", approval.Hash)
+	if err != nil || settled["status"] != approvalStatusExecuted || orderStatus(t, db, 1) != "closed" {
+		t.Fatalf("after reload: %v %v", settled, err)
+	}
+}

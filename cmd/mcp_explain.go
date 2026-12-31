@@ -19,7 +19,7 @@ var (
 func mcpExplainCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "explain <graphql|->",
-		Short: "Compile a query into SQL without executing (MCP: explain_query)",
+		Short: "Compile a query into SQL without executing",
 		Long: `Compile a GraphQL query into SQL and return the plan without running it.
 
 Server-gated: requires mcp.allow_dev_tools. Pass "-" to read GraphQL from

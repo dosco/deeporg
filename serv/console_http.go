@@ -72,9 +72,7 @@ type consoleBootstrapManage struct {
 type consoleBootstrapConnect struct {
 	// MCPURL is the address to give the agent.
 	MCPURL string `json:"mcp_url"`
-	// Answers says how a connected agent gets answers from the data:
-	// "agent" when it asks the built-in agent, "queries" when it runs
-	// queries itself, and empty when it can do neither yet.
+	// Answers is "agent" when the lead has a configured model and empty otherwise.
 	Answers string `json:"answers"`
 }
 
@@ -181,11 +179,8 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		var connect *consoleBootstrapConnect
 		if s.accountOAuth != nil && identity.Authenticated {
 			connect = &consoleBootstrapConnect{MCPURL: s.conf().mcpOAuthResource(r)}
-			switch {
-			case s.conf().Agent.APIKeyConfigured():
+			if s.conf().Agent.APIKeyConfigured() {
 				connect.Answers = "agent"
-			case s.conf().MCP.AllowRawQueries:
-				connect.Answers = "queries"
 			}
 		}
 

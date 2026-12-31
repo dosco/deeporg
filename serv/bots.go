@@ -292,14 +292,11 @@ func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, me
 			return errSkillNotFound
 		}
 	}
-	res, err := d.statement(publishBotDraft).Exec(ctx, tx, name, content, metadata, contentHash, member.owner(), approvedAt, updated, target, version)
+	err = d.statement(publishBotDraft).ExecRevision(ctx, tx, name, content, metadata, contentHash, member.owner(), approvedAt, updated, target, version)
 	if err != nil {
-		return err
+		return storeRevisionError(err, errSkillChanged)
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return errSkillChanged
-	}
-	res, err = d.statement(deleteBotDraft).Exec(ctx, tx, change.ID, change.Revision, target)
+	res, err := d.statement(deleteBotDraft).Exec(ctx, tx, change.ID, change.Revision, target)
 	if err != nil {
 		return err
 	}

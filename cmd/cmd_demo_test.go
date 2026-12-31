@@ -185,8 +185,8 @@ func TestCoffeeRoasteryMinimalAgenticConfigResolvesRuntimeDefaults(t *testing.T)
 	if got := cfg.Agent.TimeoutSeconds; got != 50 {
 		t.Fatalf("agent timeout = %d, want default 50", got)
 	}
-	if !cfg.MCP.IncludeToolsWithAgent {
-		t.Fatalf("MCP runtime defaults missing: %+v", cfg.MCP)
+	if cfg.MCP.IncludeToolsWithAgent {
+		t.Fatalf("MCP data tools unexpectedly enabled: %+v", cfg.MCP)
 	}
 	if !cfg.Core.Artifacts.Enabled || cfg.Core.Artifacts.Source == "__graphjin_artifacts" || !cfg.Core.Watches.Enabled || cfg.Core.Watches.Runner != "all" {
 		t.Fatalf("artifact/watch runtime defaults missing: artifacts=%+v watches=%+v", cfg.Core.Artifacts, cfg.Core.Watches)
@@ -219,7 +219,7 @@ func TestDemoConfigsKeepZeroConfigurationDefaultsMinimal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ReadInConfig: %v", err)
 			}
-			if !cfg.MCP.IncludeToolsWithAgent || !cfg.Core.Artifacts.Enabled || !cfg.Core.Watches.Enabled || cfg.Core.Watches.Runner != "all" {
+			if cfg.MCP.IncludeToolsWithAgent || !cfg.Core.Artifacts.Enabled || !cfg.Core.Watches.Enabled || cfg.Core.Watches.Runner != "all" {
 				t.Fatalf("minimal config did not resolve complete runtime: agent=%+v mcp=%+v artifacts=%+v watches=%+v", cfg.Agent, cfg.MCP, cfg.Core.Artifacts, cfg.Core.Watches)
 			}
 		})

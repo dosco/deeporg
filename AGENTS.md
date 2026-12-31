@@ -40,6 +40,29 @@ make gen      # Generate code (stringer, etc.)
 
 ## Coding Guidelines
 
+### Choosing a database operation for DeepORG
+
+**Use GraphJin Core for database operations across the service, agents, CLI, CodeSQL and console.** Before writing SQL, assembling GraphQL strings or implementing a transaction, retry loop or polling worker, check [Core data features](core/DATA_FEATURES.md), [reusable operations](core/DATA_OPERATIONS.md) and [DeepORG examples](docs/STORE.md#where-deeporg-uses-core-data-operations). Check the actual source, permissions, table policies and required storage. Reuse the existing domain helper when it already supplies the guarantee.
+
+- Build application-owned operations with [`core/gql`](docs/GO.md#building-queries-in-go). Use `gql.From`, `gql.Roots`, `gql.Param` or `gql.Bind` and `Run` or `RunWith`. Keep user and saved documents on the normal engine with the caller's context, variables and namespace. Preserve Core result extensions, including write outcomes on errors.
+- For fixed console operations edit [the Go generator](serv/internal/tools/consolequeries/main.go), run `go generate ./serv/webui.go` and rebuild the embedded console. Pass values as GraphQL variables.
+- Use the private installation store helpers in section 9 for service-owned rows. For trusted tools on existing tables use `core.InspectStoreCompiler` or `engine.StoreCompilerForSource` with the narrowest table set. These compilers lack caller authorization. Never route user documents through them.
+
+| Need | Use in Core |
+| --- | --- |
+| Guard a write against stored values or a missing target | `.Require(...)` or `.RequireOne()`. Check `core.ErrMatchCount`. |
+| Edit, merge, compare or undo a revision | `.IfRevision()`, `.MergeFrom()`, `.History()`, `.Undo()`. For recoverable deletion configure soft delete and use `.Restore()`. |
+| Commit multiple writes on one source | `gql.ChangeSet` owns the transaction for physical table writes. Managed roots have their own handlers. For caller-owned transactions use `core.RunCacheTransaction` and pass its context and transaction to every step. |
+| Enforce an invariant or transition | Register `gql.Action` with `gql.ActionCheck` or `core.OptionSetStateMachines`. Invoke with `gql.Call`. For [private actions](serv/store_actions.go) require the verified internal role, build against the staged runtime and call `runStoreAction` outside caller-owned transactions. |
+| Review a database mutation | `.PreviewMutation()` and `ApplyReviewedMutation` for transactional effects within the proof's lifetime. For [durable approvals](serv/approval_targets.go) derive the count and full selection with `gql.MutationTargets`, then use `PreviewRowsTx` and `ApplyReviewedRowsTx` in serializable transactions. |
+| Retry or recover writes | `.Receipt()` for one source. Across sources use `.Recoverable()`, inspect `ChangeSetWrites` even on error and resume with identical inputs and identity. Use `gql.CompensatingAction` for guarded inverses after a recorded rejection. |
+| Inspect permissions and bound work | `.Permissions()` or `.Contract()` for a row, `.Explain()` or `ExplainDocument` for an operation. Always authorize execution. Use `.BudgetWithDatabaseCalls()` or `core.WithDatabaseCallBudget` for limits. |
+| Read across sources, compute or page | `.Database()`, relationships and `gql.Roots`, `core.Table.Computed` for shared numeric projections and filters, `ExecuteReportPage` for authorized report pages. |
+| Read past values | `.AsOf()` uses configured validity intervals. `.HistoryAt()` uses the audit journal for a currently visible row. |
+| Keep results current | `core.WithoutDataCache` for dynamic agent queries, `.Fresh()` for a fresh query, `.Live()` or `.SyncQuery()` for keyed lists, `ReadMutationEvents` with a durable checkpoint when every commit matters. Reuse [cache replay](serv/cache_mutation_events.go) for provisioned event sources. |
+
+Keep domain guarantees such as encrypted multi-table settings history, approval evidence across restarts and replay of external results. Core receipt replays acknowledge the commit and omit the original payload. For a missing reusable database operation, extend Core and test the affected dialects. Explain any necessary driver-specific exception at the call site. Verify scope, stale writes, rollback and replay as applicable.
+
 ### 1. Adding New SQL Features
 To add support for a new SQL feature (e.g., a new aggregation or function):
 1.  **Update `qcode`**: meaningful changes often start here. Ensure the new feature can be represented in the `QCode` struct (`core/internal/qcode/qcode.go`).
@@ -55,7 +78,11 @@ To add support for a new SQL feature (e.g., a new aggregation or function):
 
 Keep language guidance in Core. Update `core/internal/catalog/language.go` with syntax, limits, and examples. Update `core/whereop` when adding a filter operator or changing its type support.
 
-Explain reusable data operations in `core/DATA_OPERATIONS.md`. Core embeds that file in the `help:data_operations` catalog card. MCP serves it through `graphql_help(for: "data_operations")` and `query_catalog(id: "help:data_operations")`.
+Explain reusable data operations in `core/DATA_OPERATIONS.md`. Core embeds that file in the `help:data_operations` catalog card. The data worker reads the catalog and runs GraphQL through its internal Go runtime. It does not need public MCP tools.
+
+The public MCP endpoint offers only `ask_graphjin_agent`. Send a plain-language goal in `instruction` and optional conversation context. Keep GraphQL documents, catalog guides and data tools out of MCP instructions, schemas and registration, even on upgraded servers. The lead delegates to the internal worker. CLI data commands use the regular account API and its credentials. Only the isolated external-agent evaluation harness may register direct tools for grading.
+
+Test both discovery and direct calls against the public transport with `TestMCPLeadOnly` and `TestMCPModernAxDiscoveryAndCacheMetadata`. Calling a Go handler directly bypasses registration.
 
 ### 3. Source Capability Maintenance
 
@@ -103,6 +130,7 @@ Read the [identity and permissions implementation guide](docs/IDENTITY.md) befor
 -   **Build store reads and writes with the fluent API.** Start with the existing domain helpers, `storeTable`, `storeQuery`, `internalStoreRows` and `insertStoreRow`. Use `withStoreTx` to join an existing transaction. Keep private tables out of public discovery and preserve account, membership and owner checks.
 -   **Use the private compiler only for trusted service operations** such as bootstrap, typed scans, conditional writes and transactional receipts. Use generated columns with `gql.From` or `gql.Rows`. Build fixed documents at package initialization with `mustStoreDocument` or `mustStoreRows`. For variable batch sizes call `Build` and handle errors. Pass the document to `storeStatement`, `st.statement` or `d.statement`. Keep handwritten GraphQL and user documents out of this path. See [store operations](docs/STORE.md).
 -   **Keep values and scope explicit.** Bind `$v1`, `$v2` and so on in execution order and pass the caller’s connection or transaction. Guard updates and deletes with a filter. Reserve `DeleteAll` for rebuilding the SQLite metadata mirror. Check affected rows for atomic claims. Use `configRowsAtVersion` for revision-bound reads and poll only `configGetVersion`.
+-   **Use Core for versioned store edits.** Match the key, scope and expected revision, and advance the revision in the same update. Use `StoreStatement.ExecRevision` inside the transaction or `internalStoreRevision` for autocommit. Map `core.ErrRevisionConflict` to the domain's stale-edit error. Propagate driver errors. Retry SQLite contention only at the transaction boundary.
 -   **Limit driver SQL to infrastructure** such as schema inspection, compiler-generated DDL, connection setup, advisory locks and transaction recovery. Extend the compiler for new data operations. Keep the boundary covered in `serv/control_store_sql_gate_test.go`.
 -   **Test fresh installs and upgrades** with existing data and repeated startup. Run the [upgrade and recovery matrix](docs/STORE.md#reproducing-migration-recovery-checks) on SQLite, PostgreSQL, MySQL and MariaDB when changing shared DDL. Exercise rollback and restart recovery for transactional work.
 
@@ -151,7 +179,7 @@ Flags: `--agent` (require agent checks), `--agent-eval` (stricter model-driven e
 
 -   **Domain checks** (this demo's tables, saved queries, workflows) go in the demo's own `scripts/smoke.sh`.
 -   **Reusable capability suites** (`run_watch_lifecycle_suite`, `run_refusal_suite`, …) go in `examples/lib/smoke-common.sh` and are parameterized by table/prompt so every demo can call them.
--   The shared lib provides: `graphql <label> <query>`, `mcp_tool <name> <json-args>`, `post_json`, `run_agent_rest_prompt`, `assert_jq <file> <jq-expr> <message>`, `assert_jq_args`, `log`/`pass`/`fail`, and identity helpers (`graphql_as_identity`, `build_auth_args_for_identity`) that sign a demo JWT for each test identity.
+-   The shared lib provides: `graphql <label> <query>`, `mcp_tool ask_graphjin_agent <json-args>`, `cli_data <name> <json-args>`, `post_json`, `run_agent_rest_prompt`, `assert_jq <file> <jq-expr> <message>`, `assert_jq_args`, `log`/`pass`/`fail`, and identity helpers (`graphql_as_identity`, `build_auth_args_for_identity`) that sign a demo JWT for each test identity.
 
 ### 2. Capability contract comments
 

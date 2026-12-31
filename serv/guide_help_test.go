@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGuideHelpMCPAndWorker(t *testing.T) {
+func TestGuideHelpEvaluationAndWorker(t *testing.T) {
 	svc, rt := configApprovalService(t)
 	caller := approvalUserCtx("user_1")
-	session := mcpSessionAs(t, svc, caller)
+	session := evaluationSessionAs(t, svc, caller)
 	if !strings.Contains(session.InitializeResult().Instructions, core.GuidePrompt) {
 		t.Fatal("missing Core guide routing")
 	}

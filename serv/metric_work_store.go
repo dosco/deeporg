@@ -99,12 +99,9 @@ func (s *graphjinService) saveWorkMetric(ctx context.Context, scope string, m *w
 			return err
 		}
 	} else {
-		res, err := s.internalStoreExec(ctx, db, kind, workMetricUpdate, version, string(doc), key, scope, m.version)
+		err = s.internalStoreRevision(ctx, db, kind, workMetricUpdate, version, string(doc), key, scope, m.version)
 		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return errReviewStale
+			return storeRevisionError(err, errReviewStale)
 		}
 	}
 	m.version = version

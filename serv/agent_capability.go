@@ -9,8 +9,8 @@ import (
 
 // agentCapabilityProfile builds the caller-scoped capability profile and maps it onto
 // the agent package's opaque CapabilityProfile. It reuses the single MCP profile builder
-// (callerCapabilityProfile) via the same lightweight mcpServer wrapper used by
-// mcpStartupCapabilityProfile, so the REST and MCP agent paths derive identical
+// (callerCapabilityProfile) for internal data operations independently of
+// public tool registration, so the REST and MCP agent paths derive identical
 // capabilities from one source of truth.
 //
 // Invariant: only the fixed gj_* system roots are carried across (as names). Application/

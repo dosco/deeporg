@@ -93,8 +93,8 @@ query {
 
 The exact availability of a nested cross-database path depends on discovered or configured relationship metadata.
 
-{{< verified by="TestBuildChildGraphQLQueryNestedDatabaseJoin" file="core/multidb_test.go" line="767" >}}
-{{< verified by="TestResolveDatabaseJoinsNullID" file="core/multidb_test.go" line="1004" >}}
+{{< verified by="TestPreparedDatabaseJoinBindsOncePerRun" file="core/cross_database_mutation_test.go" line="502" >}}
+{{< verified by="TestDatabaseJoinEditsFollowResponsePath" file="core/database_join_selection_test.go" line="11" >}}
 
 ## Cache isolation and compiler isolation
 

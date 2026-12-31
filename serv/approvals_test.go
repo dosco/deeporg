@@ -215,13 +215,13 @@ func TestApprovalRootDecidesThroughGraphQL(t *testing.T) {
 func TestApprovalDryRunTargetRefusesSourcesWithSideEffects(t *testing.T) {
 	_, svc, _ := newApprovalService(t)
 	ctx := approvalUserCtx("user_1")
-	if _, table, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason != "" || table != "orders" {
+	if _, table, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}", ""); reason != "" || table != "orders" {
 		t.Fatalf("sqlite target: table = %q reason = %q", table, reason)
 	}
 	dbConf := svc.conf().Core.Resolved.Databases["app"]
 	dbConf.Type = "snowflake"
 	svc.conf().Core.Resolved.Databases["app"] = dbConf
-	if _, _, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason == "" {
+	if _, _, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}", ""); reason == "" {
 		t.Fatal("a warehouse source must not be dry-run")
 	}
 	if got := approvalSummary([]string{gjagent.CapabilityActionDataUpdate}, "orders", map[string]any{"available": false, "reason": "no"}); !strings.Contains(got, "not previewed") {
@@ -320,7 +320,7 @@ func TestApprovalDryRunCompilesAsTheCaller(t *testing.T) {
 	if role := svc.gj().RequestRole(ctx); role != "user" {
 		t.Fatalf("RequestRole = %q, want user", role)
 	}
-	if _, _, reason, errs := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason != "" || len(errs) != 0 {
+	if _, _, reason, errs := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}", ""); reason != "" || len(errs) != 0 {
 		t.Fatalf("reason = %q errs = %v", reason, errs)
 	}
 	if _, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite}); err != nil || approval == nil {

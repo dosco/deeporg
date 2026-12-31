@@ -94,7 +94,10 @@ func (s *graphjinService) bindCalculation(ctx context.Context, snap *core.Catalo
 		}
 		opt.DateType = schema.Columns[idx].Type
 		// Include the period filter in permission checks as well as the aggregate.
-		q, vars := d.calculationQuery(*opt, "2000-01-01", "2000-01-02")
+		q, vars, err := d.calculationQuery(*opt, "2000-01-01", "2000-01-02")
+		if err != nil {
+			return errMetricUnavailable
+		}
 		plan, err := s.gj().ExplainQueryForDatabase(d.Database, q, vars, s.gj().RequestRole(ctx))
 		if err != nil || plan == nil || len(plan.Errors) > 0 {
 			return errMetricUnavailable
@@ -130,17 +133,9 @@ const distinctLimit = 1000
 // Count one group for each non-null value. Group values are never returned
 // to the caller or the model. Reject any partial result.
 func (s *graphjinService) readDistinct(ctx context.Context, ns string, d metricDefinition, q string, vars json.RawMessage) (metricExecution, error) {
-	rc := &core.RequestConfig{}
-	if ns != "" {
-		rc.SetNamespace(ns)
-	}
-	guarded, err := s.measureContext(ctx, false)
+	res, err := s.executeMetricQuery(ctx, ns, q, vars)
 	if err != nil {
 		return metricExecution{}, err
-	}
-	res, err := s.gj().GraphQL(withAgentCaller(guarded), q, vars, rc)
-	if err != nil || res == nil || len(res.Errors) > 0 {
-		return metricExecution{}, errMetricUnavailable
 	}
 	columns := res.Columns()
 	if len(columns) != 2 || columns[0].Root != d.Table || columns[0].Aggregate != "count" || columns[1].Name != d.Column || columns[1].Aggregate != "" {
@@ -191,9 +186,11 @@ func (s *graphjinService) calculate(ctx context.Context, ns string, r definition
 				return metricExecution{}, err
 			}
 		}
-		q, vars := d.calculationQuery(options, from, to)
+		q, vars, err := d.calculationQuery(options, from, to)
+		if err != nil {
+			return metricExecution{}, errMetricUnavailable
+		}
 		var read metricExecution
-		var err error
 		if options.Distinct {
 			read, err = s.readDistinct(ctx, ns, d, q, vars)
 		} else {

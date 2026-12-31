@@ -12,6 +12,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	gjopenapi "github.com/dosco/graphjin/core/v4/openapi"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
@@ -687,7 +688,7 @@ func (ms *mcpServer) queryCatalogGraphQL(ctx context.Context, q catalogGraphQLQu
 	if ms == nil || ms.service == nil || ms.service.gj() == nil {
 		return nil, fmt.Errorf("GraphJin catalog GraphQL is not ready")
 	}
-	query, err := buildCatalogGraphQLQuery(q)
+	query, err := catalogQueryBuilder(q)
 	if err != nil {
 		return nil, err
 	}
@@ -696,7 +697,7 @@ func (ms *mcpServer) queryCatalogGraphQL(ctx context.Context, q catalogGraphQLQu
 	if namespace := ms.getNamespace(); namespace != "" {
 		rc.SetNamespace(namespace)
 	}
-	res, err := ms.service.gj().GraphQL(ctx, query, nil, &rc)
+	res, err := query.RunWith(ctx, ms.service.gj(), nil, &rc)
 	if err != nil {
 		return nil, err
 	}
@@ -947,7 +948,7 @@ func (ms *mcpServer) catalogRevisionGraphQL(ctx context.Context) string {
 	if namespace := ms.getNamespace(); namespace != "" {
 		rc.SetNamespace(namespace)
 	}
-	res, err := ms.service.gj().GraphQL(ctx, `query { gj_config(id: "current") { catalog_revision } }`, nil, &rc)
+	res, err := gql.From("gj_config").Arg("id", "current").Select("catalog_revision").RunWith(ctx, ms.service.gj(), nil, &rc)
 	if err == nil && len(res.Errors) == 0 {
 		var out struct {
 			Config struct {
@@ -962,43 +963,52 @@ func (ms *mcpServer) catalogRevisionGraphQL(ctx context.Context) string {
 }
 
 func buildCatalogGraphQLQuery(q catalogGraphQLQuery) (string, error) {
-	args, err := catalogGraphQLArgs(q)
+	query, err := catalogQueryBuilder(q)
 	if err != nil {
 		return "", err
 	}
-	if args != "" {
-		args = "(" + args + ")"
+	doc, _, err := query.Build()
+	if err != nil {
+		return "", err
 	}
-	return "query { gj_catalog" + args + " { " + catalogGraphQLFields() + " } }", nil
+	return doc.String(), nil
 }
 
-func catalogGraphQLArgs(q catalogGraphQLQuery) (string, error) {
-	var args []string
+func catalogQueryBuilder(q catalogGraphQLQuery) (gql.Query, error) {
+	query := gql.From("gj_catalog").Select(catalogGraphQLFields()).Arg("limit", catalogEffectiveLimit(q))
 	if q.Search != "" {
-		args = append(args, "search: "+catalogQuote(q.Search))
+		query = query.Arg("search", q.Search)
 	}
-	where := catalogCombinedWhere(q)
-	if len(where) != 0 {
-		value, err := catalogGraphQLValue(catalogNormalizeWhere(where))
-		if err != nil {
-			return "", err
-		}
-		args = append(args, "where: "+value)
+	if where := catalogCombinedWhere(q); len(where) != 0 {
+		query = query.Arg("where", catalogNormalizeWhere(where))
 	}
 	if len(q.OrderBy) != 0 {
-		value, err := catalogGraphQLOrderBy(q.OrderBy)
-		if err != nil {
-			return "", err
+		keys := make([]string, 0, len(q.OrderBy))
+		for key := range q.OrderBy {
+			keys = append(keys, key)
 		}
-		args = append(args, "order_by: "+value)
+		sort.Strings(keys)
+		for _, key := range keys {
+			field := catalogNormalizeFieldName(key)
+			if !catalogValidName(field) {
+				return gql.Query{}, fmt.Errorf("unsupported catalog order_by field %q", key)
+			}
+			switch strings.ToLower(strings.TrimSpace(q.OrderBy[key])) {
+			case "asc":
+				query = query.OrderBy(gql.Asc(field))
+			case "desc":
+				query = query.OrderBy(gql.Desc(field))
+			default:
+				return gql.Query{}, fmt.Errorf("unsupported catalog order %q for %s", q.OrderBy[key], key)
+			}
+		}
 	} else if q.Search != "" {
-		args = append(args, `order_by: { search_rank: desc }`)
+		query = query.OrderBy(gql.Desc("search_rank"))
 	}
-	args = append(args, fmt.Sprintf("limit: %d", catalogEffectiveLimit(q)))
 	if q.Offset > 0 {
-		args = append(args, fmt.Sprintf("offset: %d", q.Offset))
+		query = query.Arg("offset", q.Offset)
 	}
-	return strings.Join(args, ", "), nil
+	return query, nil
 }
 
 func catalogGraphQLLimit(limit int) int {
@@ -1058,77 +1068,6 @@ func addCatalogShorthand(where map[string]any, field, value string) {
 	value = strings.TrimSpace(value)
 	if value != "" {
 		where[field] = map[string]any{"eq": value}
-	}
-}
-
-func catalogGraphQLOrderBy(orderBy map[string]string) (string, error) {
-	keys := make([]string, 0, len(orderBy))
-	for key := range orderBy {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var parts []string
-	for _, key := range keys {
-		field := catalogNormalizeFieldName(key)
-		if !catalogValidName(field) {
-			return "", fmt.Errorf("unsupported catalog order_by field %q", key)
-		}
-		order := strings.ToLower(strings.TrimSpace(orderBy[key]))
-		switch order {
-		case "asc", "desc":
-		default:
-			return "", fmt.Errorf("unsupported catalog order %q for %s", orderBy[key], key)
-		}
-		parts = append(parts, field+": "+order)
-	}
-	return "{ " + strings.Join(parts, ", ") + " }", nil
-}
-
-func catalogGraphQLValue(v any) (string, error) {
-	v = catalogJSONAny(v)
-	switch x := v.(type) {
-	case nil:
-		return "null", nil
-	case string:
-		return catalogQuote(x), nil
-	case bool:
-		if x {
-			return "true", nil
-		}
-		return "false", nil
-	case float64:
-		return fmt.Sprintf("%v", x), nil
-	case []any:
-		items := make([]string, 0, len(x))
-		for _, item := range x {
-			value, err := catalogGraphQLValue(item)
-			if err != nil {
-				return "", err
-			}
-			items = append(items, value)
-		}
-		return "[" + strings.Join(items, ", ") + "]", nil
-	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for key := range x {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			field := catalogNormalizeFieldName(key)
-			if !catalogValidName(field) {
-				return "", fmt.Errorf("unsupported catalog field %q", key)
-			}
-			value, err := catalogGraphQLValue(x[key])
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, field+": "+value)
-		}
-		return "{ " + strings.Join(parts, ", ") + " }", nil
-	default:
-		return "", fmt.Errorf("unsupported catalog value %T", v)
 	}
 }
 
@@ -1212,8 +1151,8 @@ func catalogValidName(name string) bool {
 	return true
 }
 
-func catalogGraphQLFields() string {
-	return strings.Join([]string{
+func catalogGraphQLFields() []string {
+	return []string{
 		"id", "kind", "name", "title", "summary",
 		"database_name", "schema_name", "table_name", "column_name",
 		"source", "risk_level", "confidence", "sensitive", "sensitivity",
@@ -1222,7 +1161,7 @@ func catalogGraphQLFields() string {
 		"output_schema_json", "safety_json", "enabled", "capability_kind",
 		"graphql_query", "graphql_mutation", "created_at", "updated_at",
 		"score", "search_rank",
-	}, " ")
+	}
 }
 
 func catalogMatchesFromRows(rows []CatalogItem) map[string]core.CatalogMatch {

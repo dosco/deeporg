@@ -18,7 +18,7 @@ import (
 func TestMCPToolSchemasMatchHandlerContracts(t *testing.T) {
 	ms := mockLegacyMcpServerWithConfig(MCPConfig{AllowWorkflowUpdates: true})
 	ms.srv = server.NewMCPServer("test", "0.0.0")
-	ms.registerTools()
+	ms.registerEvaluationTools()
 
 	validateWhere := ms.srv.ListTools()["validate_where_clause"].Tool
 	whereSchema, ok := validateWhere.InputSchema.Properties["where"].(map[string]any)

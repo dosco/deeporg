@@ -152,5 +152,5 @@ Cross-source joins preserve the same GraphQL shape but use different execution p
 
 That model is why same-database joins are usually cheaper than cross-database joins, and why table/source ownership should be explicit in multi-source deployments.
 
-{{< verified by="TestBuildChildGraphQLQueryNestedDatabaseJoin" file="core/multidb_test.go" line="809" >}}
-{{< verified by="TestDatabaseJoinFieldIds" file="core/multidb_test.go" line="544" >}}
+{{< verified by="TestPreparedDatabaseJoinBindsOncePerRun" file="core/cross_database_mutation_test.go" line="502" >}}
+{{< verified by="TestDatabaseJoinEditsFollowResponsePath" file="core/database_join_selection_test.go" line="11" >}}

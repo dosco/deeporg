@@ -222,18 +222,19 @@ run_watch_lifecycle_suite "subscription smoke_watch { fab_orders(first: 25, afte
 run_watch_fire_suite "subscription smoke_fire { ncr_reports(first: 25, after: \$cursor) { id status } ncr_reports_cursor }"
 run_artifact_suite
 
-log "checking MCP discovery surfaces"
-catalog_out="$(mcp_tool query_catalog '{"kind":"saved_query","limit":10}')"
-assert_jq "$catalog_out" '[.result.structuredContent.cards[].name] | index("fab_order_context") != null and index("yield_context") != null and index("dfm_review_context") != null' "MCP catalog exposes saved queries"
+run_mcp_lead_discovery
+log "checking the data catalog"
+catalog_out="$(cli_data query_catalog '{"kind":"saved_query","limit":10}')"
+assert_jq "$catalog_out" '[.cards[].name] | index("fab_order_context") != null and index("yield_context") != null and index("dfm_review_context") != null' "CLI catalog exposes saved queries"
 
-workflow_catalog_out="$(mcp_tool query_catalog '{"kind":"workflow","limit":10}')"
-assert_jq "$workflow_catalog_out" '[.result.structuredContent.cards[].name] | index("dfm_gate_check") != null and index("yield_alert_triage") != null and index("order_release_check") != null' "MCP catalog exposes workflows"
+workflow_catalog_out="$(cli_data query_catalog '{"kind":"workflow","limit":10}')"
+assert_jq "$workflow_catalog_out" '[.cards[].name] | index("dfm_gate_check") != null and index("yield_alert_triage") != null and index("order_release_check") != null' "CLI catalog exposes workflows"
 
-code_catalog_out="$(mcp_tool query_catalog '{"where":{"database_name":{"eq":"dfm_code"}},"limit":10}')"
-assert_jq "$code_catalog_out" '(.result.structuredContent.cards | tostring | test("dfm_code")) and (.result.structuredContent.cards | tostring | test("gj_code")) and (.result.structuredContent.cards | tostring | test("code_context|symbols"))' "MCP catalog exposes dfm_code code discovery"
+code_catalog_out="$(cli_data query_catalog '{"where":{"database_name":{"eq":"dfm_code"}},"limit":10}')"
+assert_jq "$code_catalog_out" '(.cards | tostring | test("dfm_code")) and (.cards | tostring | test("gj_code")) and (.cards | tostring | test("code_context|symbols"))' "CLI catalog exposes dfm_code code discovery"
 
-api_catalog_out="$(mcp_tool query_catalog '{"id":"source:supplier_api"}')"
-assert_jq "$api_catalog_out" '.result.structuredContent.cards[0].id == "source:supplier_api" and .result.structuredContent.cards[0].kind == "source" and .result.structuredContent.cards[0].source == "supplier_api"' "MCP catalog exposes supplier API context"
+api_catalog_out="$(cli_data query_catalog '{"id":"source:supplier_api"}')"
+assert_jq "$api_catalog_out" '.cards[0].id == "source:supplier_api" and .cards[0].kind == "source" and .cards[0].source == "supplier_api"' "CLI catalog exposes supplier API context"
 
 case "$RUN_AGENT" in
   never)

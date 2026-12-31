@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
@@ -281,65 +282,82 @@ func (s *graphjinService) bindMetricIn(ctx context.Context, d metricDefinition, 
 	return d, nil
 }
 
-// Emit a single read with server-resolved identifiers and bound scalar
-// parameters. No portion of the user's correction is executable query text.
-func (d metricDefinition) query() (string, json.RawMessage) {
+func (d metricDefinition) query() (string, json.RawMessage, error) {
 	return d.calculationQuery(calculationOptions{}, "", "")
 }
-func (d metricDefinition) calculationQuery(opt calculationOptions, from, to string) (string, json.RawMessage) {
+
+func (d metricDefinition) aggregateSelection() gql.Query {
+	aggregate := gql.Field(d.Operation).As(d.Operation+"_"+d.Column).Arg("column", gql.Enum(d.Column))
+	query := gql.From(d.Table).Database(d.Database).Schema(d.Schema).Select(aggregate)
+	if currency := d.Measure.CurrencyColumn; currency != "" {
+		query = query.Select(currency)
+	}
+	return query
+}
+
+func (d metricDefinition) calculationQuery(opt calculationOptions, from, to string) (string, json.RawMessage, error) {
+	query := d.aggregateSelection()
+	vars := make(gql.Vars, len(d.Filters)+2)
+	for i, filter := range d.Filters {
+		if !json.Valid(filter.Value) {
+			return "", nil, fmt.Errorf("invalid metric value for %s", filter.Column)
+		}
+		key := "v" + strconv.Itoa(i)
+		query = query.Where(gql.Eq(filter.Column, gql.Param(key)))
+		vars[key] = filter.Value
+	}
+	if opt.Days > 0 {
+		query = query.Where(gql.Gte(opt.DateColumn, gql.Param("periodStart")), gql.Lt(opt.DateColumn, gql.Param("periodEnd")))
+		vars["periodStart"], vars["periodEnd"] = from, to
+	}
+	if opt.Distinct {
+		query = query.Limit(distinctLimit + 1).Select(d.Column)
+	} else if d.Measure.CurrencyColumn != "" {
+		query = query.Limit(2)
+	}
+	doc, raw, err := query.Build(vars)
+	if err != nil {
+		return "", nil, err
+	}
+	// Existing metric checks hash {} for definitions without filters.
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	return doc.String(), raw, nil
+}
+
+// legacyQuery is used only to verify the checks and routine pins persisted
+// before the fluent builder. New executions use calculationQuery.
+func (d metricDefinition) legacyQuery() (string, json.RawMessage) {
 	var declarations, conditions []string
-	values := map[string]json.RawMessage{}
-	for i, f := range d.Filters {
-		k := "v" + strconv.Itoa(i)
+	values := make(map[string]json.RawMessage, len(d.Filters))
+	for i, filter := range d.Filters {
+		if !json.Valid(filter.Value) {
+			return "", nil
+		}
+		key := "v" + strconv.Itoa(i)
 		typ := "Int"
-		switch f.Value[0] {
+		switch filter.Value[0] {
 		case '"':
 			typ = "String"
 		case 't', 'f':
 			typ = "Boolean"
 		}
-		declarations = append(declarations, "$"+k+": "+typ+"!")
-		conditions = append(conditions, f.Column+": { eq: $"+k+" }")
-		values[k] = f.Value
-	}
-	if opt.Days > 0 {
-		declarations = append(declarations, "$periodStart: String!", "$periodEnd: String!")
-		conditions = append(conditions, opt.DateColumn+": { gte: $periodStart, lt: $periodEnd }")
-		values["periodStart"], _ = json.Marshal(from)
-		values["periodEnd"], _ = json.Marshal(to)
+		declarations = append(declarations, "$"+key+": "+typ+"!")
+		conditions = append(conditions, filter.Column+": { eq: $"+key+" }")
+		values[key] = filter.Value
 	}
 	var args, where string
 	if len(conditions) > 0 {
 		args = "(" + strings.Join(declarations, ", ") + ")"
 		where = "(where: { " + strings.Join(conditions, ", ") + " })"
 	}
-	raw, _ := json.Marshal(values)
-	if opt.Distinct {
-		limit := "limit: " + strconv.Itoa(distinctLimit+1)
-		if where == "" {
-			where = "(" + limit + ")"
-		} else {
-			where = strings.TrimSuffix(where, ")") + ", " + limit + ")"
-		}
-		return d.groupedAggregate(args, where, d.Column), raw
-	}
-	return d.aggregateQuery(args, where), raw
-}
-
-// The caller supplies only compiler-owned clauses with bound parameters.
-func (d metricDefinition) aggregateQuery(args, where string) string {
-	return d.groupedAggregate(args, where, "")
-}
-
-func (d metricDefinition) groupedAggregate(args, where, group string) string {
 	db, _ := json.Marshal(d.Database)
 	target := " @database(name: " + string(db) + ")"
 	if d.Schema != "" {
 		schema, _ := json.Marshal(d.Schema)
 		target += " @schema(name: " + string(schema) + ")"
 	}
-	// The prefix spelling alone could select a real field named sum_amount.
-	// Make the function explicit while keeping the result path stable.
 	field := fmt.Sprintf("%s_%s: %s(column: %s)", d.Operation, d.Column, d.Operation, d.Column)
 	if code := d.Measure.CurrencyColumn; code != "" {
 		if where == "" {
@@ -349,10 +367,8 @@ func (d metricDefinition) groupedAggregate(args, where, group string) string {
 		}
 		field += " " + code
 	}
-	if group != "" {
-		field += " " + group
-	}
-	return fmt.Sprintf("query%s { %s%s%s { %s } }", args, d.Table, where, target, field)
+	raw, _ := json.Marshal(values)
+	return fmt.Sprintf("query%s { %s%s%s { %s } }", args, d.Table, where, target, field), raw
 }
 
 func (d metricDefinition) description() string {
@@ -368,7 +384,10 @@ func (d metricDefinition) description() string {
 }
 
 func (s *graphjinService) canReadMetricColumns(d metricDefinition, role string) bool {
-	query, vars := d.query()
+	query, vars, err := d.query()
+	if err != nil {
+		return false
+	}
 	plan, err := s.gj().ExplainQueryForDatabase(d.Database, query, vars, role)
 	return err == nil && plan != nil && len(plan.Errors) == 0
 }

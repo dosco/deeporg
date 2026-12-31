@@ -11,6 +11,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
@@ -131,16 +132,12 @@ func (s *graphjinService) writePublication(ctx context.Context, scope string, p 
 			return "", fmt.Errorf("insert team definition: %w", err)
 		}
 	} else {
-		res, err := s.internalStoreExec(ctx, db, kind, publicationUpdate, version, string(doc), key, p.version)
+		err = s.internalStoreRevision(ctx, db, kind, publicationUpdate, version, string(doc), key, p.version)
+		if errors.Is(err, core.ErrRevisionConflict) {
+			return "", errPublicationChanged
+		}
 		if err != nil {
 			return "", fmt.Errorf("update team definition: %w", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return "", fmt.Errorf("confirm team definition: %w", err)
-		}
-		if n != 1 {
-			return "", errPublicationChanged
 		}
 	}
 	return version, nil
@@ -334,7 +331,10 @@ func (s *graphjinService) metricPublicationCommand(ctx context.Context, ns strin
 		if cmd.Action == "endorse" && p.Pending != nil {
 			return nil, errPublicationChanged
 		}
-		m := newMetricRevision(candidate.rule, "What is our "+candidate.Name+"?", true)
+		m, err := newMetricRevision(candidate.rule, "What is our "+candidate.Name+"?", true)
+		if err != nil {
+			return nil, err
+		}
 		if err := validate(m); err != nil {
 			return nil, err
 		}
