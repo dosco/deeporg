@@ -715,6 +715,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 
 	protocol = newProtocolRuntime(a.runtime, strings.TrimSpace(req.Instruction), req.Namespace, cfg.SeedLimit, req.Capabilities, req.Observer, a.catalogSearch)
 	protocol.writeApproval = strings.TrimSpace(cfg.WriteApproval) == WriteApprovalRequired
+	protocol.readOnly = readOnly
 	protocol.heldWritesOnly = cfg.HeldWritesOnly
 	protocol.state.observeHandedRows(req.ObservedRows)
 	permittedSkills := append(allowedSkills(readOnly, req.Capabilities), req.Operating.guides()...)
@@ -1283,6 +1284,7 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 			field("query", "string", "GraphJin GraphQL query or mutation.", false),
 			field("variables", "json", "Optional variables object.", true),
 			field("namespace", "string", "Optional namespace override.", true),
+			field("propose_goal", "boolean", "For a desired row state, inspect each target then use query @goal with id and want. See graphql_help({id:\"language:directive.goal\"}). Set true only to hold the whole route for human approval. Omit to plan without writing. Never report a proposed step as applied.", true),
 			field("expect", "json", "Optional, for a data change: what it should achieve, so GraphJin can check later whether it worked. {query: a read query that measures it, path: dot path to one number in its result, op: gte|lte|eq|increase|decrease, value: number, within_hours: number}. increase and decrease compare with the number before the change.", true),
 		},
 		func(args map[string]ax.Value) (ax.Value, error) {

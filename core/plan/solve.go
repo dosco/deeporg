@@ -3,14 +3,13 @@
 package plan
 
 import (
-	"container/heap"
 	"context"
-	"encoding/binary"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4/internal/planner"
 )
 
 // Facts assigns resource counts to named facts. A capacity of one models a
@@ -38,9 +37,9 @@ type Problem struct {
 type Status string
 
 const (
-	Found      Status = "found"
-	Impossible Status = "impossible"
-	Limited    Status = "limited"
+	Found      Status = planner.Found
+	Impossible Status = planner.Impossible
+	Limited    Status = planner.Limited
 )
 
 // Result is advisory. Found with no actions means the goal already holds.
@@ -129,45 +128,6 @@ func (op operation) apply(src, dst, capacity, floor []int) bool {
 	return true
 }
 
-type node struct {
-	values                       []int
-	parent                       *node
-	action                       string
-	cost, depth, sequence, index int
-}
-
-type frontier []*node
-
-func (q frontier) Len() int { return len(q) }
-func (q frontier) Less(i, j int) bool {
-	a, b := q[i], q[j]
-	if a.cost != b.cost {
-		return a.cost < b.cost
-	}
-	if a.depth != b.depth {
-		return a.depth < b.depth
-	}
-	return a.sequence < b.sequence
-}
-func (q frontier) Swap(i, j int) { q[i], q[j] = q[j], q[i]; q[i].index = i; q[j].index = j }
-func (q *frontier) Push(x any)   { n := x.(*node); n.index = len(*q); *q = append(*q, n) }
-func (q *frontier) Pop() any {
-	old := *q
-	n := old[len(old)-1]
-	old[len(old)-1] = nil
-	*q = old[:len(old)-1]
-	n.index = -1
-	return n
-}
-
-func stateKey(buf []byte, values []int) string {
-	buf = buf[:0]
-	for _, v := range values {
-		buf = binary.AppendUvarint(buf, uint64(v))
-	}
-	return string(buf)
-}
-
 func meets(state, minimum []int) bool {
 	for i, v := range minimum {
 		if state[i] < v {
@@ -188,59 +148,12 @@ func Solve(ctx context.Context, p Problem) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if p.MaxStates == 0 {
-		p.MaxStates = 10000
+	candidates := make([]planner.Action, len(ops))
+	for i, op := range ops {
+		candidates[i] = planner.Action{Name: op.name, Cost: op.cost, Apply: func(src, dst []int) bool {
+			return op.apply(src, dst, capacity, floor)
+		}}
 	}
-	root := &node{values: initial}
-	q := frontier{root}
-	buf := make([]byte, 0, len(initial)*2)
-	visited := map[string]*node{stateKey(buf, initial): root}
-	next := make([]int, len(initial))
-	for len(q) > 0 {
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		cur := heap.Pop(&q).(*node)
-		if meets(cur.values, goal) {
-			result := Result{Status: Found, Cost: cur.cost, States: len(visited)}
-			for n := cur; n.parent != nil; n = n.parent {
-				result.Actions = append(result.Actions, n.action)
-			}
-			slices.Reverse(result.Actions)
-			return result, nil
-		}
-		for _, op := range ops {
-			if err := ctx.Err(); err != nil {
-				return Result{}, err
-			}
-			if !op.apply(cur.values, next, capacity, floor) {
-				continue
-			}
-			key := stateKey(buf, next)
-			n := visited[key]
-			if n != nil && n.index < 0 {
-				continue
-			}
-			if cur.cost > math.MaxInt-op.cost {
-				return Result{}, fmt.Errorf("plan cost overflow at %q", op.name)
-			}
-			cost, depth := cur.cost+op.cost, cur.depth+1
-			if n == nil {
-				if len(visited) >= p.MaxStates {
-					return Result{Status: Limited, States: len(visited)}, nil
-				}
-				n = &node{values: slices.Clone(next), sequence: len(visited), index: -1}
-				visited[key] = n
-			} else if n.cost < cost || n.cost == cost && n.depth <= depth {
-				continue
-			}
-			n.parent, n.action, n.cost, n.depth = cur, op.name, cost, depth
-			if n.index < 0 {
-				heap.Push(&q, n)
-			} else {
-				heap.Fix(&q, n.index)
-			}
-		}
-	}
-	return Result{Status: Impossible, States: len(visited)}, nil
+	r, err := planner.Search(ctx, initial, candidates, func(v []int) bool { return meets(v, goal) }, p.MaxStates)
+	return Result{Status: Status(r.Status), Actions: r.Actions, Cost: r.Cost, States: r.States}, err
 }

@@ -41,6 +41,7 @@ type protocolRuntime struct {
 	preparedDetail func(context.Context, map[string]any) (any, bool)
 	// writeApproval holds data writes for the user's approval.
 	writeApproval bool
+	readOnly      bool
 	// heldWritesOnly refuses any write that is not held for approval.
 	heldWritesOnly bool
 }
@@ -979,6 +980,14 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 			}
 		}
 	}
+	proposeGoal, _ := args["propose_goal"].(bool)
+	if proposeGoal {
+		if err := r.checkGoalProposal(query); err != nil {
+			action := r.state.startAction("model", "execute_graphql", args)
+			r.state.finishAction(action, "execute_graphql", args, nil, err)
+			return nil, err
+		}
+	}
 	queryKey := executionQueryKey(args)
 	if r.state.failedQueryKeys[queryKey] {
 		// Thrown: this exact call already failed and was NOT re-executed.
@@ -1037,7 +1046,7 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 	}
 	r.state.clearCompletionLatch()
 	wasRepairPending := r.state.pendingFailedQueryKey != ""
-	held := r.holdsWrite(query)
+	held := proposeGoal || r.holdsWrite(query)
 	if held && r.state.pendingApproval != nil {
 		err := fmt.Errorf("this write did NOT execute: %s is already awaiting the user's approval in this run, and a reply carries one change; finish now and let the user decide", r.state.pendingApproval.ID)
 		action := r.state.startAction("model", "execute_graphql", args)
@@ -1639,6 +1648,9 @@ func (s *discoveryState) recordExecution(tool string, args map[string]any, out a
 }
 
 func executionQueryKey(args map[string]any) string {
+	if propose, _ := args["propose_goal"].(bool); propose {
+		return "propose_goal:" + stringify(normalizeValue(args))
+	}
 	return "execute_graphql:" + stringify(normalizeValue(map[string]any{
 		"query":     normalizeGraphQLIdentity(stringArg(args, "query")),
 		"variables": args["variables"],

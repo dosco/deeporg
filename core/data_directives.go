@@ -19,6 +19,7 @@ import (
 // These directives control execution of the entire request. Extract them once,
 // before partitioning roots. The compiler still sees every ordinary directive.
 type dataDirectives struct {
+	goal                                                             bool
 	fresh, permissions, atomic, action, contract, explain, budget    bool
 	maxRoots, timeoutMS, maxDatabaseCalls                            int
 	history, historyAt, receipt, merge, groups, recover, coordinator *graph.Node
@@ -39,6 +40,8 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		var duplicate bool
 		kind := qcode.QTQuery
 		switch dir.Name {
+		case "goal":
+			duplicate, d.goal = d.goal, true
 		case "fresh":
 			duplicate, d.fresh = d.fresh, true
 		case "action":
@@ -123,6 +126,9 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		}
 	}
 	if local != nil {
+		if d.goal && (len(local.Directives) != 0 || d.fresh || d.permissions || d.contract || d.explain || d.history != nil || d.historyAt != nil) {
+			return d, errors.New("@goal can only be combined with @budget")
+		}
 		if d.receipt != nil && d.merge != nil {
 			return d, errors.New("use @receipt and @merge on separate operations")
 		}
@@ -198,6 +204,9 @@ func (s *gstate) runDataOperation(ctx context.Context) (err error) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(d.timeoutMS)*time.Millisecond)
 		defer cancel()
+	}
+	if d.goal {
+		return s.runGoal(ctx)
 	}
 	if d.recover != nil {
 		key, err := s.dataString(d.recover)

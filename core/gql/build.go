@@ -297,12 +297,15 @@ func (b *builder) selection(q Query, parent int32, member bool) {
 		return
 	}
 	keyed := slices.ContainsFunc(q.args, func(arg Argument) bool { return arg.name == "id" })
+	goal := parent == -1 && slices.ContainsFunc(b.op.Directives, func(d graph.Directive) bool { return d.Name == "goal" })
 	switch {
 	case q.err != nil:
 		b.err = q.err
 	case q.op != nil:
 		b.err = fmt.Errorf("operation options must be on the outermost query")
-	case len(q.fields)+len(q.children)+len(q.members) == 0:
+	case goal && (q.action != "" || !keyed || q.cursor || len(q.fields)+len(q.children)+len(q.members) != 0):
+		b.err = fmt.Errorf("goal requires a row ID and no selection or mutation")
+	case !goal && len(q.fields)+len(q.children)+len(q.members) == 0:
 		b.err = fmt.Errorf("empty selection for %q", q.table)
 	case len(q.members) > 0 && (len(q.fields)+len(q.children) > 0 || parent < 0):
 		b.err = fmt.Errorf("On requires a polymorphic relationship with only inline fragments")
@@ -340,7 +343,7 @@ func (b *builder) selection(q Query, parent int32, member bool) {
 	}
 	f.Children = make([]int32, 0, min(graph.MaxFields, len(q.fields)+len(q.children)+len(q.members)))
 	id := b.addField(parent, f)
-	if b.err != nil {
+	if b.err != nil || goal {
 		return
 	}
 	b.selectionSet(q, id)

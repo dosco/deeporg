@@ -8,6 +8,11 @@ type lesson struct {
 }
 
 var languageLessons = map[string]lesson{
+	"directive.goal": {
+		"Move an order to shipped or coordinate desired states across several tables or sources.",
+		"Read data.goal.status, steps and cost. A found route with zero steps is already satisfied. The worker can submit the same query with propose_goal set to true in execute_graphql for human approval.",
+		"Use the caller's catalog first. Only request review when asked to change data. If evidence changes, inspect the fresh plan and obtain new approval. Check completed steps even on failure.",
+		"directive.action directive.budget mutation.require", "goal desired state reach route ship order plan across sources automatic planning replan review"},
 	"pattern.cursor": {
 		"Fetch the next page of products without scanning earlier pages.",
 		"Start with a null cursor. Pass the returned products_cursor as the next request's variable. Stop when the page is empty.",

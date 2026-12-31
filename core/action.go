@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,8 @@ type registeredAction struct {
 	params     map[string]bool
 	fixed      map[string]json.RawMessage
 	transition *authorizedStateTransition
+	goalCost   int
+	generation string
 }
 
 // OptionSetAction accepts the result of an action builder. Construction
@@ -115,7 +118,7 @@ func OptionSetActions(actions ...Action) Option {
 				}
 				params[name] = true
 			}
-			e.actions[spec.Name] = registeredAction{spec: spec, roots: roots, params: params, fixed: fixed}
+			e.actions[spec.Name] = registeredAction{spec: spec, roots: roots, params: params, fixed: fixed, goalCost: 1, generation: rand.Text()}
 		}
 		return nil
 	}

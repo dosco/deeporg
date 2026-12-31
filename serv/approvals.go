@@ -186,6 +186,17 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	query := strings.TrimSpace(stringArg(args, "query"))
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
 	verified, _ := ctx.Value(verifiedProposalKey{}).(bool)
+	goal, _ := args["propose_goal"].(bool)
+	if goal {
+		if verified || doc != nil || r.conf.ReadOnly || gjagent.ContainsMutationOperation(query) {
+			return nil, nil, errors.New("a goal proposal requires an interactive goal query and write access")
+		}
+		if _, err := core.GoalTargets(query); err != nil {
+			return nil, nil, err
+		}
+		ctx = withAgentCaller(ctx)
+		actions = []string{gjagent.CapabilityActionDataUpdate}
+	}
 	if verified {
 		dataChange := len(actions) == 1 && (actions[0] == gjagent.CapabilityActionDataUpdate ||
 			actions[0] == gjagent.CapabilityActionDataInsert || actions[0] == gjagent.CapabilityActionDataDelete)
@@ -234,7 +245,21 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	watchChange := gjagent.WatchChangeWrite(query)
 	var database, table, reason string
 	var compileErrors []string
-	if watchChange {
+	var plan core.GoalPlan
+	if goal {
+		if err := s.goalPermitted(ctx); err != nil {
+			return nil, nil, err
+		}
+		var err error
+		plan, err = s.gj().PlanGoal(ctx, query, json.RawMessage(varsJSON), goalRequestConfig(namespace))
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(plan.Steps) == 0 {
+			return map[string]any{"data": map[string]any{"goal": plan}}, nil, nil
+		}
+		database, table = plan.Steps[0].Source, plan.Steps[0].Table
+	} else if watchChange {
 		table = "gj_watch"
 	} else {
 		database, table, reason, compileErrors = s.approvalDryRunTarget(ctx, query, varsJSON, namespace)
@@ -272,7 +297,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	out := any(map[string]any{"data": map[string]any{}})
 	preview := map[string]any{"available": false, "reason": reason}
 	var target *approvalTargets
-	if !watchChange && changesExistingRows(actions) {
+	if !goal && !watchChange && changesExistingRows(actions) {
 		if reason != "" {
 			return nil, nil, errTargetUnavailable
 		}
@@ -281,7 +306,9 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 			return nil, nil, err
 		}
 	}
-	if watchChange {
+	if goal {
+		preview = goalPreview(plan)
+	} else if watchChange {
 		listed, failed := r.previewWatchChange(ctx, args)
 		if failed != nil {
 			return failed, nil, nil
@@ -314,6 +341,10 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	if target != nil {
 		digest = target.digest
 	}
+	if goal {
+		digest = plan.Fingerprint
+		summary = goalSummary(plan)
+	}
 	hash := approvalHash(query, varsJSON, namespace, ownerID, role, digest)
 	ref := runThreadFrom(ctx)
 	now := time.Now().UTC()
@@ -325,6 +356,8 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	}
 	if doc != nil {
 		details["document"] = doc
+	} else if goal {
+		id = goalApprovalPrefix + taskRandomHex()
 	} else {
 		id = "apr_" + taskRandomHex()
 	}
@@ -359,7 +392,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	decision := gjagent.AutonomyDecision{Level: gjagent.AutonomyAsk}
 	// Autonomy needs the engine's own count of changed rows: max_rows must not
 	// rest on a count that can be low.
-	if !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
+	if !goal && !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
 		decision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
 	}
 	if doc != nil {
@@ -765,6 +798,10 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
 		return s.decideConnector(ctx, row, decision)
 	}
+	goal := strings.HasPrefix(id, goalApprovalPrefix)
+	if goal && (isAgentCaller(ctx) || !s.approvalsEnabled() || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
+		return nil, errApprovalNotFound
+	}
 	if strings.HasPrefix(id, documentApprovalPrefix) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
 		return nil, errApprovalNotFound
 	}
@@ -802,6 +839,11 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		execCtx = s.runOwnerContext(ctx, stringMapValue(row, "owner_id"), stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"), runAs)
 	}
 	execCtx = withAgentCaller(execCtx)
+	if goal {
+		if err := s.goalPermitted(execCtx); err != nil {
+			return nil, err
+		}
+	}
 	if !configChange {
 		if err := s.approvalStillPermitted(execCtx, row); err != nil {
 			return nil, err
@@ -811,7 +853,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, err
 	}
 	status, resultJSON, errText := approvalStatusExecuted, "", ""
-	if configChange {
+	if goal {
+		status, resultJSON, errText = s.applyGoalApproval(execCtx, row)
+	} else if configChange {
 		// Applied as the approving admin, not as the agent.
 		status, resultJSON, errText = s.applyConfigApproval(ctx, row)
 	} else {
@@ -1112,6 +1156,9 @@ func approvalSummaryText(row map[string]any) string {
 // approvalOutcomeText is the plain outcome of a decision, which is also the
 // reply when no model can run.
 func approvalOutcomeText(row map[string]any) string {
+	if message := goalFailureMessage(row); message != "" {
+		return message
+	}
 	summary := approvalSummaryText(row)
 	switch stringMapValue(row, "status") {
 	case approvalStatusExecuted:
@@ -1138,6 +1185,9 @@ func approvalContinuationDisplay(row map[string]any) string {
 }
 
 func approvalContinuationInstruction(row map[string]any) string {
+	if message := goalFailureMessage(row); message != "" {
+		return message + " Report the recorded outcome. Never replay the steps. A changed route requires a new proposal and review."
+	}
 	summary := approvalSummaryText(row)
 	switch stringMapValue(row, "status") {
 	case approvalStatusExecuted:
