@@ -1,0 +1,90 @@
+package revision_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/google/uuid"
+)
+
+// Uses the same disposable databases as TestRequireOneSQL. Exercise the
+// compiler's real account filters and transaction boundaries on each dialect.
+func TestGoalSQL(t *testing.T) {
+	kind, dsn := os.Getenv("GJ_REVISION_DB"), os.Getenv("GJ_REVISION_DSN")
+	driver := kind
+	switch kind {
+	case "", "sqlite":
+		kind, driver, dsn = "sqlite", "sqlite3", filepath.Join(t.TempDir(), "goals.db")
+	case "postgres", "mysql":
+	case "mariadb":
+		driver = "mysql"
+	case "mssql":
+		driver = "sqlserver"
+	default:
+		t.Skip("goal review requires a supported serializable SQL driver")
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	name := "goal_" + strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return 'g' + r - '0'
+		}
+		return r
+	}, uuid.NewString()[:8])
+	if _, err = db.Exec("CREATE TABLE " + name + " (id INTEGER NOT NULL PRIMARY KEY, phase VARCHAR(40), note VARCHAR(40), account_id VARCHAR(40))"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP TABLE " + name)
+	if _, err = db.Exec("INSERT INTO " + name + " (id, phase, note, account_id) VALUES (1,'open','todo','ours'),(2,'open','todo','theirs')"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), core.UserIDKey, "alex")
+	ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]any{"account_id": "ours"})
+	cfg := core.Config{Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: kind, Default: true, Access: core.SourceAccessConfig{Read: "account", Write: "account"}}}}
+	machine := core.StateMachine{Source: "app", Table: name, Column: "phase", Initial: "open", Transitions: []core.StateTransition{
+		{Name: "approveJob", From: "open", To: "approved"}, {Name: "completeJob", From: "approved", To: "complete"},
+	}}
+	note, err := gql.Action("signJob", gql.From(name).ByID(gql.Param("id")).Require(gql.Eq("phase", "complete")).Update(gql.Values{"note": "done"}).Returning("id"), "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := core.NewGraphJin(&cfg, db, core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetStateMachines(machine), core.OptionSetActions(note))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	goal := gql.Goal(gql.From(name).ByID(gql.Param("id")).Want(gql.Values{"phase": "complete", "note": "done"}))
+	doc, vars, err := goal.Build(gql.Vars{"id": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := goal.Run(ctx, g, gql.Vars{"id": 2}); err == nil {
+		t.Fatal("cross-account planning")
+	}
+	p, err := g.PlanGoal(ctx, doc.String(), vars, nil)
+	if err != nil || len(p.Steps) != 3 || p.Steps[2].Action != "signJob" {
+		t.Fatalf("%s %+v %v", doc.String(), p, err)
+	}
+	result, err := g.ApplyReviewedGoal(ctx, doc.String(), vars, nil, p.Fingerprint)
+	if err != nil || len(result.Completed) != 3 || !result.Verified {
+		t.Fatalf("result %+v %v", result, err)
+	}
+	if replay, err := g.ApplyReviewedGoal(ctx, doc.String(), vars, nil, p.Fingerprint); !errors.Is(err, core.ErrReviewedDataChanged) || len(replay.Completed) != 0 {
+		t.Fatalf("replay %+v %v", replay, err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE (id=1 AND phase='complete' AND note='done') OR (id=2 AND phase='open' AND note='todo')").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("stored outcome %d %v", count, err)
+	}
+}

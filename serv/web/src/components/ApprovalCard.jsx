@@ -46,6 +46,8 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
   if (preview.kind==="document") return <DocumentApproval key={JSON.stringify([account,approval.id,approval.hash])}
     approval={approval} account={account} decide={decide} deciding={deciding} state={state} />;
   const external = preview.kind === "mcp";
+  const goal = preview.kind === "goal" || approval.id?.startsWith("apr_goal_");
+  const steps = goal && Array.isArray(preview.steps) ? preview.steps : [];
   const identity = { installation: "Shared across all accounts", account: "Shared in this account", personal: "Your own connection" }[preview.connection];
   const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];
   const configChanges = preview.kind === "config" && Array.isArray(preview.change_summary)
@@ -54,9 +56,10 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
   return (
     <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-raised p-4 text-sm shadow-[0_0_0_1px_var(--border),var(--soft-shadow)]">
       <div className="min-w-0">
-        <p className="font-semibold first-letter:uppercase">{approval.summary || "Change awaiting approval"}</p>
+        <p className="font-semibold first-letter:uppercase">{goal ? "Review the plan" : approval.summary || "Change awaiting approval"}</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          {external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : preview.kind === "config"
+          {goal ? "Each step commits separately. If a later step fails, earlier changes remain. A changed plan needs a new approval."
+          : external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : preview.kind === "config"
             ? "A configuration change, checked but not applied. Only an admin can approve it."
             : preview.available
               ? `A trial run found ${preview.rows ?? 0} ${preview.rows === 1 ? "row" : "rows"} this would change.`
@@ -71,7 +74,8 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       {approval.expect && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
       )}
-      {sample.length > 0 && (
+      {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} />}
+      {!goal && sample.length > 0 && (
         <div className="grid gap-1 font-mono text-[0.6875rem] text-muted-foreground">
           {sample.map((row, index) => (
             <p key={index} className="truncate" title={JSON.stringify(row)}>{JSON.stringify(row)}</p>
@@ -90,7 +94,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       {pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="split-pill">
-            <Button type="button" variant="ghost" className="font-semibold text-brand" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
+            <Button type="button" variant="ghost" className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length)} onClick={() => decide("approve")}>
               <Check aria-hidden="true" className="size-4" />
               {deciding === "approve" ? "Applying…" : external ? "Approve and send" : "Approve"}
             </Button>
@@ -103,11 +107,43 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
         </div>
       ) : (
         <p className={cn("text-xs", state.status === "executed" ? "text-success" : state.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
-          {external && state.status === "failed" ? state.error || "Check the provider before retrying." : external && state.status === "approved" ? "Approved. Check the provider if the result is unknown." : approvalOutcome(state)}
+          {goal && state.status === "failed" ? state.error || "Check the committed steps before proposing another change."
+          : goal && state.status === "approved" ? "Approved. Check the result before taking further action."
+          : external && state.status === "failed" ? state.error || "Check the provider before retrying." : external && state.status === "approved" ? "Approved. Check the provider if the result is unknown." : approvalOutcome(state)}
         </p>
       )}
       {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}
     </section>
+  );
+}
+
+// Values arrive as JSON text so a browser never rounds a large key or amount.
+function goalLiteral(value) {
+  return String(value).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+function GoalSteps({ steps, cost, result }) {
+  if (!steps.length) return <p role="alert">The plan is unavailable. Request a fresh proposal.</p>;
+  const completed = result?.completed?.length ?? 0;
+  return (
+    <div className="min-w-0">
+      <p className="text-xs text-muted-foreground">{steps.length} {steps.length === 1 ? "step" : "steps"} · Total cost {cost}</p>
+      <ol aria-label="Planned changes" className="divide-y">
+        {steps.map((step, index) => (
+          <li key={index} className="grid gap-1 break-all py-2" dir="ltr">
+            <p className="font-medium">{index + 1}. {step.action} · Cost {step.cost}</p>
+            <p className="font-mono text-xs">{[step.source, step.schema, step.table].filter(Boolean).join(".")} · ID {goalLiteral(step.id)}</p>
+            {Object.entries(step.before).map(([key, value]) => (
+              <p key={key} className="font-mono text-xs">
+                {key} {goalLiteral(value)}{Object.hasOwn(step.after, key) ? " → " + goalLiteral(step.after[key]) : " (required)"}
+              </p>
+            ))}
+            {index < completed && <p className="text-xs text-success">Committed</p>}
+            {index === completed && result?.unconfirmed && <p className="text-xs text-destructive">Commit unconfirmed</p>}
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 

@@ -58,6 +58,7 @@ func cloneFeatures(in []Feature) []Feature {
 // Bindings pair with Examples by position. Keep identity, receipt and revision
 // values illustrative. A reader must supply the real tokens at execution.
 var languageBindings = map[string][]string{
+	"directive.goal":                {`{"id":481}`, `{"order":481,"package":12}`},
 	"pattern.cursor":                {`{"products_cursor":null}`},
 	"pattern.subscription":          {`{"cursor":null}`},
 	"query_pattern.computed_filter": {`{"minimum":100}`},
@@ -81,6 +82,24 @@ var languageBindings = map[string][]string{
 }
 
 var languageFeatures = []Feature{
+	{
+		ID: "directive.goal", Kind: "directive", Name: "@goal", Scope: "query",
+		Summary: "Ask Core for a least-cost sequence of registered actions that reaches desired row values. Planning is read-only.",
+		Arguments: []FeatureArg{
+			{Name: "id", Type: "scalar", Required: true, Summary: "Primary key on each target root."},
+			{Name: "want", Type: "object", Required: true, Summary: "Desired non-null scalar column values on that row."},
+			{Name: "after", Type: "string", Summary: "Another root alias whose goal must hold before any action on this row."},
+		},
+		Examples: []string{
+			`query Ship @goal { orders(id:$id, want:{status:"shipped"}) }`,
+			`query Dispatch @goal {
+  purchase: orders(id:$order, want:{status:"paid"}) @database(name:"east")
+  box: packages(id:$package, want:{status:"packed"}, after:"purchase") @database(name:"west")
+}`,
+		},
+		CommonMistakes: []string{"Use one keyed row per root with no selection set. Omit after for independent goals. A plan never authorizes a write.", "Only registered, visible updates with modeled scalar assignments and equality guards participate. An impossible result is relative to those actions. A limited search is inconclusive."},
+		DialectSupport: "Use SQLite, PostgreSQL, MySQL, MariaDB or SQL Server with transactional tables. Each approved step commits separately.",
+	},
 	{
 		ID: "pattern.cursor", Kind: "query_pattern", Name: "Cursor pagination", Scope: "query",
 		Summary:  "Use first and after with an explicit, stable order. Select the matching cursor alongside the list.",

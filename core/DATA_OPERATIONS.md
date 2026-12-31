@@ -18,7 +18,8 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Reconstruct an audited row | `@history(as_of: $instant)` | `.HistoryAt(instant)`, `engine.ReadRowRevisionAt(...)` |
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
-| Find a sequence of actions that reaches a goal | Go only | `plan.Solve`, `plan.StateRoute` |
+| Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
+| Supply a custom resource model or transition allowlist | Go only | `plan.Solve`, `plan.StateRoute` |
 
 ## Find an example by task
 
@@ -37,6 +38,116 @@ if len(hits) > 0 {
 ```
 
 `core.SearchGuides("", 0)` lists all guides by ID. Use `core.GuidePrompt` as a short routing hint for clients that expose `graphql_help`. IDs beginning with `language:` also identify catalog cards. IDs beginning with `go:` describe Go APIs. Names, keys and revision tokens in examples are illustrative. Discover real tables and permissions under the caller's identity before using any example.
+
+## Plan from registered actions
+
+Use `@goal` when you know how a few records should end up, but several routes could get them there. For example, an order can ship by going through payment and dispatch, or by using an expensive express action. A client can ask for the shipped state without hardcoding the route. Core computes the route from the current rows and the application's registered mutations. The same inputs, permissions and registrations give the same choice without an LLM.
+
+### Register what the application can do
+
+```go
+machine := core.StateMachine{
+    Source: "main", Table: "orders", Column: "status", Initial: "new",
+    Transitions: []core.StateTransition{
+        {Name: "acceptOrder", From: "new", To: "paid"},
+        {Name: "shipOrder", From: "paid", To: "shipped"},
+        {Name: "expressOrder", From: "new", To: "shipped"},
+    },
+}
+costs := map[string]int{"expressOrder": 4}
+engine, err := core.NewGraphJin(conf, db,
+    core.OptionSetStateMachines(machine),
+    core.OptionSetGoalCosts(costs))
+```
+
+Each action costs one unless the host overrides it with a nonnegative integer. Register costs after the actions. For an embedded service, pass `serv.OptionSetGoalPlanning(actions, []core.StateMachine{machine}, costs)` at startup. Pass nil for an empty list. Register each name once. This also installs the normal actions and state-machine protection. Treat these definitions as trusted application code.
+
+```graphql
+query Ship @goal {
+  orders(id: $id, want: {status: "shipped"})
+}
+```
+
+With variables `{"id":481}`, a new order and the configuration above, `data.goal.steps` contains `acceptOrder` followed by `shipOrder` at a total cost of two. If the order is already paid, the route starts at `shipOrder`. If express also costs two, the single express step wins. Core first minimizes cost, then step count. It considers actions in sorted target alias and action name order with stable discovery order for remaining ties.
+
+| Result in `data.goal` | What to do |
+| --- | --- |
+| `found` with steps | Show the source, table, ID, before and after values and cost for every step. The query made no writes. |
+| `found` with an empty list | The requested values already hold. No approval is needed. |
+| `impossible` | No route exists in the current eligible action set. Check registrations, permissions and unsupported guards. |
+| `limited` | Search stopped at a limit. Narrow the goal. Feasibility is unknown. |
+| Error | Check the caller's access, target, variables, deadline and database budget. An invisible row cannot be used for planning. |
+
+### What Core can infer
+
+A registered action can also be an ordinary keyed update. This example can participate in a plan for a different table.
+
+```go
+pack, err := gql.Action("pack", gql.From("packages").Database("west").
+    ByID(gql.Param("id")).Require(gql.Eq("status", "ready")).
+    Update(gql.Values{"status": "packed"}).Returning("id"), "id")
+```
+
+Check the error and register `pack` with `core.OptionSetActions(pack)`. Core reads its actual document, binds the primary key and fixed variables, and checks the compiled mutation under the caller's role. It models direct scalar assignments and conjunctions of equality guards in `require`. A variable assigned to a column can take that column's requested value. For instance a transition that also takes a tracking number needs that value in `want`. Account and owner presets must reassert an identity value already on the row. Core checks source visibility, readable columns, current row permissions, protected transitions and the actual write again when executing.
+
+Core skips actions with unknown arguments, arbitrary patch variables, multi-root writes, action checks, nested writes, unsupported guards or other presets. It never guesses the effect of an insert, delete, custom function, trigger, API call or external provider. Only register actions for planning where all effects are transactional and the modeled columns capture what matters. A matching visible projection cannot prove an unobserved side effect. Keep business invariants in mutation guards and database constraints.
+
+### Coordinate several targets
+
+```graphql
+query Dispatch @goal @budget(max_roots: 2, max_db_calls: 80, timeout_ms: 5000) {
+  purchase: orders(id: $order, want: {status: "paid"}) @database(name: "east")
+  box: packages(id: $package, want: {status: "packed"}, after: "purchase") @database(name: "west")
+}
+```
+
+Register the order machine on `east` and `pack` on `west`. Supply both keys, for example `{"order":481,"package":12}`. Core searches the combined row states and chooses actions automatically. `after` means the referenced row must satisfy its goal before acting on this row. Omit it for independent targets. Supply any business ordering explicitly. Core cannot infer that payment must precede packing from a foreign key alone.
+
+Use a unique alias per target and one target per physical row. Each root needs `id` and a nonempty `want` object of non-null scalar column values. There is no selection set. The only root directives are `@database` and `@schema`. Use exact stored scalar representations. A string and a number compare differently. Reads bypass the data cache.
+
+The SQL path supports transactional base tables with a single primary key on SQLite, PostgreSQL, MySQL, MariaDB and SQL Server. A request can model 16 rows, 128 projected fields including keys, and 128 bound actions. Each scalar is limited to 4,096 encoded bytes. Oversized inputs return errors. Search retains at most 4,096 states and returns at most 32 steps. Exceeding either search limit returns `limited` without a partial route. Use a deadline or `@budget` for further bounds.
+
+### Review, apply and replan
+
+```go
+doc, vars, err := gql.Goal(gql.From("orders").ByID(481).
+    Want(gql.Values{"status": "shipped"})).Build()
+if err != nil { return err }
+proposal, err := engine.PlanGoal(ctx, doc.String(), vars, nil)
+if err != nil { return err }
+```
+
+Persist the exact query, variables, namespace, caller and account grant, expiration, displayed steps and `proposal.Fingerprint` for a nonempty found route. The fingerprint binds the observed state, scope, action registrations, bound inputs and chosen route. It grants no permission. Keep the decision in a trusted host, check its owner and expiry, and atomically claim it once. Pass a context with the approval deadline. A reload invalidates pending routes even when the same database name points at identical records.
+
+```go
+// Inside the trusted handler after it claims the stored approval.
+result, err := engine.ApplyReviewedGoal(ctx, stored.Query, stored.Variables,
+    rc, stored.Fingerprint)
+```
+
+Core recomputes the route, rechecks the modeled rows between steps and verifies the final state with fresh reads. Each step reads the target, runs the registered mutation and checks its postcondition in one serializable transaction. Use `core.WithGoalTransactionScope` when a host's grant checks must share that connection. Cross-source reads are separate observations. A prerequisite on another database can change concurrently. Put any invariant requiring atomic enforcement on one source.
+
+**Inspect the result even on error.** `Completed` lists confirmed commits. A later failure leaves those commits in place. `Verified` confirms the final read. If evidence changes, Core returns `core.ErrReviewedDataChanged` and recomputes `Replan` when the targets remain readable. Show that route for a new decision. If `Unconfirmed` is set, reconcile the database before taking further action. Never automatically replay a step. Use an atomic change set for an all-or-nothing operation on one source, or a receipt-backed recoverable change set for a fixed sequence requiring durable recovery.
+
+### Use the worker
+
+After discovering each target with `query_catalog`, the worker can call `graphql_help(id: "language:directive.goal")` for examples. For a preview it uses the usual `execute_graphql` call with the goal query and variables. When the user requests a change, it can submit the same query with `propose_goal: true`. This example requests approval to ship one order.
+
+```js
+await execute_graphql({
+  query: 'query @goal { orders(id:$id, want:{status:"shipped"}) }',
+  variables: {id: 481},
+  propose_goal: true
+})
+```
+
+The service requires update access, enabled mutations, a writable worker, an artifact store and required write approvals. A proposal holds every step for the owner in one review. The worker cannot approve it. Autonomy rules never apply a goal automatically. A rejected or expired decision starts no steps. The stored result includes the committed prefix and any replacement plan. A process interruption after the claim can leave the outcome unresolved. Check the affected rows before authorizing more work.
+
+In the console, check the ordered steps, full row IDs, costs, required values and changes before approving. The review displays each value as a JSON literal, so `"42"` and `42` stay distinct. After a failure, check the confirmed steps and resolve any uncertain commit before proposing a new plan.
+
+### Verify the contract
+
+Run `go test ./core/plan ./core/gql ./core ./agent ./serv -run 'Test(Goal|Guide|Solve|Fulfillment)'` for registered actions, example coverage, permissions, cross-source execution, stale data, rollback and human review. Run `go test ./tests/revision -run '^TestGoalSQL$'` on SQLite or set `GJ_REVISION_DB` and `GJ_REVISION_DSN` for a disposable SQL database. The dialect test creates a temporary fixture table, checks isolation across accounts and removes the table.
 
 ## Plan a sequence of actions
 

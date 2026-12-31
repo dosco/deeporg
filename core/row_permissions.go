@@ -45,6 +45,12 @@ func (g *GraphJin) InspectRowPermissions(ctx context.Context, query string, vars
 }
 
 func (s *gstate) inspectRowPermissions(ctx context.Context) (RowPermissions, error) {
+	return s.rowPermissions(ctx, false)
+}
+
+// Only the goal planner can consider the protected column, and only after
+// compiling the registered transition through checkStateWrites.
+func (s *gstate) rowPermissions(ctx context.Context, transition bool) (RowPermissions, error) {
 	engine := s.gj
 	op, err := s.parsedOperation()
 	if err != nil {
@@ -123,7 +129,7 @@ func (s *gstate) inspectRowPermissions(ctx context.Context) (RowPermissions, err
 		return read()
 	}
 	update := db.qcodeCompiler.RowWritePermission(root, s.role, qcode.QTUpdate)
-	if policy, ok := engine.stateMachines[stateTarget{db.name, root.Ti.Schema, root.Ti.Name}]; ok {
+	if policy, ok := engine.stateMachines[stateTarget{db.name, root.Ti.Schema, root.Ti.Name}]; ok && !transition {
 		update.Columns = slices.DeleteFunc(update.Columns, func(name string) bool { return name == policy.column })
 		update.Allowed = update.Allowed && len(update.Columns) != 0
 	}

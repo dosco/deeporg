@@ -68,6 +68,9 @@ INSERT INTO orders VALUES (1,1,1,30,'new'),(2,1,2,40,'new'),(481,1,3,50,'new');`
 			t.Fatalf("receipt %+v", r.Extensions)
 		}
 	}
+	if r := run(t, "directive.goal"); !strings.Contains(string(r.Data), `"action":"shipOrder"`) {
+		t.Fatalf("guide failed to derive the registered action: %s", r.Data)
+	}
 	run(t, "directive.action")
 	if r := run(t, "directive.fresh"); !strings.Contains(string(r.Data), "shipped") {
 		t.Fatalf("action result %s", r.Data)

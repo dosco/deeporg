@@ -18,6 +18,14 @@ func (q Query) Atomic() Query { return q.OperationDirective("atomic") }
 // Fresh bypasses data cache lookups and fills for the entire query.
 func (q Query) Fresh() Query { return q.OperationDirective("fresh") }
 
+// Want specifies desired scalar values for this row in a Goal query.
+func (q Query) Want(values Values) Query { return q.Arg("want", Bind(values)) }
+
+// Goal asks Core to propose registered actions for the given keyed rows.
+func Goal(first Query, rest ...Query) Query {
+	return Roots(append([]Query{first}, rest...)...).OperationDirective("goal")
+}
+
 // Permissions includes current row permissions in Result.Extensions.
 // Use a flat read of one row by ID.
 func (q Query) Permissions() Query { return q.OperationDirective("permissions") }

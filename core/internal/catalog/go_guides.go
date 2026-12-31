@@ -4,6 +4,19 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
+		GuideSummary: GuideSummary{"go:review_goal", "Review and apply a goal", "Require human approval for a complete sequence of registered updates."},
+		Language:     "go", Summary: "Preview the original query with PlanGoal. Persist the exact inputs, review scope, expiration and returned fingerprint. Apply only from a trusted decision handler.",
+		Examples: []GuideExample{{Code: `doc, vars, err := gql.Goal(gql.From("orders").ByID(481).
+    Want(gql.Values{"status":"shipped"})).Build()
+if err != nil { return err }
+proposal, err := engine.PlanGoal(ctx, doc.String(), vars, nil)`},
+			{Code: `result, err := engine.ApplyReviewedGoal(ctx, stored.Query, stored.Variables,
+    rc, stored.Fingerprint)`}},
+		Outcome: "Inspect result.Completed even on error. Verified means fresh reads matched the expected final state. If Replan is present, show the new route for review.",
+		Limits:  []string{"The host must authorize and claim the approval once. A fingerprint carries no permission. Never replay an unconfirmed step. Each step has a separate transaction."},
+		Related: []string{"language:directive.goal", "go:planning", "go:state_route"},
+	},
+	{
 		GuideSummary: GuideSummary{"go:planning", "Deterministic goal planning", "Choose the cheapest sequence of allowed actions to reach a goal without making any writes."},
 		Language:     "go", Summary: "In core/plan, model a fact as a bounded integer. Require tests a minimum, Consume spends units and Produce adds units. Only list permitted actions. Costs are nonnegative integers in a common unit.",
 		Examples: []GuideExample{{Code: `result, err := plan.Solve(ctx, plan.Problem{

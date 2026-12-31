@@ -14,7 +14,10 @@ import (
 
 func TestGuideSearch(t *testing.T) {
 	for search, id := range map[string]string{
-		"retry a lost write": "language:directive.receipt",
+		"retry a lost write":         "language:directive.receipt",
+		"@goal":                      "language:directive.goal",
+		"query @goal across sources": "language:directive.goal",
+		"ApplyReviewedGoal":          "go:review_goal",
 		"How do I prevent duplicate writes after a timeout?": "language:directive.receipt",
 		"what was the past value of an audited field":        "language:directive.history",
 		"cross database compensation":                        "language:directive.recover",
