@@ -20,6 +20,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
 | Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
 | [Resume an interrupted goal](#recover-an-interrupted-goal) | Owner decision on the original approval | `PrepareGoalRun`, `ResumeGoal`, `InspectGoalRun` |
+| [Repair a stale goal](#repair-a-stale-goal) | Compare the remaining steps, then obtain a separate approval | `PlanGoalRepair`, `PrepareGoalRepair` |
 | Supply a custom resource model or transition allowlist | Go only | `plan.Solve`, `plan.StateRoute` |
 
 ## Find an example by task
@@ -102,11 +103,17 @@ query Dispatch @goal @budget(max_roots: 2, max_db_calls: 80, timeout_ms: 5000) {
 }
 ```
 
-Register the order machine on `east` and `pack` on `west`. Supply both keys, for example `{"order":481,"package":12}`. Core searches the combined row states and chooses actions automatically. `after` means the referenced row must satisfy its goal before acting on this row. Omit it for independent targets. Supply any business ordering explicitly. Core cannot infer that payment must precede packing from a foreign key alone.
+Register the order machine on `east` and `pack` on `west`. Supply both keys, for example `{"order":481,"package":12}`. `after` means the referenced row must satisfy its goal before acting on this row. Omit it for independent targets. Supply any business ordering explicitly. Core cannot infer that payment must precede packing from a foreign key alone.
+
+Core solves one row at a time. Each eligible action changes just that row, and the only modeled cross-row condition is an acyclic `after` requirement. Any valid solution must pay at least the minimum cost for each row. Finishing those minimum-cost routes in prerequisite order achieves that total. Core skips satisfied targets, chooses the alphabetically first ready alias, and finishes it before selecting another. A prerequisite that is already satisfied needs no write. If the business requires shared stock, capacity or a cross-row invariant, model those constraints explicitly with the resource planner or enforce them in a transactional action.
 
 Use a unique alias per target and one target per physical row. Each root needs `id` and a nonempty `want` object of non-null scalar column values. There is no selection set. The only root directives are `@database` and `@schema`. Use exact stored scalar representations. A string and a number compare differently. Reads bypass the data cache.
 
 The SQL path supports transactional base tables with a single primary key on SQLite, PostgreSQL, MySQL, MariaDB and SQL Server. A request can model 16 rows, 128 projected fields including keys, and 128 bound actions. Each scalar is limited to 4,096 encoded bytes. Oversized inputs return errors. Search retains at most 4,096 states and returns at most 32 steps. Exceeding either search limit returns `limited` without a partial route. Use a deadline or `@budget` for further bounds.
+
+`States` counts the initial state once plus newly discovered states across the component searches. The limit applies across the whole route. For 16 independent records with one possible update each, the planner visits 17 states. Enumerating every combination would require 65,536. These are search states in memory. Reads, authorization, postconditions and receipts still make database calls.
+
+**Upgrade behavior.** Ordering among equally good plans can change. Ties use the discovery order of the best path to a state. A more expensive path that reached it earlier loses its place. Existing receipts remain readable. If the current route differs from a stored approval, Core stops and requires a new decision.
 
 ### Review, apply and replan
 
@@ -161,6 +168,65 @@ After a restart, serialize attempts and reauthorize the owner, original caller a
 
 Each source that receives a write must have its original receipt. A prerequisite on a source with no writes has no receipt to identify that source, so a reload requires a fresh review. The host must protect receipts against tampering and restore related databases consistently. Steps on different sources commit independently. Recovery neither reverses earlier steps nor retries external calls.
 
+### Repair a stale goal
+
+Suppose an approval covered three steps to approve, complete and sign a job. The first step committed. While the service was down, another person completed the job. The original second step is now stale. A fresh plan alone cannot tell you which updates this approval made. `PlanGoalRepair` reads the original receipts and the caller's current rows, then computes the least-cost eligible replacement. It runs no actions and reserves no receipts. It needs no language model.
+
+For that example, `Completed` contains the original first step, `Removed` is `[2]`, and `Added` is empty. The new plan contains only the original signing step. Compare `PreviousCost` (uncommitted steps in the original route) with `Plan.Cost`. Present the exact old and new steps to the reviewer. The two index lists use **one-based** positions in the complete old plan and the replacement plan respectively. A change to a step's values, cost, guards or action definition counts as a removal and an addition. Unchanged steps retain their relative order.
+
+```go
+// Load the trusted original request, caller, grant and run. Serialize all
+// recovery and repair attempts on the same approval.
+repair, err := engine.PlanGoalRepair(ctx, stored.Query, stored.Variables,
+    rc, stored.Run)
+if err != nil { return err }
+if repair.Status == "review" {
+    // Your host stores this exact proposal and fingerprint for a new decision.
+    return approvals.RequestReview(ctx, stored.ID, repair)
+}
+```
+
+| Repair status | What the host should do |
+| --- | --- |
+| `resume` | The remaining approved steps still match. Resume the original run only if authorized and unexpired. |
+| `verified` | The original receipts cover every step and fresh reads confirm the result. Record success without replay. |
+| `satisfied` | The desired values already hold. Attribute only the steps in `Completed` to this run. No new write is needed. |
+| `review` | The proposal has a new fingerprint. Request a separate owner decision before preparing it. |
+| `impossible` | No eligible route remains. Check guards, permissions and previously committed actions. |
+| `limited` | The solver reached a limit. No partial route can be approved. |
+
+`Reason` is empty for a current approval. A stale approval reports `state_changed` for changed row evidence, `route_changed` for a changed remaining route or action proof, or `prerequisite_reloaded` when a read-only prerequisite cannot be bound across an engine reload. A missing, inconsistent or tampered receipt fails with `ErrGoalRecovery`. Keep the original run for investigation. A repair must never guess what committed.
+
+**Previously committed actions stay excluded.** If a row was changed back after a commit, the ordinary cheapest route might repeat that action. Use `PlanGoalRepair` for a durable run even if `GoalExecution.Replan` already shows a fresh preview. Repair excludes each confirmed target alias and action name from that run and its predecessors. The same action remains eligible for another target. A different registered action may achieve the same effect, so review its business meaning and side effects. The guarantee covers the modeled action identity. It cannot deduplicate unrelated external calls.
+
+```go
+// In a separate decision handler, authenticate the owner, recheck scope and
+// expiry, and load the newly approved fingerprint and a unique new ID.
+next, err := engine.PrepareGoalRepair(ctx, stored.Query, stored.Variables,
+    rc, stored.Run, decision.Fingerprint, decision.ID)
+if err != nil { return err }
+if err := approvals.ReplaceAndClaim(ctx, stored.ID, decision.ID, next); err != nil {
+    return err
+}
+result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, next)
+```
+
+`RequestReview` and `ReplaceAndClaim` stand for application operations. The host serializes decisions, retires the old approval and stores the new run in one atomic claim before execution. Save both runs for the audit history. The replacement's `Completed` counts only its own commits. Keep the full private run, including `Excluded`, across restarts. Always check errors, unconfirmed steps and final verification. An expired approval still permits inspection only. A later write needs independent authorization.
+
+`PrepareGoalRepair` recomputes the proposal and checks the original run, receipt position, current evidence and selected actions against the reviewed fingerprint. A change requires another review. An ordinary preview fingerprint cannot approve a repair. These are trusted Go APIs. The GraphQL `@goal` query remains read-only. Find the Go examples with `core.LookupGuide("go:repair_goal")`.
+
+### Check crash recovery and planner scaling
+
+`TestGoalCrashBoundaries` kills a child immediately before or immediately after the driver commits each of three steps on two SQLite files. The route returns to its first database for step three. The parent reopens both files, checks receipts and trigger history, tests revoked access, races two connection pools on the last step and verifies that replay adds no effects. Both WAL and rollback journals run. The after-commit case loses the driver's acknowledgement before Core sees it. `TestGoalRevocationBeforeCommit` withdraws access after the receipt and row change and verifies that both roll back. These tests exercise process loss and transaction boundaries. Power loss and restoring databases to mismatched points in time require separate operational safeguards.
+
+```sh
+go test -race -count=3 -run '^TestGoal' ./core ./core/gql
+go test -count=1 -run '^Test(Solve|Fulfillment|InvalidPlan)' ./core/plan
+go test -run '^$' -bench '^Benchmark(GoalTargets|SolveResources)$' -benchmem ./core ./core/plan
+```
+
+The benchmarks isolate in-memory planning. Compare `states/op` and `steps/op` alongside timings. The small exhaustive tests independently enumerate reachable states, replay the chosen routes and check cost and step count. `TestGoalSQL` in `tests/revision` exercises interrupted execution, a changed row, a new decision and replay on each supported SQL driver using disposable databases.
+
 ### Use the worker
 
 After discovering each target with `query_catalog`, the worker can call `graphql_help(id: "language:directive.goal")` for examples. For a preview it uses the usual `execute_graphql` call with the goal query and variables. When the user requests a change, it can submit the same query with `propose_goal: true`. This example requests approval to ship one order.
@@ -205,6 +271,8 @@ result, err := plan.Solve(ctx, plan.Problem{
 Here the cheapest plan is `holdSlot` followed by `reserveLocal` at a total cost of 92. Increasing the slot fee to 41 selects `reserveElsewhere`. A fact is a bounded nonnegative integer. Missing counts start at zero. Each named action can repeat while its requirements, consumption, capacity and preserved minimum allow it. Model a one-time choice by consuming a fact initialized to one. Express all costs in the same integer unit. Ties favor fewer steps and then deterministic discovery order.
 
 Check `err` first. For `plan.Found`, `result.Actions` lists the proposal in order. An empty list means the goal already holds. `plan.Impossible` means the supplied model has no solution. `plan.Limited` means the search hit `MaxStates` (default 10,000) and feasibility remains unknown. Use a context deadline for a time limit.
+
+Core groups facts connected by an action's requirements, consumption or production. Two reservations drawing from the same stock or requiring the same permission stay in the same search. Independent groups run in order of their smallest fact name. A group already meeting every minimum needs no actions. Groups share one state budget. A limit, an impossible group or an overflowing total cost never returns a partial proposal. A tightly connected model can still grow exponentially.
 
 For a single row, reuse the trusted state machine passed to `core.OptionSetStateMachines` and the names and costs of transitions the application allows.
 

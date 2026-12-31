@@ -62,23 +62,63 @@ func (q *frontier) Pop() any {
 	return n
 }
 
-func stateKey(buf []byte, values []int) string {
+func stateKey(buf []byte, values []int) []byte {
 	buf = buf[:0]
 	for _, v := range values {
 		buf = binary.AppendUvarint(buf, uint64(v))
 	}
-	return string(buf)
+	return buf
 }
 
-func Search(ctx context.Context, initial []int, ops []Action, satisfied func([]int) bool, maxStates int) (Result, error) {
+// Component is a self-contained set of facts and operations. Callers must
+// prove independence or supply a valid execution order in which every
+// cross-component prerequisite holds permanently when its consumer starts.
+type Component struct {
+	Initial   []int
+	Actions   []Action
+	Satisfied func([]int) bool
+}
+
+// Search adds the optimal costs and depths of disjoint components. Each
+// component starts at the previous one's endpoint, so charge it only once.
+// A failed component never exposes a partial route.
+func Search(ctx context.Context, parts []Component, maxStates int) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if maxStates == 0 {
 		maxStates = 10000
 	}
+	if len(parts) == 1 {
+		p := parts[0]
+		return search(ctx, p.Initial, p.Actions, p.Satisfied, maxStates)
+	}
+	out := Result{Status: Found, States: 1}
+	for _, part := range parts {
+		r, err := search(ctx, part.Initial, part.Actions, part.Satisfied, maxStates-out.States+1)
+		if err != nil {
+			return Result{}, err
+		}
+		out.States += r.States - 1
+		if r.Status != Found {
+			return Result{Status: r.Status, States: out.States}, nil
+		}
+		if r.Cost > math.MaxInt-out.Cost {
+			return Result{}, fmt.Errorf("plan cost overflow across components")
+		}
+		out.Cost += r.Cost
+		out.Actions = append(out.Actions, r.Actions...)
+	}
+	return out, nil
+}
+
+func search(ctx context.Context, initial []int, ops []Action, satisfied func([]int) bool, maxStates int) (Result, error) {
 	root := &node{values: initial}
 	q := frontier{root}
-	buf := make([]byte, 0, len(initial)*2)
-	visited := map[string]*node{stateKey(buf, initial): root}
+	buf := stateKey(make([]byte, 0, len(initial)*2), initial)
+	visited := map[string]*node{string(buf): root}
 	next := make([]int, len(initial))
+	sequence := 0
 	for len(q) > 0 {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
@@ -99,8 +139,9 @@ func Search(ctx context.Context, initial []int, ops []Action, satisfied func([]i
 			if !op.Apply(cur.values, next) {
 				continue
 			}
-			key := stateKey(buf, next)
-			n := visited[key]
+			// Only copy the key into a string for a newly retained state.
+			buf = stateKey(buf, next)
+			n := visited[string(buf)]
 			if n != nil && n.index < 0 {
 				continue
 			}
@@ -112,12 +153,17 @@ func Search(ctx context.Context, initial []int, ops []Action, satisfied func([]i
 				if len(visited) >= maxStates {
 					return Result{Status: Limited, States: len(visited)}, nil
 				}
-				n = &node{values: slices.Clone(next), sequence: len(visited), index: -1}
-				visited[key] = n
+				n = &node{values: slices.Clone(next), index: -1}
+				visited[string(buf)] = n
 			} else if n.cost < cost || n.cost == cost && n.depth <= depth {
 				continue
 			}
 			n.parent, n.action, n.cost, n.depth = cur, op.Name, cost, depth
+			// Order equal priorities by discovery of the current best path.
+			// An earlier, superseded path must not influence the suffix
+			// selected after a restart from a committed intermediate state.
+			sequence++
+			n.sequence = sequence
 			if n.index < 0 {
 				heap.Push(&q, n)
 			} else {

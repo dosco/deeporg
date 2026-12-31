@@ -58,7 +58,7 @@ func (s *gstate) executeGoal(ctx context.Context, g *GraphJin, m goalModel, resu
 	// Do not silently choose a different route on stale evidence. Recompute
 	// once with fresh permissions and report the exact committed prefix.
 	stale := func() (GoalExecution, error) {
-		fresh, err := s.goalModel(ctx)
+		fresh, err := s.goalModelFor(ctx, m.excluded)
 		if err != nil {
 			return result, errors.Join(ErrReviewedDataChanged, err)
 		}

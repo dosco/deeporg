@@ -21,6 +21,9 @@ type GoalRun struct {
 	// A source used only for a prerequisite has no writable receipt. Bind
 	// such a run to the original engine to prevent alias redirection.
 	Generation string `json:"generation,omitempty"`
+	// A repaired run cannot reuse a target/action already committed by
+	// any of its predecessors. Omit on original runs to preserve old proofs.
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 // ErrGoalRecovery means Core cannot prove the committed prefix. Never
@@ -154,11 +157,15 @@ func (g *GraphJin) PrepareGoalRun(ctx context.Context, query string, vars json.R
 	if m.plan.Fingerprint != approved || len(m.choices) == 0 || g.Load() != s.gj {
 		return GoalRun{}, ErrReviewedDataChanged
 	}
+	return s.reserveGoalRun(ctx, g, m, id)
+}
+
+func (s *gstate) reserveGoalRun(ctx context.Context, g *GraphJin, m goalModel, id string) (GoalRun, error) {
 	request, err := s.goalRunRequest(ctx)
 	if err != nil {
 		return GoalRun{}, err
 	}
-	r := GoalRun{ID: id, Fingerprint: approved, Steps: m.plan.Steps, Request: request}
+	r := GoalRun{ID: id, Fingerprint: m.plan.Fingerprint, Steps: m.plan.Steps, Request: request, Excluded: m.excluded}
 	for _, row := range m.rows {
 		if !slices.ContainsFunc(r.Steps, func(step GoalStep) bool { return step.Source == row.db.name }) {
 			r.Generation = m.choices[0].action.generation
@@ -226,61 +233,92 @@ func (g *GraphJin) InspectGoalRun(ctx context.Context, query string, vars json.R
 
 func (g *GraphJin) recoverGoal(ctx context.Context, query string, vars json.RawMessage, rc *RequestConfig, run GoalRun, apply bool) (GoalExecution, error) {
 	result := GoalExecution{Completed: []GoalStep{}}
-	n := len(run.Steps)
-	if run.ID == "" || run.Fingerprint == "" || n == 0 || n > maxGoalSteps || len(run.States) != n+1 || len(run.Actions) != n || ctx.Value(operationJournalKey{}) != nil {
-		return result, ErrGoalRecovery
-	}
 	s, ctx, cancel, err := g.goalRequest(ctx, query, vars, rc)
 	if err != nil {
 		return result, errors.Join(ErrGoalRecovery, err)
 	}
 	defer cancel()
 	ctx = WithoutDataCache(ctx)
-	m, err := s.goalModel(ctx)
-	if err != nil {
-		return result, errors.Join(ErrGoalRecovery, err)
-	}
-	request, err := s.goalRunRequest(ctx)
-	if err != nil {
-		return result, errors.Join(ErrGoalRecovery, err)
-	}
-	if request == "" || request != run.Request || g.Load() != s.gj {
-		return result, errors.Join(ErrGoalRecovery, ErrReviewedDataChanged)
-	}
-	markers, digest, err := run.markers(ctx, s, false)
-	if err != nil {
-		return result, errors.Join(ErrGoalRecovery, err)
-	}
-	prefix, err := run.progress(ctx, markers, digest)
+	p, err := s.reconcileGoal(ctx, g, run)
 	if err != nil {
 		return result, err
 	}
-	result.Completed = slices.Clone(run.Steps[:prefix])
-	// Never substitute a newly cheaper route or accept a coincidental
-	// postcondition as a receipt. Even unchanged values require evidence.
-	if run.Generation != "" && run.Generation != s.gj.actions[run.Steps[0].Action].generation ||
-		goalStateDigest(m.rows) != run.States[prefix] || len(m.choices) != n-prefix {
-		result.Replan = &m.plan
+	result.Completed = slices.Clone(run.Steps[:p.prefix])
+	if p.reason != "" {
+		result.Replan = &p.model.plan
 		return result, ErrReviewedDataChanged
 	}
-	for i, a := range m.choices {
-		if goalActionDigest(a, m.plan.Steps[i]) != run.Actions[prefix+i] {
-			result.Replan = &m.plan
-			return result, ErrReviewedDataChanged
-		}
-	}
-	if !apply && prefix < n {
+	if !apply && p.prefix < len(run.Steps) {
 		return result, nil
 	}
-	return s.executeGoal(ctx, g, m, result, func(c context.Context, tx *sql.Tx, i int) error {
-		marker := markers[run.Steps[i].Source]
-		next := goalDigest(digest, marker.id, i+1)
+	return s.executeGoal(ctx, g, p.model, result, func(c context.Context, tx *sql.Tx, i int) error {
+		marker := p.markers[run.Steps[i].Source]
+		next := goalDigest(p.digest, marker.id, i+1)
 		if err := marker.store.Advance(c, tx, marker.id, marker.proof, next); err != nil {
 			return errors.Join(ErrGoalRecovery, err)
 		}
 		marker.proof = next
 		return nil
 	})
+}
+
+type goalProgress struct {
+	model          goalModel
+	markers        map[string]*goalMarker
+	digest, reason string
+	prefix         int
+}
+
+// Both recovery and repair require an authorized, contiguous receipt chain.
+// A coincidental postcondition is never evidence of a committed step.
+func (s *gstate) reconcileGoal(ctx context.Context, g *GraphJin, run GoalRun) (goalProgress, error) {
+	var p goalProgress
+	n := len(run.Steps)
+	if run.ID == "" || run.Fingerprint == "" || n == 0 || n > maxGoalSteps || len(run.States) != n+1 || len(run.Actions) != n || ctx.Value(operationJournalKey{}) != nil {
+		return p, ErrGoalRecovery
+	}
+	m, err := s.goalModelFor(ctx, run.Excluded)
+	if err != nil {
+		return p, errors.Join(ErrGoalRecovery, err)
+	}
+	request, err := s.goalRunRequest(ctx)
+	if err != nil {
+		return p, errors.Join(ErrGoalRecovery, err)
+	}
+	if request == "" || request != run.Request || g.Load() != s.gj {
+		return p, errors.Join(ErrGoalRecovery, ErrReviewedDataChanged)
+	}
+	p.markers, p.digest, err = run.markers(ctx, s, false)
+	if err != nil {
+		return p, errors.Join(ErrGoalRecovery, err)
+	}
+	p.prefix, err = run.progress(ctx, p.markers, p.digest)
+	if err != nil {
+		return p, err
+	}
+	if err := ctx.Err(); err != nil {
+		return goalProgress{}, errors.Join(ErrGoalRecovery, err)
+	}
+	if g.Load() != s.gj || !SourceAccessStillCurrent(ctx) {
+		return goalProgress{}, errors.Join(ErrGoalRecovery, ErrReviewedDataChanged)
+	}
+	p.model = m
+	switch {
+	case run.Generation != "" && run.Generation != s.gj.actions[run.Steps[0].Action].generation:
+		p.reason = "prerequisite_reloaded"
+	case goalStateDigest(m.rows) != run.States[p.prefix]:
+		p.reason = "state_changed"
+	case len(m.choices) != n-p.prefix:
+		p.reason = "route_changed"
+	default:
+		for i, a := range m.choices {
+			if goalActionDigest(a, m.plan.Steps[i]) != run.Actions[p.prefix+i] {
+				p.reason = "route_changed"
+				break
+			}
+		}
+	}
+	return p, nil
 }
 
 func (r GoalRun) progress(ctx context.Context, markers map[string]*goalMarker, digest string) (int, error) {

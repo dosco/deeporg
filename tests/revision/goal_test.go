@@ -106,20 +106,24 @@ func TestGoalSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	interrupted, stop := context.WithCancel(ctx)
-	defer stop()
-	calls := 0
-	interrupted = core.WithGoalTransactionScope(interrupted, func(c context.Context, _ *sql.DB, _ *sql.Tx) context.Context {
-		calls++
-		if calls == 2 {
-			stop()
+	interrupt := func(run core.GoalRun) {
+		t.Helper()
+		interrupted, stop := context.WithCancel(ctx)
+		defer stop()
+		calls := 0
+		interrupted = core.WithGoalTransactionScope(interrupted, func(c context.Context, _ *sql.DB, _ *sql.Tx) context.Context {
+			calls++
+			if calls == 2 {
+				stop()
+			}
+			return c
+		})
+		partial, err := g.ResumeGoal(interrupted, doc.String(), vars, nil, run)
+		if err == nil || len(partial.Completed) != 1 || partial.Verified {
+			t.Fatalf("interrupted %+v: %v", partial, err)
 		}
-		return c
-	})
-	partial, err := g.ResumeGoal(interrupted, doc.String(), vars, nil, run)
-	if err == nil || len(partial.Completed) != 1 || partial.Verified {
-		t.Fatalf("interrupted %+v: %v", partial, err)
 	}
+	interrupt(run)
 	observed, err := g.InspectGoalRun(ctx, doc.String(), vars, nil, run)
 	if err != nil || len(observed.Completed) != 1 || observed.Verified {
 		t.Fatalf("inspect %+v: %v", observed, err)
@@ -129,6 +133,41 @@ func TestGoalSQL(t *testing.T) {
 		if err != nil || len(resumed.Completed) != 3 || !resumed.Verified {
 			t.Fatalf("resume %d %+v: %v", i, resumed, err)
 		}
+	}
+
+	// In a separate run someone completes the second step independently.
+	// Only signing remains. It needs a fresh decision bound to this prefix.
+	if _, err := db.Exec("UPDATE " + name + " SET phase='open', note='todo' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := g.PrepareGoalRun(ctx, doc.String(), vars, nil, p.Fingerprint, "stale-"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupt(stale)
+	if _, err := db.Exec("UPDATE " + name + " SET phase='complete' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	repair, err := g.PlanGoalRepair(ctx, doc.String(), vars, nil, stale)
+	if err != nil || repair.Status != "review" || len(repair.Completed) != 1 || repair.Plan == nil ||
+		len(repair.Plan.Steps) != 1 || repair.Plan.Steps[0].Action != "signJob" || len(repair.Removed) != 1 || repair.Removed[0] != 2 {
+		t.Fatalf("repair %+v: %v", repair, err)
+	}
+	revised, err := g.PrepareGoalRepair(ctx, doc.String(), vars, nil, stale, repair.Plan.Fingerprint, "repair-"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE note='todo'").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("premature write %d %v", count, err)
+	}
+	for range 2 {
+		got, err := g.ResumeGoal(ctx, doc.String(), vars, nil, revised)
+		if err != nil || !got.Verified || len(got.Completed) != 1 {
+			t.Fatalf("repaired %+v %v", got, err)
+		}
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE (id=1 AND phase='complete' AND note='done') OR (id=2 AND phase='open' AND note='todo')").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("stored repair %d %v", count, err)
 	}
 	if kind == "mysql" || kind == "mariadb" {
 		if _, err := db.Exec("UPDATE " + name + " SET phase='open', note='todo' WHERE id=1"); err != nil {
