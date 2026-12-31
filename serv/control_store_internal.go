@@ -13,6 +13,7 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/ddl"
 	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storeschema"
 	lru "github.com/hashicorp/golang-lru/v2"
 )
 
@@ -206,7 +207,12 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 	if db, kind, _, ok := s.artifactDB(); ok {
 		directory := workspaceDirectory{db: db, dbType: kind, schema: cfg.Schema}
 		// The retired query dependency index can still exist in upgraded stores.
-		for _, private := range []string{storedCompilerRulesTable, storedSourcesTable, ddl.HistoryTable, "query_dependencies", "installation_config_revisions"} {
+		candidates := []string{storedCompilerRulesTable, storedSourcesTable, ddl.HistoryTable, "query_dependencies", "installation_config_revisions"}
+		if !s.watchesEnabled() {
+			// Disabling watches must not expose private definitions left on disk.
+			candidates = append(candidates, "watches", "watch_events", "metric_definitions")
+		}
+		for _, private := range candidates {
 			if _, err := storeColumns(context.Background(), db, directory.table(private)); err == nil {
 				privateTables = append(privateTables, private)
 			}
@@ -222,12 +228,35 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 	if prefix == "" {
 		prefix = "_graphjin"
 	}
-	for _, table := range s.storeTableNames() {
-		if dbType == "postgres" || dbType == "" {
-			add(table, cfg.Schema)
-		} else {
-			add(prefix+"_"+table, "")
+	// A staged reload can resolve the managed installation database twice.
+	// Replace the generated policy with the final binding on the second pass.
+	policy := func(t core.Table) {
+		for i, existing := range coreConf.Tables {
+			if existing.Generated && existing.Name == t.Name && existing.Schema == t.Schema {
+				coreConf.Tables[i] = t
+				return
+			}
 		}
+		coreConf.Tables = append(coreConf.Tables, t)
+	}
+	for _, table := range s.storeTableNames() {
+		name, schema := table, cfg.Schema
+		if dbType != "postgres" && dbType != "" {
+			name, schema = prefix+"_"+table, ""
+		}
+		add(name, schema)
+		t := core.Table{Name: name, Schema: schema, Database: dbName, Generated: true}
+		switch table {
+		case "documents":
+			t.SoftDelete = &core.SoftDeletePolicy{Column: "archived"}
+		case "runs":
+			t.Computed = map[string]string{"total_tokens": "{add: [tokens_in, tokens_out]}"}
+		case "metric_definitions":
+			t.Revision = &core.RevisionPolicy{Column: "revision", HistoryColumns: storeschema.MetricDefinitionFields}
+		default:
+			continue
+		}
+		policy(t)
 	}
 }
 

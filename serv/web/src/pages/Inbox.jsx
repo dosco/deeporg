@@ -14,7 +14,7 @@ import { openAccount } from "../services/accounts";
 import { fetchApproval } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import {
-  notificationQuery,
+  useInboxNotifications,
   markAllNotificationsSeen,
   markNotificationSeen,
   notificationCountKey,
@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 
 // Inbox lists what GraphJin needs you to know about: changes waiting for your
 // approval, answers routines posted, runs that stopped. New ones arrive live
-// (the console stream refreshes this list).
+// through a scoped list stream while this page is open.
 const Inbox = () => {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const { bootstrap } = useConsole();
@@ -45,7 +45,7 @@ const Inbox = () => {
   const reportID = params.get("report");
   const reportAccount = params.get("report-account");
   const reportAccessible = !unified || noticeAccounts?.some((account) => account.id === reportAccount);
-  const query = useQuery(notificationQuery(bootstrap, identityKey, showNotices, true));
+  const query = useInboxNotifications(bootstrap, identityKey, showNotices);
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: notificationsKey }),
     queryClient.invalidateQueries({ queryKey: notificationCountKey }),

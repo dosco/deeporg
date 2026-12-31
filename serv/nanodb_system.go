@@ -559,6 +559,7 @@ func watchNanoColumns() []core.NanoColumn {
 		{Name: "metric", Type: "json"},
 		{Name: "metric_state", Type: "json"},
 		{Name: "edit_revision", Type: "text"},
+		{Name: "definition_revision", Type: "text"},
 		{Name: "routine_thread_id", Type: "text"},
 		{Name: "flow_review_json", Type: "json"},
 		{Name: "action_review_json", Type: "json"},

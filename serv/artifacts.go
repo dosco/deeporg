@@ -580,6 +580,9 @@ func artifactTableName(dbType, schema, table string) string {
 	if dbType == "postgres" || dbType == "" {
 		return quotePGIdent(schema) + "." + quotePGIdent(table)
 	}
+	if base, ok := strings.CutPrefix(table, "_gj_revision_"); ok {
+		return quoteStoreIdent(dbType, "_gj_revision_"+schema+"_"+base)
+	}
 	return quoteStoreIdent(dbType, schema+"_"+table)
 }
 

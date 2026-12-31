@@ -43,9 +43,9 @@ export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
   const [error, setError] = useState("");
   const pending = useRef(null);
   useEffect(() => () => pending.current?.abort(), []);
-  function prepare(event) {
+  async function prepare(event) {
     event.preventDefault();
-    if (busy || disabled || review) return;
+    if (busy || pending.current || disabled || review) return;
     setError("");
     const values = {};
     for (const f of fields) {
@@ -59,7 +59,30 @@ export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
     }
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const request_id = Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
-    setReview({ revision:doc.revision, submission:{ block: block.id, request_id, values } });
+    const submission = { block: block.id, request_id, values };
+    if (operation === "update") {
+      const controller = new AbortController();
+      pending.current = controller;
+      setBusy(true);
+      try {
+        const access = await requestDocument({ action:"form_access", id:doc.id, revision:doc.revision, submission }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!access.allowed) {
+          const blocked = fields.filter(f => f.column !== key && f.column in values && !access.editable?.includes(f.column));
+          setError(access.revision_required ? "This row requires a revision check that this form cannot provide." :
+            access.editable?.length && blocked.length ? "You cannot edit " + blocked.map(f => f.label).join(", ") + " on this row." :
+            "This row is unavailable or you cannot change it.");
+          return;
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e.message);
+        return;
+      } finally {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
+    setReview({ revision:doc.revision, submission });
   }
   async function send() {
     if (!review || disabled || pending.current) return;
@@ -88,10 +111,10 @@ export function DocumentAction({ block, doc, disabled, onFailure, onApplied }) {
     <p className="break-words text-sm font-medium">{operation === "update" ? "Update one row in " : "Insert one row into "}
       <code>{table}</code>{key && <> by <code>{key}</code></>} · Revision {review?.revision ?? doc.revision}</p>
     {!review ? <form onSubmit={prepare}>
-      <fieldset className="grid gap-3 sm:grid-cols-2" disabled={disabled}>
+      <fieldset className="grid gap-3 sm:grid-cols-2" disabled={disabled || busy}>
         {fields.map(f => <FormField key={f.column} field={f} value={draft[f.column]}
           change={v => setDraft(prev => ({ ...prev, [f.column]:v }))} />)}
-        {!disabled && <Button className="w-fit sm:col-span-2" size="sm" type="submit">Review changes</Button>}
+        {!disabled && <Button className="w-fit sm:col-span-2" size="sm" type="submit">{busy ? "Checking access…" : "Review changes"}</Button>}
       </fieldset>
     </form> : <>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

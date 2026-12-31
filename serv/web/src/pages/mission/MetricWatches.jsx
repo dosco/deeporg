@@ -9,7 +9,7 @@ import { Link } from "@/app/router";
 import { Plus, Radar, TrendingDown, TrendingUp } from "@/components/icons";
 
 import { listProfiles } from "../../services/agent";
-import { deleteWatch, loadMetricWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../../services/mission";
+import { deleteWatch, loadMetricWatch, metricWatchHistory, undoMetricWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../../services/mission";
 import { parseJSON, relativeTime } from "../../services/graphql";
 import { DataErrorState } from "../../components/ui";
 import { Badge } from "@/components/ui/badge";
@@ -311,7 +311,7 @@ export function MetricWatchGrid({ reviews, watches, identityKey }) {
         ))}
         <NewWatchCard onNew={() => setEditing({})} />
       </div>
-      <MetricWatchEditor watch={editing} profiles={profiles} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />
+      <MetricWatchEditor key={JSON.stringify([identityKey, editing?.id])} watch={editing} profiles={profiles} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />
     </div>
   );
 }
@@ -365,6 +365,7 @@ function formFromWatch(watch) {
   return {
     id: watch.id,
     editRevision: watch.edit_revision,
+    mergeFrom: watch.definition_revision,
     name: watch.name,
     query: watch.query || "",
     path: metric.path || "",
@@ -379,10 +380,53 @@ function formFromWatch(watch) {
   };
 }
 
+function MetricHistory({ form, onSaved, dirty }) {
+  const [open, setOpen] = React.useState(false);
+  const [confirm, setConfirm] = React.useState(false);
+  const history = useMutation({ mutationFn: () => metricWatchHistory(form.id) });
+  const undo = useMutation({ mutationFn: () => undoMetricWatch(form.id, history.data), onSuccess: onSaved });
+  const current = history.data?.edit_revision === form.editRevision;
+  return <section className="mt-3 grid min-w-0 gap-2 text-sm">
+    <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-expanded={open}
+      onClick={() => { if (!open) history.mutate(); setOpen(!open); setConfirm(false); }}>Edit history</Button>
+    {open && <>
+      {history.isPending && <span role="status">Loading changes…</span>}
+      {history.error && <DataErrorState error={history.error} queryMessage="Couldn't load history." />}
+      {history.data?.edits?.length === 0 && <p>No recorded edits yet.</p>}
+      {history.data?.edits?.map((edit, i) => <details key={i} className="min-w-0 border-b py-2">
+        <summary className="cursor-pointer">{edit.fields.map(f => f.replace("_text", "")).join(", ")} · {new Date(edit.at).toLocaleString()}</summary>
+        {edit.fields.map(f => <div key={f} className="my-2 min-w-0">
+          <strong>{f.replace("_text", "")}</strong>
+          {f in edit.before ? <><pre className="whitespace-pre-wrap break-all text-muted-foreground">Before · {edit.before[f]}</pre>
+            <pre className="whitespace-pre-wrap break-all">After · {edit.after[f]}</pre></> : <p>Private values hidden.</p>}
+        </div>)}
+      </details>)}
+      {history.data?.can_undo && (!current || dirty ?
+        <p>{dirty ? "Save or discard your draft before undoing an edit." : "Reopen this watch to review its latest edit."}</p> :
+        <div className="flex flex-wrap items-center gap-2">
+          {confirm && <p>Restore the previous definition as a new edit?</p>}
+          <Button size="sm" type="button" variant="outline" disabled={undo.isPending}
+            onClick={() => confirm ? undo.mutate() : setConfirm(true)}>{confirm ? "Restore previous definition" : "Undo latest edit"}</Button>
+          {confirm && <Button size="sm" type="button" variant="ghost" onClick={() => setConfirm(false)}>Keep current</Button>}
+        </div>)}
+      {undo.error && <DataErrorState error={undo.error} queryMessage="Couldn't undo this edit. Reopen the watch and try again." />}
+    </>}
+  </section>;
+}
+
 function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
   const [form, setForm] = React.useState(blankForm);
+  const [base, setBase] = React.useState(blankForm);
+  const different = (...keys) => keys.some(k => String(form[k]) !== String(base[k]));
+  const changed = [
+    different("query") && "query",
+    different("cron", "timezone") && "schedule",
+    different("op", "path", "threshold", "key", "value") && "metric",
+    different("prompt", "profile") && "delivery_json",
+  ].filter(Boolean);
   const [preview, setPreview] = React.useState(null);
   React.useEffect(() => {
+    setBase(formFromWatch(watch));
     setForm(formFromWatch(watch));
     setPreview(null);
   }, [watch]);
@@ -403,6 +447,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
       return saveMetricWatch({
         id: form.id,
         editRevision: form.editRevision,
+        mergeFrom: form.mergeFrom, changed,
         name: form.name.trim(),
         query: form.query.trim(),
         schedule: { cron: form.cron.trim(), timezone: form.timezone.trim() || "UTC" },
@@ -416,6 +461,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
   const reload = useMutation({
     mutationFn: () => loadMetricWatch(form.id),
     onSuccess: (latest) => {
+      setBase(formFromWatch(latest));
       setForm(formFromWatch(latest));
       setPreview(null);
       save.reset();
@@ -423,7 +469,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
   });
   const conflict = save.error?.errors?.some(error => error.extensions?.code === "PRECONDITION_FAILED");
   const candidates = preview ? numericPaths(preview) : [];
-  const canSave = !conflict && (!form.id || form.editRevision) && form.name.trim() && form.query.trim() && form.path.trim() && (form.op === "changed" || String(form.threshold).trim() !== "");
+  const canSave = !conflict && (!form.id || changed.length > 0) && (!form.id || form.editRevision) && form.name.trim() && form.query.trim() && form.path.trim() && (form.op === "changed" || String(form.threshold).trim() !== "");
   const cadencePreset = CADENCES.some((c) => c.cron === form.cron) ? form.cron : "custom";
 
   return (
@@ -435,6 +481,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
             Runs a query on a schedule and fires when the number crosses the line.
           </SheetDescription>
         </SheetHeader>
+        {form.id && <MetricHistory key={form.editRevision} form={form} onSaved={onSaved} dirty={changed.length > 0} />}
         <form
           className="mt-5 grid gap-4"
           onSubmit={(event) => {

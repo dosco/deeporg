@@ -29,6 +29,7 @@ function mount(handle, initial=view()) {
     calls.push(body);
     const output = await handle(body,url,opts);
     if (output) return output;
+    if (body.action==="form_access") return Response.json({allowed:true});
     return Response.json(body.action==="history" ? {head:initial.head} : initial);
   }));
   render(<DocumentSheet target={target} onClose={vi.fn()} writable/>);
@@ -47,11 +48,11 @@ it("reviews typed values locally and proposes once before the owner decides", as
   expect(screen.queryByText("Send order")).toBeNull();
   await user.clear(id);await user.type(id,"12");
   await user.click(screen.getByText("Review changes"));
-  expect(calls).toHaveLength(2);
-  const button=screen.getByText("Send order");
+  const button=await screen.findByText("Send order");
+  expect(calls[2].action).toBe("form_access");
   await user.click(button);
   const approve=await screen.findByText("Approve");
-  expect(calls[2]).toEqual({...target,action:"submit",submission:{block:"route",request_id:expect.stringMatching(/^[0-9a-f]{32}$/),values:{id:12,status:"closed",external:false}}});
+  expect(calls[3]).toEqual({...target,action:"submit",submission:{block:"route",request_id:expect.stringMatching(/^[0-9a-f]{32}$/),values:{id:12,status:"closed",external:false}}});
   expect(calls.some(c=>c.decision)).toBe(false);
   await user.click(approve);
   expect(await screen.findByText("Approved and applied.")).toBeInTheDocument();
@@ -67,7 +68,16 @@ it("retries a lost response with the same request id and clears protected state 
   await screen.findByText("Unavailable");
   await user.click(screen.getByText("Send order"));
   await waitFor(()=>expect(screen.queryByText("Route order")).toBeNull());
-  expect(calls[2]).toEqual(calls[3]);
+  expect(calls[3]).toEqual(calls[4]);
+});
+it("keeps a blocked field out of submission when Core denies the row edit", async () => {
+  const user=userEvent.setup();
+  const calls=mount(body=>body.action==="form_access" ? Response.json({allowed:false,editable:["external"]}) : null);
+  await user.type(await screen.findByLabelText("Order number"),"32");
+  await user.click(screen.getByText("Review changes"));
+  await screen.findByText(/cannot edit State/);
+  expect(screen.queryByText("Send order")).toBeNull();
+  expect(calls.some(c=>c.action==="submit")).toBe(false);
 });
 it("disables older revision actions", async () => {
   const calls=mount(()=>null,{...view(),head:4});
@@ -123,5 +133,5 @@ it("checks an unconfirmed write using the same request ID", async () => {
   expect(screen.queryByText("New submission")).toBeNull();
   await user.click(check);
   expect(await screen.findByText("Change applied.")).toBeInTheDocument();
-  expect(calls[3]).toEqual(calls[2]);
+  expect(calls[4]).toEqual(calls[3]);
 });

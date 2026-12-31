@@ -394,24 +394,28 @@ var DocumentShares = struct {
 
 var Documents = struct {
 	gql.Table
-	ID            gql.Column[string]
-	AccountID     gql.Column[string]
-	OwnerID       gql.Column[string]
-	ScopeKey      gql.Column[string]
-	AccessVersion gql.Column[string]
-	Revision      gql.Column[int64]
-	CreatedAt     gql.Column[string]
-	UpdatedAt     gql.Column[string]
+	ID              gql.Column[string]
+	Archived        gql.Column[bool]
+	ScheduleVersion gql.Column[string]
+	AccountID       gql.Column[string]
+	OwnerID         gql.Column[string]
+	ScopeKey        gql.Column[string]
+	AccessVersion   gql.Column[string]
+	Revision        gql.Column[int64]
+	CreatedAt       gql.Column[string]
+	UpdatedAt       gql.Column[string]
 }{
-	Table:         gql.Table{Name: "documents"},
-	ID:            "id",
-	AccountID:     "account_id",
-	OwnerID:       "owner_id",
-	ScopeKey:      "scope_key",
-	AccessVersion: "access_version",
-	Revision:      "revision",
-	CreatedAt:     "created_at",
-	UpdatedAt:     "updated_at",
+	Table:           gql.Table{Name: "documents"},
+	ID:              "id",
+	Archived:        "archived",
+	ScheduleVersion: "schedule_version",
+	AccountID:       "account_id",
+	OwnerID:         "owner_id",
+	ScopeKey:        "scope_key",
+	AccessVersion:   "access_version",
+	Revision:        "revision",
+	CreatedAt:       "created_at",
+	UpdatedAt:       "updated_at",
 }
 
 var GjCapabilities = struct {
@@ -690,6 +694,44 @@ var GjRelationships = struct {
 	Source:           "source",
 }
 
+var GjRevisionMetricDefinitions = struct {
+	gql.Table
+	GjChange    gql.Column[string]
+	GjPhase     gql.Column[string]
+	GjPrevious  gql.Column[string]
+	GjUndo      gql.Column[string]
+	GjActor     gql.Column[string]
+	GjRole      gql.Column[string]
+	GjScope     gql.Column[string]
+	GjShape     gql.Column[string]
+	GjAt        gql.Column[string]
+	ID          gql.Column[string]
+	Description gql.Column[string]
+	QueryText   gql.Column[string]
+	Variables   gql.Column[string]
+	Metric      gql.Column[string]
+	Schedule    gql.Column[string]
+	Delivery    gql.Column[string]
+}{
+	Table:       gql.Table{Name: "_gj_revision_metric_definitions"},
+	GjChange:    "gj_change",
+	GjPhase:     "gj_phase",
+	GjPrevious:  "gj_previous",
+	GjUndo:      "gj_undo",
+	GjActor:     "gj_actor",
+	GjRole:      "gj_role",
+	GjScope:     "gj_scope",
+	GjShape:     "gj_shape",
+	GjAt:        "gj_at",
+	ID:          "id",
+	Description: "description",
+	QueryText:   "query_text",
+	Variables:   "variables",
+	Metric:      "metric",
+	Schedule:    "schedule",
+	Delivery:    "delivery",
+}
+
 var GjTables = struct {
 	gql.Table
 	ID               gql.Column[string]
@@ -868,6 +910,30 @@ var MetricContributions = struct {
 	Term:        "term",
 	Initials:    "initials",
 	Calculation: "calculation",
+}
+
+var MetricDefinitions = struct {
+	gql.Table
+	ID          gql.Column[string]
+	WatchID     gql.Column[string]
+	Revision    gql.Column[string]
+	Description gql.Column[string]
+	QueryText   gql.Column[string]
+	Variables   gql.Column[string]
+	Metric      gql.Column[string]
+	Schedule    gql.Column[string]
+	Delivery    gql.Column[string]
+}{
+	Table:       gql.Table{Name: "metric_definitions"},
+	ID:          "id",
+	WatchID:     "watch_id",
+	Revision:    "revision",
+	Description: "description",
+	QueryText:   "query_text",
+	Variables:   "variables",
+	Metric:      "metric",
+	Schedule:    "schedule",
+	Delivery:    "delivery",
 }
 
 var MetricPublications = struct {
@@ -1212,76 +1278,80 @@ var WatchEvents = struct {
 
 var Watches = struct {
 	gql.Table
-	ID              gql.Column[string]
-	Name            gql.Column[string]
-	TaskID          gql.Column[string]
-	Description     gql.Column[string]
-	Query           gql.Column[string]
-	SavedQueryName  gql.Column[string]
-	VariablesJSON   gql.Column[any]
-	ConditionJs     gql.Column[string]
-	DeliveryJSON    gql.Column[any]
-	EnrichJSON      gql.Column[any]
-	AbsenceJSON     gql.Column[any]
-	ScheduleCron    gql.Column[string]
-	ScheduleTz      gql.Column[string]
-	NextFireAt      gql.Column[string]
-	MetricJSON      gql.Column[any]
-	MetricStateJSON gql.Column[any]
-	EvidenceJSON    gql.Column[any]
-	Lifecycle       gql.Column[string]
-	LeaseExpiresAt  gql.Column[string]
-	LeaseOwnerID    gql.Column[string]
-	Status          gql.Column[string]
-	Approval        gql.Column[string]
-	Enabled         gql.Column[bool]
-	AccountID       gql.Column[string]
-	OwnerID         gql.Column[string]
-	OwnerRole       gql.Column[string]
-	LastDataHash    gql.Column[string]
-	LastCursorJSON  gql.Column[any]
-	LastFiredAt     gql.Column[string]
-	LastError       gql.Column[string]
-	FailureCount    gql.Column[int64]
-	CreatedAt       gql.Column[string]
-	UpdatedAt       gql.Column[string]
-	EditRevision    gql.Column[string]
+	ID                 gql.Column[string]
+	Name               gql.Column[string]
+	TaskID             gql.Column[string]
+	Description        gql.Column[string]
+	Query              gql.Column[string]
+	SavedQueryName     gql.Column[string]
+	VariablesJSON      gql.Column[any]
+	ConditionJs        gql.Column[string]
+	DeliveryJSON       gql.Column[any]
+	EnrichJSON         gql.Column[any]
+	AbsenceJSON        gql.Column[any]
+	ScheduleCron       gql.Column[string]
+	ScheduleTz         gql.Column[string]
+	NextFireAt         gql.Column[string]
+	MetricJSON         gql.Column[any]
+	MetricStateJSON    gql.Column[any]
+	EvidenceJSON       gql.Column[any]
+	Lifecycle          gql.Column[string]
+	LeaseExpiresAt     gql.Column[string]
+	LeaseOwnerID       gql.Column[string]
+	Status             gql.Column[string]
+	Approval           gql.Column[string]
+	Enabled            gql.Column[bool]
+	AccountID          gql.Column[string]
+	OwnerID            gql.Column[string]
+	OwnerRole          gql.Column[string]
+	LastDataHash       gql.Column[string]
+	LastCursorJSON     gql.Column[any]
+	LastFiredAt        gql.Column[string]
+	LastError          gql.Column[string]
+	FailureCount       gql.Column[int64]
+	CreatedAt          gql.Column[string]
+	UpdatedAt          gql.Column[string]
+	EditRevision       gql.Column[string]
+	DefinitionID       gql.Column[string]
+	DefinitionRevision gql.Column[string]
 }{
-	Table:           gql.Table{Name: "watches"},
-	ID:              "id",
-	Name:            "name",
-	TaskID:          "task_id",
-	Description:     "description",
-	Query:           "query",
-	SavedQueryName:  "saved_query_name",
-	VariablesJSON:   "variables_json",
-	ConditionJs:     "condition_js",
-	DeliveryJSON:    "delivery_json",
-	EnrichJSON:      "enrich_json",
-	AbsenceJSON:     "absence_json",
-	ScheduleCron:    "schedule_cron",
-	ScheduleTz:      "schedule_tz",
-	NextFireAt:      "next_fire_at",
-	MetricJSON:      "metric_json",
-	MetricStateJSON: "metric_state_json",
-	EvidenceJSON:    "evidence_json",
-	Lifecycle:       "lifecycle",
-	LeaseExpiresAt:  "lease_expires_at",
-	LeaseOwnerID:    "lease_owner_id",
-	Status:          "status",
-	Approval:        "approval",
-	Enabled:         "enabled",
-	AccountID:       "account_id",
-	OwnerID:         "owner_id",
-	OwnerRole:       "owner_role",
-	LastDataHash:    "last_data_hash",
-	LastCursorJSON:  "last_cursor_json",
-	LastFiredAt:     "last_fired_at",
-	LastError:       "last_error",
-	FailureCount:    "failure_count",
-	CreatedAt:       "created_at",
-	UpdatedAt:       "updated_at",
-	EditRevision:    "edit_revision",
+	Table:              gql.Table{Name: "watches"},
+	ID:                 "id",
+	Name:               "name",
+	TaskID:             "task_id",
+	Description:        "description",
+	Query:              "query",
+	SavedQueryName:     "saved_query_name",
+	VariablesJSON:      "variables_json",
+	ConditionJs:        "condition_js",
+	DeliveryJSON:       "delivery_json",
+	EnrichJSON:         "enrich_json",
+	AbsenceJSON:        "absence_json",
+	ScheduleCron:       "schedule_cron",
+	ScheduleTz:         "schedule_tz",
+	NextFireAt:         "next_fire_at",
+	MetricJSON:         "metric_json",
+	MetricStateJSON:    "metric_state_json",
+	EvidenceJSON:       "evidence_json",
+	Lifecycle:          "lifecycle",
+	LeaseExpiresAt:     "lease_expires_at",
+	LeaseOwnerID:       "lease_owner_id",
+	Status:             "status",
+	Approval:           "approval",
+	Enabled:            "enabled",
+	AccountID:          "account_id",
+	OwnerID:            "owner_id",
+	OwnerRole:          "owner_role",
+	LastDataHash:       "last_data_hash",
+	LastCursorJSON:     "last_cursor_json",
+	LastFiredAt:        "last_fired_at",
+	LastError:          "last_error",
+	FailureCount:       "failure_count",
+	CreatedAt:          "created_at",
+	UpdatedAt:          "updated_at",
+	EditRevision:       "edit_revision",
+	DefinitionID:       "definition_id",
+	DefinitionRevision: "definition_revision",
 }
 
 var WorkMetrics = struct {

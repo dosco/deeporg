@@ -7,6 +7,8 @@ import "github.com/dosco/graphjin/core/v4/ddl"
 var documents = []ddl.TableBuilder{
 	ddl.Table("documents").
 		Column("id", textID).
+		Column("archived", ddl.Boolean().NotNull().SQLiteInteger().Default(false)).
+		Column("schedule_version", emptyText191).
 		Column("account_id", emptyText191).
 		Column("owner_id", emptyText191).
 		Column("scope_key", emptyText191).

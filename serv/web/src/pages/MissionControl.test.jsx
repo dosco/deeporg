@@ -104,3 +104,30 @@ it("keeps a stale metric watch draft until the editor explicitly loads the lates
   await user.click(screen.getByRole("button", { name: "Save watch" }));
   await waitFor(() => expect(requests[1]).toMatchObject({ edit_revision: latest.edit_revision, metric: { threshold: 25 } }));
 });
+
+it("confirms undo against the reviewed watch and definition revisions", async () => {
+  const watch = { id:"w1", name:"Backlog", edit_revision:"open", definition_revision:"rev2",
+    query:"query { orders { count_id } }", schedule:{cron:"*/5 * * * *",timezone:"UTC"},
+    metric:{path:"orders.0.count_id",op:"gt",threshold:10} };
+  fetchMissionWatches.mockReset().mockResolvedValue({ watches:[watch], events:[] });
+  const writes = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+    if (url === "/api/v1/watches/w1/history") return Response.json({
+      ...watch, can_undo:true, edits:[{at:"2026-01-01",fields:["metric","variables"],before:{metric:"5"},after:{metric:"10"}}],
+    });
+    const { variables } = JSON.parse(options.body);
+    writes.push(variables.input);
+    return Response.json({data:{gj_watch:{...watch,edit_revision:"done"}}});
+  }));
+  renderTasks({identity:{role:"user",authenticated:true,session:true}}, "watches");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", {name:"Backlog"}));
+  await user.click(screen.getByRole("button", {name:"Edit history"}));
+  await user.click(await screen.findByText(/metric, variables/));
+  expect(screen.getByText("Before · 5")).toBeVisible();
+  expect(screen.getByText("Private values hidden.")).toBeVisible();
+  await user.click(screen.getByRole("button", {name:"Undo latest edit"}));
+  expect(writes).toEqual([]);
+  await user.click(screen.getByRole("button", {name:"Restore previous definition"}));
+  await waitFor(() => expect(writes).toEqual([{edit_revision:"open", undo_revision:"rev2"}]));
+});

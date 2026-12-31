@@ -129,6 +129,62 @@ func (s *graphjinService) checkDocumentForm(ctx context.Context, f gjagent.Docum
 	return target, nil
 }
 
+// Check the current reader against a row in the saved form. Never return
+// values from the row, hidden columns, or permissions outside this form.
+type formAccess struct {
+	Editable         []string `json:"editable"`
+	Allowed          bool     `json:"allowed"`
+	RevisionRequired bool     `json:"revision_required,omitempty"`
+}
+
+func (s *graphjinService) documentFormContract(ctx context.Context, ns string, v documentView, sub *documentSubmission) (formAccess, error) {
+	var out formAccess
+	for _, b := range v.Document.Blocks {
+		if b.ID != sub.Block || b.Form == nil || b.Form.Operation != "update" {
+			continue
+		}
+		f := *b.Form
+		t, err := s.checkDocumentForm(ctx, f)
+		if err != nil {
+			return out, err
+		}
+		fields, err := f.Values(sub.Values)
+		if err != nil {
+			return out, err
+		}
+		rc := &core.RequestConfig{}
+		if ns != "" {
+			rc.SetNamespace(ns)
+		}
+		res, err := gql.From(f.Table).ByID(gql.Bind(fields[t.Key])).Select(t.Key).
+			Fresh().Contract().RunWith(ctx, s.gj(), nil, rc)
+		if err != nil || res == nil || len(res.Errors) > 0 || res.Extensions == nil || res.Extensions.Contract == nil || !core.SourceAccessStillCurrent(ctx) {
+			return out, errDocumentAccess
+		}
+		contract := res.Extensions.Contract
+		p := contract.Permissions
+		if !p.Visible || !p.Update {
+			return out, nil
+		}
+		// These forms do not carry a row revision. Never present an
+		// unconditional write on a table that requires one.
+		out.RevisionRequired = contract.RevisionRequired
+		out.Allowed = !out.RevisionRequired
+		for _, field := range f.Fields {
+			if field.Column == t.Key {
+				continue
+			}
+			if slices.Contains(p.EditableFields, field.Column) {
+				out.Editable = append(out.Editable, field.Column)
+			} else if _, supplied := fields[field.Column]; supplied {
+				out.Allowed = false
+			}
+		}
+		return out, nil
+	}
+	return out, errDocumentAccess
+}
+
 // Rebuild one bound mutation from the exact revision. Only the primary key
 // goes into the predicate. Scalar inputs are variables, never query text.
 func (s *graphjinService) documentMutation(ctx context.Context, v documentView, block string, inputs map[string]any) (string, map[string]any, error) {
@@ -242,6 +298,12 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 	}
 	if r, found, err := lookup(); found || err != nil {
 		return r, err
+	}
+	if _, update := vars["form_key"]; update {
+		access, err := s.documentFormContract(ctx, ns, v, sub)
+		if err != nil || !access.Allowed {
+			return empty, errDocumentAccess
+		}
 	}
 	rt, err := newServiceAgentRuntime(s, agentConfigFromService(s.conf()))
 	if err != nil {

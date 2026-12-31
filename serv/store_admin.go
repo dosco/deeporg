@@ -24,7 +24,7 @@ func configStoreTableNames(conf *Config) []string {
 	// Keep the private table protected if threads or memory are later disabled.
 	names := []string{"lead_extensions", "mcp_connector_grants", "capability_rules", "capability_activity", "operating_context", "documents", "document_revisions", "document_files", "document_captures", "document_shares", "artifacts", "revisions", "personal_metrics", "metric_contributions", "metric_publications", "human_reviews", "workflow_receipts", "review_rules", "work_metrics", botMemoryTable}
 	if configWatchesEnabled(conf) {
-		names = append(names, "watches", "watch_events")
+		names = append(names, "watches", "watch_events", "metric_definitions")
 	}
 	if configTasksEnabled(conf) {
 		names = append(names, "tasks", "task_entries")

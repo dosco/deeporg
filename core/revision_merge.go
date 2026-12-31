@@ -61,7 +61,19 @@ func (g *GraphJin) MergeRow(ctx context.Context, selection string, vars json.Raw
 	return g.Execute(ctx, graph.NewDocument(&op), bound, rc)
 }
 
-// Both public APIs use the same comparison. Only a successful comparison
+// CheckRowMerge checks a patch against a recorded base without writing. A host
+// that must validate the merged definition can use the returned current token
+// as the precondition for a subsequent IfRevision write in its own transaction.
+// The host must validate against that same revision.
+func (g *GraphJin) CheckRowMerge(ctx context.Context, selection string, vars json.RawMessage, rc *RequestConfig, base string, patch json.RawMessage, atomicGroups ...[]string) (string, error) {
+	s, root, err := g.prepareRevisionSelection(ctx, selection, vars, rc)
+	if err != nil {
+		return "", err
+	}
+	return s.mergeRevision(ctx, root, base, patch, atomicGroups)
+}
+
+// All merge APIs use the same comparison. Only a successful comparison
 // supplies the token for the final conditional update.
 func (s *gstate) mergeRevision(ctx context.Context, root qcode.Select, base string, patch json.RawMessage, atomicGroups [][]string) (string, error) {
 	policy, ok := s.getTargetDBCtx().qcodeCompiler.RevisionPolicy(root.Ti.Schema, root.Ti.Name)

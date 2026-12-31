@@ -168,7 +168,7 @@ func notificationAPIRow(row map[string]any) map[string]any {
 func (s *graphjinService) notificationQuery() gql.Query {
 	n := storecols.Notifications
 	return s.storeTable(n.TableName()).Select(n.ID, n.OwnerID, n.AccountID, n.DelegatedBy, n.Kind, n.Severity,
-		n.Title, n.Body, n.RefKind, n.RefID, n.Link, n.DedupeKey, n.Seen, n.SeenAt, n.CreatedAt)
+		n.Title, n.Body, n.RefKind, n.RefID, n.Link, n.Seen, n.SeenAt, n.CreatedAt)
 }
 
 func (s *graphjinService) notificationForOwner(ctx context.Context, id, owner, account string) (map[string]any, error) {
@@ -183,7 +183,7 @@ func (s *graphjinService) notificationForOwnerByIDs(ctx context.Context, ids []s
 		return nil, errNotificationNotFound
 	}
 	n := storecols.Notifications
-	rows, err := s.internalStoreRows(ctx, s.notificationQuery().
+	rows, err := s.internalStoreRows(ctx, s.notificationQuery().Select(n.DedupeKey).
 		Where(n.OwnerID.Eq(owner), n.AccountID.Eq(account), n.ID.In(ids)).
 		Limit(1))
 	if err != nil {
@@ -430,6 +430,10 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, routeNotifications), "/")
 		switch {
 		case path == "" && r.Method == http.MethodGet:
+			if s.workspaceDirectory == nil && isSSERequest(r) && r.URL.Query().Get("sync") == "1" {
+				s.streamInboxList(ctx, w)
+				return
+			}
 			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 			unseen := r.URL.Query().Get("unseen")
 			rows, err := s.listNotifications(ctx, unseen == "1" || unseen == "true", limit, "")

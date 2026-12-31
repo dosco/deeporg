@@ -80,7 +80,9 @@ const Header = () => {
   const notificationsOn = bootstrap?.directory
     ? bootstrap.directory.accounts?.some((account) => account.inbox_notifications)
     : navItems.some((item) => item.count === "notifications");
-  const notices = useQuery(notificationQuery(bootstrap, operatorIdentityKey(identity), notificationsOn, location.pathname === "/user/inbox"));
+  // Observe the open Inbox's list without starting a second HTTP reader.
+  const inboxOpen = location.pathname === "/user/inbox";
+  const notices = useQuery(notificationQuery(bootstrap, operatorIdentityKey(identity), notificationsOn && !inboxOpen, inboxOpen));
   const unseenCount = notices.data?.unseen_count ?? 0;
 
   React.useEffect(() => {

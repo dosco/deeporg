@@ -37,8 +37,13 @@ func (h watchControlPlane) metricWatchEditBase(ctx context.Context, root core.Ma
 	if err != nil {
 		return nil, err
 	}
-	if !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) || metricWatchEditRevision(existing) != revision {
+	if !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) || metricWatchEditRevision(existing) == "" {
 		return nil, core.ErrRevisionConflict
+	}
+	if metricWatchEditRevision(existing) != revision {
+		if err := h.service.mergeMetricEdit(ctx, existing, root.Input); err != nil {
+			return nil, err
+		}
 	}
 	return existing, nil
 }
@@ -70,5 +75,8 @@ func updateMetricWatchAtRevision(ctx context.Context, db *sql.DB, kind, schema s
 		return err
 	}
 	stmt := storeStatement(kind, schema, doc)
+	if tx, ok := ctx.Value(internalStoreTxKey{}).(*sql.Tx); ok {
+		return stmt.ExecRevision(ctx, tx, args...)
+	}
 	return storeAutocommitRevision(ctx, db, kind, stmt, args...)
 }

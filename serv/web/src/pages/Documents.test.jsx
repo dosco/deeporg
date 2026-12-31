@@ -27,7 +27,7 @@ it("filters the directory and creates one private note through the document endp
   expect(screen.getAllByRole("link", {name:/Board report|Forecast/})[0]).toHaveTextContent("Board report");
   await user.selectOptions(sort, "Recent");
   expect(screen.getAllByRole("link", {name:/Board report|Forecast/})[0]).toHaveTextContent("Forecast");
-  await user.click(screen.getByText("Shared with me"));
+  await user.click(screen.getByRole("button",{name:"Shared with me"}));
   expect(screen.queryByText("Forecast")).not.toBeInTheDocument();
   expect(screen.getByRole("link",{name:/Board report/})).toHaveAttribute("href","/user/documents?id=other&revision=3&capture=abc");
   await user.click(screen.getByText("New document"));
@@ -157,4 +157,27 @@ it("keeps the entire saved report visible and uses one bar scale when comparing"
   await user.click(screen.getByRole("button",{name:"Compare",pressed:true}));
   expect(within(history).getAllByRole("list")).toHaveLength(1);
   expect(calls).not.toContain("live");
+});
+
+it("archives and restores the exact document revision without opening the archived copy",async()=>{
+  const user=userEvent.setup(), moves=[];
+  const doc={id:"mine",title:"Draft",kind:"note",role:"owner",revision:4};
+  let archived=false;
+  vi.stubGlobal("fetch",vi.fn(async(_,options)=>{
+    if (!options.body) return Response.json(archived ? [] : [doc]);
+    const op=JSON.parse(options.body);
+    if (op.action==="archived") return Response.json({documents:archived ? [doc] : []});
+    moves.push(op);
+    archived=op.action==="archive";
+    return Response.json({id:doc.id});
+  }));
+  render(<BrowserRouter><DocumentDirectory writable/></BrowserRouter>);
+  await user.click(await screen.findByRole("button",{name:"Archive Draft"}));
+  await screen.findByText("Your documents will appear here");
+  await user.click(screen.getByRole("button",{name:"Archived"}));
+  const restore=await screen.findByRole("button",{name:"Restore Draft"});
+  expect(screen.queryByRole("link",{name:/Draft/})).toBeNull();
+  await user.click(restore);
+  await screen.findByText("No archived documents on this page");
+  expect(moves).toEqual(["archive","unarchive"].map(action=>({action,id:"mine",revision:4})));
 });

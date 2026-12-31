@@ -23,7 +23,7 @@ const (
 	watchValidationProbeTimeout = 10 * time.Second
 )
 
-const watchStoreFields = `id name task_id description query saved_query_name variables_json condition_js delivery_json enrich_json absence_json schedule_cron schedule_tz next_fire_at metric_json metric_state_json evidence_json lifecycle lease_expires_at lease_owner_id status approval enabled account_id owner_id owner_role last_data_hash last_cursor_json last_fired_at last_error failure_count created_at updated_at edit_revision`
+const watchStoreFields = `id name task_id description query saved_query_name variables_json condition_js delivery_json enrich_json absence_json schedule_cron schedule_tz next_fire_at metric_json metric_state_json evidence_json lifecycle lease_expires_at lease_owner_id status approval enabled account_id owner_id owner_role last_data_hash last_cursor_json last_fired_at last_error failure_count created_at updated_at edit_revision definition_id definition_revision`
 
 const watchEventStoreFields = `id watch_id data_hash data_json data_truncated evidence_json delivery_status delivery_attempts delivery_json receipt_json enrichment_json seen seen_at snoozed_until account_id owner_id created_at updated_at`
 
@@ -72,6 +72,7 @@ func watchColumns() []core.ManagedColumn {
 		cpCol("metric", "json", false),
 		cpCol("metric_state", "json", false),
 		cpCol("edit_revision", "text", false),
+		cpCol("definition_revision", "text", false),
 		cpCol("routine_thread_id", "text", false),
 		cpCol("flow_review_json", "json", false),
 		cpCol("action_review_json", "json", false),
@@ -310,6 +311,10 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		}
 	}
 	var editBase map[string]any
+	undo, wantsUndo := root.Input["undo_revision"]
+	if _, guarded := root.Input["edit_revision"]; !guarded && (wantsUndo || root.Input["merge_from"] != nil) {
+		return nil, fmt.Errorf("metric undo and merge require edit_revision")
+	}
 	if seen, guarded := root.Input["edit_revision"]; guarded {
 		var err error
 		editBase, err = h.metricWatchEditBase(ctx, root, ownerID, seen)
@@ -317,6 +322,17 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			return nil, err
 		}
 		patch := root.Input
+		if wantsUndo {
+			if len(patch) != 2 || undo != metricDefinitionRevision(editBase) ||
+				!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) ||
+				!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionUpdate) {
+				return nil, core.ErrRevisionConflict
+			}
+			patch, err = s.metricUndoPatch(ctx, editBase)
+			if err != nil {
+				return nil, err
+			}
+		}
 		root.Input = watchUpdateInput(editBase, patch)
 		for _, field := range []string{"status", "enabled"} {
 			if _, supplied := patch[field]; !supplied {
@@ -326,12 +342,23 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	_, explicitStatus := root.Input["status"]
 	resumeByID := root.Operation == "update" && !explicitStatus && boolInput(root.Input, "enabled", false)
-	if root.Operation == "update" && strings.TrimSpace(stringInput(root.Input, "name", "")) == "" {
-		input, err := h.completeWatchUpdateInput(ctx, root, ownerID)
+	if root.Operation == "update" && editBase == nil && (stringWhere(root.Where, "id") != "" || strings.TrimSpace(stringInput(root.Input, "name", "")) == "") {
+		base, err := h.watchUpdateBase(ctx, root, ownerID)
 		if err != nil {
 			return nil, err
 		}
-		root.Input = input
+		if name, ok := root.Input["name"]; ok && name != stringMapValue(base, "name") {
+			return nil, fmt.Errorf("watch name must match the watch being edited")
+		}
+		if id, ok := root.Input["id"]; ok && id != stringMapValue(base, "id") {
+			return nil, fmt.Errorf("watch id must match the watch being edited")
+		}
+		root.Input = watchUpdateInput(base, root.Input)
+		if base["metric_json"] != nil {
+			// Bind the write to the same row we used to fill omitted fields.
+			// A later read could silently discard another editor's changes.
+			editBase = base
+		}
 	}
 	name := strings.TrimSpace(stringInput(root.Input, "name", ""))
 	if name == "" {
@@ -361,7 +388,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	if err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
 	}
-	if editBase != nil && !metered {
+	if _, guarded := root.Input["edit_revision"]; guarded && !metered {
 		return nil, fmt.Errorf("a metric watch edit requires a metric")
 	}
 	var evidence map[string]any
@@ -635,12 +662,15 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		}
 		delete(evidenceMap, watchReviewResumeKey)
 	}
+	var scheduledView *documentView
 	// Check the final state, including any resume after review. The owner
 	// can still disable an unchanged schedule after losing document access.
 	if report := delivery.Agent.Report; report != nil && (enabled || existing == nil || deliveryJSON != jsonMapString(existing, "delivery_json")) {
-		if _, err := s.scheduledDocument(ctx, *report); err != nil {
+		v, err := s.scheduledDocument(ctx, *report)
+		if err != nil {
 			return nil, err
 		}
+		scheduledView = &v
 	}
 	if err := h.validateWatchCycle(ctx, id, lifecycle, status, enabled,
 		watchedWatchIDsFromEvidence(evidenceMap)); err != nil {
@@ -676,7 +706,9 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		input["edit_revision"] = taskRandomHex()
 	}
 	var rows []map[string]any
-	if existing == nil {
+	if existing == nil && scheduledView != nil {
+		rows, err = s.saveReportSchedule(ctx, nil, input, scheduledView)
+	} else if existing == nil {
 		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
@@ -699,10 +731,18 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			// The schedule runner owns the state between definition changes.
 			delete(update, "metric_state_json")
 		}
-		if editBase != nil {
-			err = updateMetricWatchAtRevision(ctx, db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, editBase, update)
-		} else if guardedReport {
-			rows, err = s.updateReportSchedule(ctx, existing, update)
+		if scheduledView != nil || guardedReport {
+			if existing["metric_json"] != nil {
+				return nil, errScheduleChanged
+			}
+			rows, err = s.saveReportSchedule(ctx, existing, update, scheduledView)
+		} else if metered && existing["metric_json"] != nil {
+			err = s.saveMetricDefinition(ctx, db, dbType, existing, update, wantsUndo)
+			input["definition_revision"] = update["definition_revision"]
+		} else if existing["metric_json"] != nil {
+			// Converting the watch ends this definition's revision chain.
+			update["definition_id"], update["definition_revision"], update["edit_revision"] = "", "", ""
+			err = updateMetricWatchAtRevision(ctx, db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, existing, update)
 		} else {
 			rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update))
 		}
@@ -733,24 +773,21 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	return h.projectWatchRow(ctx, input, admin), nil
 }
 
-// completeWatchUpdateInput lets an update by id carry only the fields it
-// changes, such as { enabled: false } to pause or a new metric threshold: the
-// rest of the definition comes from the stored watch, so the update runs the
-// same validation and review as a full upsert.
-func (h watchControlPlane) completeWatchUpdateInput(ctx context.Context, root core.ManagedMutationRoot, ownerID string) (map[string]any, error) {
+// Load the definition once for sparse updates such as pausing a watch.
+func (h watchControlPlane) watchUpdateBase(ctx context.Context, root core.ManagedMutationRoot, ownerID string) (map[string]any, error) {
 	s := h.service
 	id := stringWhere(root.Where, "id")
 	if id == "" {
 		return nil, fmt.Errorf("gj_watch update requires name or where: { id: { eq: ... } }")
 	}
-	existing, err := s.internalWatchStoreRow(ctx, id)
+	existing, err := s.internalWatchStoreRow(core.WithoutDataCache(ctx), id)
 	if err != nil {
 		return nil, err
 	}
 	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, fmt.Errorf("gj_watch %s not found", id)
 	}
-	return watchUpdateInput(existing, root.Input), nil
+	return existing, nil
 }
 
 func watchUpdateInput(existing, patch map[string]any) map[string]any {
@@ -1520,41 +1557,42 @@ func watchStoreRow(row map[string]any, rawIDs bool) map[string]any {
 	accountID := stringMapValue(row, "account_id")
 	ownerID := stringMapValue(row, "owner_id")
 	out := map[string]any{
-		"id":                stringMapValue(row, "id"),
-		"name":              stringMapValue(row, "name"),
-		"task_id":           stringMapValue(row, "task_id"),
-		"description":       stringMapValue(row, "description"),
-		"query":             stringMapValue(row, "query"),
-		"saved_query_name":  stringMapValue(row, "saved_query_name"),
-		"variables_json":    row["variables_json"],
-		"condition_js":      stringMapValue(row, "condition_js"),
-		"delivery_json":     watchDeliveryProjection(row),
-		"enrich_json":       row["enrich_json"],
-		"absence_json":      row["absence_json"],
-		"schedule":          watchScheduleProjection(row),
-		"next_fire_at":      stringMapValue(row, "next_fire_at"),
-		"metric":            watchMetricProjection(row),
-		"metric_state":      watchMetricStateProjection(row),
-		"edit_revision":     metricWatchEditRevision(row),
-		"routine_thread_id": watchRoutineThreadProjection(row),
-		"evidence_json":     row["evidence_json"],
-		"lifecycle":         watchLifecycle(stringMapValue(row, "lifecycle")),
-		"lease_expires_at":  stringMapValue(row, "lease_expires_at"),
-		"lease_owner_id":    safeArtifactIdentity(stringMapValue(row, "lease_owner_id"), rawIDs),
-		"status":            watchStatus(stringMapValue(row, "status")),
-		"approval":          watchApproval(stringMapValue(row, "approval")),
-		"enabled":           boolMapValue(row, "enabled"),
-		"account_id":        safeArtifactIdentity(accountID, rawIDs),
-		"owner_id":          safeArtifactIdentity(ownerID, rawIDs),
-		"owner_role":        trustedWatchOwnerRole(stringMapValue(row, "owner_role"), rawIDs),
-		"account_ref":       safeArtifactIdentity(accountID, false),
-		"owner_ref":         safeArtifactIdentity(ownerID, false),
-		"last_data_hash":    stringMapValue(row, "last_data_hash"),
-		"last_fired_at":     stringMapValue(row, "last_fired_at"),
-		"last_error":        stringMapValue(row, "last_error"),
-		"failure_count":     int64MapValue(row, "failure_count"),
-		"created_at":        stringMapValue(row, "created_at"),
-		"updated_at":        stringMapValue(row, "updated_at"),
+		"id":                  stringMapValue(row, "id"),
+		"name":                stringMapValue(row, "name"),
+		"task_id":             stringMapValue(row, "task_id"),
+		"description":         stringMapValue(row, "description"),
+		"query":               stringMapValue(row, "query"),
+		"saved_query_name":    stringMapValue(row, "saved_query_name"),
+		"variables_json":      row["variables_json"],
+		"condition_js":        stringMapValue(row, "condition_js"),
+		"delivery_json":       watchDeliveryProjection(row),
+		"enrich_json":         row["enrich_json"],
+		"absence_json":        row["absence_json"],
+		"schedule":            watchScheduleProjection(row),
+		"next_fire_at":        stringMapValue(row, "next_fire_at"),
+		"metric":              watchMetricProjection(row),
+		"metric_state":        watchMetricStateProjection(row),
+		"edit_revision":       metricWatchEditRevision(row),
+		"definition_revision": metricDefinitionRevision(row),
+		"routine_thread_id":   watchRoutineThreadProjection(row),
+		"evidence_json":       row["evidence_json"],
+		"lifecycle":           watchLifecycle(stringMapValue(row, "lifecycle")),
+		"lease_expires_at":    stringMapValue(row, "lease_expires_at"),
+		"lease_owner_id":      safeArtifactIdentity(stringMapValue(row, "lease_owner_id"), rawIDs),
+		"status":              watchStatus(stringMapValue(row, "status")),
+		"approval":            watchApproval(stringMapValue(row, "approval")),
+		"enabled":             boolMapValue(row, "enabled"),
+		"account_id":          safeArtifactIdentity(accountID, rawIDs),
+		"owner_id":            safeArtifactIdentity(ownerID, rawIDs),
+		"owner_role":          trustedWatchOwnerRole(stringMapValue(row, "owner_role"), rawIDs),
+		"account_ref":         safeArtifactIdentity(accountID, false),
+		"owner_ref":           safeArtifactIdentity(ownerID, false),
+		"last_data_hash":      stringMapValue(row, "last_data_hash"),
+		"last_fired_at":       stringMapValue(row, "last_fired_at"),
+		"last_error":          stringMapValue(row, "last_error"),
+		"failure_count":       int64MapValue(row, "failure_count"),
+		"created_at":          stringMapValue(row, "created_at"),
+		"updated_at":          stringMapValue(row, "updated_at"),
 	}
 	evidence := mapFromAny(parseJSONValue(jsonMapString(row, "evidence_json")))
 	if evidence == nil {

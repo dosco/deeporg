@@ -23,7 +23,14 @@
 .doc-filters .ui-input {border-color:var(--border);border-radius:8px;background:var(--doc-plane);font-weight:400}
 .doc-list {overflow:hidden}
 .doc-row {display:grid;grid-template-columns:minmax(0,1fr) 16% 12% 17% 16px;align-items:center;gap:12px;padding:18px 24px;font-size:13px;color:var(--subtle)}
-.doc-row+.doc-row {border-top:1px solid var(--border)}
+.doc-item {display:grid;grid-template-columns:minmax(0,1fr) 6rem;align-items:center}
+.doc-item+.doc-item {border-top:1px solid var(--border)}
+.doc-item>button {margin-right:8px}
+@media(max-width:480px) {
+  .doc-filters .doc-search {flex-basis:100%}
+  .doc-item {grid-template-columns:minmax(0,1fr)}
+  .doc-item>button {justify-self:end;margin:-8px 8px 8px 0}
+}
 a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--brand)}
 .doc-labels {letter-spacing:.075em;text-transform:uppercase;font-size:11px;font-weight:620;color:var(--subtle)}
 .doc-labels {background:var(--surface);padding-block:12px}

@@ -102,6 +102,17 @@ func compileStoreSchema(kind, schema string, parsed graph.Schema, mutationStore 
 	quote := func(s string) string {
 		return d.QuoteIdentifier(strings.ReplaceAll(s, delim, delim+delim))
 	}
+	// A revision journal prefixes the physical table, including any store
+	// namespace on databases without schemas. Keep it out of discovery.
+	physicalName := func(name string) string {
+		if pg || schema == "" {
+			return name
+		}
+		if base, ok := strings.CutPrefix(name, "_gj_revision_"); ok {
+			return "_gj_revision_" + schema + "_" + base
+		}
+		return schema + "_" + name
+	}
 	table := func(name string) string {
 		if schema == "" {
 			return quote(name)
@@ -109,7 +120,7 @@ func compileStoreSchema(kind, schema string, parsed graph.Schema, mutationStore 
 		if pg {
 			return quote(schema) + "." + quote(name)
 		}
-		return quote(schema + "_" + name)
+		return quote(physicalName(name))
 	}
 	if len(parsed.Types) == 0 {
 		return nil, fmt.Errorf("empty store schema")
@@ -267,10 +278,7 @@ func compileStoreSchema(kind, schema string, parsed graph.Schema, mutationStore 
 				if len(refs) != len(cols) || !graph.ValidName(arg("table")) || (arg("onDelete") != "" && arg("onDelete") != "restrict" && arg("onDelete") != "cascade") {
 					return nil, fmt.Errorf("%s: invalid foreign key", t.Name)
 				}
-				target := arg("table")
-				if !pg && schema != "" {
-					target = schema + "_" + target
-				}
+				target := physicalName(arg("table"))
 				action := "restrict"
 				if arg("onDelete") == "cascade" {
 					action = "cascade"
@@ -309,10 +317,7 @@ func compileStoreSchema(kind, schema string, parsed graph.Schema, mutationStore 
 				return nil, fmt.Errorf("%s: unsupported store directive @%s", t.Name, dir.Name)
 			}
 		}
-		physical := t.Name
-		if !pg && schema != "" {
-			physical = schema + "_" + physical
-		}
+		physical := physicalName(t.Name)
 		plan.Physical = physical
 		plan.ti = sdata.NewDBTable(schema, physical, "table", cols)
 		create := "CREATE TABLE IF NOT EXISTS "

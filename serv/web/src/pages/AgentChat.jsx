@@ -1028,6 +1028,7 @@ function RunSources({ threadID, runID }) {
   const history = audit.inputs?.prior_runs?.length || audit.inputs?.other_history;
   return (
     <div className="grid gap-4 text-sm">
+      {data.total_tokens > 0 && <p className="text-muted-foreground">This run used {data.total_tokens.toLocaleString()} tokens.</p>}
       {audit.coverage === "partial" && <p role="status" className="text-muted-foreground">Some source details are unavailable.</p>}
       {audit.coverage === "complete" && audit.queries.length === 0 && <p>No new queries ran during this turn.</p>}
       {history && <p className="text-muted-foreground">The agent received earlier messages from this thread.</p>}

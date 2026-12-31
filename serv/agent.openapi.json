@@ -3826,6 +3826,10 @@
             "description": "Model output tokens.",
             "type": "integer"
           },
+          "total_tokens": {
+            "description": "Sum of model input and output tokens.",
+            "type": "integer"
+          },
           "updated_at": {
             "description": "RFC 3339.",
             "type": "string"

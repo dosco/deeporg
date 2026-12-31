@@ -55,7 +55,7 @@ func (h threadControlPlane) ManagedQueryTables() []core.ManagedTable {
 		}),
 		managedTable(threadRunsRootTable, []core.ManagedColumn{
 			cpCol("id", "text", true), cpCol("thread_id", "text", false), cpCol("status", "text", false),
-			cpCol("tokens_in", "integer", false), cpCol("tokens_out", "integer", false), cpCol("llm_calls", "integer", false),
+			cpCol("tokens_in", "integer", false), cpCol("tokens_out", "integer", false), cpCol("total_tokens", "integer", false), cpCol("llm_calls", "integer", false),
 			cpCol("used_skills", "json", false), cpCol("used_memories", "json", false), cpCol("unverified_figures", "json", false),
 			cpCol("execution_audit", "json", false),
 			cpCol("error", "text", false),
