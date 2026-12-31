@@ -337,6 +337,13 @@ func (r *protocolRuntime) GraphQLHelp(ctx context.Context, args map[string]any) 
 	action := r.state.startAction("model", "graphql_help", args)
 	out, err := r.base.GraphQLHelp(ctx, args)
 	r.state.finishAction(action, "graphql_help", args, out, err)
+	// A language example is never discovery evidence for this caller.
+	if _, search := args["search"]; search {
+		return out, err
+	}
+	if _, detail := args["id"]; detail {
+		return out, err
+	}
 	if err == nil {
 		r.state.clearCompletionLatch()
 		r.state.modelDiscoveryAction = true

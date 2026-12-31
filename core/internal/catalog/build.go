@@ -1547,6 +1547,12 @@ func addLanguage(out *Snapshot, opts BuildOptions) {
 			Content:  f.DialectSupport,
 			DataJSON: mustJSON(f),
 		})
+		// Keep task vocabulary out of the general schema search index.
+		g := guideIndex[cardID].guide
+		out.Details = append(out.Details, CardDetail{
+			ID: cardID + ":usage", CardID: cardID, Section: "usage",
+			DataJSON: mustJSON(map[string]any{"when": g.When, "outcome": g.Outcome, "limits": g.Limits, "related": g.Related}),
+		})
 		out.Nodes = append(out.Nodes, Node{ID: "node:" + cardID, Kind: f.Kind, Name: f.Name, Summary: f.Summary, CardID: cardID})
 	}
 }

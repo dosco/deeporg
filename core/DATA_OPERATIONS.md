@@ -2,7 +2,7 @@
 
 GraphJin Core can run named mutations with the caller's role, execute several roots in one transaction, and resume a sequence of receipt-backed writes. These APIs reuse the schema, filters and permissions of ordinary operations. Register trusted definitions with the Go engine. GraphQL clients supply parameter values.
 
-DeepORG's MCP help reads this guide from the Core catalog. Request `graphql_help(for: "data_operations")` or look up `help:data_operations` with `query_catalog`.
+The Core catalog embeds this guide. Where the low-level tools are available, request `graphql_help(for: "data_operations")` or look up `help:data_operations` with `query_catalog`. Check the client’s tool list first. An agent-only endpoint handles a request through its agent.
 
 | Need | GraphQL | Go |
 | --- | --- | --- |
@@ -18,6 +18,57 @@ DeepORG's MCP help reads this guide from the Core catalog. Request `graphql_help
 | Reconstruct an audited row | `@history(as_of: $instant)` | `.HistoryAt(instant)`, `engine.ReadRowRevisionAt(...)` |
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
+| Find a sequence of actions that reaches a goal | Go only | `plan.Solve`, `plan.StateRoute` |
+
+## Find an example by task
+
+Use `graphql_help(search: "retry a lost write")` to find a technique even when you don't know its name. The tool returns up to four short matches. Open one with `graphql_help(id: "language:directive.receipt")`. A guide explains when to choose the technique, shows code and sample variables, describes the result, and links to related guides. In a single call use one of `search`, `id` or the existing `for` topic.
+
+The same guides work in Go without a connection or model. A client can show just the titles and use cases until someone selects an entry.
+
+```go
+hits := core.SearchGuides("retry a lost write", 4)
+if len(hits) > 0 {
+    if guide, ok := core.LookupGuide(hits[0].ID); ok {
+        fmt.Print(guide.Markdown())
+        // A tool can read guide.Examples[0].Code and .Variables directly.
+    }
+}
+```
+
+`core.SearchGuides("", 0)` lists all guides by ID. Use `core.GuidePrompt` as a short routing hint for clients that expose `graphql_help`. IDs beginning with `language:` also identify catalog cards. IDs beginning with `go:` describe Go APIs. Names, keys and revision tokens in examples are illustrative. Discover real tables and permissions under the caller's identity before using any example.
+
+## Plan a sequence of actions
+
+Use `github.com/dosco/graphjin/core/v4/plan` when a caller knows the desired state and has a choice of actions. For example, a warehouse can reserve stock cheaply after arranging a slot, or pay more to use a different warehouse. A host can derive the available quantities from authorized Core reads and offer only eligible choices.
+
+```go
+result, err := plan.Solve(ctx, plan.Problem{
+    Capacity: plan.Facts{"free": 50, "slot": 1, "reserved": 40},
+    Initial:  plan.Facts{"free": 50},
+    Preserve: plan.Facts{"free": 10},
+    Goal:     plan.Facts{"reserved": 40},
+    Actions: []plan.Action{
+        {Name: "holdSlot", Produce: plan.Facts{"slot": 1}, Cost: 12},
+        {Name: "reserveLocal", Require: plan.Facts{"slot": 1},
+            Consume: plan.Facts{"free": 40}, Produce: plan.Facts{"reserved": 40}, Cost: 80},
+        {Name: "reserveElsewhere", Produce: plan.Facts{"reserved": 40}, Cost: 120},
+    },
+})
+```
+
+Here the cheapest plan is `holdSlot` followed by `reserveLocal` at a total cost of 92. Increasing the slot fee to 41 selects `reserveElsewhere`. A fact is a bounded nonnegative integer. Missing counts start at zero. Each named action can repeat while its requirements, consumption, capacity and preserved minimum allow it. Model a one-time choice by consuming a fact initialized to one. Express all costs in the same integer unit. Ties favor fewer steps and then deterministic discovery order.
+
+Check `err` first. For `plan.Found`, `result.Actions` lists the proposal in order. An empty list means the goal already holds. `plan.Impossible` means the supplied model has no solution. `plan.Limited` means the search hit `MaxStates` (default 10,000) and feasibility remains unknown. Use a context deadline for a time limit.
+
+For a single row, reuse the trusted state machine passed to `core.OptionSetStateMachines` and the names and costs of transitions the application allows.
+
+```go
+route, err := plan.StateRoute(ctx, engine, machine, 481, "shipped",
+    map[string]int{"acceptOrder": 1, "shipOrder": 1})
+```
+
+This reads the current state without the data cache and considers visible transitions taking only an ID. Keep the machine definition in sync with registration. The model cannot infer external effects or arbitrary business rules. Both APIs return proposals only. Before any change, recheck permission and the conditions on the actual write. Route reviewed operations through the application's approval path. A sequence of separate action calls has no shared transaction. Verify the goal with a fresh read.
 
 ## Atomic change sets
 

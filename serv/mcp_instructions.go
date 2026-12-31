@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func mcpServerInstructions(conf *Config, profiles ...*MCPCapabilityProfile) string {
@@ -167,32 +169,21 @@ Discovery means selecting evidence-backed catalog items before acting. Do not wr
 12. Prefer workflows for broad data questions after discovery. Workflows can page and aggregate safely.
 13. Observe results, then return to catalog items or gj_runtime when the result, error, or follow-up question changes the facts you need.
 
-Topic routing:
+## Topic routing
+
+` + core.GuidePrompt + `
+
+Use the topic_routes returned by graphql_help(for: "discovery") for the full list of topics.
 
 | Need | First call | Detailed row |
 | :--- | :--- | :--- |
 | user goal or operator request | query_catalog(search: "<user instruction>") | query_catalog(id: "<best_result_id>") |
 | unknown start or old MCP tool mapping | graphql_help(for: "discovery") | query_catalog(id: "help:discovery") |
 | MCP tools | graphql_help(for: "mcp_tools") | query_catalog(id: "help:mcp_tools") |
-| schema overview | graphql_help(for: "schema") | query_catalog(id: "help:schema") |
-| tables | graphql_help(for: "tables") | query_catalog(id: "help:tables") |
-| columns and field safety | graphql_help(for: "columns") | query_catalog(id: "help:columns") |
-| relationships and join paths | graphql_help(for: "relationships") | query_catalog(id: "help:relationships") |
 | query DSL | graphql_help(for: "query") | query_catalog(id: "help:query") |
-| filters | graphql_help(for: "filters") | query_catalog(id: "help:filters") |
-| mutations | graphql_help(for: "mutations") | query_catalog(id: "help:mutations") |
-| saved queries | graphql_help(for: "saved_queries") | query_catalog(id: "help:saved_queries") |
-| fragments | graphql_help(for: "fragments") | query_catalog(id: "help:fragments") |
-| workflows | graphql_help(for: "workflows") | query_catalog(id: "help:workflows") |
-| workflow runtime | graphql_help(for: "workflow_runtime") | query_catalog(id: "help:workflow_runtime") |
 | config | query_catalog(search: "<user instruction>") | query_catalog(id: "help:config") |
 | security | query_catalog(search: "<user instruction>") | query_catalog(id: "help:security") |
 | runtime status and recent structured events | graphql_help(for: "runtime") | query_catalog(id: "help:runtime") |
-| saved artifacts (queries, fragments, workflows) | graphql_help(for: "artifacts") | query_catalog(id: "help:artifacts") |
-| declared tasks and their trail | graphql_help(for: "tasks") | query_catalog(id: "help:tasks") |
-| watches and their event inbox | graphql_help(for: "watches") | query_catalog(id: "help:watches") |
-| blocked agent responses / refusals | graphql_help(for: "refusals") | query_catalog(id: "help:refusals") |
-| code/source changes | graphql_help(for: "code") | query_catalog(id: "help:code") |
 | errors | graphql_help(for: "errors") | query_catalog(id: "help:errors") |
 
 Legacy discovery MCP tools are gone from MCP. Their prompt knowledge now lives in mcpServerInstructions, graphql_help, help:* catalog rows, examples_json, evidence_json, safety_json, and errors[].extensions.graphjin_repair. Use graphql_help(for: "mcp_tools") for the old-to-new map.

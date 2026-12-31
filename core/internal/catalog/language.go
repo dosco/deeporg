@@ -1,6 +1,10 @@
 package catalog
 
-import "github.com/dosco/graphjin/core/v4/whereop"
+import (
+	"slices"
+
+	"github.com/dosco/graphjin/core/v4/whereop"
+)
 
 type Feature struct {
 	ID             string
@@ -29,11 +33,19 @@ func LanguageFeatures() []Feature {
 	return cloneFeatures(languageFeatures)
 }
 
+func cloneFeatureArgs(in []FeatureArg) []FeatureArg {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].Values = slices.Clone(in[i].Values)
+	}
+	return out
+}
+
 func cloneFeatures(in []Feature) []Feature {
 	out := make([]Feature, len(in))
 	copy(out, in)
 	for i := range out {
-		out[i].Arguments = append([]FeatureArg(nil), in[i].Arguments...)
+		out[i].Arguments = cloneFeatureArgs(in[i].Arguments)
 		out[i].AppliesTo = append([]string(nil), in[i].AppliesTo...)
 		out[i].Examples = append([]string(nil), in[i].Examples...)
 		out[i].CommonMistakes = append([]string(nil), in[i].CommonMistakes...)
@@ -43,7 +55,52 @@ func cloneFeatures(in []Feature) []Feature {
 	return out
 }
 
+// Bindings pair with Examples by position. Keep identity, receipt and revision
+// values illustrative. A reader must supply the real tokens at execution.
+var languageBindings = map[string][]string{
+	"pattern.cursor":                {`{"products_cursor":null}`},
+	"pattern.subscription":          {`{"cursor":null}`},
+	"query_pattern.computed_filter": {`{"minimum":100}`},
+	"directive.contract":            {`{"id":481}`},
+	"directive.recover":             {`{"key":"close-pair-42"}`},
+	"selector.as_of":                {`{"instant":"2026-01-01T00:00:00Z"}`},
+	"directive.action":              {`{"id":481}`},
+	"directive.fresh":               {`{"id":481}`},
+	"directive.permissions":         {`{"id":481}`},
+	"directive.history":             {`{"id":42,"seen":"<revision>"}`, `{"id":42,"instant":"2026-01-01T00:00:00Z"}`},
+	"directive.merge":               {`{"id":42,"seen":"<revision>","patch":{"title":"Updated"}}`},
+	"directive.receipt":             {`{"key":"save-order-481-1","id":481,"patch":{"status":"paid"}}`},
+	"directive.object":              {`{"id":42}`},
+	"directive.include":             {`{"showEmail":true}`},
+	"directive.skip":                {`{"compact":true}`},
+	"pattern.recursive":             {`{"id":42}`},
+	"mutation.basic":                {"", `{"id":42}`},
+	"mutation.require":              {`{"id":481,"expected":"paid"}`},
+	"mutation.revision":             {`{"id":42,"seen":"<revision>","patch":{"title":"Updated"}}`, `{"id":42,"seen":"<revision>"}`},
+	"mutation.restore":              {`{"id":42}`},
+}
+
 var languageFeatures = []Feature{
+	{
+		ID: "pattern.cursor", Kind: "query_pattern", Name: "Cursor pagination", Scope: "query",
+		Summary:  "Use first and after with an explicit, stable order. Select the matching cursor alongside the list.",
+		Examples: []string{`query Page { products(first: 3, after: $products_cursor, order_by: { id: asc }) { id name } products_cursor }`},
+	},
+	{
+		ID: "pattern.order", Kind: "query_pattern", Name: "Order and limit rows", Scope: "query",
+		Summary:  "Place order_by and limit on the selector being ranked. Include a unique key to break ties.",
+		Examples: []string{`{ products(order_by: { price: desc, id: asc }, limit: 5) { id name price } }`},
+	},
+	{
+		ID: "pattern.nested", Kind: "query_pattern", Name: "Nested relationships", Scope: "query",
+		Summary:  "Select a related table inside its parent. GraphJin uses the relationship from the schema and applies each selector's filters and limits.",
+		Examples: []string{`{ users(limit: 10, order_by: { id: asc }) { id products(limit: 3, order_by: { id: desc }) { id name } } }`},
+	},
+	{
+		ID: "pattern.subscription", Kind: "query_pattern", Name: "Cursor subscription", Scope: "subscription",
+		Summary:  "Subscribe to an ordered stream of new rows using a cursor on an increasing key.",
+		Examples: []string{`subscription Messages { chats(first: 1, after: $cursor, order_by: { id: asc }) { id body } }`},
+	},
 	{
 		ID: "query_pattern.computed_filter", Kind: "query_pattern", Name: "Computed-field filters", Scope: "query",
 		Summary:  "Filter on a configured numeric computation with ordinary where comparisons and null checks. The caller needs read access to the input columns.",
@@ -163,40 +220,44 @@ var languageFeatures = []Feature{
 		Examples:  []string{`query { east: orders @database(name: "east") { id } west: orders @database(name: "west") { id } }`, `type users @database(name: "warehouse") { id: ID! }`},
 	},
 	{
-		ID:      "directive.include",
-		Kind:    "directive",
-		Name:    "@include",
-		Scope:   "selector_or_field",
-		Summary: "Conditionally include a selector or field by role or variable.",
+		ID:       "directive.include",
+		Kind:     "directive",
+		Name:     "@include",
+		Scope:    "selector_or_field",
+		Summary:  "Conditionally include a selector or field by role or variable.",
+		Examples: []string{`query Details { users { id email @include(ifVar: $showEmail) } }`},
 		Arguments: []FeatureArg{
 			{Name: "ifRole", Type: "string", Summary: "Include when the current role matches."},
 			{Name: "ifVar", Type: "string", Summary: "Include when the named variable is true."},
 		},
 	},
 	{
-		ID:      "directive.skip",
-		Kind:    "directive",
-		Name:    "@skip",
-		Scope:   "selector_or_field",
-		Summary: "Conditionally skip a selector or field by role or variable.",
+		ID:       "directive.skip",
+		Kind:     "directive",
+		Name:     "@skip",
+		Scope:    "selector_or_field",
+		Summary:  "Conditionally skip a selector or field by role or variable.",
+		Examples: []string{`query Compact { users { id email @skip(ifVar: $compact) } }`},
 		Arguments: []FeatureArg{
 			{Name: "ifRole", Type: "string", Summary: "Skip when the current role matches."},
 			{Name: "ifVar", Type: "string", Summary: "Skip when the named variable is true."},
 		},
 	},
 	{
-		ID:      "directive.not_related",
-		Kind:    "directive",
-		Name:    "@notRelated",
-		Scope:   "selector",
-		Summary: "Disable automatic relationship detection for a selector.",
+		ID:       "directive.not_related",
+		Kind:     "directive",
+		Name:     "@notRelated",
+		Scope:    "selector",
+		Summary:  "Disable automatic relationship detection for a selector.",
+		Examples: []string{`{ users { id products(limit: 3) @notRelated { id } } }`},
 	},
 	{
-		ID:      "directive.cache_control",
-		Kind:    "directive",
-		Name:    "@cacheControl",
-		Scope:   "operation",
-		Summary: "Set cache behavior for a query operation.",
+		ID:       "directive.cache_control",
+		Kind:     "directive",
+		Name:     "@cacheControl",
+		Scope:    "operation",
+		Summary:  "Set cache behavior for a query operation.",
+		Examples: []string{`query Products @cacheControl(maxAge: 60) { products { id name } }`},
 		Arguments: []FeatureArg{
 			{Name: "maxAge", Type: "integer", Summary: "TTL in seconds."},
 			{Name: "scope", Type: "string", Summary: "Cache scope."},
@@ -262,6 +323,7 @@ var languageFeatures = []Feature{
 		Name:           "@next",
 		Scope:          "field",
 		Summary:        "Return the next row value for period comparisons.",
+		Examples:       []string{`{ orders { account_id month total following: total @next(by: "account_id", orderBy: { month: asc }) } }`},
 		DialectSupport: "SQL databases with window-function support. MongoDB is unsupported.",
 		Arguments: []FeatureArg{
 			{Name: "by", Type: "column|string|string[]"},
@@ -275,6 +337,7 @@ var languageFeatures = []Feature{
 		Name:           "@first",
 		Scope:          "field",
 		Summary:        "Return the first value in an ordered group.",
+		Examples:       []string{`{ orders { account_id opening: total @first(by: "account_id", orderBy: { id: asc }) } }`},
 		DialectSupport: "SQL databases with window-function support. MongoDB is unsupported.",
 		Arguments:      []FeatureArg{{Name: "by", Type: "column|string|string[]"}, {Name: "orderBy", Type: "order_by", Required: true}, {Name: "order", Type: "asc|desc"}},
 	},
@@ -284,6 +347,7 @@ var languageFeatures = []Feature{
 		Name:           "@last",
 		Scope:          "field",
 		Summary:        "Return the last value in an ordered group.",
+		Examples:       []string{`{ orders { account_id closing: total @last(by: "account_id", orderBy: { id: asc }) } }`},
 		DialectSupport: "SQL databases with window-function support. MongoDB is unsupported.",
 		Arguments:      []FeatureArg{{Name: "by", Type: "column|string|string[]"}, {Name: "orderBy", Type: "order_by", Required: true}, {Name: "order", Type: "asc|desc"}},
 	},
@@ -303,6 +367,7 @@ var languageFeatures = []Feature{
 		Name:           "@denseRank",
 		Scope:          "field",
 		Summary:        "Dense-rank rows inside an optional group.",
+		Examples:       []string{`{ orders { account_id total position: total @denseRank(by: "account_id", order: desc) } }`},
 		DialectSupport: "SQL databases with window-function support. MongoDB is unsupported.",
 		Arguments:      []FeatureArg{{Name: "by", Type: "column|string|string[]"}, {Name: "orderBy", Type: "order_by"}, {Name: "order", Type: "asc|desc", Required: true}},
 	},
@@ -312,6 +377,7 @@ var languageFeatures = []Feature{
 		Name:           "@rowNumber",
 		Scope:          "field",
 		Summary:        "Number rows inside an optional ordered group.",
+		Examples:       []string{`{ orders { account_id id position: id @rowNumber(by: "account_id", order: asc) } }`},
 		DialectSupport: "SQL databases with window-function support. MongoDB is unsupported.",
 		Arguments:      []FeatureArg{{Name: "by", Type: "column|string|string[]"}, {Name: "orderBy", Type: "order_by"}, {Name: "order", Type: "asc|desc", Required: true}},
 	},
