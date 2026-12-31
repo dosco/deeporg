@@ -4,18 +4,20 @@
 //
 // The driver is deliberately small: positional `?` parameters, schema-typed
 // rows, paging, and the dataset qualification BigQuery needs for
-// INFORMATION_SCHEMA. It has no transactions, because a REST query is
-// committed when it finishes; Begin fails instead of pretending.
+// INFORMATION_SCHEMA. Explicit snapshot transactions use a dedicated
+// BigQuery session.
 package bigquerydriver
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	bq "google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/option"
@@ -162,7 +164,8 @@ func (s *state) ping(ctx context.Context) error {
 }
 
 type conn struct {
-	st *state
+	st      *state
+	session string
 }
 
 func (c *conn) Prepare(query string) (driver.Stmt, error) {
@@ -173,8 +176,39 @@ func (c *conn) Close() error { return nil }
 
 func (c *conn) Begin() (driver.Tx, error) { return nil, ErrNoTransactions }
 
-func (c *conn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
-	return nil, ErrNoTransactions
+func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if opts.Isolation != driver.IsolationLevel(sql.LevelSnapshot) || opts.ReadOnly || c.session != "" {
+		return nil, ErrNoTransactions
+	}
+	res, err := c.st.runInSession(ctx, "BEGIN TRANSACTION", nil, "", true)
+	if err != nil {
+		return nil, err
+	}
+	if res.session == "" {
+		return nil, errors.New("bigquery: BEGIN returned no session identifier")
+	}
+	c.session = res.session
+	return &sessionTx{c: c, id: res.session, ctx: ctx}, nil
+}
+
+type sessionTx struct {
+	c   *conn
+	id  string
+	ctx context.Context
+}
+
+func (t *sessionTx) Commit() error   { return t.finish("COMMIT TRANSACTION") }
+func (t *sessionTx) Rollback() error { return t.finish("ROLLBACK TRANSACTION") }
+
+func (t *sessionTx) finish(statement string) error {
+	// database/sql can request rollback after it cancels the request context.
+	// Close the dedicated warehouse session before releasing the connection.
+	ctx, stop := context.WithTimeout(context.WithoutCancel(t.ctx), 15*time.Second)
+	defer stop()
+	t.c.session = ""
+	_, err := t.c.st.runInSession(ctx, statement, nil, t.id, false)
+	_, _ = t.c.st.runInSession(ctx, "CALL BQ.ABORT_SESSION()", nil, t.id, false)
+	return err
 }
 
 func (c *conn) Ping(ctx context.Context) error { return c.st.ping(ctx) }
@@ -190,7 +224,7 @@ func (c *conn) CheckNamedValue(nv *driver.NamedValue) error {
 }
 
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	res, err := c.st.run(ctx, query, args)
+	res, err := c.st.runInSession(ctx, query, args, c.session, false)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +232,7 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 }
 
 func (c *conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	res, err := c.st.run(ctx, query, args)
+	res, err := c.st.runInSession(ctx, query, args, c.session, false)
 	if err != nil {
 		return nil, err
 	}

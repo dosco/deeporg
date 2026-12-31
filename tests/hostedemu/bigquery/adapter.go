@@ -488,13 +488,7 @@ func createTableSQL(t *catalog.Table) string {
 		}
 		cols = append(cols, col)
 	}
-	if len(t.PrimaryKeys) != 0 {
-		pks := make([]string, 0, len(t.PrimaryKeys))
-		for _, pk := range t.PrimaryKeys {
-			pks = append(pks, NormalizeIdentifier(pk))
-		}
-		cols = append(cols, "PRIMARY KEY ("+strings.Join(pks, ", ")+")")
-	}
+	// The warehouse reports primary keys in the catalog without enforcing uniqueness.
 	return "CREATE TABLE " + NormalizeIdentifier(t.Name) + " (" + strings.Join(cols, ", ") + ")"
 }
 
@@ -734,6 +728,14 @@ func lowerBigQuery(sql string) string {
 	out = replaceFunctionName(out, "ARRAY_AGG", "json_group_array")
 	out = replaceFunctionName(out, "ANY_VALUE", "any_value")
 	out = replaceFunctionName(out, "REGEXP_CONTAINS", "regexp_matches")
+	out = replaceFunction(out, "COLLATE", func(arg string) string {
+		parts := catalog.SplitTopLevel(arg, ',')
+		if len(parts) == 2 && strings.TrimSpace(parts[1]) == "''" {
+			return "(" + parts[0] + ` COLLATE "binary")`
+		}
+		// Let the backend reject a collation it cannot faithfully model.
+		return "error('unsupported BigQuery collation')"
+	})
 	out = replaceFunction(out, "PARSE_JSON", func(arg string) string {
 		return "CAST(" + arg + " AS JSON)"
 	})
@@ -917,7 +919,7 @@ func replaceFunctionName(sql, from, to string) string {
 
 func replaceFunction(sql, name string, fn func(string) string) string {
 	for {
-		idx := indexFold(sql, name+"(")
+		idx := hostedemu.IndexSQLFunction(sql, name)
 		if idx < 0 {
 			return sql
 		}

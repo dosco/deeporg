@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/dosco/graphjin/core/v4/internal/dialect"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 	"github.com/dosco/graphjin/core/v4/internal/util"
 	"github.com/dosco/graphjin/core/v4/internal/valid"
@@ -193,6 +196,7 @@ var stdTypes = []FullType{
 }
 
 type Introspection struct {
+	compiler                *qcode.Compiler
 	schema                  *sdata.DBSchema
 	camelCase               bool
 	disableAgg              bool
@@ -307,6 +311,7 @@ func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[stri
 		// Set the current schema for relationship lookups within addTable
 		in.schema = ctx.schema
 		in.database = dbName
+		in.compiler = ctx.qcodeCompiler
 
 		// Add tables enum type for this schema's tables
 		for _, t := range ctx.schema.GetTables() {
@@ -410,6 +415,31 @@ func (in *Introspection) addTable(table sdata.DBTable, alias string) (err error)
 	// add table type to mutation
 	if ftM, err = in.addInputType(table, ftQS); err != nil {
 		return
+	}
+	if policy, protected := in.compiler.RevisionPolicy(table.Schema, table.Name); protected {
+		ftM.InputFields = slices.DeleteFunc(slices.Clone(ftM.InputFields), func(f InputValue) bool { return f.Name != "id" && f.Name != "update" })
+		ftM.addArg("if_revision", newTypeRef("", TYPE_STRING, nil))
+		if len(policy.HistoryColumns) > 0 {
+			ftM.addArg("undo", newTypeRef("", TYPE_STRING, nil))
+		}
+		ty := in.types["update"+table.Name+SUFFIX_INPUT]
+		allowed := map[string]bool{}
+		for _, col := range table.Columns {
+			if !col.PrimaryKey && !col.Blocked && !col.MergeOnUpdate && col.Name != policy.Column && (len(policy.HistoryColumns) == 0 || slices.Contains(policy.HistoryColumns, col.Name)) {
+				allowed[in.getName(col.Name)] = true
+			}
+		}
+		ty.InputFields = slices.DeleteFunc(slices.Clone(ty.InputFields), func(f InputValue) bool { return !allowed[f.Name] })
+		in.types[ty.Name] = ty
+	} else if table.Type == "" && len(table.PrimaryCols) != 0 {
+		kind := in.schema.DBType()
+		if _, sql := dialect.MatchSQLFor(kind); sql || kind == "mongodb" || kind == "cassandra" {
+			ftM.addArg("require_one", newTypeRef("", TYPE_BOOLEAN, nil))
+			ftM.addArg("require", newTypeRef("", table.Name+SUFFIX_WHERE, nil))
+		}
+		if _, soft := in.compiler.SoftDeletePolicy(table.Schema, table.Name); soft {
+			ftM.addArg("restore", newTypeRef("", TYPE_BOOLEAN, nil))
+		}
 	}
 	in.addTypeTo("Mutation", ftM)
 

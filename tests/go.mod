@@ -8,6 +8,7 @@ require (
 	github.com/dosco/graphjin/cassandradriver v0.0.0
 	github.com/dosco/graphjin/clickhousedriver v0.0.0
 	github.com/dosco/graphjin/core/v4 v4.0.20
+	github.com/dosco/graphjin/hostedemu v0.0.0
 	github.com/dosco/graphjin/mongodriver v0.0.0
 	github.com/dosco/graphjin/serv/v4 v4.0.20
 	github.com/duckdb/duckdb-go/v2 v2.10502.0
@@ -54,6 +55,7 @@ replace (
 	github.com/dosco/graphjin/clickhousedriver => ../clickhousedriver
 	github.com/dosco/graphjin/codesql => ../codesql
 	github.com/dosco/graphjin/core/v4 => ../core
+	github.com/dosco/graphjin/hostedemu => ../hostedemu
 	github.com/dosco/graphjin/mongodriver => ../mongodriver
 	github.com/dosco/graphjin/plugin/otel/v4 => ../plugin/otel
 	github.com/dosco/graphjin/serv/v4 => ../serv

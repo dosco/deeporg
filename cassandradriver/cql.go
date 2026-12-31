@@ -64,7 +64,15 @@ func BuildSelect(p *ReadPlan) (string, []any, error) {
 		b.WriteString("DISTINCT ")
 		b.WriteString(strings.Join(n.Distinct, ", "))
 	} else {
-		b.WriteString(strings.Join(n.Columns, ", "))
+		for i, column := range n.Columns {
+			if i != 0 {
+				b.WriteString(", ")
+			}
+			if strings.HasPrefix(column, "_") {
+				column = revisionIdent(column)
+			}
+			b.WriteString(column)
+		}
 	}
 	b.WriteString(" FROM ")
 	b.WriteString(qualified(n.Keyspace, n.Table))

@@ -31,27 +31,27 @@ func (e *gocqlExecutor) Query(ctx context.Context, stmt Statement) (ResultSet, e
 		q = q.PageState(stmt.PageState)
 	}
 	iter := q.Iter()
+	columns, err := iter.RowData()
+	if err != nil {
+		_ = iter.Close()
+		return ResultSet{}, fmt.Errorf("cassandradriver: query columns: %w", err)
+	}
+	cells := make([]nullableCQLValue, len(columns.Columns))
+	for i := range cells {
+		columns.Values[i] = &cells[i]
+	}
 
 	var rows []map[string]any
-	if stmt.PageSize > 0 {
-		// Read exactly the current page. Calling MapScan past NumRows would make
-		// gocql transparently fetch the next page, defeating cursor pagination.
-		n := iter.NumRows()
-		for i := 0; i < n; i++ {
-			raw := make(map[string]any)
-			if !iter.MapScan(raw) {
-				break
-			}
-			rows = append(rows, normalizeRow(raw))
+	// For an explicit page, stop before Scan can fetch the next page.
+	for i, n := 0, iter.NumRows(); stmt.PageSize <= 0 || i < n; i++ {
+		if !iter.Scan(columns.Values...) {
+			break
 		}
-	} else {
-		for {
-			raw := make(map[string]any)
-			if !iter.MapScan(raw) {
-				break
-			}
-			rows = append(rows, normalizeRow(raw))
+		row := make(map[string]any, len(cells))
+		for i, name := range columns.Columns {
+			row[name] = normalizeValue(cells[i].value)
 		}
+		rows = append(rows, row)
 	}
 	next := iter.PageState()
 	if err := iter.Close(); err != nil {
@@ -71,12 +71,21 @@ func (e *gocqlExecutor) Exec(ctx context.Context, stmt Statement) (ResultSet, er
 	return ResultSet{}, nil
 }
 
-func normalizeRow(raw map[string]any) map[string]any {
-	out := make(map[string]any, len(raw))
-	for k, v := range raw {
-		out[k] = normalizeValue(v)
+type nullableCQLValue struct{ value any }
+
+func (v *nullableCQLValue) UnmarshalCQL(info gocql.TypeInfo, data []byte) error {
+	// gocql's default string, integer and Boolean destinations lose the
+	// distinction between NULL and the type's zero value.
+	v.value = nil
+	if data == nil {
+		return nil
 	}
-	return out
+	var err error
+	v.value, err = info.NewWithError()
+	if err != nil {
+		return err
+	}
+	return gocql.Unmarshal(info, data, v.value)
 }
 
 // normalizeValue converts gocql-native scan types into portable Go values that

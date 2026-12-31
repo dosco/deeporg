@@ -72,6 +72,7 @@ type Mutate struct {
 	Where          Filter
 	ConflictAction ConflictAction
 	ConflictCols   []MColumn
+	ArchiveColumn  string
 	Multi          bool
 	WritesTable    bool
 	children       []int32
@@ -169,7 +170,18 @@ func (co *Compiler) compileMutation(qc *QCode,
 			continue
 		}
 
-		m.mData, err = parseMutationDataFromArg(qc, sel.FieldName, vmap)
+		if qc.Revision != nil && qc.Revision.Undo {
+			// Compile restoration through the current role's normal column checks.
+			obj := &graph.Node{Type: graph.NodeObj, CMap: map[string]*graph.Node{}}
+			for _, name := range qc.Revision.Policy.HistoryColumns {
+				n := &graph.Node{Name: name, Type: graph.NodeLabel, Val: "null"}
+				obj.CMap[name] = n
+				obj.Children = append(obj.Children, n)
+			}
+			m.Data = obj
+		} else {
+			m.mData, err = parseMutationDataFromArg(qc, sel.FieldName, vmap)
+		}
 		if err != nil {
 			return err
 		}
@@ -289,6 +301,12 @@ func (co *Compiler) compileMutation(qc *QCode,
 	if err := co.checkMutationPermissions(qc, role); err != nil {
 		return err
 	}
+	if err := co.checkRevisionTargets(qc); err != nil {
+		return err
+	}
+	if err := checkRequireOne(qc); err != nil {
+		return err
+	}
 	if err := checkBulkUpdateMutates(qc); err != nil {
 		return err
 	}
@@ -323,6 +341,9 @@ func (co *Compiler) checkMutationPermissions(qc *QCode, role string) error {
 			return fmt.Errorf("%s blocked: %s (role: %s)", operation, m.Ti.Name, role)
 		}
 		m.WritesTable = operation != QTQuery
+		if err := co.checkSoftDeleteWrite(qc, m); err != nil {
+			return err
+		}
 		if m.Type == MTConnect || m.Type == MTDisconnect {
 			// Relationship operations use different statements across drivers.
 			// Reject a target with restrictions they cannot all preserve.

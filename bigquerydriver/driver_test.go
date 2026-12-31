@@ -291,6 +291,43 @@ func TestBeginIsRefused(t *testing.T) {
 	}
 }
 
+func TestSnapshotTransactionUsesAndClosesSession(t *testing.T) {
+	fake := bqtest.New(t)
+	fake.OnContains("BEGIN TRANSACTION", bqtest.Reply{SessionID: "test-session"})
+	fake.OnContains("UPDATE users", bqtest.Reply{DMLRows: 1})
+	for _, statement := range []string{"COMMIT TRANSACTION", "ROLLBACK TRANSACTION", "ABORT_SESSION"} {
+		fake.OnContains(statement, bqtest.Reply{})
+	}
+	db := open(t, fake, Config{})
+	for _, commit := range []bool{true, false} {
+		tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelSnapshot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(t.Context(), "UPDATE users SET active = TRUE WHERE id = 1"); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			err = tx.Commit()
+		} else {
+			err = tx.Rollback()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	queries := fake.Queries()
+	if len(queries) != 8 || queries[0]["createSession"] != true || queries[4]["createSession"] != true {
+		t.Fatalf("transaction session requests: %+v", queries)
+	}
+	for _, i := range []int{1, 2, 3, 5, 6, 7} {
+		props, _ := queries[i]["connectionProperties"].([]any)
+		if len(props) != 1 || props[0].(map[string]any)["value"] != "test-session" {
+			t.Fatalf("missing pinned session on statement %d: %+v", i, queries[i])
+		}
+	}
+}
+
 func TestPing(t *testing.T) {
 	fake := bqtest.New(t)
 	if err := open(t, fake, Config{}).Ping(); err != nil {

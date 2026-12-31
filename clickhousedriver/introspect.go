@@ -68,6 +68,9 @@ func (c *Conn) introspectColumns(ctx context.Context, q *QueryDSL) (driver.Rows,
 
 	rows := make([][]any, 0, len(rs.Rows))
 	for _, r := range rs.Rows {
+		if asString(r["column_name"]) == "_gj_revision_history" {
+			continue
+		}
 		dataType, isArray, isNullable := chTypeToSQL(asString(r["data_type"]))
 		isPK := asBool(r["is_pk"])
 		rows = append(rows, []any{

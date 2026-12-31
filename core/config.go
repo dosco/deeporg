@@ -279,6 +279,21 @@ func (c *Config) clone() *Config {
 	if c.Tables != nil {
 		out.Tables = make([]Table, len(c.Tables))
 		copy(out.Tables, c.Tables)
+		for i, table := range c.Tables {
+			if table.Revision != nil {
+				policy := *table.Revision
+				policy.HistoryColumns = append([]string(nil), policy.HistoryColumns...)
+				out.Tables[i].Revision = &policy
+			}
+			if table.WritePreconditions != nil {
+				conditions := *table.WritePreconditions
+				out.Tables[i].WritePreconditions = &conditions
+			}
+			if table.SoftDelete != nil {
+				policy := *table.SoftDelete
+				out.Tables[i].SoftDelete = &policy
+			}
+		}
 	}
 
 	if c.Sources != nil {
@@ -1773,10 +1788,13 @@ type Table struct {
 	// Source names the provider that owns this table.
 	Source string `mapstructure:"source" json:"source" yaml:"source" jsonschema:"title=Source"`
 	// Database is assigned by source normalization or by the engine for a generated table.
-	Database  string `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Database"`
-	ReadOnly  bool   `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
-	Blocklist []string
-	Columns   []Column
+	Database           string              `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Database"`
+	ReadOnly           bool                `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
+	Revision           *RevisionPolicy     `mapstructure:"revision" json:"revision,omitempty" yaml:"revision,omitempty"`
+	WritePreconditions *WritePreconditions `mapstructure:"write_preconditions" json:"write_preconditions,omitempty" yaml:"write_preconditions,omitempty"`
+	SoftDelete         *SoftDeletePolicy   `mapstructure:"soft_delete" json:"soft_delete,omitempty" yaml:"soft_delete,omitempty"`
+	Blocklist          []string
+	Columns            []Column
 	// Permitted order by options
 	OrderBy map[string][]string `mapstructure:"order_by" json:"order_by" yaml:"order_by" jsonschema:"title=Order By Options,example=created_at desc"`
 	// Partition configuration for warehouse-optimized queries (Snowflake, BigQuery).

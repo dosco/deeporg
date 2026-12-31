@@ -56,20 +56,23 @@ const (
 // dbContext holds per-database state for multi-database support.
 // Each database gets its own connection pool, schema discovery, and SQL compiler.
 type dbContext struct {
-	name          string          // Database name (key in Config.Databases)
-	db            *sql.DB         // Connection pool for this database
-	dbtype        string          // Database type (postgres, mysql, sqlite, etc.)
-	nano          *NanoDB         // Pure-Go compact built-in system/catalog/workflow tables
-	dbinfo        *sdata.DBInfo   // Raw schema metadata
-	schema        *sdata.DBSchema // Processed schema with relationships
-	qcodeCompiler *qcode.Compiler // GraphQL to QCode compiler (validates against this DB's schema)
-	psqlCompiler  *psql.Compiler  // QCode to SQL compiler (generates this DB's dialect)
+	singleDocumentRevisions bool // standalone MongoDB stores receipts in the updated document
+	mutationEvents          *mutationEventStatements
+	name                    string          // Database name (key in Config.Databases)
+	db                      *sql.DB         // Connection pool for this database
+	dbtype                  string          // Database type (postgres, mysql, sqlite, etc.)
+	nano                    *NanoDB         // Pure-Go compact built-in system/catalog/workflow tables
+	dbinfo                  *sdata.DBInfo   // Raw schema metadata
+	schema                  *sdata.DBSchema // Processed schema with relationships
+	qcodeCompiler           *qcode.Compiler // GraphQL to QCode compiler (validates against this DB's schema)
+	psqlCompiler            *psql.Compiler  // QCode to SQL compiler (generates this DB's dialect)
 }
 
 // GraphJin struct is an instance of the GraphJin engine it holds all the required information like
 // datase schemas, relationships, etc that the GraphQL to SQL compiler would need to do it's job.
 type graphjinEngine struct {
 	conf                       *Config
+	mutationEventSources       map[string]bool
 	catalogConf                *Config
 	log                        *_log.Logger
 	schemaCache                SchemaCache
@@ -1150,7 +1153,8 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 			reloadSet[name] = struct{}{}
 			continue
 		}
-		if !reflect.DeepEqual(base.conf.Resolved.Databases[name], conf.Resolved.Databases[name]) || baseCtx.db != ctx.db || baseCtx.nano != ctx.nano {
+		if !reflect.DeepEqual(base.conf.Resolved.Databases[name], conf.Resolved.Databases[name]) || baseCtx.db != ctx.db || baseCtx.nano != ctx.nano ||
+			base.mutationEventSources[name] != gj.mutationEventSources[name] {
 			reloadSet[name] = struct{}{}
 			continue
 		}
@@ -1316,6 +1320,7 @@ func (g *GraphJin) newGraphJinReloadingDatabase(base *graphjinEngine, database s
 	target.schema = nil
 	target.qcodeCompiler = nil
 	target.psqlCompiler = nil
+	target.mutationEvents = nil
 
 	if target.nano != nil {
 		snap := target.nano.Snapshot()
@@ -1365,14 +1370,16 @@ func cloneDBContextForReload(ctx *dbContext) *dbContext {
 		return nil
 	}
 	return &dbContext{
-		name:          ctx.name,
-		db:            ctx.db,
-		dbtype:        ctx.dbtype,
-		nano:          ctx.nano,
-		dbinfo:        ctx.dbinfo,
-		schema:        ctx.schema,
-		qcodeCompiler: ctx.qcodeCompiler,
-		psqlCompiler:  ctx.psqlCompiler,
+		singleDocumentRevisions: ctx.singleDocumentRevisions,
+		mutationEvents:          ctx.mutationEvents,
+		name:                    ctx.name,
+		db:                      ctx.db,
+		dbtype:                  ctx.dbtype,
+		nano:                    ctx.nano,
+		dbinfo:                  ctx.dbinfo,
+		schema:                  ctx.schema,
+		qcodeCompiler:           ctx.qcodeCompiler,
+		psqlCompiler:            ctx.psqlCompiler,
 	}
 }
 
@@ -1415,7 +1422,7 @@ func newError(query string, err error) (errList []Error) {
 	if repair := BuildGraphJinErrorRepair(query, err.Error()); repair.Known() {
 		e.Extensions = map[string]any{"graphjin_repair": repair}
 	}
-	if errors.Is(err, ErrRevisionConflict) {
+	if errors.Is(err, ErrRevisionConflict) || errors.Is(err, ErrMatchCount) {
 		if e.Extensions == nil {
 			e.Extensions = make(map[string]any)
 		}

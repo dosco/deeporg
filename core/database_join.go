@@ -770,6 +770,9 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 
 	if s.r.prepared != nil {
 		if st, ok := s.preparedRead(dbName, dbCtx.qcodeCompiler, dbCtx.psqlCompiler); ok {
+			if st.qc.Revision != nil {
+				return nil, errCrossDatabaseTx
+			}
 			if err := s.gj.checkRequestSources(ctx, dbName, st.qc); err != nil {
 				return nil, err
 			}
@@ -793,6 +796,10 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 	qc, err := dbCtx.qcodeCompiler.CompileOperation(subQuery, vars, s.role, s.r.namespace)
 	if err != nil {
 		return nil, fmt.Errorf("qcode compile failed for %s: %w", dbName, err)
+	}
+
+	if qc.Revision != nil || qc.RequireOne {
+		return nil, errCrossDatabaseTx
 	}
 
 	// A read-only table is read-only whichever databases the rest of the

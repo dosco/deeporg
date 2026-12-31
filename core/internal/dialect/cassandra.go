@@ -95,6 +95,7 @@ type casMutation struct {
 	IfNotExists    bool              `json:"if_not_exists,omitempty"`
 	IfExists       bool              `json:"if_exists,omitempty"`
 	RawInput       string            `json:"raw_input,omitempty"` // param holding the input JSON document
+	ArchiveColumn  string            `json:"archive_column,omitempty"`
 	Returning      *casNode          `json:"returning,omitempty"`
 }
 
@@ -435,6 +436,10 @@ func (b *casBuilder) buildMutation(qc *qcode.QCode, m *qcode.Mutate) (*casMutati
 
 	switch typ {
 	case "insert", "upsert":
+		if m.ArchiveColumn != "" {
+			mut.ArchiveColumn = m.ArchiveColumn
+			mut.Set = append(mut.Set, casAssign{Col: m.ArchiveColumn, Value: false})
+		}
 		if jsonInput {
 			mut.RawInput = b.param(Param{Name: qc.ActionVar, Type: "json"})
 		} else {

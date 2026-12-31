@@ -143,6 +143,12 @@ func (gj *graphjinEngine) runtimeSchemaDDLPath(source string) string {
 // This must be called after initResolvers() which may add remote tables to the
 // primary database's dbinfo.
 func (gj *graphjinEngine) finalizeAllDatabases() error {
+	for source := range gj.mutationEventSources {
+		ctx := gj.databases[source]
+		if ctx == nil || ctx.db == nil || ctx.nano != nil || ctx.dbinfo == nil || len(ctx.dbinfo.Tables) == 0 {
+			return fmt.Errorf("%w: %s has no initialized SQL database", ErrMutationEventsUnavailable, source)
+		}
+	}
 	for _, name := range gj.sortedDatabaseNames() {
 		ctx := gj.databases[name]
 		if err := gj.finalizeDatabaseSchema(ctx); err != nil {
@@ -272,6 +278,18 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		HideUnreadableTables: true,
 	}
 
+	qcc.Revisions, err = gj.revisionPolicies(ctx)
+	if err != nil {
+		return err
+	}
+	qcc.WritePreconditions, err = gj.writePreconditions(ctx)
+	if err != nil {
+		return err
+	}
+	qcc.SoftDeletes, err = gj.softDeletePolicies(ctx)
+	if err != nil {
+		return err
+	}
 	ctx.qcodeCompiler, err = qcode.NewCompiler(ctx.schema, qcc)
 	if err != nil {
 		return fmt.Errorf("database %s: qcode compiler failed: %w", ctx.name, err)
@@ -292,6 +310,12 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	})
 	ctx.psqlCompiler.SetSchemaInfo(ctx.schema.GetTables())
 
+	if gj.mutationEventSources[ctx.name] {
+		ctx.mutationEvents, err = newMutationEventStatements(ctx)
+		if err != nil {
+			return fmt.Errorf("database %s: %w", ctx.name, err)
+		}
+	}
 	return nil
 }
 

@@ -106,6 +106,9 @@ func (c *Conn) introspectColumns(ctx context.Context, q *QueryDSL) (driver.Rows,
 
 	rows := make([][]any, 0, len(scols))
 	for _, sc := range scols {
+		if sc.column == "_gj_revision_history" {
+			continue
+		}
 		isKey := sc.kind == "partition_key" || sc.kind == "clustering"
 		dataType, isArray := cqlTypeToSQL(sc.cqlType)
 		rows = append(rows, []any{

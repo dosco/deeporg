@@ -50,14 +50,14 @@ func (c *compilerContext) colWithTable(table, col string) {
 	qualifier := table
 	if c.mutation {
 		if _, mapped := c.dialect.(dialect.NameMapSetter); mapped {
-			for _, m := range c.qc.Mutates {
-				if c.columnScope.Name == table {
-					qualifier = c.columnScope.SQLName()
-					break
-				}
-				if m.Ti.Name == table {
-					qualifier = m.Ti.SQLName()
-					break
+			if c.columnScope.Name == table {
+				qualifier = c.columnScope.SQLName()
+			} else if c.qc != nil {
+				for _, m := range c.qc.Mutates {
+					if m.Ti.Name == table {
+						qualifier = m.Ti.SQLName()
+						break
+					}
 				}
 			}
 		}

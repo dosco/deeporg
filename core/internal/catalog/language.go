@@ -338,6 +338,21 @@ var languageFeatures = []Feature{
 		},
 	},
 	{
+		ID:      "mutation.require",
+		Kind:    "mutation_pattern",
+		Name:    "require / require_one",
+		Scope:   "mutation",
+		Summary: "Require exactly one eligible row for an update or delete. Add require with an inline where filter to check stored values in the same write.",
+		Arguments: []FeatureArg{
+			{Name: "require", Type: "where input", Summary: "A condition combined with the id or where selector and the configured write rules."},
+			{Name: "require_one", Type: "boolean", Summary: "Set to true to require exactly one row without adding a condition."},
+		},
+		Examples: []string{
+			`mutation { orders(id: $id, require: {status: {eq: $expected}}, update: {status: "shipped"}) { id status } }`,
+		},
+		DialectSupport: "Available on sources with an atomic match check. Some sources limit the check to a complete primary key or to updates.",
+	},
+	{
 		ID:      "mutation.insert_conflict_get",
 		Kind:    "mutation_pattern",
 		Name:    "insert or get existing row",

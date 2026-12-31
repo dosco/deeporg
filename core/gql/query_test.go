@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -59,6 +60,57 @@ func TestReadMatchesGraphQL(t *testing.T) {
 	both, err := base.Run(ctx, g)
 	if err != nil || !bytes.Contains(both.Data, []byte("paid")) || !bytes.Contains(both.Data, []byte("new")) {
 		t.Fatalf("base query changed: %s %v", both.Data, err)
+	}
+}
+
+func TestMutationRequirements(t *testing.T) {
+	g, db, ctx := fixture(t)
+	base := gql.From("orders").Update(gql.Values{"status": "done"}).Returning("id", "status")
+	check := base.ByID(gql.Param("id")).Require(gql.Eq("status", gql.Param("before")))
+	if _, err := check.Run(ctx, g, gql.Vars{"id": 1, "before": "paid"}); !errors.Is(err, core.ErrMatchCount) {
+		t.Fatalf("false requirement: %v", err)
+	}
+	if _, err := base.Where(gql.In("id", []int{1, 2})).Require(gql.Neq("status", "done")).Run(ctx, g); !errors.Is(err, core.ErrMatchCount) {
+		t.Fatalf("multiple matches: %v", err)
+	}
+	if _, err := g.GraphQL(ctx, `mutation { orders(require:{status:{eq:"paid"}},where:{status:{eq:"paid"}},id:1,update:{status:"done"}) {id} }`, nil, nil); !errors.Is(err, core.ErrMatchCount) {
+		t.Fatalf("argument order bypass: %v", err)
+	}
+	doc, vars, err := check.Build(gql.Vars{"id": 1, "before": "new"})
+	if err != nil || !strings.Contains(doc.String(), "require:") {
+		t.Fatalf("document %s: %v", doc, err)
+	}
+	if res, err := g.GraphQL(ctx, doc.String(), vars, nil); err != nil || !bytes.Contains(res.Data, []byte(`"status":"done"`)) {
+		t.Fatalf("GraphQL round trip: %v, %v", res, err)
+	}
+	if _, err := check.Run(ctx, g, gql.Vars{"id": 2, "before": "paid"}); err != nil {
+		t.Fatal(err)
+	}
+	var done int
+	if err := db.QueryRow("SELECT count(*) FROM orders WHERE status='done'").Scan(&done); err != nil || done != 2 {
+		t.Fatalf("affected rows %d: %v", done, err)
+	}
+}
+
+func TestFluentMutationReceipt(t *testing.T) {
+	g, db, ctx := fixture(t)
+	ddl, err := core.MutationReceiptDDL("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	update := gql.From("orders").ByID(1).Require(gql.Eq("status", "new")).
+		Update(gql.Values{"status": "done"}).Returning("id", "status")
+	for i := range 2 {
+		_, receipt, err := update.RunWithReceipt(ctx, g, "finish-order", nil, nil)
+		if err != nil || receipt.ID == "" || receipt.Replay != (i == 1) {
+			t.Fatalf("attempt %d: %+v, %v", i, receipt, err)
+		}
 	}
 }
 

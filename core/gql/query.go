@@ -109,6 +109,7 @@ type Query struct {
 	cursor               bool
 	children             []Query
 	where                []Predicate
+	require              []Predicate
 	order                []Order
 	limit, offset        *operand
 	action               string
@@ -176,6 +177,25 @@ func (q Query) Where(terms ...Predicate) Query {
 	return q
 }
 
+// ByID applies an id selector. A composite key can be passed as Object.
+func (q Query) ByID(id any) Query { return q.Arg("id", id) }
+
+// Require adds a stored-row condition to an update or delete. The mutation
+// fails unless one authorized row matches the selector and all conditions.
+func (q Query) Require(terms ...Predicate) Query {
+	if len(terms) == 0 {
+		q.err = fmt.Errorf("require needs at least one predicate")
+	}
+	q.require = append(slices.Clip(q.require), terms...)
+	return q
+}
+
+// RequireOne fails an update or delete unless exactly one authorized row matches.
+func (q Query) RequireOne() Query { return q.Arg("require_one", true) }
+
+// IfRevision guards an update to a revision-enabled table selected by ByID.
+func (q Query) IfRevision(expected any) Query { return q.Arg("if_revision", expected) }
+
 func (q Query) OrderBy(order ...Order) Query {
 	q.order = append(slices.Clip(q.order), order...)
 	return q
@@ -237,6 +257,8 @@ func (q Query) Insert(input any) Query        { return q.mutate("insert", input)
 func (q Query) Update(input any) Query        { return q.mutate("update", input) }
 func (q Query) Upsert(input any) Query        { return q.mutate("upsert", input) }
 func (q Query) Delete() Query                 { return q.mutate("delete", true) }
+func (q Query) Restore() Query                { return q.mutate("restore", true) }
+func (q Query) Undo(revision any) Query       { return q.mutate("undo", revision) }
 func (q Query) Returning(fields ...any) Query { return q.Select(fields...) }
 
 // Run builds and executes one operation using the current caller's context.
@@ -247,6 +269,15 @@ func (q Query) Run(ctx context.Context, engine *core.GraphJin, vars ...Vars) (*c
 // RunWith executes this query with a transaction or other request settings.
 func (q Query) RunWith(ctx context.Context, engine *core.GraphJin, vars Vars, rc *core.RequestConfig) (*core.Result, error) {
 	return q.run(ctx, engine, rc, []Vars{vars})
+}
+
+// RunWithReceipt executes a retry-safe mutation through the core receipt store.
+func (q Query) RunWithReceipt(ctx context.Context, engine *core.GraphJin, key string, vars Vars, rc *core.RequestConfig) (*core.Result, core.MutationReceipt, error) {
+	doc, raw, err := q.Build(vars)
+	if err != nil {
+		return nil, core.MutationReceipt{}, err
+	}
+	return engine.GraphQLWithReceipt(ctx, key, doc.String(), raw, rc)
 }
 
 func (q Query) run(ctx context.Context, engine *core.GraphJin, rc *core.RequestConfig, vars []Vars) (*core.Result, error) {

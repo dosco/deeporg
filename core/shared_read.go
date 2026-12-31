@@ -186,6 +186,14 @@ func (db *dbContext) baseRelationIn(ctx context.Context, t sdata.DBTable, tx *sq
 		return query(ctx, `SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname=$1 AND c.relname=$2 AND c.relkind IN ('r','p') AND NOT c.relrowsecurity`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
 	case "mysql", "mariadb":
 		return query(ctx, `SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=? AND table_type='BASE TABLE'`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
+	case "mssql":
+		return query(ctx, `SELECT 1 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=@p1 AND t.name=@p2`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
+	case "oracle":
+		return query(ctx, `SELECT 1 FROM all_tables WHERE owner=:1 AND table_name=:2 AND temporary='N'`, strings.ToUpper(t.SQLSchema()), strings.ToUpper(t.SQLName())).Scan(&one) == nil
+	case "snowflake", "bigquery":
+		return query(ctx, `SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=? AND table_type='BASE TABLE'`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
+	case "redshift":
+		return query(ctx, `SELECT 1 FROM svv_all_tables WHERE database_name=? AND schema_name=? AND table_name=? AND table_type='TABLE'`, db.dbinfo.Name, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
 	}
 	return false
 }

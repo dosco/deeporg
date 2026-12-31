@@ -1,6 +1,7 @@
 package dialect
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -1010,7 +1011,11 @@ func (d *MongoDBDialect) CompileFullMutation(ctx Context, qc *qcode.QCode) bool 
 	case qcode.MTUpdate:
 		d.renderUpdateMutation(ctx, qc, rootMutate)
 	case qcode.MTDelete:
-		d.renderDeleteMutation(ctx, qc, rootMutate)
+		if qc.SoftDelete != nil {
+			d.renderUpdateMutation(ctx, qc, rootMutate)
+		} else {
+			d.renderDeleteMutation(ctx, qc, rootMutate)
+		}
 	case qcode.MTUpsert:
 		d.renderUpsertMutation(ctx, qc, rootMutate)
 	}
@@ -1565,7 +1570,30 @@ func (d *MongoDBDialect) topologicalSortMutates(mutates []qcode.Mutate) []*qcode
 
 // renderUpdateMutation generates a MongoDB updateOne operation
 func (d *MongoDBDialect) renderUpdateMutation(ctx Context, qc *qcode.QCode, m *qcode.Mutate) {
-	ctx.WriteString(`{"operation":"updateOne","collection":"`)
+	if qc.Revision != nil {
+		ctx.WriteString(`{"operation":"revisionUpdate","options":{`)
+		fields, _ := json.Marshal(qc.Revision.Policy.HistoryColumns)
+		col, _ := json.Marshal(qc.Revision.Policy.Column)
+		ctx.WriteString(fmt.Sprintf(`"column":%s,"fields":%s,"undo":%t`, col, fields, qc.Revision.Undo))
+		if m.IsJSON {
+			var names []string
+			for _, col := range m.Cols {
+				if !col.Set {
+					names = append(names, col.Col.Name)
+				}
+			}
+			js, _ := json.Marshal(names)
+			ctx.WriteString(`,"json_fields":` + string(js))
+		}
+		for _, key := range []string{"seen", "next", "actor", "role", "scope", "shape"} {
+			ctx.WriteString(`,"` + key + `":"`)
+			ctx.AddParam(Param{Name: "@" + key, Type: "text"})
+			ctx.WriteString(`"`)
+		}
+		ctx.WriteString(`},"collection":"`)
+	} else {
+		ctx.WriteString(`{"operation":"updateOne","collection":"`)
+	}
 	ctx.WriteString(m.Ti.Name)
 	ctx.WriteString(`","filter":{`)
 
@@ -1589,6 +1617,11 @@ func (d *MongoDBDialect) renderUpdateMutation(ctx Context, qc *qcode.QCode, m *q
 	ctx.WriteString(`},"update":{"$set":{`)
 
 	first := true
+	if soft := qc.SoftDelete; soft != nil {
+		column, _ := json.Marshal(soft.Column.Name)
+		ctx.WriteString(string(column) + ":" + strconv.FormatBool(!soft.Restore))
+		first = false
+	}
 	for _, col := range m.Cols {
 		if !first {
 			ctx.WriteString(`,`)
@@ -1612,6 +1645,10 @@ func (d *MongoDBDialect) renderUpdateMutation(ctx Context, qc *qcode.QCode, m *q
 				ctx.WriteString(col.Value)
 				ctx.WriteString(`"`)
 			}
+		} else if (qc.Revision != nil || qc.RequireOne) && m.IsJSON {
+			ctx.WriteString(`"`)
+			ctx.AddParam(Param{Name: "@field:" + col.FieldName, Type: col.Col.Type})
+			ctx.WriteString(`"`)
 		} else if m.Data != nil && m.Data.CMap != nil {
 			// Get value from parsed mutation data
 			field := m.Data.CMap[col.FieldName]
@@ -3758,6 +3795,25 @@ func (d *MongoDBDialect) renderExpression(ctx Context, exp *qcode.Exp) {
 	if exp == nil {
 		return
 	}
+	if exp.Op == qcode.OpEquals && exp.Right.ValType == qcode.ValVar && exp.Right.Val == "@match_key:0" {
+		// An ObjectId is serialized as a JSON string by the driver. Preserve
+		// its BSON type when re-reading the document by the captured key.
+		ctx.WriteString(`"$expr":{"$eq":["$_id",{"$convert":{"input":{"$literal":"`)
+		ctx.AddParam(Param{Name: exp.Right.Val, Type: "any"})
+		ctx.WriteString(`"},"to":"`)
+		ctx.AddParam(Param{Name: "@match_bson_type", Type: "text"})
+		ctx.WriteString(`"}}]}`)
+		return
+	}
+	if exp.Op == qcode.OpEquals && exp.Left.Col.PrimaryKey && exp.Left.Col.Type == "objectid" &&
+		(exp.Right.ValType == qcode.ValVar || exp.Right.ValType == qcode.ValStr) {
+		// Match the BSON key type explicitly. An invalid hex string must
+		// never match MongoDB's valid null _id value.
+		ctx.WriteString(`"$expr":{"$let":{"vars":{"given":{"$literal":`)
+		d.renderValue(ctx, exp)
+		ctx.WriteString(`}},"in":{"$or":[{"$eq":["$_id","$$given"]},{"$and":[{"$eq":[{"$type":"$_id"},"objectId"]},{"$eq":["$_id",{"$convert":{"input":"$$given","to":"objectId","onError":null,"onNull":null}}]}]}]}}}`)
+		return
+	}
 
 	switch exp.Op {
 	case qcode.OpAnd:
@@ -3913,6 +3969,15 @@ func (d *MongoDBDialect) renderExpression(ctx Context, exp *qcode.Exp) {
 
 		d.renderComparisonValue(ctx, exp)
 	}
+}
+
+func (d *MongoDBDialect) RenderMatchCandidates(ctx Context, qc *qcode.QCode) {
+	m := qc.Mutates[0]
+	ctx.WriteString(`{"operation":"aggregate","collection":"`)
+	ctx.WriteString(escapeJSONString(m.Ti.Name))
+	ctx.WriteString(`","field_name":"matches","pipeline":[{"$match":{`)
+	d.renderExpression(ctx, qc.Selects[m.SelID].Where.Exp)
+	ctx.WriteString(`}},{"$limit":2},{"$project":{"_id":1,"key_type":{"$type":"$_id"}}}]}`)
 }
 
 // renderColRefExpression emits a same-collection column comparison via $expr.

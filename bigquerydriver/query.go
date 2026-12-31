@@ -31,10 +31,15 @@ type queryResult struct {
 	token   string
 	job     *bq.JobReference
 	dmlRows int64
+	session string
 }
 
 // run sends one statement and waits until BigQuery finishes it.
 func (s *state) run(ctx context.Context, query string, args []driver.NamedValue) (*queryResult, error) {
+	return s.runInSession(ctx, query, args, "", false)
+}
+
+func (s *state) runInSession(ctx context.Context, query string, args []driver.NamedValue, session string, create bool) (*queryResult, error) {
 	loc, err := s.loc(ctx)
 	if err != nil {
 		return nil, err
@@ -60,6 +65,10 @@ func (s *state) run(ctx context.Context, query string, args []driver.NamedValue)
 		FormatOptions: &bq.DataFormatOptions{UseInt64Timestamp: true},
 		Labels:        map[string]string{"client": "graphjin"},
 	}
+	req.CreateSession = create
+	if session != "" {
+		req.ConnectionProperties = []*bq.ConnectionProperty{{Key: "session_id", Value: session}}
+	}
 
 	res, err := s.svc.Jobs.Query(s.conf.ProjectID, req).Context(ctx).Do()
 	if err != nil {
@@ -68,6 +77,9 @@ func (s *state) run(ctx context.Context, query string, args []driver.NamedValue)
 	if err := firstError(res.Errors); err != nil {
 		return nil, queryError("query", err, query)
 	}
+	if res.SessionInfo != nil {
+		session = res.SessionInfo.SessionId
+	}
 	if res.JobComplete {
 		return &queryResult{
 			schema:  res.Schema,
@@ -75,6 +87,7 @@ func (s *state) run(ctx context.Context, query string, args []driver.NamedValue)
 			token:   res.PageToken,
 			job:     res.JobReference,
 			dmlRows: res.NumDmlAffectedRows,
+			session: session,
 		}, nil
 	}
 	if res.JobReference == nil {
@@ -105,6 +118,7 @@ func (s *state) run(ctx context.Context, query string, args []driver.NamedValue)
 				token:   gr.PageToken,
 				job:     job,
 				dmlRows: gr.NumDmlAffectedRows,
+				session: session,
 			}, nil
 		}
 		if err := ctx.Err(); err != nil {

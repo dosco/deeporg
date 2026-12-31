@@ -737,7 +737,7 @@ func scanDiscoveredColumnRows(rows *sql.Rows, dbtype string, blockList []string,
 		if !ok {
 			v = c
 			v.ID = int32(len(cmap))
-			if strings.HasPrefix(v.Table, "_gj_") {
+			if strings.HasPrefix(strings.ToLower(v.Table), "_gj_") {
 				continue
 			}
 			v.Blocked = isInList(v.Name, blockList)
@@ -985,7 +985,7 @@ func inferViewPKsFromBaseTables(cmap map[string]DBColumn) {
 		if hasPK[viewKey] {
 			continue
 		}
-		if strings.HasPrefix(viewKey.table, "_gj_") {
+		if strings.HasPrefix(strings.ToLower(viewKey.table), "_gj_") {
 			continue
 		}
 
@@ -1066,7 +1066,7 @@ func inferDefaultSchema(cols []DBColumn) string {
 	seen := make(map[st]bool)
 	counts := make(map[string]int)
 	for _, c := range cols {
-		if c.Schema == "" || strings.HasPrefix(c.Table, "_gj_") {
+		if c.Schema == "" || strings.HasPrefix(strings.ToLower(c.Table), "_gj_") {
 			continue
 		}
 		k := st{c.Schema, c.Table}

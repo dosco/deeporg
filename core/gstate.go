@@ -60,11 +60,13 @@ type cstate struct {
 }
 
 type stmt struct {
-	role string
-	roc  *Role
-	qc   *qcode.QCode
-	md   psql.Metadata
-	sql  string
+	revision *psql.RevisionPlan
+	match    *psql.MatchPlan
+	role     string
+	roc      *Role
+	qc       *qcode.QCode
+	md       psql.Metadata
+	sql      string
 }
 
 func newGState(c context.Context, gj *graphjinEngine, r GraphqlReq) (s gstate, err error) {
@@ -375,8 +377,19 @@ func (s *gstate) compileWithCompilers(st stmt, vars map[string]json.RawMessage, 
 	if err != nil {
 		return err
 	}
+	if operationRequiresOne(op) && !st.qc.RequireOne {
+		return errors.New("require_one needs one active mutation root")
+	}
 	dbCtx, _ := s.gj.GetDatabase(dbName)
-	if st.qc.SType != qcode.QTOpenAPICall && (dbCtx == nil || dbCtx.nano == nil) {
+	if st.qc.Revision != nil {
+		if err = compileRevision(&st, op, vars, s.role, s.r.namespace, qcc, pc); err != nil {
+			return err
+		}
+	} else if st.qc.RequireOne {
+		if err = s.compileMatch(&st, op, vars, qcc, pc, dbCtx); err != nil {
+			return err
+		}
+	} else if st.qc.SType != qcode.QTOpenAPICall && (dbCtx == nil || dbCtx.nano == nil) {
 		var w bytes.Buffer
 		if st.md, err = pc.Compile(&w, st.qc); err != nil {
 			return err
@@ -501,6 +514,16 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	s.queryStarted = time.Now()
 
 	s.routeOperation()
+	if s.multiDB && operationRequiresOne(s.r.document) {
+		return errors.New("require_one needs one database table mutation")
+	}
+	if s.multiDB && s.r.operation == qcode.QTMutation {
+		for source := range s.dbGroups {
+			if s.gj.mutationEventSources[source] {
+				return errors.New("a mutation recorded in the durable change feed must write to one source")
+			}
+		}
+	}
 	if c.Value(reportSourceKey{}) != nil {
 		if s.multiDB {
 			return errReportRead
@@ -632,6 +655,17 @@ func (s *gstate) compileAndAuthorize(c context.Context) (err error) {
 		err = s.sourceModeAuthorizeCompileError(err)
 		return
 	}
+	if qc := s.qcode(); qc != nil && qc.Revision != nil {
+		if countDatabaseJoins(qc) != 0 || qc.Remotes != 0 || s.getTargetDBCtx().nano != nil {
+			return errors.New("revision updates require a single SQL source")
+		}
+		if table, ok := s.readOnlyMutationRoot(); ok {
+			return fmt.Errorf("table %s is read-only", table)
+		}
+		if err = s.readOnlyDatabaseMutationError(true); err != nil {
+			return err
+		}
+	}
 	if err = s.sourceModeBlockedRootError(); err != nil {
 		return
 	}
@@ -741,7 +775,7 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 			return err
 		}
 	}
-	if s.journal.mutation != nil {
+	if s.journal.mutation != nil && (s.cs.st.match == nil || s.journal.guardedMatch) {
 		if handled, err := s.journalMutation(c); handled || err != nil {
 			return err
 		}
@@ -753,6 +787,19 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 }
 
 func (s *gstate) executeSQL(c context.Context) error {
+	if db := s.getTargetDBCtx(); s.r.operation == qcode.QTMutation && db != nil && db.mutationEvents != nil {
+		return s.executeEventMutation(c, db)
+	}
+	return s.executeSQLBody(c)
+}
+
+func (s *gstate) executeSQLBody(c context.Context) error {
+	if s.cs.st.revision != nil {
+		return s.executeRevision(c)
+	}
+	if s.cs.st.match != nil {
+		return s.executeMatch(c)
+	}
 	if err := s.execute(c); err != nil {
 		return err
 	}

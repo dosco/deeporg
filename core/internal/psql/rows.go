@@ -397,6 +397,29 @@ func (r *rowContext) page(a rowArgs) {
 			}
 		}
 	}
+	name := r.dialect.Name()
+	if name == "mssql" || name == "oracle" {
+		if a["limit"] == nil && a["offset"] == nil {
+			return
+		}
+		if a["order_by"] == nil && name == "mssql" {
+			r.fail("SQL Server pagination requires ordering")
+			return
+		}
+		if off := a["offset"]; off != nil {
+			r.write(" OFFSET ")
+			r.value(off)
+			r.write(" ROWS")
+		} else if name == "mssql" {
+			r.write(" OFFSET 0 ROWS")
+		}
+		if limit := a["limit"]; limit != nil {
+			r.write(" FETCH NEXT ")
+			r.value(limit)
+			r.write(" ROWS ONLY")
+		}
+		return
+	}
 	for _, k := range []string{"limit", "offset"} {
 		if n := a[k]; n != nil {
 			if n.Type != graph.NodeNum && n.Type != graph.NodeVar {
@@ -607,7 +630,12 @@ func (r *rowContext) insert(a rowArgs) {
 			r.fail("ignore cannot update columns")
 			return
 		}
-		r.write(r.rd.RowConflict(strings.Join(cols, ", "), cols[0], ignore))
+		clause := r.rd.RowConflict(strings.Join(cols, ", "), cols[0], ignore)
+		if clause == "" {
+			r.fail("store conflict clause is unsupported")
+			return
+		}
+		r.write(clause)
 		if !ignore && (p.val("action") != "update" || r.assign(p, true) == 0) {
 			r.fail("invalid conflict action")
 		}

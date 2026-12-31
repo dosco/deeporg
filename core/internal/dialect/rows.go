@@ -42,3 +42,15 @@ func (*MySQLDialect) ExactColumn(q string) string       { return "BINARY " + q }
 func (*MySQLDialect) ImplicitConflictTarget() bool    { return true }
 func (*PostgresDialect) ImplicitConflictTarget() bool { return false }
 func (*SQLiteDialect) ImplicitConflictTarget() bool   { return false }
+
+func (*MSSQLDialect) RowLock() string                        { return "" }
+func (*MSSQLDialect) ImplicitConflictTarget() bool           { return false }
+func (*MSSQLDialect) RowConflict(_, _ string, _ bool) string { return "" }
+func (*MSSQLDialect) IncomingColumn(q string) string         { return q }
+func (*MSSQLDialect) ExactColumn(q string) string            { return "CONVERT(varbinary(max)," + q + ")" }
+
+func (*OracleDialect) RowLock() string                        { return " FOR UPDATE" }
+func (*OracleDialect) ImplicitConflictTarget() bool           { return false }
+func (*OracleDialect) RowConflict(_, _ string, _ bool) string { return "" }
+func (*OracleDialect) IncomingColumn(q string) string         { return q }
+func (*OracleDialect) ExactColumn(q string) string            { return "UTL_RAW.CAST_TO_RAW(" + q + ")" }

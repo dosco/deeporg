@@ -206,6 +206,12 @@ func (co *Compiler) Compile(w *bytes.Buffer, qc *qcode.QCode) (Metadata, error) 
 		err = co.CompileQuery(w, qc, &md)
 
 	case qcode.QTMutation:
+		if qc.RequireOne {
+			return md, fmt.Errorf("require_one needs a guarded mutation plan")
+		}
+		if qc.Revision != nil {
+			return md, fmt.Errorf("revision update requires a transactional revision plan")
+		}
 		err = co.compileMutation(w, qc, &md)
 
 	default:

@@ -12,6 +12,7 @@ import (
 )
 
 func (co *Compiler) compileSelectArgs(qc *QCode, sel *Select, args []graph.Arg, role string) (err error) {
+	var requirement *graph.Arg
 	for _, a := range args {
 		switch a.Name {
 		case "id":
@@ -62,7 +63,29 @@ func (co *Compiler) compileSelectArgs(qc *QCode, sel *Select, args []graph.Arg, 
 		// case "skipIf", "skip_if":
 		// 	err = co.compileArgSkipIncludeIf(true, sel, &sel.Field, a, role)
 
+		case "if_revision", "undo":
+			err = co.compileRevisionArgs(qc, sel, args)
+
+		case "require_one":
+			if qc.RequireOne || sel.ParentID != -1 || qc.Type != QTMutation ||
+				(qc.SType != QTUpdate && qc.SType != QTDelete) || a.Val == nil || a.Val.Type != graph.NodeBool || a.Val.Val != "true" {
+				return errors.New("require_one: true applies once to a root update or delete")
+			}
+			qc.RequireOne = true
+
+		case "require":
+			if requirement != nil || sel.ParentID != -1 || qc.Type != QTMutation ||
+				(qc.SType != QTUpdate && qc.SType != QTDelete) {
+				return errors.New("require applies once to a root update or delete")
+			}
+			requirement = &a
+
 		case "insert", "update", "upsert", "delete", "call":
+
+		case "restore":
+			if !qc.restore || sel.ParentID != -1 {
+				err = errors.New("restore applies only to a root mutation")
+			}
 
 		case "on_conflict", "onConflict":
 			if qc.SType != QTInsert || qc.InsertConflictAction != ConflictGet {
@@ -80,6 +103,15 @@ func (co *Compiler) compileSelectArgs(qc *QCode, sel *Select, args []graph.Arg, 
 		if err != nil {
 			return fmt.Errorf("%s: %w", a.Name, err)
 		}
+	}
+	if requirement != nil {
+		if requirement.Val == nil || requirement.Val.Type != graph.NodeObj || len(requirement.Val.Children) == 0 {
+			return errors.New("require needs a nonempty inline filter")
+		}
+		if err := co.compileArgWhere(qc, sel, *requirement, role); err != nil {
+			return fmt.Errorf("require: %w", err)
+		}
+		qc.RequireOne = true
 	}
 
 	// MySQL-family subscriptions read variables from a JSON_TABLE row, and
@@ -177,7 +209,7 @@ func (co *Compiler) compileArgID(sel *Select, arg graph.Arg) (err error) {
 		ex.Right.Val = node.Val
 	}
 
-	sel.Where.Exp = ex
+	addAndFilterLast(&sel.Where, ex)
 	sel.Singular = true
 	return nil
 }
@@ -215,7 +247,7 @@ func (co *Compiler) compileArgCompositeID(sel *Select, node *graph.Node) error {
 		and.Children = append(and.Children, ex)
 	}
 
-	sel.Where.Exp = and
+	addAndFilterLast(&sel.Where, and)
 	sel.Singular = true
 	return nil
 }
@@ -249,7 +281,7 @@ func (co *Compiler) compileArgSearch(sel *Select, arg graph.Arg) (err error) {
 }
 
 func (co *Compiler) compileArgWhere(qc *QCode, sel *Select, arg graph.Arg, role string) (err error) {
-	if arg.Val.Type == graph.NodeVar {
+	if arg.Val != nil && arg.Val.Type == graph.NodeVar {
 		return fmt.Errorf("where must be an inline object; use variables only inside filter values")
 	}
 	if err = validateArg(arg, graph.NodeObj); err != nil {

@@ -66,26 +66,36 @@ type ColKey struct {
 	Base bool
 }
 
+type RevisionUpdate struct {
+	Policy   RevisionPolicy
+	Expected *graph.Node
+	Key      *Exp
+	Undo     bool
+}
+
 type QCode struct {
-	Type      QType
-	SType     QType
-	Name      string
-	ActionVar string
-	Actions   map[string]json.RawMessage // input variables for all mutation roots
-	Vars      []Var
-	Selects   []Select
-	Consts    []Constraint
-	Roots     []int32
-	rootsA    [5]int32
-	Mutates   []Mutate
-	MUnions   map[string][]int32
-	Schema    *sdata.DBSchema
-	Remotes   int32
-	Cache     Cache
-	Typename  bool
-	Query     []byte
-	Fragments []Fragment
-	Warnings  []string // Non-fatal warnings (e.g., missing partition filter)
+	Revision   *RevisionUpdate
+	RequireOne bool
+	SoftDelete *SoftDeleteMutation
+	Type       QType
+	SType      QType
+	Name       string
+	ActionVar  string
+	Actions    map[string]json.RawMessage // input variables for all mutation roots
+	Vars       []Var
+	Selects    []Select
+	Consts     []Constraint
+	Roots      []int32
+	rootsA     [5]int32
+	Mutates    []Mutate
+	MUnions    map[string][]int32
+	Schema     *sdata.DBSchema
+	Remotes    int32
+	Cache      Cache
+	Typename   bool
+	Query      []byte
+	Fragments  []Fragment
+	Warnings   []string // Non-fatal warnings (e.g., missing partition filter)
 	// HasuraAggregates records query roots lowered from Hasura-compatible
 	// <table>_aggregate selections. Execution still uses GraphJin's native
 	// aggregate fields; the response layer uses this plan to restore the
@@ -111,6 +121,7 @@ type QCode struct {
 	InlineMutationVariables bool
 	actionArg               graph.Arg
 	actionArgs              map[string]graph.Arg
+	restore                 bool
 }
 
 type Fragment struct {
@@ -861,6 +872,9 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		// Order is important AddFilters must come after compileArgs
 		if userNeeded := addFilters(qc, &sel.Where, tr); userNeeded && role == "anon" {
 			sel.SkipRender = SkipTypeUserNeeded
+		}
+		if err := co.applySoftDelete(qc, sel); err != nil {
+			return err
 		}
 
 		co.checkPartitionFilter(qc, sel, report)
@@ -1682,6 +1696,11 @@ func (co *Compiler) setMutationType(qc *QCode, op *graph.Operation, role string)
 				fieldType = QTInsert
 				actionArg = arg
 				err = validateActionArg(arg, false)
+			case "undo":
+				actionCount++
+				fieldType = QTUpdate
+				actionArg = arg
+				err = validateArg(arg, graph.NodeVar, graph.NodeStr)
 			case "update":
 				actionCount++
 				fieldType = QTUpdate
@@ -1698,6 +1717,14 @@ func (co *Compiler) setMutationType(qc *QCode, op *graph.Operation, role string)
 				if ifNotArg(arg, graph.NodeBool) || ifNotArgVal(arg, "true") {
 					err = errors.New("value for 'delete' must be 'true'")
 				}
+			case "restore":
+				actionCount++
+				fieldType = QTDelete
+				actionArg = arg
+				if ifNotArg(arg, graph.NodeBool) || ifNotArgVal(arg, "true") {
+					err = errors.New("value for 'restore' must be 'true'")
+				}
+				qc.restore = true
 			case "on_conflict", "onConflict":
 				if arg.Val == nil || (arg.Val.Type != graph.NodeLabel && arg.Val.Type != graph.NodeStr) {
 					err = errors.New("value for 'on_conflict' must be 'get'")

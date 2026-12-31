@@ -4,20 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 type operationJournalKey struct{}
 type singleAttemptExecutionKey struct{}
 
 type operationJournal struct {
-	query    string
-	read     func() error
-	mutation MutationJournal
-	fallback func() error
+	query        string
+	read         func() error
+	mutation     MutationJournal
+	fallback     func() error
+	guardedMatch bool
 }
 
 // MutationJournal can run an authorized single-source SQL mutation and record
@@ -38,7 +41,14 @@ func WithOperationJournal(ctx context.Context, query string, read func() error, 
 // The fallback must succeed before any unjournaled effect is attempted.
 func WithGuardedOperationJournal(ctx context.Context, query string, read func() error, mutation MutationJournal, fallback func() error) context.Context {
 	ctx = context.WithValue(ctx, singleAttemptExecutionKey{}, new(atomic.Bool))
-	return context.WithValue(ctx, operationJournalKey{}, operationJournal{query, read, mutation, fallback})
+	return context.WithValue(ctx, operationJournalKey{}, operationJournal{query: query, read: read, mutation: mutation, fallback: fallback})
+}
+
+func withCoreMutationJournal(ctx context.Context, query string, mutation MutationJournal, fallback func() error) context.Context {
+	ctx = WithGuardedOperationJournal(ctx, query, nil, mutation, fallback)
+	journal := ctx.Value(operationJournalKey{}).(operationJournal)
+	journal.guardedMatch = true
+	return context.WithValue(ctx, operationJournalKey{}, journal)
 }
 
 func (j *operationJournal) reserve() error {
@@ -61,6 +71,17 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 	if db == nil || db.db == nil {
 		return false, nil
 	}
+	if warehouseMutationJournal(db.dbtype) && s.cs.st.match == nil && s.cs.st.revision == nil {
+		// Ordinary warehouse mutation scripts can create and drop scratch
+		// tables. Snowflake DDL commits the open transaction implicitly.
+		return false, nil
+	}
+	if s.journal.guardedMatch && qc.Revision != nil {
+		scope := qc.Mutates[0].Ti
+		if point, err := s.reviewedRowKey(ctx, qc.Revision.Key, scope); err == nil {
+			ctx = context.WithValue(ctx, reviewedMutationPointKey{}, point)
+		}
+	}
 	// MySQL can mix transactional and non-transactional tables in one plan.
 	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
 		for _, m := range qc.Mutates {
@@ -76,19 +97,38 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 	}
 	called := false
 	pending := &cacheTransaction{}
+	if s.cs.st.match != nil {
+		ctx = context.WithValue(ctx, matchTransactionRequiredKey{}, true)
+	}
 	handled, err := s.journal.mutation(ctx, db.name, db.dbtype, func(pool *sql.DB, tx *sql.Tx) (*Result, error) {
 		if called || pool != db.db || tx == nil {
 			return nil, errors.New("invalid journal transaction")
 		}
 		called = true
+		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+			for _, mutation := range qc.Mutates {
+				if mutation.WritesTable {
+					if err := requireInnoDB(ctx, tx, mutation.Ti); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 		rc := cloneRequestConfig(s.r.requestconfig)
 		if rc == nil {
 			rc = &RequestConfig{}
 		}
 		rc.Tx = tx
 		s.r.requestconfig = rc
-		pending.tx = tx
-		if err := s.executeSQL(context.WithValue(ctx, cacheTransactionKey{}, pending)); err != nil {
+		execCtx := ctx
+		if s.journal.guardedMatch {
+			execCtx = context.WithValue(ctx, matchTransactionKey{}, tx)
+		}
+		if _, registered := cacheTransactions.Load(tx); !registered {
+			pending.tx = tx
+			execCtx = context.WithValue(execCtx, cacheTransactionKey{}, pending)
+		}
+		if err := s.executeSQL(execCtx); err != nil {
 			return nil, err
 		}
 		// Match the fields used by the agent's tool result, including any
@@ -107,6 +147,29 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 		s.data = nil
 	}
 	return called || handled, err
+}
+
+// Hold the table metadata lock until commit so an ALTER TABLE cannot change
+// its storage engine between validating the table and using it in a journal.
+func requireInnoDB(ctx context.Context, tx *sql.Tx, table sdata.DBTable) error {
+	schema, name := table.SQLSchema(), table.SQLName()
+	quote := func(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
+	rows, err := tx.QueryContext(ctx, "SELECT 1 FROM "+quote(schema)+"."+quote(name)+" LIMIT 0")
+	if err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	var engine string
+	err = tx.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", schema, name).Scan(&engine)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(engine, "InnoDB") {
+		return fmt.Errorf("%s.%s requires InnoDB", schema, name)
+	}
+	return nil
 }
 
 func singleAttemptExecution(ctx context.Context) bool {
