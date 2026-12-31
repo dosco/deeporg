@@ -247,13 +247,10 @@ func (s *gstate) executeEventMutation(ctx context.Context, db *dbContext) error 
 	if db.mutationEvents.mongo || db.dbtype == "bigquery" {
 		options = &sql.TxOptions{Isolation: sql.LevelSnapshot}
 	}
-	tx, err := databaseBegin(ctx, db.db, options)
-	if err != nil {
-		return err
-	}
-	return RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	_, err := db.runWriteTransaction(ctx, options, func(ctx context.Context, tx *sql.Tx) error {
 		return run(context.WithValue(ctx, matchTransactionKey{}, tx), tx)
 	})
+	return err
 }
 
 func mutationTargets(qc *qcode.QCode) []MutationEventTarget {

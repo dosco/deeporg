@@ -84,6 +84,56 @@ func TestApprovalExpiresWhileClaiming(t *testing.T) {
 	}
 }
 
+// A reader lets the guarded claim UPDATE run but blocks COMMIT. With the
+// reader still checked out, the next borrower must use the writer's slot.
+func TestApprovalClaimBusyCommitReleasesConnection(t *testing.T) {
+	db, s, rt := newApprovalService(t)
+	db.SetMaxOpenConns(2)
+	ctx, cancel := context.WithTimeout(approvalUserCtx("user_1"), 10*time.Second)
+	defer cancel()
+	_, a, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback() //nolint:errcheck
+	row, err := s.approvalRow(withStoreTx(ctx, reader), a.ID)
+	if err != nil || row["status"] != approvalStatusPending {
+		t.Fatalf("initial approval %v: %v", row["status"], err)
+	}
+	_, err = s.decideApproval(ctx, a.ID, "approve", a.Hash)
+	if !isInternalStoreSQLiteBusyError(err) {
+		t.Errorf("expected busy claim commit, got %v", err)
+	}
+	row, err = s.approvalRow(ctx, a.ID)
+	if err != nil || row["status"] != approvalStatusPending {
+		t.Errorf("next borrower saw approval %v: %v", row["status"], err)
+	}
+	next, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("new transaction after failed claim: %v", err)
+	}
+	if err := next.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if got := orderStatus(t, db, 1); got != "open" {
+		t.Fatalf("failed claim changed order to %q", got)
+	}
+	row, err = s.decideApproval(ctx, a.ID, "approve", a.Hash)
+	if err != nil || row["status"] != approvalStatusExecuted || orderStatus(t, db, 1) != "closed" {
+		t.Fatalf("decision after releasing reader %v: %v", row["status"], err)
+	}
+	if _, err := s.decideApproval(ctx, a.ID, "approve", a.Hash); err == nil {
+		t.Fatal("approval executed twice")
+	}
+}
+
 func TestApprovalBusyCommitReleasesConnection(t *testing.T) {
 	db, s, rt := newApprovalService(t)
 	db.SetMaxOpenConns(2)
