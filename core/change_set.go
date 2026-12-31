@@ -278,7 +278,7 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 	if len(checks) != 0 && db.dbtype != "oracle" {
 		options = &sql.TxOptions{Isolation: sql.LevelSerializable}
 	}
-	tx, err := db.db.BeginTx(ctx, options)
+	tx, err := databaseBegin(ctx, db.db, options)
 	if err != nil {
 		return err
 	}

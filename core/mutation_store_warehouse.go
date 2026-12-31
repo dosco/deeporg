@@ -76,14 +76,14 @@ func (db *dbContext) warehouseReceiptCommands(ctx context.Context) (mutationRece
 		// Warehouse key declarations may be informational. An actual write
 		// to the pre-existing fence serializes all claims in this table.
 		update := "UPDATE " + table + " SET " + q("fence") + " = " + q("fence") + " + 1 WHERE " + q("receipt_id") + " = ?"
-		result, err := tx.ExecContext(ctx, update, warehouseReceiptFence)
+		result, err := databaseExec(ctx, tx, update, warehouseReceiptFence)
 		if err != nil {
 			return err
 		}
 		if n, err := result.RowsAffected(); err != nil || n != 1 {
 			return errors.Join(ErrIdempotencyUnavailable, err)
 		}
-		rows, err := tx.QueryContext(ctx, lookup, id)
+		rows, err := databaseQuery(ctx, tx, lookup, id)
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func (db *dbContext) warehouseReceiptCommands(ctx context.Context) (mutationRece
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			insert := "INSERT INTO " + table + " (" + q("receipt_id") + ", " + q("request_hash") + ", " + q("fence") + ") VALUES (?, ?, 0)"
-			_, err = tx.ExecContext(ctx, insert, id, request)
+			_, err = databaseExec(ctx, tx, insert, id, request)
 			return err
 		case err != nil:
 			return err
@@ -102,7 +102,7 @@ func (db *dbContext) warehouseReceiptCommands(ctx context.Context) (mutationRece
 		}
 	}
 	commands.lookup = func(ctx context.Context, pool *sql.DB, id string) (string, error) {
-		rows, err := pool.QueryContext(ctx, lookup, id)
+		rows, err := databaseQuery(ctx, pool, lookup, id)
 		if err != nil {
 			return "", err
 		}

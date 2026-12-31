@@ -1836,6 +1836,10 @@ func (d *MSSQLDialect) renderExp(ctx Context, r InlineChildRenderer, psel, sel *
 	if ex == nil {
 		return
 	}
+	if ex.LeftExpr != nil {
+		r.RenderWhereExp(psel, sel, ex)
+		return
+	}
 
 	switch ex.Op {
 	case qcode.OpNop:

@@ -9,6 +9,17 @@ import (
 	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
+func TestCatalogIncludesCoreDataOperationsGuide(t *testing.T) {
+	snapshot := BuildCatalogSnapshot(nil, nil)
+	details := snapshot.CardDetails("help:data_operations")
+	if len(details) != 1 || details[0].Content != dataOperationsGuide {
+		t.Fatal("catalog did not expose the embedded Core guide")
+	}
+	if snapshot.SourceRevisions["guide:data_operations"] == "" {
+		t.Fatal("guide changes must invalidate cached catalog snapshots")
+	}
+}
+
 func TestCatalogSnapshotIncludesSchemaAndLanguageCards(t *testing.T) {
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{
 		Databases: []MetadataDatabase{{ID: "default", Name: "default", Type: "postgres", IsDefault: true}},

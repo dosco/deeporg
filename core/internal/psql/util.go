@@ -193,7 +193,7 @@ func (c *compilerContext) RenderOrderBy(sel *qcode.Select) {
 
 func (c *compilerContext) RenderWhereExp(psel, sel *qcode.Select, ex interface{}) {
 	if exp, ok := ex.(*qcode.Exp); ok {
-		c.renderExp(sel.Ti, exp, false)
+		c.renderExpForSel(sel, exp, false)
 	}
 }
 

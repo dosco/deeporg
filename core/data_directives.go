@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +19,9 @@ import (
 // These directives control execution of the entire request. Extract them once,
 // before partitioning roots. The compiler still sees every ordinary directive.
 type dataDirectives struct {
-	fresh, permissions, atomic, action, contract, explain, budget bool
-	maxRoots, timeoutMS                                           int
-	history, receipt, merge, groups, recover, coordinator         *graph.Node
+	fresh, permissions, atomic, action, contract, explain, budget    bool
+	maxRoots, timeoutMS, maxDatabaseCalls                            int
+	history, historyAt, receipt, merge, groups, recover, coordinator *graph.Node
 }
 
 func (s *gstate) dataDirectives() (d dataDirectives, err error) {
@@ -58,6 +59,7 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 			duplicate, d.permissions = d.permissions, true
 		case "history":
 			target, key = &d.history, "revision"
+			duplicate = d.historyAt != nil
 		case "recover":
 			kind, target, key = qcode.QTMutation, &d.recover, "key"
 		case "receipt":
@@ -77,6 +79,8 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 			switch {
 			case target != nil && a.Name == key && *target == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeStr):
 				*target = a.Val
+			case dir.Name == "history" && a.Name == "as_of" && d.historyAt == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeStr):
+				d.historyAt = a.Val
 			case dir.Name == "budget" && a.Val.Type == graph.NodeNum && a.Name == "max_roots" && d.maxRoots == 0:
 				value, err := strconv.Atoi(a.Val.Val)
 				if err != nil || value <= 0 {
@@ -89,6 +93,12 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 					return d, errors.New("@budget timeout_ms must be a positive GraphQL Int")
 				}
 				d.timeoutMS = value
+			case dir.Name == "budget" && a.Val.Type == graph.NodeNum && a.Name == "max_db_calls" && d.maxDatabaseCalls == 0:
+				value, err := strconv.ParseInt(a.Val.Val, 10, 32)
+				if err != nil || value <= 0 {
+					return d, errors.New("@budget max_db_calls must be a positive GraphQL Int")
+				}
+				d.maxDatabaseCalls = int(value)
 			case dir.Name == "recover" && a.Name == "coordinator" && d.coordinator == nil && a.Val.Type == graph.NodeStr:
 				d.coordinator = a.Val
 			case dir.Name == "merge" && a.Name == "groups" && d.groups == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeList):
@@ -97,10 +107,13 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 				return d, fmt.Errorf("unexpected or invalid argument %s on @%s", a.Name, dir.Name)
 			}
 		}
-		if dir.Name == "budget" && d.maxRoots == 0 && d.timeoutMS == 0 {
-			return d, errors.New("@budget needs max_roots or timeout_ms")
+		if dir.Name == "budget" && d.maxRoots == 0 && d.timeoutMS == 0 && d.maxDatabaseCalls == 0 {
+			return d, errors.New("@budget needs max_roots, timeout_ms or max_db_calls")
 		}
-		if target != nil && *target == nil {
+		if dir.Name == "history" && (d.history == nil) == (d.historyAt == nil) {
+			return d, errors.New("@history needs exactly one of revision or as_of")
+		}
+		if target != nil && *target == nil && dir.Name != "history" {
 			return d, fmt.Errorf("@%s requires %s", dir.Name, key)
 		}
 		if local == nil {
@@ -116,7 +129,7 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		if d.recover != nil && (d.atomic || d.action || d.merge != nil || d.receipt != nil || d.explain || d.coordinator == nil) {
 			return d, errors.New("@recover requires a literal coordinator and exclusive mutation execution")
 		}
-		if d.explain && (d.action || d.atomic || d.contract || d.history != nil || d.merge != nil || d.receipt != nil || d.permissions) {
+		if d.explain && (d.action || d.atomic || d.contract || d.history != nil || d.historyAt != nil || d.merge != nil || d.receipt != nil || d.permissions) {
 			return d, errors.New("@explain requires an ordinary document")
 		}
 		if d.action && (d.atomic || d.merge != nil || d.receipt != nil) {
@@ -152,10 +165,23 @@ func (s *gstate) dataString(node *graph.Node) (string, error) {
 	return value, nil
 }
 
-func (s *gstate) runDataOperation(ctx context.Context) error {
+func (s *gstate) runDataOperation(ctx context.Context) (err error) {
 	d, err := s.dataDirectives()
 	if err != nil {
 		return err
+	}
+	if d.maxDatabaseCalls != 0 {
+		ctx, err = WithDatabaseCallBudget(ctx, d.maxDatabaseCalls)
+		if err != nil {
+			return err
+		}
+	}
+	if databaseBudgetFrom(ctx) != nil {
+		defer func() {
+			if databaseCallDenied(ctx) && !errors.Is(err, ErrDatabaseCallBudgetExceeded) {
+				err = errors.Join(err, ErrDatabaseCallBudgetExceeded)
+			}
+		}()
 	}
 	if d.maxRoots != 0 {
 		var roots int
@@ -195,11 +221,11 @@ func (s *gstate) runDataOperation(ctx context.Context) error {
 		}
 		return err
 	}
-	if d.fresh || d.permissions || d.contract || d.history != nil {
+	if d.fresh || d.permissions || d.contract || d.history != nil || d.historyAt != nil {
 		s.freshRead = true
 		ctx = WithoutDataCache(ctx)
 	}
-	if d.permissions || d.contract || d.history != nil || d.merge != nil {
+	if d.permissions || d.contract || d.history != nil || d.historyAt != nil || d.merge != nil {
 		// The second authorized selection must use stable inputs. Restricted
 		// report reads are only allowed to run the original report plan.
 		if ctx.Value(reportSourceKey{}) != nil {
@@ -209,7 +235,7 @@ func (s *gstate) runDataOperation(ctx context.Context) error {
 			return errors.New("row directives require bound GraphQL variables")
 		}
 	}
-	if d.permissions || d.contract || d.history != nil {
+	if d.permissions || d.contract || d.history != nil || d.historyAt != nil {
 		s.dataExtensions = &ResultExtensions{}
 		if d.contract {
 			probe, err := newGState(ctx, s.gj, s.r)
@@ -249,6 +275,29 @@ func (s *gstate) runDataOperation(ctx context.Context) error {
 				return err
 			}
 			s.dataExtensions.History = &row
+		}
+		if d.historyAt != nil {
+			value, err := s.dataString(d.historyAt)
+			if err != nil {
+				return err
+			}
+			at, err := time.Parse(time.RFC3339Nano, value)
+			if err != nil {
+				return errors.New("@history as_of requires an RFC3339 timestamp")
+			}
+			read, root, err := s.gj.revisionSelection(ctx, s.r)
+			if err != nil {
+				return err
+			}
+			row, err := read.readRowHistory(ctx, root, revisionRead{at: at.UTC()})
+			if err != nil {
+				return err
+			}
+			s.dataExtensions.History = &row
+			s.data, err = json.Marshal(map[string]json.RawMessage{root.FieldName: row.After})
+			s.dhash = sha256.Sum256(s.data)
+			s.role = read.role
+			return err
 		}
 	}
 	if d.merge != nil {

@@ -252,7 +252,8 @@ type Exp struct {
 		Path     []string
 		RelPath  []sdata.DBRel // set when Right.Col lives on a related table
 	}
-	Geo *GeoExp // GIS-specific expression data
+	LeftExpr *Exp    // configured arithmetic on the left side of a read predicate
+	Geo      *GeoExp // GIS-specific expression data
 	// LeftJSONB compares the JSON value at Left.Path rather than its text.
 	LeftJSONB bool
 	Children  []*Exp
@@ -1796,11 +1797,11 @@ func (co *Compiler) compileArgFilter(qc *QCode, sel *Select,
 	}
 
 	ex, nu, err = co.compileExpNode(sel.Table,
-		sel.Ti, st, arg.Val, false, selID)
+		sel.Ti, st, arg.Val, false, selID, qc.Type == QTQuery && arg.Name == "where")
 	if err != nil {
 		return
 	}
-	if err = co.validateUserFilter(qc, sel, ex, role); err != nil {
+	if err = co.validateUserFilter(qc, sel, ex, role, false); err != nil {
 		return nil, err
 	}
 
@@ -1819,14 +1820,24 @@ func (co *Compiler) compileArgFilter(qc *QCode, sel *Select,
 // Columns on nested relations are checked against the owning table's role, and
 // ValRef operands ({col: "..."}) are checked as well as predicate-left columns.
 // Relationship join predicates in Exp.Joins are compiler-generated and remain
-// exempt. The filter grammar has no arbitrary DB-function expression nodes;
-// its fixed comparison/GIS operators therefore do not consult DisableFunctions.
-func (co *Compiler) validateUserFilter(qc *QCode, sel *Select, ex *Exp, role string) error {
+// exempt. A computed field expands to its configured expression and is checked
+// against the same permissions as its source columns.
+func (co *Compiler) validateUserFilter(qc *QCode, sel *Select, ex *Exp, role string, throughRelation bool) error {
 	if ex == nil {
 		return nil
 	}
 
-	if err := co.validateUserFilterColumn(qc, sel, ex.Left.Col, role); err != nil {
+	if ex.LeftExpr != nil {
+		if throughRelation && (co.s.DBType() == "mariadb" || co.s.DBType() == "mssql") {
+			return errors.New("filter computed fields on the selected table, not inside a relationship predicate on this source")
+		}
+		if err := validateComputedComparison(ex); err != nil {
+			return err
+		}
+		if err := co.validateUserFilter(qc, sel, ex.LeftExpr, role, throughRelation); err != nil {
+			return err
+		}
+	} else if err := co.validateUserFilterColumn(qc, sel, ex.Left.Col, role); err != nil {
 		return err
 	}
 	if ex.Right.ValType == ValRef {
@@ -1834,20 +1845,21 @@ func (co *Compiler) validateUserFilter(qc *QCode, sel *Select, ex *Exp, role str
 			return err
 		}
 	}
+	throughRelation = throughRelation || ex.Op == OpSelectExists
 	for _, child := range ex.Children {
-		if err := co.validateUserFilter(qc, sel, child, role); err != nil {
+		if err := co.validateUserFilter(qc, sel, child, role, throughRelation); err != nil {
 			return err
 		}
 	}
 	for _, arm := range ex.CaseArms {
-		if err := co.validateUserFilter(qc, sel, arm.When, role); err != nil {
+		if err := co.validateUserFilter(qc, sel, arm.When, role, throughRelation); err != nil {
 			return err
 		}
-		if err := co.validateUserFilter(qc, sel, arm.Then, role); err != nil {
+		if err := co.validateUserFilter(qc, sel, arm.Then, role, throughRelation); err != nil {
 			return err
 		}
 	}
-	return co.validateUserFilter(qc, sel, ex.Else, role)
+	return co.validateUserFilter(qc, sel, ex.Else, role, throughRelation)
 }
 
 func (co *Compiler) validateUserFilterColumn(

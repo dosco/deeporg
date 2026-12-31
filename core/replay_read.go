@@ -89,7 +89,7 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 				continue
 			}
 			var engine string
-			err := db.db.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", m.Ti.SQLSchema(), m.Ti.SQLName()).Scan(&engine)
+			err := databaseQueryRow(ctx, db.db, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", m.Ti.SQLSchema(), m.Ti.SQLName()).Scan(&engine)
 			if err != nil || !strings.EqualFold(engine, "InnoDB") {
 				return false, nil
 			}
@@ -154,7 +154,7 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 func requireInnoDB(ctx context.Context, tx *sql.Tx, table sdata.DBTable) error {
 	schema, name := table.SQLSchema(), table.SQLName()
 	quote := func(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
-	rows, err := tx.QueryContext(ctx, "SELECT 1 FROM "+quote(schema)+"."+quote(name)+" LIMIT 0")
+	rows, err := databaseQuery(ctx, tx, "SELECT 1 FROM "+quote(schema)+"."+quote(name)+" LIMIT 0")
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func requireInnoDB(ctx context.Context, tx *sql.Tx, table sdata.DBTable) error {
 		return err
 	}
 	var engine string
-	err = tx.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", schema, name).Scan(&engine)
+	err = databaseQueryRow(ctx, tx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", schema, name).Scan(&engine)
 	if err != nil {
 		return err
 	}

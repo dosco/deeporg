@@ -53,14 +53,9 @@ To add support for a new SQL feature (e.g., a new aggregation or function):
 
 ### 2. MCP Maintenance
 
-When adding new features to GraphJin (operators, syntax, capabilities), remember to update the MCP syntax documentation:
+Keep language guidance in Core. Update `core/internal/catalog/language.go` with syntax, limits, and examples. Update `core/whereop` when adding a filter operator or changing its type support.
 
--   **File**: `serv/mcp_syntax.go`
--   **What to update**:
-    -   `FilterOperators` struct - add new filter operators
-    -   `querySyntaxReference` - add operator lists and syntax descriptions
-    -   `queryExamples` - add example queries demonstrating new features
--   **Why**: AI assistants using MCP call `get_query_syntax` to learn available operators. Undocumented operators won't be used by AI agents.
+Explain reusable data operations in `core/DATA_OPERATIONS.md`. Core embeds that file in the `help:data_operations` catalog card. MCP serves it through `graphql_help(for: "data_operations")` and `query_catalog(id: "help:data_operations")`.
 
 ### 3. Source Capability Maintenance
 

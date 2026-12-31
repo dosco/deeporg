@@ -11,7 +11,7 @@ import (
 
 // CompileRevisionRead only addresses the validated history table and key. The
 // caller separately authorizes the current source row and visible columns.
-func (co *Compiler) CompileRevisionRead(t sdata.DBTable, key *qcode.Exp, columns []sdata.DBColumn) (MutationStatement, error) {
+func (co *Compiler) CompileRevisionRead(t sdata.DBTable, key *qcode.Exp, columns []sdata.DBColumn, byTime bool) (MutationStatement, error) {
 	var b bytes.Buffer
 	var md Metadata
 	c := compilerContext{Compiler: co, w: &b, md: &md, mutation: true, columnScope: t}
@@ -24,6 +24,9 @@ func (co *Compiler) CompileRevisionRead(t sdata.DBTable, key *qcode.Exp, columns
 		source = q(t.SQLSchema()) + "." + source
 	}
 	names := []string{"gj_change", "gj_previous", "gj_phase"}
+	if byTime {
+		names[2] = "gj_at"
+	}
 	for _, col := range columns {
 		names = append(names, q(col.SQLName()))
 	}
@@ -31,11 +34,16 @@ func (co *Compiler) CompileRevisionRead(t sdata.DBTable, key *qcode.Exp, columns
 	c.WriteString("SELECT " + strings.Join(names, ", ") + " FROM " + history + " " + q(t.SQLName()) + " WHERE (")
 	c.renderExp(t, key, false)
 	param := func(name string) { c.renderParam(Param{Name: name, Type: "text"}) }
-	c.WriteString(") AND (gj_change = ")
-	param("@history_revision")
-	c.WriteString(" OR (gj_previous = ")
-	param("@history_revision")
-	c.WriteString(" AND gj_phase = 'before')) AND gj_shape = ")
+	if byTime {
+		c.WriteString(") AND gj_phase = 'after'")
+	} else {
+		c.WriteString(") AND (gj_change = ")
+		param("@history_revision")
+		c.WriteString(" OR (gj_previous = ")
+		param("@history_revision")
+		c.WriteString(" AND gj_phase = 'before'))")
+	}
+	c.WriteString(" AND gj_shape = ")
 	param("@history_shape")
 	c.WriteString(" AND ((" + caps.TextPrefix + "gj_scope" + caps.TextSuffix + " = " + caps.TextPrefix)
 	param("@history_scope")

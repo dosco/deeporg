@@ -213,11 +213,11 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 			if kind == "mongodb" || kind == "bigquery" {
 				options = &sql.TxOptions{Isolation: sql.LevelSnapshot}
 			}
-			tx, err = db.db.BeginTx(ctx, options)
+			tx, err = databaseBegin(ctx, db.db, options)
 		} else if kind == "oracle" {
 			// Oracle's serializable isolation is snapshot isolation. Lock the
 			// reviewed tables before the read to protect against write skew.
-			tx, err = db.db.BeginTx(ctx, nil)
+			tx, err = databaseBegin(ctx, db.db, nil)
 		} else {
 			tx, err = db.beginReviewedTransaction(ctx)
 		}
@@ -239,15 +239,15 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 
 func (db *dbContext) beginReviewedTransaction(ctx context.Context) (*sql.Tx, error) {
 	if db.dbtype != "oracle" {
-		return db.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		return databaseBegin(ctx, db.db, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	}
-	tx, err := db.db.BeginTx(ctx, nil)
+	tx, err := databaseBegin(ctx, db.db, nil)
 	if err != nil {
 		return nil, err
 	}
 	// go-ora accepts only default isolation in BeginTx. Oracle permits the
 	// isolation level to be supplied in the transaction's first statement.
-	if _, err := tx.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"); err != nil {
+	if _, err := databaseExec(ctx, tx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"); err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func (engine *graphjinEngine) readReviewedData(ctx context.Context, db *dbContex
 		}
 		slices.Sort(tables)
 		for _, table := range slices.Compact(tables) {
-			if _, err := tx.ExecContext(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			if _, err := databaseExec(ctx, tx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 				return nil, err
 			}
 		}

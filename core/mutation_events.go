@@ -247,7 +247,7 @@ func (s *gstate) executeEventMutation(ctx context.Context, db *dbContext) error 
 	if db.mutationEvents.mongo || db.dbtype == "bigquery" {
 		options = &sql.TxOptions{Isolation: sql.LevelSnapshot}
 	}
-	tx, err := db.db.BeginTx(ctx, options)
+	tx, err := databaseBegin(ctx, db.db, options)
 	if err != nil {
 		return err
 	}
@@ -301,7 +301,7 @@ func withMutationSavepoint(ctx context.Context, tx *sql.Tx, kind string, run fun
 		return ErrMutationEventsUnavailable
 	}
 	name := "gj_sp_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20]
-	if _, err := tx.ExecContext(ctx, caps.Save+name); err != nil {
+	if _, err := databaseExec(ctx, tx, caps.Save+name); err != nil {
 		return err
 	}
 	err := run(ctx, tx)
@@ -312,7 +312,13 @@ func withMutationSavepoint(ctx context.Context, tx *sql.Tx, kind string, run fun
 		}
 	}
 	if caps.Release != "" {
-		if _, releaseErr := tx.ExecContext(context.WithoutCancel(ctx), caps.Release+name); releaseErr != nil {
+		var releaseErr error
+		if err != nil {
+			_, releaseErr = tx.ExecContext(context.WithoutCancel(ctx), caps.Release+name)
+		} else {
+			_, releaseErr = databaseExec(ctx, tx, caps.Release+name)
+		}
+		if releaseErr != nil {
 			_ = tx.Rollback()
 			return errors.Join(err, releaseErr)
 		}

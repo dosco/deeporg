@@ -897,7 +897,24 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 	}
 
 	if r.name == "IntrospectionQuery" {
+		if bytes.Contains(r.query, []byte("budget")) || r.document != nil {
+			state := gstate{r: r}
+			d, err := state.dataDirectives()
+			if err != nil {
+				return resp, err
+			}
+			if d.maxDatabaseCalls > 0 {
+				c, err = WithDatabaseCallBudget(c, d.maxDatabaseCalls)
+				if err != nil {
+					return resp, err
+				}
+			}
+		}
 		resp.res.Data, err = gj.introQueryForContext(c)
+		if databaseCallDenied(c) {
+			err = errors.Join(err, ErrDatabaseCallBudgetExceeded)
+			resp.res.Data = nil
+		}
 		return
 	}
 
@@ -1519,6 +1536,12 @@ func newError(query string, err error) (errList []Error) {
 			e.Extensions = make(map[string]any)
 		}
 		e.Extensions["code"] = "IDEMPOTENCY_CONFLICT"
+	}
+	if errors.Is(err, ErrDatabaseCallBudgetExceeded) {
+		if e.Extensions == nil {
+			e.Extensions = make(map[string]any)
+		}
+		e.Extensions["code"] = "DATABASE_CALL_BUDGET_EXCEEDED"
 	}
 	errList = []Error{e}
 	return

@@ -84,6 +84,9 @@ func (s *gstate) executeManagedMutation(c context.Context) (bool, error) {
 	if managedRoots == 0 {
 		return false, nil
 	}
+	if databaseBudgetFrom(c) != nil {
+		return true, fmt.Errorf("database call budgets are unavailable for managed mutations")
+	}
 	if qc.RequireOne {
 		return true, fmt.Errorf("require_one needs a database-owned table")
 	}

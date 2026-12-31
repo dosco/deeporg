@@ -114,11 +114,11 @@ func (gj *graphjinEngine) executeRoleQuery(c context.Context,
 		role, err = gj.scanRoleUnionRow(c1, pdb.dbtype, conn, rc, roleQuery, roleArgs)
 	} else {
 		err = retryOperationForDB(c1, pdb.dbtype, func() error {
-			var row *sql.Row
+			var row rowScanner
 			if rc != nil && rc.Tx != nil {
-				row = rc.Tx.QueryRowContext(c1, roleQuery, roleArgs...)
+				row = databaseQueryRow(c1, rc.Tx, roleQuery, roleArgs...)
 			} else {
-				row = conn.QueryRowContext(c1, roleQuery, roleArgs...)
+				row = databaseQueryRow(c1, conn, roleQuery, roleArgs...)
 			}
 			return row.Scan(&role)
 		})
@@ -156,11 +156,11 @@ func (gj *graphjinEngine) scanRoleUnionRow(
 
 	found := true
 	err := retryOperationForDB(c, dbType, func() error {
-		var row *sql.Row
+		var row rowScanner
 		if rc != nil && rc.Tx != nil {
-			row = rc.Tx.QueryRowContext(c, query, args...)
+			row = databaseQueryRow(c, rc.Tx, query, args...)
 		} else {
-			row = conn.QueryRowContext(c, query, args...)
+			row = databaseQueryRow(c, conn, query, args...)
 		}
 		err := row.Scan(dest...)
 		if errors.Is(err, sql.ErrNoRows) {

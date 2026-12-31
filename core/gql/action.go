@@ -18,6 +18,27 @@ func Action(name string, mutation Query, arguments ...string) (core.Action, erro
 	return core.Action{Name: name, Document: doc, Variables: vars, Arguments: arguments}, nil
 }
 
+// CompensatingAction registers a recoverable mutation and a guarded inverse
+// for each forward root alias. Both sets of mutations accept the action inputs.
+func CompensatingAction(name string, mutation Query, compensations map[string]Query, arguments ...string) (core.Action, error) {
+	action, err := Action(name, mutation, arguments...)
+	if err != nil {
+		return core.Action{}, err
+	}
+	if len(compensations) == 0 {
+		return core.Action{}, fmt.Errorf("action %q needs compensation mutations", name)
+	}
+	action.Compensations = make(map[string]core.CompensatingMutation, len(compensations))
+	for alias, undo := range compensations {
+		doc, vars, err := undo.Build()
+		if err != nil {
+			return core.Action{}, fmt.Errorf("compensation %q: %w", alias, err)
+		}
+		action.Compensations[alias] = core.CompensatingMutation{Document: doc, Variables: vars}
+	}
+	return action, nil
+}
+
 // Call invokes a registered action with its declared arguments.
 func Call(ctx context.Context, engine *core.GraphJin, name string, args Vars) (*core.Result, error) {
 	var raw map[string]json.RawMessage

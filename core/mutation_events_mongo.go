@@ -19,7 +19,7 @@ func (db *dbContext) checkMongoJournalStorage(ctx context.Context, collections .
 		return err
 	}
 	defer conn.Close()
-	return conn.Raw(func(raw any) error {
+	return databaseRaw(ctx, conn, func(raw any) error {
 		check, ok := raw.(interface {
 			CheckMutationJournalStorage(context.Context, string) error
 		})
@@ -38,7 +38,7 @@ func (db *dbContext) checkMongoJournalStorage(ctx context.Context, collections .
 func mongoChangePosition(ctx context.Context, conn matchConnection) (int64, error) {
 	const lookup = `{"operation":"findOne","collection":"` + mongoEventHead + `","filter":{"_id":"changes"}}`
 	var body []byte
-	if err := conn.QueryRowContext(ctx, lookup).Scan(&body); err != nil {
+	if err := databaseQueryRow(ctx, conn, lookup).Scan(&body); err != nil {
 		return 0, err
 	}
 	var record struct{ Seq *int64 }
@@ -53,7 +53,7 @@ func mongoChangePosition(ctx context.Context, conn matchConnection) (int64, erro
 
 func recordMongoChange(ctx context.Context, tx *sql.Tx, event MutationEvent) error {
 	const advance = `{"operation":"updateOne","collection":"` + mongoEventHead + `","filter":{"_id":"changes"},"update":{"$inc":{"seq":1}}}`
-	out, err := tx.ExecContext(ctx, advance)
+	out, err := databaseExec(ctx, tx, advance)
 	if err != nil {
 		return err
 	}
@@ -69,14 +69,14 @@ func recordMongoChange(ctx context.Context, tx *sql.Tx, event MutationEvent) err
 		return err
 	}
 	const appendEvent = `{"operation":"insertOne","collection":"` + mongoEventTable + `","document":{"_id":"$1","source":"$2","body":"$3"}}`
-	_, err = tx.ExecContext(ctx, appendEvent, event.Position, event.Source, string(body))
+	_, err = databaseExec(ctx, tx, appendEvent, event.Position, event.Source, string(body))
 	return err
 }
 
 func (db *dbContext) readMongoMutationEvents(ctx context.Context, after int64) ([]MutationEvent, error) {
 	const query = `{"operation":"mutationEventPage","collection":"` + mongoEventTable + `","field_name":"events","pipeline":[{"$match":{"source":"$1","_id":{"$gt":"$2"}}},{"$sort":{"_id":1}},{"$limit":100}]}`
 	var body []byte
-	if err := db.db.QueryRowContext(ctx, query, db.name, after).Scan(&body); err != nil {
+	if err := databaseQueryRow(ctx, db.db, query, db.name, after).Scan(&body); err != nil {
 		return nil, err
 	}
 	var page struct {

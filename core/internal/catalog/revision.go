@@ -26,6 +26,9 @@ func SourceRevisions(snapshot *MetadataSnapshot, conf any, opts BuildOptions) ma
 		"fragments":     hashJSON(opts.Fragments),
 		"saved_queries": hashJSON(opts.SavedQueries),
 	}
+	if opts.DataOperationsGuide != "" {
+		revisions["guide:data_operations"] = hashJSON(opts.DataOperationsGuide)
+	}
 	for _, source := range opts.Sources {
 		name := strings.TrimSpace(source.Name)
 		if name == "" {

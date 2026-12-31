@@ -197,7 +197,12 @@ func (c *expContext) renderOp(ex *qcode.Exp) {
 		c.w.WriteString(`((`)
 
 		// Handle JSON path operations
-		if ex.CastType != "" {
+		if ex.LeftExpr != nil {
+			if err := c.renderScalarExp(c.sel, ex.LeftExpr); err != nil {
+				c.err = err
+				return
+			}
+		} else if ex.CastType != "" {
 			if len(ex.Left.Path) > 0 {
 				c.dialect.RenderTryCast(c, func() {
 					c.renderJSONPathColumn(table, colName, ex.Left.Path, ex.Left.ID)

@@ -45,6 +45,11 @@ func cloneFeatures(in []Feature) []Feature {
 
 var languageFeatures = []Feature{
 	{
+		ID: "query_pattern.computed_filter", Kind: "query_pattern", Name: "Computed-field filters", Scope: "query",
+		Summary:  "Filter on a configured numeric computation with ordinary where comparisons and null checks. The caller needs read access to the input columns.",
+		Examples: []string{`query Lines($minimum: Float!) { order_items(where: { total: { gte: $minimum } }) { id } }`},
+	},
+	{
 		ID: "directive.contract", Kind: "directive", Name: "@contract", Scope: "query",
 		Summary:  "Include a visible row's permission flags and configured data policies in extensions.contract.",
 		Examples: []string{`query Edit @contract { orders(id: $id) { id status } }`},
@@ -56,13 +61,13 @@ var languageFeatures = []Feature{
 	},
 	{
 		ID: "directive.budget", Kind: "directive", Name: "@budget", Scope: "operation",
-		Summary:   "Reject an operation with too many roots or set a deadline in milliseconds.",
-		Arguments: []FeatureArg{{Name: "max_roots", Type: "integer"}, {Name: "timeout_ms", Type: "integer"}},
-		Examples:  []string{`query Orders @budget(max_roots: 1, timeout_ms: 500) { orders { id } }`},
+		Summary:   "Limit operation roots, GraphJin database calls or elapsed time in milliseconds.",
+		Arguments: []FeatureArg{{Name: "max_roots", Type: "integer"}, {Name: "timeout_ms", Type: "integer"}, {Name: "max_db_calls", Type: "integer"}},
+		Examples:  []string{`query Orders @budget(max_db_calls: 4, timeout_ms: 500) { orders { id } }`},
 	},
 	{
 		ID: "directive.recover", Kind: "directive", Name: "@recover", Scope: "mutation",
-		Summary:   "Commit roots with durable receipts. Replay the identical operation to resume. The coordinator and every write source require provisioned receipt storage.",
+		Summary:   "Commit roots with durable receipts. Replay the identical operation to resume. A registered compensating action can reverse earlier committed roots after a recorded precondition rejection. The coordinator and every write source require provisioned receipt storage.",
 		Arguments: []FeatureArg{{Name: "key", Type: "string", Required: true}, {Name: "coordinator", Type: "string", Required: true}},
 		Examples:  []string{`mutation Close @recover(key: $key, coordinator: "east") { a: orders(id: 1, require_one: true, update: {status:"closed"}) @database(name: "east") { id } b: orders(id: 2, require_one: true, update: {status:"closed"}) @database(name: "west") { id } }`},
 	},
@@ -95,9 +100,10 @@ var languageFeatures = []Feature{
 	},
 	{
 		ID: "directive.history", Kind: "directive", Name: "@history", Scope: "query",
-		Summary:   "Read one visible row by id and return its selected recorded fields at a revision in extensions.history. Requires configured history.",
-		Arguments: []FeatureArg{{Name: "revision", Type: "string", Required: true}},
-		Examples:  []string{`query History @history(revision: $seen) { items(id: $id) { id title revision } }`},
+		Summary:   "Read recorded fields for one currently visible row by primary key. Supply a revision token for extensions.history or an RFC3339 as_of time to return the latest audit snapshot as data.",
+		Arguments: []FeatureArg{{Name: "revision", Type: "string"}, {Name: "as_of", Type: "RFC3339 string"}},
+		Examples: []string{`query History @history(revision: $seen) { items(id: $id) { id title revision } }`,
+			`query HistoricalTitle @history(as_of: $instant) { items(id: $id) { title } }`},
 	},
 	{
 		ID: "directive.merge", Kind: "directive", Name: "@merge", Scope: "mutation",

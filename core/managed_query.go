@@ -193,6 +193,9 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 	if managedRoots == 0 {
 		return false, nil, nil
 	}
+	if databaseBudgetFrom(c) != nil {
+		return true, nil, fmt.Errorf("database call budgets are unavailable for managed queries")
+	}
 	if normalRoots != 0 {
 		// Name the roots: from the caller's side gj_config and gj_security
 		// are both system roots, so "system vs normal" alone gives nothing to
