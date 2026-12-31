@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -383,10 +382,13 @@ func loadStartFlowConfig(sc *startConfig) (*serv.Config, error) {
 	// The model provider's key is kept encrypted in the store. The agent
 	// reads its key from an environment variable, so hand it over in one of
 	// its own. The stored configuration names that variable.
-	if key != "" {
-		if err := os.Setenv(serv.StoredModelKeyEnv, key); err != nil {
-			return nil, err
-		}
+	if key == "" {
+		err = os.Unsetenv(serv.StoredModelKeyEnv)
+	} else {
+		err = os.Setenv(serv.StoredModelKeyEnv, key)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return c, nil
 }
@@ -479,22 +481,14 @@ func existingStartConfig(cmd *cobra.Command) (*startConfig, error) {
 
 func configCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "config", Short: "Manage the encrypted DeepORG database settings"}
-	var expected string
-	apply := &cobra.Command{Use: "apply", Short: "Replace settings from standard input with version checking", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd.AddCommand(configExportCmd(), &cobra.Command{Use: "apply", Short: "Replace settings from standard input with version checking", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		sc, err := existingStartConfig(cmd)
 		if err != nil {
 			return err
 		}
-		version := expected
-		if cmd.Flags().Changed("expect") {
-			if version == "" {
-				return errors.New("provide a configuration revision with --expect")
-			}
-		} else {
-			version, err = serv.StoredConfigVersion(cmd.Context(), sc.Store)
-			if err != nil {
-				return err
-			}
+		version, err := serv.StoredConfigVersion(cmd.Context(), sc.Store)
+		if err != nil {
+			return err
 		}
 		raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), (4<<20)+1))
 		if err != nil {
@@ -505,9 +499,7 @@ func configCmd() *cobra.Command {
 		}
 		_, err = importStoredConfig(cmd.Context(), sc, string(raw), version)
 		return err
-	}}
-	apply.Flags().StringVar(&expected, "expect", "", "Require this current revision, or none for a fresh store")
-	cmd.AddCommand(configExportCmd(), apply, configHistoryCmd(), configUndoCmd())
+	}})
 	return cmd
 }
 
@@ -515,112 +507,41 @@ func importStoredConfig(ctx context.Context, sc *startConfig, doc, expectedVersi
 	if err := serv.ValidateStoredConfig(doc); err != nil {
 		return "", err
 	}
-	if err := validateConfigForStart(sc, doc); err != nil {
+	// Load it the way the server will, so a document that cannot
+	// start the server is refused here and not at the next restart.
+	merged, _, err := serv.MergeStoredConfig(startBaseConfig(sc), doc)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := installationConfig(sc, merged)
+	if err != nil {
+		return "", err
+	}
+	if err := cfg.NormalizeSources(); err != nil {
 		return "", err
 	}
 	return serv.WriteStoredConfigIfVersion(ctx, sc.Store, sc.sealKey(), doc, expectedVersion)
 }
 
-func validateConfigForStart(sc *startConfig, doc string) error {
-	// Load it the way the server will, so a document that cannot
-	// start the server is refused here and not at the next restart.
-	merged, _, err := serv.MergeStoredConfig(startBaseConfig(sc), doc)
-	if err != nil {
-		return err
-	}
-	cfg, err := installationConfig(sc, merged)
-	if err != nil {
-		return err
-	}
-	return cfg.NormalizeSources()
-}
-
-func configHistoryCmd() *cobra.Command {
-	var before string
-	cmd := &cobra.Command{
-		Use:   "history",
-		Short: "List saved settings revisions and their audit metadata",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			sc, err := existingStartConfig(cmd)
-			if err != nil {
-				return err
-			}
-			history, err := serv.ReadStoredConfigHistory(cmd.Context(), sc.Store, before)
-			if err != nil {
-				return err
-			}
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent("", "  ")
-			return enc.Encode(history)
-		},
-	}
-	cmd.Flags().StringVar(&before, "before", "", "List revisions older than this cursor from the previous page")
-	return cmd
-}
-
-func configUndoCmd() *cobra.Command {
-	var expected string
-	cmd := &cobra.Command{
-		Use:   "undo REVISION",
-		Short: "Restore a saved settings snapshot as a new revision",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sc, err := existingStartConfig(cmd)
-			if err != nil {
-				return err
-			}
-			version, err := serv.UndoStoredConfig(cmd.Context(), sc.Store, sc.sealKey(), args[0], expected, func(doc string) error {
-				return validateConfigForStart(sc, doc)
-			})
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), version)
-			return err
-		},
-	}
-	cmd.Flags().StringVar(&expected, "expect", "", "Current revision reported by config history")
-	_ = cmd.MarkFlagRequired("expect")
-	return cmd
-}
-
 func configExportCmd() *cobra.Command {
-	var withRevision bool
-	var historicalRevision string
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "export",
 		Short: "Print the configuration kept in the store",
 		Long:  "Print the configuration document kept in the store, as YAML. Redirect it to a file to keep a copy. Source credentials are opaque references bound to this installation. Protect the store and its key when backing up.",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Run: func(cmd *cobra.Command, args []string) {
 			sc, err := existingStartConfig(cmd)
 			if err != nil {
-				return err
+				log.Fatalf("%s", err)
 			}
-			var doc, revision string
-			if cmd.Flags().Changed("revision") {
-				revision = historicalRevision
-				doc, err = serv.ReadStoredConfigAtRevision(cmd.Context(), sc.Store, sc.sealKey(), revision)
-			} else {
-				doc, revision, err = serv.ReadStoredConfigWithVersion(cmd.Context(), sc.Store, sc.sealKey())
-			}
+			doc, err := serv.ReadStoredConfig(context.Background(), sc.Store, sc.sealKey())
 			if err != nil {
-				return err
+				log.Fatalf("%s", err)
 			}
-			if withRevision {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "# config_revision: %s\n", revision); err != nil {
-					return err
-				}
-			}
+			fmt.Print(doc)
 			if doc != "" && !strings.HasSuffix(doc, "\n") {
-				doc += "\n"
+				fmt.Println()
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), doc)
-			return err
 		},
 	}
-	cmd.Flags().BoolVar(&withRevision, "with-revision", false, "Include the exported revision as a YAML comment for config apply --expect")
-	cmd.Flags().StringVar(&historicalRevision, "revision", "", "Export a saved revision from config history")
-	return cmd
 }

@@ -15,6 +15,7 @@ import LeadExtensions, { useExtensions } from "./LeadExtensions";
 import OperatingContext from "./OperatingContext";
 import SetupDatabase from "./SetupDatabase";
 import SetupModel from "./SetupModel";
+import SetupConfigHistory from "./SetupConfigHistory";
 
 function SetupConnectionAlert() {
   const query = useExtensions(true);
@@ -127,6 +128,8 @@ const AdminSetup = () => {
           </div>
         </Panel>
       )}
+
+      {storeBacked && <SetupConfigHistory onRestarted={changed} />}
 
       {storeBacked && databases.length > 0 && (
         <Roles roles={roles} databases={databases} revision={access_revision} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />

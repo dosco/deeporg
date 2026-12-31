@@ -492,6 +492,8 @@ func (s1 *HttpService) Setup(ah auth.HandlerFunc) http.Handler {
 			s.setupChooseModel(w, r, ah)
 		case r.URL.Path == routeSetupDetails && r.Method == http.MethodGet:
 			s.setupDetails(w, r, ah)
+		case r.URL.Path == routeSetupHistory:
+			s.setupConfigHistory(w, r, ah)
 		case r.URL.Path == routeSetupInvites:
 			s.setupInvites(w, r, ah)
 		case r.URL.Path == routeSetupInvite:

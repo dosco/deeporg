@@ -13,11 +13,11 @@ import (
 	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
-// ErrStoredConfigRevisionNotFound means the requested snapshot was never recorded.
-var ErrStoredConfigRevisionNotFound = errors.New("stored configuration revision is unavailable")
+// errconfigRevisionNotFound means the requested snapshot was never recorded.
+var errconfigRevisionNotFound = errors.New("stored configuration revision is unavailable")
 
-// StoredConfigRevision describes a committed change. Its snapshot and credentials are private.
-type StoredConfigRevision struct {
+// configRevision describes a committed change. Its snapshot and credentials are private.
+type configRevision struct {
 	Revision  string    `json:"revision"`
 	Previous  string    `json:"previous_revision,omitempty"`
 	Restored  string    `json:"restored_from,omitempty"`
@@ -26,11 +26,11 @@ type StoredConfigRevision struct {
 	ChangedAt time.Time `json:"changed_at"`
 }
 
-// StoredConfigHistory contains a page of audit metadata, newest first.
-type StoredConfigHistory struct {
-	CurrentRevision string                 `json:"current_revision"`
-	Revisions       []StoredConfigRevision `json:"revisions"`
-	NextBefore      string                 `json:"next_before,omitempty"`
+// configHistory contains a page of audit metadata, newest first.
+type configHistory struct {
+	CurrentRevision string           `json:"current_revision"`
+	Revisions       []configRevision `json:"revisions"`
+	NextBefore      string           `json:"next_before,omitempty"`
 }
 
 const configHistoryPageSize = 50
@@ -62,44 +62,33 @@ type configBaseline struct {
 	sealed              string
 }
 
-// ReadStoredConfigHistory reads version and audit metadata from an installation
-// store. Pass the previous page's NextBefore to continue.
-func ReadStoredConfigHistory(ctx context.Context, store, before string) (StoredConfigHistory, error) {
-	st, done, err := openStoreSettings(ctx, store)
-	if err != nil {
-		return StoredConfigHistory{}, err
-	}
-	defer done()
-	return st.configHistory(ctx, before)
-}
-
-func (st *sqlAuthStore) configHistory(ctx context.Context, before string) (StoredConfigHistory, error) {
+func (st *sqlAuthStore) configHistory(ctx context.Context, before string) (configHistory, error) {
 	var upper *int64
 	if before != "" {
 		value, err := parseConfigRevision(before)
 		if err != nil {
-			return StoredConfigHistory{}, err
+			return configHistory{}, err
 		}
 		upper = &value
 	}
 	current, err := storedConfigVersion(ctx, st)
 	if err != nil {
-		return StoredConfigHistory{}, err
+		return configHistory{}, err
 	}
-	page := StoredConfigHistory{CurrentRevision: current, Revisions: []StoredConfigRevision{}}
+	page := configHistory{CurrentRevision: current, Revisions: []configRevision{}}
 	if current == storedConfigNoVersion || upper != nil && *upper == 0 {
 		return page, nil
 	}
 	maxRevision, err := parseConfigRevision(current)
 	if err != nil {
-		return StoredConfigHistory{}, err
+		return configHistory{}, err
 	}
 	if upper != nil {
 		maxRevision = min(maxRevision, *upper-1)
 	}
 	entries, err := accessRows(ctx, st.configConnection(ctx), st.statement(configRevisionList), scanConfigRevision, maxRevision)
 	if err != nil {
-		return StoredConfigHistory{}, err
+		return configHistory{}, err
 	}
 	if len(entries) > configHistoryPageSize {
 		entries = entries[:configHistoryPageSize]
@@ -109,8 +98,8 @@ func (st *sqlAuthStore) configHistory(ctx context.Context, before string) (Store
 	return page, nil
 }
 
-func scanConfigRevision(row *sql.Rows) (StoredConfigRevision, error) {
-	var entry StoredConfigRevision
+func scanConfigRevision(row *sql.Rows) (configRevision, error) {
+	var entry configRevision
 	var revision, changedAt int64
 	var previous, restored sql.NullInt64
 	if err := row.Scan(&revision, &previous, &restored, &entry.Operation, &entry.Actor, &changedAt); err != nil {
@@ -125,34 +114,6 @@ func scanConfigRevision(row *sql.Rows) (StoredConfigRevision, error) {
 		entry.Restored = strconv.FormatInt(restored.Int64, 10)
 	}
 	return entry, nil
-}
-
-// ReadStoredConfigAtRevision returns the saved document with opaque source
-// credential references, the same format as ReadStoredConfig.
-func ReadStoredConfigAtRevision(ctx context.Context, store, sealKey, revision string) (string, error) {
-	version, err := parseConfigRevision(revision)
-	if err != nil {
-		return "", err
-	}
-	st, done, err := openStoreSettings(ctx, store)
-	if err != nil {
-		return "", err
-	}
-	defer done()
-	snapshot, err := st.readConfigSnapshot(ctx, sealKey, version)
-	return snapshot.Document, err
-}
-
-// UndoStoredConfig restores an older snapshot as a new revision conditional on
-// the expected current revision. validate may check the document against the
-// caller's startup configuration before the write.
-func UndoStoredConfig(ctx context.Context, store, sealKey, revision, expected string, validate func(string) error) (string, error) {
-	st, done, err := openStoreSettings(ctx, store)
-	if err != nil {
-		return "", err
-	}
-	defer done()
-	return st.undoConfig(ctx, sealKey, revision, expected, validate)
 }
 
 func (st *sqlAuthStore) undoConfig(ctx context.Context, key, revision, expected string, validate func(string) error) (string, error) {
@@ -204,7 +165,7 @@ func (st *sqlAuthStore) readConfigSnapshot(ctx context.Context, key string, revi
 	var sealed string
 	err := st.statement(configRevisionSnapshot).Row(ctx, st.configConnection(ctx), revision).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return snapshot, ErrStoredConfigRevisionNotFound
+		return snapshot, errconfigRevisionNotFound
 	}
 	if err != nil {
 		return snapshot, err

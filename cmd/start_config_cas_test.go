@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/dosco/graphjin/serv/v4"
@@ -76,94 +73,4 @@ func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
 		t.Fatalf("stale import got err=%v, want ErrStoredConfigChanged", err)
 	}
 	assertStoredConfig(concurrent)
-}
-
-func TestConfigExportCarriesRevisionForGuardedApply(t *testing.T) {
-	inEmptyDir(t)
-	ctx := t.Context()
-	sc, err := loadStartConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const original = "sources: [{name: original, kind: database, type: sqlite, path: /tmp/original.db}]\n"
-	revision, err := importStoredConfig(ctx, sc, original, "none")
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(input string, args ...string) (string, error) {
-		cmd := configCmd()
-		out := new(bytes.Buffer)
-		cmd.SetOut(out)
-		cmd.SetErr(out)
-		cmd.SetIn(strings.NewReader(input))
-		cmd.SetArgs(args)
-		err := cmd.ExecuteContext(ctx)
-		return out.String(), err
-	}
-	exported, err := run("", "export", "--with-revision")
-	header, _, _ := strings.Cut(exported, "\n")
-	base, ok := strings.CutPrefix(header, "# config_revision: ")
-	if err != nil || !ok || base != revision || !strings.Contains(exported, "name: original") {
-		t.Fatalf("versioned export %q: %v", exported, err)
-	}
-	if _, err := run("sources: []\n", "apply", "--expect", base); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run(exported, "apply", "--expect", base); !errors.Is(err, serv.ErrStoredConfigChanged) {
-		t.Fatalf("stale apply returned %v", err)
-	}
-}
-
-func TestConfigHistoryAndUndoCommands(t *testing.T) {
-	inEmptyDir(t)
-	ctx := t.Context()
-	sc, err := loadStartConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const original = "sources: [{name: original, kind: database, type: sqlite, path: /tmp/original.db}]\n"
-	if _, err := importStoredConfig(ctx, sc, original, "none"); err != nil {
-		t.Fatal(err)
-	}
-	run := func(input string, args ...string) (string, error) {
-		cmd := configCmd()
-		out := new(bytes.Buffer)
-		cmd.SetOut(out)
-		cmd.SetErr(out)
-		cmd.SetIn(strings.NewReader(input))
-		cmd.SetArgs(args)
-		err := cmd.ExecuteContext(ctx)
-		return out.String(), err
-	}
-	if _, err := run("sources: []\n", "apply", "--expect", "0"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run(original, "apply", "--expect", "0"); !errors.Is(err, serv.ErrStoredConfigChanged) {
-		t.Fatalf("stale apply: %v", err)
-	}
-	if out, err := run("", "export", "--revision", "0"); err != nil || !strings.Contains(out, "name: original") {
-		t.Fatalf("historical export %q: %v", out, err)
-	}
-	if _, err := run("", "export", "--revision", "99"); !errors.Is(err, serv.ErrStoredConfigRevisionNotFound) {
-		t.Fatalf("missing historical export: %v", err)
-	}
-	if _, err := run("", "undo", "0"); err == nil {
-		t.Fatal("undo accepted a missing expected revision")
-	}
-	if out, err := run("", "undo", "0", "--expect", "1"); err != nil || out != "2\n" {
-		t.Fatalf("undo output %q: %v", out, err)
-	}
-	out, err := run("", "history")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var history serv.StoredConfigHistory
-	if err := json.Unmarshal([]byte(out), &history); err != nil || history.CurrentRevision != "2" || len(history.Revisions) != 3 ||
-		history.Revisions[0].Restored != "0" || strings.Contains(out, "/tmp/original.db") {
-		t.Fatalf("history output %q: %v", out, err)
-	}
-	doc, err := serv.ReadStoredConfig(ctx, sc.Store, sc.sealKey())
-	if err != nil || !strings.Contains(doc, "name: original") {
-		t.Fatalf("restored document %q: %v", doc, err)
-	}
 }

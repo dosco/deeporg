@@ -107,6 +107,19 @@ export function setupDetails() {
   return fetchJSON("/api/v1/setup/details");
 }
 
+export function setupConfigHistory(before, signal) {
+  const query = before ? `?before=${encodeURIComponent(before)}` : "";
+  return fetchJSON(`/api/v1/setup/history${query}`, { signal });
+}
+
+export function restoreSetupConfig(revision, version) {
+  return fetchJSON("/api/v1/setup/history", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision, version }),
+  });
+}
+
 // inviteTeammate makes a one-time link the admin sends to a teammate.
 export function inviteTeammate(email, role) {
   return fetchJSON("/api/v1/setup/invites", {

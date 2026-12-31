@@ -73,6 +73,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 				mux.Handle(routeSetupDatabase, s1.Setup(ah))
 				mux.Handle(routeSetupModel, s1.Setup(ah))
 				mux.Handle(routeSetupDetails, s1.Setup(ah))
+				mux.Handle(routeSetupHistory, s1.Setup(ah))
 				mux.Handle(routeSetupInvites, s1.Setup(ah))
 				mux.Handle(routeSetupInvite, s1.Setup(ah))
 				mux.Handle(routeSetupPeople, s1.Setup(ah))

@@ -607,3 +607,50 @@ it("flags an unhealthy installation connection on Setup without requiring an Inb
   renderPage(admin);
   expect(await screen.findByText(/Handbook needs attention/)).toBeVisible();
 });
+
+it.each([false, true])("confirms a restore of the chosen settings revision (stale: %s)", async (stale) => {
+  let current = "7";
+  const createRevision = revision => ({ revision, changed_at: "2026-05-10T15:00:00Z" });
+  const path = "/api/v1/setup/history";
+  const fetchMock = stubFetch((method, url, options) => {
+    if (url === path && method === "GET") {
+      return {
+        status: 200,
+        body: {
+          current_revision: current,
+          active_revision: current,
+          revisions: [createRevision(current), createRevision("6")],
+        },
+      };
+    }
+    if (url === path && method === "POST") {
+      expect(JSON.parse(options.body)).toEqual({ revision: "6", version: "7" });
+      current = "8";
+      return stale
+        ? { status: 409, body: { error: "The stored configuration changed. Review the current settings before submitting again." } }
+        : { status: 200, body: { revision: current, restarting: false } };
+    }
+    return { status: 200, body: details };
+  });
+  renderPage(admin);
+  const posted = () => fetchMock.mock.calls.filter(([url, options]) => url === path && options?.method === "POST");
+
+  const view = await screen.findByRole("button", { name: "View history" });
+  expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+  fireEvent.click(view);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore revision 6" }));
+  expect(screen.getByRole("dialog")).toHaveAccessibleName("Restore revision 6?");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(posted()).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Restore revision 6" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+  if (stale) {
+    expect(await screen.findByRole("alert")).toHaveTextContent("The stored configuration changed");
+  } else {
+    expect(await screen.findByText("Settings restored as revision 8.")).toBeVisible();
+  }
+  expect(await screen.findByText("Revision 8 (current)")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(posted()).toHaveLength(1);
+});
