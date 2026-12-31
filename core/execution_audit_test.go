@@ -160,7 +160,13 @@ func TestExecutionAuditJoin(t *testing.T) {
 	e := newCrossDatabaseEngine(t, func(c *Config) {
 		c.Tables = []Table{{Name: "tickets", Source: "app", Columns: []Column{{Name: "id", ForeignKey: "ledger:notes.id"}}}}
 	})
-	a := captureExecution(t, e.gj, mutationContext(t), `query { tickets { id details: notes { body } } }`, false)
+	ctx := mutationContext(t)
+	const query = `query { tickets(id: 1) { id details: notes { text: body id } } }`
+	res, err := e.gj.GraphQL(ctx, query, nil, nil)
+	if err != nil || !strings.Contains(string(res.Data), `"details":[{"text":"first","id":1}]`) {
+		t.Fatalf("cross-source aliases: %+v, %v", res, err)
+	}
+	a := captureExecution(t, e.gj, ctx, `query { tickets { id details: notes { text: body } } }`, false)
 	if len(a.Fragments) != 2 || a.Fragments[1].Source != "ledger" || a.Fragments[1].Direct != 2 || !slices.Equal(a.Fragments[1].Uses[0].Path, []string{"tickets", "details"}) {
 		t.Fatalf("cross-source audit: %+v", a)
 	}

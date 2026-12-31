@@ -87,15 +87,16 @@ func (co *Compiler) compileDatabaseJoinPassthroughFields(
 			continue
 		}
 
-		fieldName := f.Name
+		fieldName, sourceName := f.Name, ""
 		if f.Alias != "" {
-			fieldName = f.Alias
+			fieldName, sourceName = f.Alias, f.Name
 		}
 		sel.Fields = append(sel.Fields, Field{
-			ID:        int32(len(sel.Fields)),
-			ParentID:  sel.ID,
-			Type:      FieldTypeCol,
-			FieldName: fieldName,
+			ID:         int32(len(sel.Fields)),
+			ParentID:   sel.ID,
+			Type:       FieldTypeCol,
+			FieldName:  fieldName,
+			SourceName: sourceName,
 			Col: sdata.DBColumn{
 				Name:     name,
 				Schema:   sel.Ti.Schema,

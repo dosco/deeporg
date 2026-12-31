@@ -185,6 +185,7 @@ type Field struct {
 	Func        sdata.DBFunction
 	WindowFunc  WindowFunc
 	FieldName   string
+	SourceName  string // Original spelling for aliased cross-database passthrough fields.
 	FieldFilter Filter
 	Args        []Arg
 	SkipRender  SkipType
@@ -795,6 +796,9 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 			psel := &qc.Selects[parentID]
 			psel.Children = append(psel.Children, sel.ID)
 			sel.SkipRender = SkipTypeDatabaseJoin
+			if field.Alias != "" {
+				sel.SourceName = field.Name
+			}
 			sel.Database = psel.Database
 			sel.Table = name
 			sel.Ti = sdata.DBTable{Name: name, Database: psel.Database}

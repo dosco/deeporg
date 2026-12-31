@@ -383,7 +383,7 @@ func writeSelectFields(buf *bytes.Buffer, sel *qcode.Select, selects []qcode.Sel
 			buf.WriteString(" ")
 		}
 		first = false
-		buf.WriteString(f.FieldName)
+		writeDatabaseJoinFieldName(buf, &f)
 	}
 
 	// Recurse into child selects (nested relationships within the same target DB)
@@ -400,10 +400,18 @@ func writeSelectFields(buf *bytes.Buffer, sel *qcode.Select, selects []qcode.Sel
 			buf.WriteString(" ")
 		}
 		first = false
-		buf.WriteString(csel.FieldName)
+		writeDatabaseJoinFieldName(buf, &csel.Field)
 		buf.WriteString(" { ")
 		writeSelectFields(buf, csel, selects)
 		buf.WriteString(" }")
+	}
+}
+
+func writeDatabaseJoinFieldName(buf *bytes.Buffer, field *qcode.Field) {
+	buf.WriteString(field.FieldName)
+	if field.SourceName != "" {
+		buf.WriteString(": ")
+		buf.WriteString(field.SourceName)
 	}
 }
 

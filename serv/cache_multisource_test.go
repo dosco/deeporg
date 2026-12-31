@@ -31,6 +31,8 @@ func TestCrossSourceCacheMatrix(t *testing.T) {
 					inventory := mixedSourceDB(t, left, prefix+"_inventory", "stock_items", 10)
 					billing := mixedSourceDB(t, right, prefix+"_billing", "price_items", 20)
 					gj := mixedSourceEngine(t, inventory, billing, backend)
+					const aliases = `query Aliases { stock_items(id:1) { costs: price_items { amount: value tags: price_labels { tag: label } } } }`
+					warmCache(t, gj, aliases, `{"stock_items":{"costs":[{"amount":20,"tags":[{"tag":"primary"}]}]}}`)
 					testMixedSourceCache(t, gj)
 				})
 			}
@@ -67,6 +69,12 @@ func mixedSourceDB(t *testing.T, server testStoreServer, name, data string, valu
 		"CREATE TABLE "+data+" (id INTEGER NOT NULL PRIMARY KEY, peer_id INTEGER NOT NULL, value INTEGER NOT NULL)",
 		fmt.Sprintf("INSERT INTO %s VALUES (1, 1, %d)", data, value),
 	)
+	if data == "price_items" {
+		crashExec(t, db,
+			"CREATE TABLE price_labels (id INTEGER NOT NULL PRIMARY KEY, price_id INTEGER NOT NULL, label VARCHAR(32) NOT NULL, FOREIGN KEY (price_id) REFERENCES price_items(id))",
+			"INSERT INTO price_labels VALUES (1, 1, 'primary')",
+		)
+	}
 	return mixedSource{db, server.kind, schema}
 }
 
