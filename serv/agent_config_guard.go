@@ -407,7 +407,7 @@ func (s *graphjinService) checkConfigApproval(ctx context.Context, row map[strin
 		}
 	}
 	if stale {
-		_, _ = s.settleApproval(ctx, stringMapValue(row, "id"), approvalStatusFailed, "", errStaleConfigApproval.Error())
+		_, _ = s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusFailed, message: errStaleConfigApproval.Error()})
 		return errStaleConfigApproval
 	}
 	return nil

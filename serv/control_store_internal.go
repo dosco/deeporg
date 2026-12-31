@@ -322,8 +322,12 @@ func (s *graphjinService) internalStoreResult(ctx context.Context, query gql.Que
 
 // Retry a single autocommit GraphQL command only on SQLite busy.
 func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbType string, query core.Document, args ...any) (sql.Result, error) {
+	return storeAutocommit(ctx, db, dbType, storeStatement(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, query), args...)
+}
+
+func storeAutocommit(ctx context.Context, db *sql.DB, dbType string, stmt core.StoreStatement, args ...any) (sql.Result, error) {
 	return storeWithBusyRetry(ctx, dbType, func() (sql.Result, error) {
-		return storeStatement(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, query).Exec(ctx, db, args...)
+		return stmt.Exec(ctx, db, args...)
 	})
 }
 
@@ -331,18 +335,24 @@ func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbT
 // marks the Tx done. Keep the connection pinned until the transaction has
 // either committed or been rolled back before another request can use it.
 func storeTransaction(ctx context.Context, db *sql.DB, dbType string, change func(*sql.Tx) error) error {
+	return storeTransactionWithOptions(ctx, db, dbType, nil, func(_ context.Context, tx *sql.Tx) error {
+		return change(tx)
+	})
+}
+
+func storeTransactionWithOptions(ctx context.Context, db *sql.DB, dbType string, opts *sql.TxOptions, change func(context.Context, *sql.Tx) error) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close() //nolint:errcheck
-	tx, err := conn.BeginTx(ctx, nil)
+	tx, err := conn.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
 	var committing bool
-	err = core.RunCacheTransaction(ctx, tx, func(context.Context) error {
-		err := change(tx)
+	err = core.RunCacheTransaction(ctx, tx, func(txCtx context.Context) error {
+		err := change(txCtx, tx)
 		committing = err == nil
 		return err
 	})
@@ -358,9 +368,19 @@ func storeTransaction(ctx context.Context, db *sql.DB, dbType string, change fun
 // storeWithBusyRetry is only for reads and writes safe to repeat in full.
 // Never retry a single statement in the middle of a transaction.
 func storeWithBusyRetry[T any](ctx context.Context, dbType string, run func() (T, error)) (T, error) {
+	return storeBusyAttempts(ctx, dbType, internalStoreSQLiteBusyMaxAttempts, run)
+}
+
+// A zero limit permits retries until the settlement context expires.
+func storeBusyAttempts[T any](ctx context.Context, dbType string, limit int, run func() (T, error)) (T, error) {
+	if limit == 0 {
+		if _, bounded := ctx.Deadline(); !bounded {
+			limit = internalStoreSQLiteBusyMaxAttempts
+		}
+	}
 	for attempt := 0; ; attempt++ {
 		result, err := run()
-		if err == nil || (dbType != "sqlite" && dbType != "sqlite3") || attempt+1 == internalStoreSQLiteBusyMaxAttempts || !isInternalStoreSQLiteBusyError(err) {
+		if err == nil || (dbType != "sqlite" && dbType != "sqlite3") || attempt+1 == limit || !isInternalStoreSQLiteBusyError(err) {
 			return result, err
 		}
 		if err := waitInternalStoreSQLiteRetry(ctx, internalStoreSQLiteBusyDelay(attempt)); err != nil {
@@ -444,7 +464,7 @@ func internalStoreSQLiteBusyDelay(attempt int) time.Duration {
 	if attempt < 0 {
 		attempt = 0
 	}
-	delay := internalStoreSQLiteBusyBaseDelay << attempt
+	delay := internalStoreSQLiteBusyBaseDelay << min(attempt, 5)
 	if delay > internalStoreSQLiteBusyMaxDelay {
 		return internalStoreSQLiteBusyMaxDelay
 	}

@@ -51,7 +51,7 @@ func TestControlStoreDirectSQLIsNarrowlyGated(t *testing.T) {
 		"store_settings.go":         {"ensureStoreSchema": true},
 		"workspace_store.go":        {"workspaceTables": true},
 		"managed_artifacts.go":      {"configureManagedArtifactSQLite": true},
-		"control_store_internal.go": {"storeTransaction": true},
+		"control_store_internal.go": {"storeTransactionWithOptions": true},
 		"chat_receipt.go":           {"inspectChatReceiptTable": true, "sameChatSQLiteFile": true, "execute": true},
 	}
 	sources := map[string]bool{"catalog_column_values.go": true, "discovery_colstats.go": true, "discovery_indexes.go": true, "discovery_sample.go": true, "mcp_db_guard.go": true, "mcp_discover.go": true, "databricks.go": true}

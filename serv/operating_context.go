@@ -167,7 +167,7 @@ func (s *graphjinService) operatingLayer(ctx context.Context, scope string, revi
 		args = append(args, revision)
 	}
 	var raw string
-	err := storeStatement(kind, schema, doc).Row(ctx, db, args...).Scan(&layer.Revision, &raw)
+	err := storeStatement(kind, schema, doc).Row(ctx, accessConnection(ctx, db), args...).Scan(&layer.Revision, &raw)
 	if errors.Is(err, sql.ErrNoRows) && revision < 0 {
 		return layer, nil
 	}
@@ -387,7 +387,7 @@ func (s *graphjinService) saveOperating(ctx context.Context, scope string, l ope
 		return err
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	_, err = storeStatement(kind, schema, insertOperating).Exec(ctx, db, key, l.Revision+1, string(raw), actor)
+	_, err = storeAutocommit(ctx, db, kind, storeStatement(kind, schema, insertOperating), key, l.Revision+1, string(raw), actor)
 	if err != nil {
 		if after, e := s.operatingLayer(ctx, scope, -1); e == nil && after.Revision != l.Revision {
 			return errOperatingConflict

@@ -196,7 +196,7 @@ func (m *chatMutation) prepare(ctx context.Context, db *sql.DB, source, kind str
 	} else if m.prepared.Source != source || m.prepared.Kind != kind {
 		return errChatChanged
 	}
-	_, err := storeStatement(kind, defaultStoreSchema, privateWriteReceipt).Exec(ctx, db, id, m.prepared.Marker, storeNow())
+	_, err := storeAutocommit(ctx, db, kind, storeStatement(kind, defaultStoreSchema, privateWriteReceipt), id, m.prepared.Marker, storeNow())
 	if err == nil {
 		return nil
 	}

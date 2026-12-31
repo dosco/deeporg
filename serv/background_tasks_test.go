@@ -132,7 +132,11 @@ func TestBackgroundTaskHandoff(t *testing.T) {
 	if err := a.insertStoreRow(ctx, "approvals", map[string]any{"id": "held", "query": approvalTestWrite, "variables_json": "", "actions": "[]", "summary_json": "{}", "preview_json": "{}", "result_json": "", "error": "", "hash": "test", "thread_id": stringMapValue(thread, "id"), "owner_id": owner, "account_id": workAccountID(ctx), "owner_role": "user"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.settleApproval(ctx, "held", approvalStatusRejected, "", ""); err != nil {
+	held, err := a.approvalRow(ctx, "held")
+	if err != nil || held == nil {
+		t.Fatal("missing approval", err)
+	}
+	if _, err := a.transitionApproval(ctx, held, approvalChange{from: approvalStatusPending, status: approvalStatusRejected}); err != nil {
 		t.Fatal(err)
 	}
 	sweep("approvals")

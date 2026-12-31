@@ -2,9 +2,9 @@ package serv
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,8 +12,6 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
-	"github.com/dosco/graphjin/core/v4/gql"
-	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 const connectorApprovalPrefix = "apr_mcp_"
@@ -92,11 +90,6 @@ func (st extensionStore) proposeConnector(ctx context.Context, v extensionView, 
 	})
 }
 
-var claimConnectorApproval = func() core.Document {
-	a := storecols.Approvals
-	return mustStoreRows(gql.Rows(a).Where(gql.Match(a.ID, "eq", gql.Param("v3")), gql.Match(a.Hash, "eq", gql.Param("v4")), gql.Match(a.Status, "eq", gql.Param("v5"))).Update(rowParams(a.Status, a.DecidedAt)...))
-}()
-
 func (s *graphjinService) connectorTargetCurrent(ctx context.Context, in connectorIntent, v extensionView) bool {
 	if !s.connectorWritesEnabled(ctx) || in.Access != connectorAccessVersion(ctx) || !core.SourceAccessStillCurrent(ctx) {
 		return false
@@ -125,12 +118,11 @@ func (s *graphjinService) connectorTargetCurrent(ctx context.Context, in connect
 // No autonomous approval, continuation, dry run or retry is allowed for an
 // external effect. If the process dies after claiming, the claim stays closed.
 func (s *graphjinService) decideConnector(ctx context.Context, row map[string]any, decision string) (map[string]any, error) {
-	id := stringMapValue(row, "id")
 	if isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate) || stringMapValue(row, "account_id") != workAccountID(ctx) || stringMapValue(row, "namespace") != s.reviewNamespace(ctx) {
 		return nil, errApprovalNotFound
 	}
 	if decision == "reject" {
-		return s.settleApproval(ctx, id, approvalStatusRejected, "", "")
+		return s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusRejected})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -166,17 +158,8 @@ func (s *graphjinService) decideConnector(ctx context.Context, row map[string]an
 		return nil, errApprovalStale
 	}
 	tool := g.Catalog[j]
-	// Retry a busy SQLite claim while the proposal is still pending.
-	// The provider call happens after the guarded update wins.
-	claim := st.stmt(claimConnectorApproval)
-	res, err := storeWithBusyRetry(ctx, st.kind, func() (sql.Result, error) {
-		return claim.Exec(ctx, st.db, "approved", storeNow(), id, stringMapValue(row, "hash"), approvalStatusPending)
-	})
-	if err != nil {
+	if err := s.claimApproval(ctx, row); err != nil {
 		return nil, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return nil, errApprovalStale
 	}
 	current := func() bool {
 		return approvalStatus(row, time.Now().UTC()) == approvalStatusPending && st.current(ctx, v) && s.connectorTargetCurrent(ctx, in, v)
@@ -220,7 +203,17 @@ func (s *graphjinService) decideConnector(ctx context.Context, row map[string]an
 	}
 	done, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
-	auditErr := st.observe(done, v, "write", in.Tool, start, runErr)
-	settled, err := s.settleApproval(done, id, status, "", message)
-	return settled, errors.Join(err, auditErr)
+	event := st.observation(done, v, "write", in.Tool, start, runErr)
+	activity, err := st.activityArgs(done, event)
+	if err != nil {
+		return nil, err
+	}
+	settled, err := s.transitionApproval(done, row, approvalChange{from: approvalStatusApproved, status: status, message: message, activity: activity})
+	if err != nil {
+		return nil, fmt.Errorf("could not record connector outcome, check the provider before trying again: %w", err)
+	}
+	if runErr != nil && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, errSkillChanged) {
+		st.notifyConnectionOwner(done, v, event)
+	}
+	return settled, nil
 }

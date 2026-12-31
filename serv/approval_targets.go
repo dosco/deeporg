@@ -163,13 +163,11 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 		return nil, errTargetChanged
 	}
 	db := s.dbs()[dbName]
-	tx, err := db.BeginTx(ctx, target.txOptions())
-	if err != nil {
-		return nil, err
-	}
+	kind, _ := s.dryRunDatabaseKind(dbName)
+	// Pin the connection through COMMIT cleanup. Never replay the data write.
 	var res *core.Result
 	var rejected, resultErrors bool
-	err = core.RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	err = storeTransactionWithOptions(ctx, db, kind, target.txOptions(), func(ctx context.Context, tx *sql.Tx) error {
 		ctx = withAccessTx(ctx, db, tx)
 		actual, _, err := target.snapshot(ctx, s, tx, nil)
 		if err != nil || actual != expected || !core.SourceAccessStillCurrent(ctx) {

@@ -293,7 +293,7 @@ func (s *graphjinService) runChatWorker(ctx context.Context, j *chatJournal, id,
 				cancel()
 				return
 			}
-			res, e := j.st.statement(privateUpdateWorker).Exec(worker, j.st.db, chatWorkerKind, id, working, time.Now().UnixMilli())
+			res, e := j.st.writeExec(worker, j.st.statement(privateUpdateWorker), chatWorkerKind, id, working, time.Now().UnixMilli())
 			if e != nil {
 				cancel()
 				return

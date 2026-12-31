@@ -3,11 +3,13 @@ package serv
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 // Write approvals. With agent.write_approval required, the data agent never
@@ -30,16 +33,19 @@ const (
 	approvalStoreFields = `id thread_id run_id query variables_json namespace actions summary_json preview_json hash status result_json error account_id owner_id owner_role created_at expires_at decided_at continuation_pending origin watch_id event_id profile decided_by delegated_by run_as_id run_as_role expect_json outcome_status outcome_value outcome_due_at outcome_checked_at`
 
 	approvalStatusPending  = "pending"
+	approvalStatusApproved = "approved"
 	approvalStatusRejected = "rejected"
 	approvalStatusExpired  = "expired"
 	approvalStatusExecuted = "executed"
 	approvalStatusFailed   = "failed"
 
-	approvalDefaultTTL     = 24 * time.Hour
-	approvalPreviewRowsMax = 20
+	approvalSettlementTimeout = 4 * time.Second
+	approvalDefaultTTL        = 24 * time.Hour
+	approvalPreviewRowsMax    = 20
 )
 
 var (
+	errApprovalDecided  = errors.New("approval was already decided or changed")
 	errApprovalNotFound = errors.New("approval not found")
 	errApprovalStale    = errors.New("approval hash does not match: the proposal changed or the hash is wrong")
 )
@@ -374,7 +380,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		if decision.Level != gjagent.AutonomyAsk {
 			// Reserve the identity before any direct execution. An interrupted claim
 			// remains visible and can never be replayed as a second write.
-			input["status"] = "approved"
+			input["status"] = approvalStatusApproved
 			input["decided_by"] = decision.Rule
 			input["decided_at"] = storeNow()
 			if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
@@ -454,7 +460,7 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 		}
 	}
 	if strings.HasPrefix(approval.ID, documentApprovalPrefix) {
-		if _, err := s.settleApproval(ctx, approval.ID, status, resultJSON, errText); err != nil {
+		if _, err := s.transitionApproval(ctx, input, approvalChange{from: approvalStatusApproved, status: status, result: resultJSON, message: errText}); err != nil {
 			return nil, nil, err
 		}
 	} else if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil && s.log != nil {
@@ -568,10 +574,10 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 	changed := int64(-1)
 	var out any
 	err = core.RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
-		dryCtx := gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx)
+		dryCtx := withAccessTx(gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx), db, tx)
 		var err error
 		if target != nil {
-			target.digest, changed, err = target.snapshot(withAccessTx(dryCtx, db, tx), r.service, tx, proofFrom(ctx))
+			target.digest, changed, err = target.snapshot(dryCtx, r.service, tx, proofFrom(ctx))
 			if err != nil {
 				return err
 			}
@@ -738,7 +744,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
 		if status == approvalStatusExpired {
-			_, _ = s.settleApproval(ctx, id, approvalStatusExpired, "", "")
+			_, _ = s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusExpired})
 		}
 		return nil, fmt.Errorf("approval %s is %s, not pending", id, status)
 	}
@@ -755,12 +761,12 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if strings.HasPrefix(id, maintenanceApprovalPrefix) {
 		if decision == "reject" {
-			return s.settleApproval(ctx, id, approvalStatusRejected, "", "")
+			return s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusRejected})
 		}
 		return s.decideDocumentEdit(ctx, row)
 	}
 	if decision == "reject" {
-		settled, err := s.settleApproval(ctx, id, approvalStatusRejected, "", "")
+		settled, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusRejected})
 		if err == nil {
 			s.continueAfterDecision(ctx, id)
 		}
@@ -792,19 +798,8 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			return nil, err
 		}
 	}
-	// Claim it before running, so two approvals of one proposal run it once:
-	// the update only applies while the row is pending, and the claim's own
-	// timestamp reading back proves this decision won.
-	token := storeNow()
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", "id").
-		Where(gql.Eq("id", id), gql.Eq("status", "pending")).
-		Update(map[string]any{"status": "approved", "decided_at": token})); err != nil {
+	if err := s.claimApproval(ctx, row); err != nil {
 		return nil, err
-	}
-	if claimed, err := s.approvalRow(ctx, id); err != nil {
-		return nil, err
-	} else if claimed == nil || stringMapValue(claimed, "status") != "approved" || stringMapValue(claimed, "decided_at") != token {
-		return nil, fmt.Errorf("approval %s was already decided", id)
 	}
 	status, resultJSON, errText := approvalStatusExecuted, "", ""
 	if configChange {
@@ -824,7 +819,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			status, errText = approvalStatusFailed, "The form change could not be confirmed. Check the record before submitting again."
 		}
 	}
-	settled, err := s.settleApproval(ctx, id, status, resultJSON, errText)
+	settled, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusApproved, status: status, result: resultJSON, message: errText})
 	if err == nil {
 		if status == approvalStatusExecuted {
 			s.scheduleOutcomeCheck(ctx, id)
@@ -869,47 +864,103 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 	return rows[0], nil
 }
 
-func (s *graphjinService) settleApproval(ctx context.Context, id, status, resultJSON, errText string) (map[string]any, error) {
-	input := map[string]any{"status": status, "decided_at": storeNow()}
+// Each transition compares the original proposal and its required prior state.
+// RowsAffected is the decision, even on backends that reselect updated rows.
+var updateApprovalState = func() core.Document {
+	a := storecols.Approvals
+	return mustStoreDocument(gql.From(a).
+		Where(a.ID.EqParam("v6"), a.Hash.EqParam("v7"), a.Status.EqParam("v8"),
+			a.OwnerID.EqParam("v9"), a.AccountID.EqParam("v10")).
+		Update(storeBindings(a.Status, a.DecidedAt, a.ResultJSON, a.Error, a.ContinuationPending)).
+		Returning("affected_rows"))
+}()
+
+type approvalChange struct {
+	from, status    string
+	result, message string
+	activity        []any
+}
+
+func (s *graphjinService) claimApproval(ctx context.Context, row map[string]any) error {
+	change := approvalChange{from: approvalStatusPending, status: approvalStatusApproved}
+	if strings.HasPrefix(stringMapValue(row, "id"), connectorApprovalPrefix) {
+		// If the process stops after dispatch, never suggest resending the call.
+		change.message = "Provider outcome unconfirmed. Check the provider before trying again."
+	}
+	if _, err := s.transitionApproval(ctx, row, change); err != nil {
+		return err
+	}
+	// Waiting for a writer can consume the remaining proposal lifetime.
+	if approvalStatus(row, time.Now().UTC()) == approvalStatusExpired {
+		if _, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusApproved, status: approvalStatusExpired}); err != nil {
+			return err
+		}
+		return fmt.Errorf("approval %s expired before execution", stringMapValue(row, "id"))
+	}
+	return nil
+}
+
+func (s *graphjinService) transitionApproval(ctx context.Context, row map[string]any, change approvalChange) (map[string]any, error) {
+	id := stringMapValue(row, "id")
 	bound := strings.HasPrefix(id, documentApprovalPrefix) || strings.HasPrefix(id, connectorApprovalPrefix)
-	if !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
-		input["continuation_pending"] = 1
+	final := change.status != approvalStatusApproved
+	pending := 0
+	if final && !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && change.status != approvalStatusExpired {
+		pending = 1
 	}
-	if resultJSON != "" {
-		input["result_json"] = resultJSON
-	}
-	if errText != "" {
-		input["error"] = truncateUTF8(errText, 4096)
-	}
-	terms := []gql.Predicate{gql.Eq("id", id)}
-	if bound {
-		prev := "approved"
-		if status == approvalStatusRejected || status == approvalStatusExpired {
-			prev = approvalStatusPending
-		}
-		terms = append(terms, gql.Eq("status", prev))
-	}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(terms...).Update(input))
-	if err != nil {
-		return nil, err
-	}
-	// A backend can reselect with the original status predicate after
-	// updating it. Check the settlement token rather than assuming a miss.
-	if len(rows) == 0 && bound {
-		row, err := s.approvalRow(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if row != nil && stringMapValue(row, "status") == status && stringMapValue(row, "decided_at") == input["decided_at"] {
-			rows = append(rows, row)
-		}
-	}
-	if len(rows) == 0 {
+	db, kind, _, ok := s.artifactDB()
+	if !ok {
 		return nil, errApprovalNotFound
 	}
-	// A decided or expired approval no longer waits for anyone.
-	s.markNotificationSeenByKey(ctx, stringMapValue(rows[0], "owner_id"), stringMapValue(rows[0], "account_id"), approvalPendingKey(id))
-	return approvalAPIRow(rows[0], time.Now().UTC()), nil
+	owner, account := stringMapValue(row, "owner_id"), stringMapValue(row, "account_id")
+	now := storeNow()
+	message := truncateUTF8(change.message, 4096)
+	args := []any{change.status, now, change.result, message, pending, id, stringMapValue(row, "hash"), change.from, owner, account}
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	// After dispatch use the independent settlement deadline. Retry only the
+	// store operation, with the same activity key, never the provider request.
+	limit := internalStoreSQLiteBusyMaxAttempts
+	if change.from == approvalStatusApproved {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), approvalSettlementTimeout)
+		defer cancel()
+		// The deadline bounds retries even if a connection has a busy handler.
+		limit = 0
+	}
+	update := storeStatement(kind, schema, updateApprovalState)
+	write := func(exec metadataExecer) error {
+		result, err := update.Exec(ctx, exec, args...)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errApprovalDecided
+		}
+		return nil
+	}
+	_, err := storeBusyAttempts(ctx, kind, limit, func() (struct{}, error) {
+		if change.activity == nil {
+			return struct{}{}, write(db)
+		}
+		return struct{}{}, storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
+			if err := write(tx); err != nil {
+				return err
+			}
+			_, err := storeStatement(kind, schema, addCapabilityEvent).Exec(ctx, tx, change.activity...)
+			return err
+		})
+	})
+	if err != nil || !final {
+		return nil, err
+	}
+	s.markNotificationSeenByKey(ctx, owner, account, approvalPendingKey(id))
+	settled := maps.Clone(row)
+	settled["status"], settled["decided_at"], settled["result_json"], settled["error"] = change.status, now, change.result, message
+	return approvalAPIRow(settled, time.Now().UTC()), nil
 }
 
 // approvalContinuationsInline runs continuations before decideApproval
@@ -1374,7 +1425,7 @@ func writeApprovalResult(w http.ResponseWriter, data any, err error) {
 		writeJSONStatus(w, http.StatusOK, data)
 	case errors.Is(err, errApprovalNotFound):
 		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": err.Error()})
-	case errors.Is(err, errApprovalStale):
+	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": err.Error()})
 	default:
 		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})

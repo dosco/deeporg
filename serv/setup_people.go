@@ -56,7 +56,7 @@ func (st *sqlAuthStore) replace(ctx context.Context, kind string, row *authStore
 	if err != nil {
 		return false, err
 	}
-	res, err := st.statement(authReplace).Exec(ctx, st.db,
+	res, err := st.writeExec(ctx, st.statement(authReplace),
 		string(data), lookupKey, time.Now().UnixMilli(), kind, row.id, row.version)
 	if err != nil {
 		return false, err

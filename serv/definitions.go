@@ -112,7 +112,7 @@ func (s *graphjinService) saveDefinitionBook(ctx context.Context, label string, 
 	if !ok {
 		return errDefinitionAccess
 	}
-	_, err = storeStatement(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, insertOperating).Exec(ctx, db, "definitions:"+label, b.Revision+1, string(raw), actor)
+	_, err = s.internalStoreExec(ctx, db, kind, insertOperating, "definitions:"+label, b.Revision+1, string(raw), actor)
 	if err != nil {
 		if next, e := s.definitionBook(ctx, label, -1); e == nil && next.Revision != b.Revision {
 			return errOperatingConflict

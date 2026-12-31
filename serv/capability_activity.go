@@ -59,7 +59,7 @@ func connectionKey(id, owner, revision string) string {
 	return hashString(id + "/" + owner + "/" + revision)
 }
 
-func (st extensionStore) recordActivity(ctx context.Context, db metadataExecer, event capabilityEvent) error {
+func (st extensionStore) activityArgs(ctx context.Context, event capabilityEvent) ([]any, error) {
 	now := time.Now().UTC()
 	event.At = now.Format(time.RFC3339Nano)
 	event.Account = workAccountID(ctx)
@@ -72,10 +72,22 @@ func (st extensionStore) recordActivity(ctx context.Context, db metadataExecer, 
 	}
 	raw, err := json.Marshal(event)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	key := fmt.Sprintf("%019d-%s", now.UnixNano(), taskRandomHex())
-	_, err = st.stmt(addCapabilityEvent).Exec(ctx, db, key, event.Account, event.Actor, event.ID, event.Scope, event.connection, string(raw))
+	return []any{key, event.Account, event.Actor, event.ID, event.Scope, event.connection, string(raw)}, nil
+}
+
+func (st extensionStore) recordActivity(ctx context.Context, db metadataExecer, event capabilityEvent) error {
+	args, err := st.activityArgs(ctx, event)
+	if err != nil {
+		return err
+	}
+	if db == st.db {
+		_, err = storeAutocommit(ctx, st.db, st.kind, st.stmt(addCapabilityEvent), args...)
+	} else {
+		_, err = st.stmt(addCapabilityEvent).Exec(ctx, db, args...)
+	}
 	return err
 }
 
@@ -106,7 +118,7 @@ func (st extensionStore) observe(ctx context.Context, v extensionView, action, t
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	event := capabilityEvent{ID: v.ID, Scope: v.Scope, Action: action, Bot: st.botID, Tool: tool, Elapsed: time.Since(start).Milliseconds(), Outcome: healthOutcome(err), connection: connectionKey(v.ID, v.grantOwner(ctx, st), v.instance)}
+	event := st.observation(ctx, v, action, tool, start, err)
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if recordErr := st.recordActivity(logCtx, st.db, event); recordErr != nil {
@@ -116,6 +128,10 @@ func (st extensionStore) observe(ctx context.Context, v extensionView, action, t
 		st.notifyConnectionOwner(logCtx, v, event)
 	}
 	return nil
+}
+
+func (st extensionStore) observation(ctx context.Context, v extensionView, action, tool string, start time.Time, err error) capabilityEvent {
+	return capabilityEvent{ID: v.ID, Scope: v.Scope, Action: action, Bot: st.botID, Tool: tool, Elapsed: time.Since(start).Milliseconds(), Outcome: healthOutcome(err), connection: connectionKey(v.ID, v.grantOwner(ctx, st), v.instance)}
 }
 
 func (st extensionStore) health(ctx context.Context, v extensionView, g connectorGrant) (*connectorHealth, error) {

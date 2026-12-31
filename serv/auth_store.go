@@ -360,7 +360,7 @@ func (st *sqlAuthStore) writeExec(ctx context.Context, query core.StoreStatement
 	if st.tx != nil {
 		return query.Exec(ctx, st.tx, args...)
 	}
-	return query.Exec(ctx, st.db, args...)
+	return storeAutocommit(ctx, st.db, st.dbType, query, args...)
 }
 
 func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expiresAt time.Time) error {
@@ -402,7 +402,7 @@ func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow,
 	if err != nil {
 		return false, err
 	}
-	res, err := st.statement(authCAS).Exec(ctx, st.db,
+	res, err := st.writeExec(ctx, st.statement(authCAS),
 		string(data), stateKey, time.Now().UnixMilli(), kind, row.id, row.version)
 	if err != nil {
 		return false, err
@@ -414,7 +414,7 @@ func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow,
 // del reports whether this call removed the row, which is what makes take*
 // single-use across replicas.
 func (st *sqlAuthStore) del(ctx context.Context, kind, id string) (bool, error) {
-	res, err := st.statement(authDelete).Exec(ctx, st.db, kind, id)
+	res, err := st.writeExec(ctx, st.statement(authDelete), kind, id)
 	if err != nil {
 		return false, err
 	}
@@ -655,7 +655,7 @@ func (st *sqlAuthStore) getRefreshToken(ctx context.Context, token string, now t
 }
 
 func (st *sqlAuthStore) sweep(ctx context.Context, now time.Time) error {
-	_, err := st.statement(authSweep).Exec(ctx, st.db, 0, now.UnixMilli())
+	_, err := st.writeExec(ctx, st.statement(authSweep), 0, now.UnixMilli())
 	return err
 }
 

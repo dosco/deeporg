@@ -430,7 +430,7 @@ type chatSettlement struct {
 }
 
 func (j *chatJournal) heartbeat(ctx context.Context) (string, error) {
-	_, err := j.st.statement(privateRenewRun).Exec(ctx, j.st.db, j.deadline(), j.id, j.token)
+	_, err := j.st.writeExec(ctx, j.st.statement(privateRenewRun), j.deadline(), j.id, j.token)
 	if err != nil {
 		return "", err
 	}

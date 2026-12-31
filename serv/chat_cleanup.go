@@ -91,6 +91,6 @@ func (s *graphjinService) deleteChatReceipt(ctx context.Context, ref chatReceipt
 	}
 	// Retain the indexed lookup even when the exact comparison overrides
 	// the source column's collation.
-	_, err = storeStatement(ref.kind, defaultStoreSchema, privateDeleteReceipt).Exec(ctx, db, ref.id, ref.proof)
+	_, err = storeAutocommit(ctx, db, ref.kind, storeStatement(ref.kind, defaultStoreSchema, privateDeleteReceipt), ref.id, ref.proof)
 	return err
 }

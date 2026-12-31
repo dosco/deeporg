@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -29,6 +30,7 @@ func TestConnectorWriteApproval(t *testing.T) {
 	old := connectorHTTP
 	defer func() { connectorHTTP = old }()
 	var calls atomic.Int32
+	var accepted, respond chan struct{}
 	changed, fail := false, false
 	connectorHTTP = &http.Client{Transport: extensionTransportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "tickets.example" {
@@ -51,6 +53,14 @@ func TestConnectorWriteApproval(t *testing.T) {
 			result = fmt.Sprintf(`{"tools":[{"name":"create_ticket","description":"Add %t","inputSchema":{"type":"object","properties":{"title":{"type":"string"}}},"annotations":{"readOnlyHint":false}}]}`, changed)
 		case "tools/call":
 			calls.Add(1)
+			if accepted != nil {
+				select {
+				case accepted <- struct{}{}:
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+				<-respond
+			}
 			p := m["params"].(map[string]any)
 			if p["name"] != "create_ticket" || p["arguments"].(map[string]any)["title"] != "private title" {
 				t.Error("wrong payload", p)
@@ -238,7 +248,7 @@ func TestConnectorWriteApproval(t *testing.T) {
 	second := <-results
 	firstExecuted := first.err == nil && first.status == "executed"
 	secondExecuted := second.err == nil && second.status == "executed"
-	if early != nil || firstExecuted == secondExecuted || calls.Load() != 1 {
+	if early != nil || firstExecuted == secondExecuted || calls.Load() != 1 || isInternalStoreSQLiteBusyError(first.err) || isInternalStoreSQLiteBusyError(second.err) {
 		stored, readErr := s.approvalRow(user, a.ID)
 		t.Fatalf("concurrent approvals returned (%q, %q, %v) and (%q, %q, %v) with %d provider calls; stored status %q (%v)",
 			first.status, first.message, first.err, second.status, second.message, second.err, calls.Load(), stringMapValue(stored, "status"), readErr)
@@ -246,19 +256,121 @@ func TestConnectorWriteApproval(t *testing.T) {
 	if _, err := decide(user, a, "approve"); err == nil || calls.Load() != 1 {
 		t.Fatal("duplicate write")
 	}
+	// A writer starts after the provider accepts the request. Hold it longer
+	// than the usual standalone retry window. Only the store may retry.
+	a = propose()
+	t.Run("busy_after_provider", func(t *testing.T) {
+		accepted, respond = make(chan struct{}, 1), make(chan struct{})
+		defer func() { accepted, respond = nil, nil }()
+		count := func() int {
+			page, err := st.activity(user, []extensionView{v}, false, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, event := range page.Events {
+				if event.Action == "write" && event.Outcome == "healthy" {
+					n++
+				}
+			}
+			return n
+		}
+		before, events := calls.Load(), count()
+		done := make(chan error, 1)
+		go func() { _, err := decide(user, a, "approve"); done <- err }()
+		select {
+		case <-accepted:
+		case err := <-done:
+			t.Fatalf("call did not reach provider: %v", err)
+		}
+		release := lockConnectorStore(t, db)
+		close(respond)
+		time.Sleep(450 * time.Millisecond)
+		release()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		row, err := s.approvalRow(user, a.ID)
+		if err != nil || row["status"] != approvalStatusExecuted || count() != events+1 || calls.Load() != before+1 {
+			t.Fatalf("status %v, calls %d, error %v", row["status"], calls.Load()-before, err)
+		}
+		if _, err := decide(user, a, "approve"); err == nil || calls.Load() != before+1 {
+			t.Fatal("provider replayed")
+		}
+	})
+	a = propose()
+	t.Run("audit_failure", func(t *testing.T) {
+		if _, err := db.Exec("CREATE TRIGGER reject_activity BEFORE INSERT ON _graphjin_capability_activity BEGIN SELECT RAISE(ABORT,'audit unavailable'); END"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := db.Exec("DROP TRIGGER reject_activity"); err != nil {
+				t.Error(err)
+			}
+		}()
+		before := calls.Load()
+		if _, err := decide(user, a, "approve"); err == nil || !strings.Contains(err.Error(), "audit unavailable") {
+			t.Fatalf("missing audit error: %v", err)
+		}
+		row, err := s.approvalRow(user, a.ID)
+		if err != nil || row["status"] != approvalStatusApproved || !strings.Contains(stringMapValue(row, "error"), "unconfirmed") {
+			t.Fatalf("inconsistent decision %v: %v", row["status"], err)
+		}
+		if _, err := decide(user, a, "approve"); err == nil || calls.Load() != before+1 {
+			t.Fatal("retried after failed audit")
+		}
+	})
+	before := calls.Load()
 	a = propose()
 	fail = true
 	row, err := decide(user, a, "approve")
-	if err != nil || row["status"] != "failed" || calls.Load() != 2 || !strings.Contains(stringMapValue(row, "error"), "Check the provider") {
+	if err != nil || row["status"] != "failed" || calls.Load() != before+1 || !strings.Contains(stringMapValue(row, "error"), "Check the provider") {
 		t.Fatal("ambiguous write", row, err, calls.Load())
 	}
-	if _, err := decide(user, a, "approve"); err == nil || calls.Load() != 2 {
+	if _, err := decide(user, a, "approve"); err == nil || calls.Load() != before+1 {
 		t.Fatal("retried ambiguous write")
 	}
 	page, err := st.activity(user, []extensionView{v}, false, "")
 	raw, _ := json.Marshal(page)
 	if err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), `"action":"write"`) {
 		t.Fatal("activity metadata", err, string(raw))
+	}
+}
+
+// BEGIN IMMEDIATE allows readers to see the pending proposal, but no other
+// connection can write until we release the lock within the retry window.
+func lockConnectorStore(t *testing.T, db *sql.DB) func() {
+	t.Helper()
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	return func() {
+		time.Sleep(50 * time.Millisecond)
+		defer conn.Close() //nolint:errcheck
+		if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestConnectorWriteActivitySQLiteBusy(t *testing.T) {
+	s, db, ctx := newMetricService(t)
+	st, err := s.extensionStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := extensionView{ID: "tickets", Scope: "account", instance: "instance"}
+	for i, action := range []string{"write", "check", "call"} {
+		withSQLiteWriter(t, db, func() error { return st.observe(ctx, v, action, "create_ticket", time.Now(), nil) })
+		page, err := st.activity(ctx, []extensionView{v}, true, "")
+		if err != nil || len(page.Events) != i+1 || page.Events[0].Action != action || page.Events[0].Outcome != "healthy" {
+			t.Fatalf("expected one successful %s record, got %+v (%v)", action, page.Events, err)
+		}
 	}
 }
 
