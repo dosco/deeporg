@@ -269,11 +269,10 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 		}
 	}
 	ctx = context.WithValue(ctx, mutationBindingsKey{}, bindings)
-	run := func(tx *sql.Tx) error { return s.applyRevision(ctx, tx) }
 	if tx := s.tx(); tx != nil {
 		kind := s.getTargetDBCtx().dbtype
 		if owned, _ := ctx.Value(matchTransactionKey{}).(*sql.Tx); owned == tx && (kind == "mongodb" || warehouseMutationJournal(kind)) {
-			if err := run(tx); err != nil {
+			if err := s.applyRevision(ctx, tx); err != nil {
 				return err
 			}
 			s.trackCacheWrite(ctx, s.getTargetDBCtx().name, qc)()
@@ -287,7 +286,7 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 		if _, err = databaseExec(ctx, tx, caps.Save+name); err != nil {
 			return err
 		}
-		if err = run(tx); err != nil {
+		if err = s.applyRevision(ctx, tx); err != nil {
 			clean := context.WithoutCancel(ctx)
 			if _, rb := tx.ExecContext(clean, caps.Rollback+name); rb != nil {
 				_ = tx.Rollback()
@@ -309,7 +308,8 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 		s.trackCacheWrite(ctx, s.getTargetDBCtx().name, qc)()
 		return nil
 	}
-	if db := s.getTargetDBCtx(); db.singleDocumentRevisions {
+	db := s.getTargetDBCtx()
+	if db.singleDocumentRevisions {
 		err := s.runRevisionStatements(ctx, db.db)
 		s.audit.plan(db.name, "database", qc, false, err)
 		if !errors.Is(err, ErrRevisionConflict) {
@@ -317,24 +317,26 @@ func (s *gstate) executeRevision(ctx context.Context) error {
 		}
 		return err
 	}
-	if s.getTargetDBCtx().dbtype == "bigquery" {
+	if db.dbtype == "bigquery" {
 		return s.executeBigQueryRevision(ctx)
 	}
 	for attempt := 0; ; attempt++ {
-		tx, err := databaseBegin(ctx, s.getTargetDB(), nil)
-		if err != nil {
-			return err
-		}
-		if err = run(tx); err != nil {
-			_ = tx.Rollback()
+		var retry, committing bool
+		_, err := db.runWriteTransaction(ctx, nil, func(ctx context.Context, tx *sql.Tx) error {
+			err := s.applyRevision(ctx, tx)
+			committing = err == nil
+			// Only a transient statement failure permits a new attempt. A
+			// commit error can leave the outcome of the first write unknown.
 			var temporary interface{ HasErrorLabel(string) bool }
-			if attempt < 3 && errors.As(err, &temporary) && temporary.HasErrorLabel("TransientTransactionError") {
-				continue
-			}
+			retry = attempt < 3 && errors.As(err, &temporary) && temporary.HasErrorLabel("TransientTransactionError")
 			return err
+		})
+		if retry {
+			continue
 		}
-		err = databaseCommit(ctx, tx)
-		s.trackCacheWrite(ctx, s.getTargetDBCtx().name, qc)()
+		if committing {
+			s.trackCacheWrite(ctx, db.name, qc)()
+		}
 		return err
 	}
 }

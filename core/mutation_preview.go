@@ -103,8 +103,9 @@ func (g *GraphJin) PreviewMutation(ctx context.Context, review ReviewQuery, muta
 			proof.namespace = &ns
 		}
 	}
-	_, err = g.runReviewedMutation(ctx, proof, func(ctx context.Context, engine *graphjinEngine, db *dbContext, tx *sql.Tx, run func(*sql.DB, *sql.Tx) (*Result, error)) error {
-		return RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	_, err = g.runReviewedMutation(ctx, proof, func(ctx context.Context, engine *graphjinEngine, db *dbContext, owned *ownedTransaction, run func(*sql.DB, *sql.Tx) (*Result, error)) error {
+		tx := owned.tx
+		return owned.runPreview(ctx, func(ctx context.Context) error {
 			before, err := engine.readReviewedData(ctx, db, tx, proof)
 			if err != nil {
 				return err
@@ -151,8 +152,8 @@ func (g *GraphJin) ApplyReviewedMutation(ctx context.Context, preview MutationPr
 	if proof.scope != scope {
 		return nil, ErrReviewedDataChanged
 	}
-	return g.runReviewedMutation(ctx, proof, func(ctx context.Context, engine *graphjinEngine, db *dbContext, tx *sql.Tx, run func(*sql.DB, *sql.Tx) (*Result, error)) error {
-		return RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	return g.runReviewedMutation(ctx, proof, func(ctx context.Context, engine *graphjinEngine, db *dbContext, owned *ownedTransaction, run func(*sql.DB, *sql.Tx) (*Result, error)) error {
+		_, err := owned.runWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 			if db.name != proof.source {
 				return ErrReviewedDataChanged
 			}
@@ -165,10 +166,11 @@ func (g *GraphJin) ApplyReviewedMutation(ctx context.Context, preview MutationPr
 				return err
 			})
 		})
+		return err
 	})
 }
 
-type reviewedMutationRunner func(context.Context, *graphjinEngine, *dbContext, *sql.Tx, func(*sql.DB, *sql.Tx) (*Result, error)) error
+type reviewedMutationRunner func(context.Context, *graphjinEngine, *dbContext, *ownedTransaction, func(*sql.DB, *sql.Tx) (*Result, error)) error
 
 func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, callback reviewedMutationRunner) (*Result, error) {
 	engine, err := g.getEngine()
@@ -198,7 +200,7 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 		default:
 			return true, fmt.Errorf("%w: %s", ErrMutationPreviewUnavailable, kind)
 		}
-		var tx *sql.Tx
+		var owned *ownedTransaction
 		var err error
 		if needsRevisionReview(kind) {
 			point, _ := ctx.Value(reviewedMutationPointKey{}).(reviewedMutationPoint)
@@ -209,20 +211,20 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 			if kind == "mongodb" || kind == "bigquery" {
 				options = &sql.TxOptions{Isolation: sql.LevelSnapshot}
 			}
-			tx, err = databaseBegin(ctx, db.db, options)
+			owned, err = db.beginOwnedTransaction(ctx, options)
 		} else if kind == "oracle" {
 			// Oracle's serializable isolation is snapshot isolation. Lock the
 			// reviewed tables before the read to protect against write skew.
-			tx, err = databaseBegin(ctx, db.db, nil)
+			owned, err = db.beginOwnedTransaction(ctx, nil)
 		} else {
-			tx, err = db.beginReviewedTransaction(ctx)
+			owned, err = db.beginReviewedTransaction(ctx)
 		}
 		if err != nil {
 			return true, err
 		}
-		defer tx.Rollback() //nolint:errcheck
+		defer owned.rollback() //nolint:errcheck
 		used = true
-		return true, callback(ctx, engine, db, tx, run)
+		return true, callback(ctx, engine, db, owned, run)
 	}, func() error { return ErrMutationPreviewUnavailable })
 	rc := &RequestConfig{ns: proof.namespace}
 	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(proof.mutation), proof.variables)
@@ -233,21 +235,21 @@ func (g *GraphJin) runReviewedMutation(ctx context.Context, proof *reviewProof, 
 	return res, err
 }
 
-func (db *dbContext) beginReviewedTransaction(ctx context.Context) (*sql.Tx, error) {
+func (db *dbContext) beginReviewedTransaction(ctx context.Context) (*ownedTransaction, error) {
 	if db.dbtype != "oracle" {
-		return databaseBegin(ctx, db.db, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		return db.beginOwnedTransaction(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	}
-	tx, err := databaseBegin(ctx, db.db, nil)
+	owned, err := db.beginOwnedTransaction(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	// go-ora accepts only default isolation in BeginTx. Oracle permits the
 	// isolation level to be supplied in the transaction's first statement.
-	if _, err := databaseExec(ctx, tx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"); err != nil {
-		_ = tx.Rollback()
+	if _, err := databaseExec(ctx, owned.tx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"); err != nil {
+		_ = owned.rollback()
 		return nil, err
 	}
-	return tx, nil
+	return owned, nil
 }
 
 func (engine *graphjinEngine) readReviewedData(ctx context.Context, db *dbContext, tx *sql.Tx, proof *reviewProof) (json.RawMessage, error) {

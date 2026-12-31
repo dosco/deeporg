@@ -52,20 +52,22 @@ Give repeatable reads a name, use bound variables and retain the caller's verifi
 
 Use `query Latest @fresh { orders(id: $id) { id status } }` to skip cache lookup and filling for an entire request, including joined sources. Apply `core.WithoutDataCache(ctx)` at the worker entry point for **every dynamic agent query**, even a named or prepared one. This ensures the worker cannot opt itself back into caching. Mutations still invalidate dependencies.
 
-For a caller-owned SQL transaction pass the transaction through `RequestConfig.Tx` and use `core.RunCacheTransaction` so invalidation follows commit. After an external writer commits, call `engine.InvalidateCacheRefs(ctx, []core.RowRef{core.DBTableRef("west", "orders")})` for every affected source and table. A raw database write does not produce a GraphJin event. Include trigger effects and other changes that the compiler cannot infer.
+After an external writer commits, call `engine.InvalidateCacheRefs(ctx, []core.RowRef{core.DBTableRef("west", "orders")})` for every affected source and table. A raw database write does not produce a GraphJin event. Include trigger effects and other changes that the compiler cannot infer.
 
-For an ordinary mutation that accepts an existing transaction, pass the callback context and the same transaction to every operation. Return an error from the callback to roll back. The helper owns the commit or rollback. Operations that require their own transaction, such as a receipt, must run separately.
+On SQLite, use `core.RunSQLiteTransaction` to run several operations in one transaction. Core reserves the connection before it starts the transaction. A lock or deferred constraint can cause SQLite to leave a transaction open after a failed commit. Core rolls it back on that connection or discards the connection if cleanup cannot be verified. The helper runs the callback at most once.
+
+Pass the callback context and the same `RequestConfig.Tx` to every operation. Return an error to roll back. Operations that require their own transaction, such as a receipt, must run separately.
 
 ```go
-tx, err := db.BeginTx(ctx, nil)
-if err != nil { return err }
-return core.RunCacheTransaction(ctx, tx, func(c context.Context) error {
+return core.RunSQLiteTransaction(ctx, db, nil, func(c context.Context, tx *sql.Tx) error {
     _, err := engine.GraphQL(c,
         `mutation { jobs(id: $id, update: {phase: "done"}) { id } }`,
         vars, &core.RequestConfig{Tx: tx})
     return err
 })
 ```
+
+For a transaction you already opened, `core.RunCacheTransaction(ctx, tx, run)` manages commit, rollback and cache invalidation. A bare `*sql.Tx` gives Core no way to reclaim a SQLite connection after a failed commit. Use the pool-based helper above for SQLite.
 
 The installation configuration has its own [revision and polling protocol](../docs/STORE.md#config-revisions-and-polling). It checks the live revision and can reuse a sealed snapshot. Use `deeporg config history`, `deeporg config export --revision REVISION`, `deeporg config apply --expect CURRENT` and `deeporg config undo REVISION --expect CURRENT` for those settings. Keep the installation tables private.
 

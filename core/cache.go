@@ -36,41 +36,53 @@ type cacheTransaction struct {
 // RunCacheTransaction runs work with an existing transaction and owns its
 // commit or rollback. Pass ctx from run to GraphJin and the same tx in
 // RequestConfig. Cache invalidation follows commit, including an ambiguous
-// commit error, rather than the execution of a statement inside the transaction.
+// commit error. For SQLite, use RunSQLiteTransaction to retain the physical
+// connection for cleanup if Commit fails. An existing Tx alone cannot do so.
 func RunCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error) error {
-	return runCacheTransaction(ctx, tx, run, func() error { return databaseCommit(ctx, tx) })
+	t := ownedTransaction{tx: tx}
+	_, err := t.runCached(ctx, run, true)
+	return err
 }
 
 // RollbackCacheTransaction runs previews in a transaction that always rolls back.
 func RollbackCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error) error {
-	return runCacheTransaction(ctx, tx, run, nil)
+	t := ownedTransaction{tx: tx}
+	return t.runPreview(ctx, run)
 }
 
-// A nil commit requests a preview. An owned write can finish connection
-// recovery before cache callbacks, which may use the same pool.
-func runCacheTransaction(ctx context.Context, tx *sql.Tx, run func(context.Context) error, commit func() error) error {
+func (t *ownedTransaction) runPreview(ctx context.Context, run func(context.Context) error) error {
+	_, err := t.runCached(ctx, run, false)
+	return err
+}
+
+func (t *ownedTransaction) runWrite(ctx context.Context, run func(context.Context, *sql.Tx) error) (bool, error) {
+	return t.runCached(ctx, func(c context.Context) error { return run(c, t.tx) }, true)
+}
+
+func (t *ownedTransaction) runCached(ctx context.Context, run func(context.Context) error, commit bool) (bool, error) {
+	tx := t.tx
 	if tx == nil {
-		return errors.New("cache transaction requires a SQL transaction")
+		return false, errors.New("cache transaction requires a SQL transaction")
 	}
 	pending := &cacheTransaction{tx: tx}
 	if _, exists := cacheTransactions.LoadOrStore(tx, pending); exists {
-		return errors.New("cache transaction is already managed")
+		return false, errors.New("cache transaction is already managed")
 	}
 	defer cacheTransactions.Delete(tx)
-	defer tx.Rollback() //nolint:errcheck
+	defer t.rollback() //nolint:errcheck
 	if err := run(ctx); err != nil {
-		return err
+		return false, err
 	}
-	if commit == nil {
-		return tx.Rollback()
+	if !commit {
+		return false, t.rollback()
 	}
-	err := commit()
+	unconfirmed, err := t.commit(ctx)
 	pending.mu.Lock()
 	defer pending.mu.Unlock()
 	for _, invalidate := range pending.writes {
 		invalidate(context.WithoutCancel(ctx))
 	}
-	return err
+	return unconfirmed, err
 }
 
 // CacheFillStarter lets a shared cache observe the start of a source read.

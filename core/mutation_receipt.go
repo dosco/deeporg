@@ -103,7 +103,7 @@ func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq
 		return ctx, nil, err
 	}
 	var receipt MutationReceipt
-	journal := func(ctx context.Context, source, kind string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+	journal := func(ctx context.Context, source, _ string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
 		db, ok := engine.GetDatabase(source)
 		if !ok || db.db == nil {
 			return true, ErrIdempotencyUnavailable
@@ -113,7 +113,7 @@ func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq
 			return true, err
 		}
 		id := scopedMutationReceiptID(source, req.namespace, scope, user, key)
-		replayed, err := commands.execute(ctx, db.db, kind, id, request, run)
+		replayed, err := commands.execute(ctx, db, id, request, run)
 		if err == nil {
 			receipt = MutationReceipt{ID: id, Replay: replayed}
 		}
@@ -228,7 +228,8 @@ func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationRecei
 	return commands, errors.Join(insert.Err(), lookup.Err())
 }
 
-func (c mutationReceiptCommands) execute(ctx context.Context, db *sql.DB, kind, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+func (c mutationReceiptCommands) execute(ctx context.Context, db *dbContext, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+	kind := db.dbtype
 	var options *sql.TxOptions
 	if required, _ := ctx.Value(matchTransactionRequiredKey{}).(bool); required {
 		options = matchTransactionOptions(kind)
@@ -255,13 +256,9 @@ func (c mutationReceiptCommands) execute(ctx context.Context, db *sql.DB, kind, 
 	}
 }
 
-func (c mutationReceiptCommands) try(ctx context.Context, db *sql.DB, options *sql.TxOptions, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, bool, error) {
-	tx, err := databaseBegin(ctx, db, options)
-	if err != nil {
-		return false, false, err
-	}
+func (c mutationReceiptCommands) try(ctx context.Context, db *dbContext, options *sql.TxOptions, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, bool, error) {
 	var claimFailed bool
-	err = RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
+	_, err := db.runWriteTransaction(ctx, options, func(ctx context.Context, tx *sql.Tx) error {
 		if !SourceAccessStillCurrent(ctx) {
 			return errors.New("account source access changed before mutation")
 		}
@@ -269,7 +266,7 @@ func (c mutationReceiptCommands) try(ctx context.Context, db *sql.DB, options *s
 			claimFailed = true
 			return err
 		}
-		if _, err := run(db, tx); err != nil {
+		if _, err := run(db.db, tx); err != nil {
 			return err
 		}
 		if !SourceAccessStillCurrent(ctx) {
@@ -288,7 +285,7 @@ func (c mutationReceiptCommands) try(ctx context.Context, db *sql.DB, options *s
 	}
 	// A failed unique insert can abort the current transaction. Re-read
 	// after rollback so a competing successful claim is visible.
-	committed, readErr := c.lookup(ctx, db, id)
+	committed, readErr := c.lookup(ctx, db.db, id)
 	if readErr != nil {
 		if errors.Is(readErr, sql.ErrNoRows) {
 			return false, true, err

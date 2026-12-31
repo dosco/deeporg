@@ -188,11 +188,5 @@ func (m *Managed) execStore(ctx context.Context, doc core.Document, args ...any)
 }
 
 func runCodeTransaction(ctx context.Context, db *sql.DB, change func(context.Context, *sql.Tx) error) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	return core.RunCacheTransaction(ctx, tx, func(ctx context.Context) error {
-		return change(ctx, tx)
-	})
+	return core.RunSQLiteTransaction(ctx, db, nil, change)
 }
