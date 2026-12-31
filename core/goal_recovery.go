@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math/rand/v2"
 	"slices"
+	"time"
 )
 
 // GoalRun is the trusted host's durable copy of an approved route. Keep it
@@ -198,6 +200,21 @@ func (s *gstate) reserveGoalRun(ctx context.Context, g *GraphJin, m goalModel, i
 }
 
 func (m *goalMarker) reserve(ctx context.Context) error {
+	if m.db.dbtype == "sqlite" || m.db.dbtype == "sqlite3" {
+		// A reservation has a stable key and proof. Retry the entire attempt
+		// after lock contention before any business action can run.
+		// Vary the delay so concurrent preparers do not reacquire locks in step.
+		delays := []time.Duration{20 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
+		for i, delay := range delays {
+			delays[i] += rand.N(delay)
+		}
+		policy := retryPolicy{delays: delays, shouldRetry: isSQLiteLockError}
+		return retryOperationWithPolicy(ctx, policy, func() error { return m.reserveOnce(ctx) })
+	}
+	return m.reserveOnce(ctx)
+}
+
+func (m *goalMarker) reserveOnce(ctx context.Context) error {
 	got, err := m.store.Read(ctx, m.id)
 	if errors.Is(err, sql.ErrNoRows) {
 		_, writeErr := m.db.runWriteTransaction(ctx, nil, func(c context.Context, tx *sql.Tx) error {
