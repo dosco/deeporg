@@ -15,6 +15,10 @@ import (
 func TestGuideSearch(t *testing.T) {
 	for search, id := range map[string]string{
 		"retry a lost write":         "language:directive.receipt",
+		"@outcome":                   "language:directive.outcome",
+		"explain a metric":           "language:directive.outcome",
+		"PreviewImpact":              "go:impact",
+		"WithGoalPolicy":             "go:goal_policy",
 		"@goal":                      "language:directive.goal",
 		"query @goal across sources": "language:directive.goal",
 		"prepare a goal query":       "go:prepare_goal",

@@ -19,7 +19,9 @@ import (
 // These directives control execution of the entire request. Extract them once,
 // before partitioning roots. The compiler still sees every ordinary directive.
 type dataDirectives struct {
-	goal                                                             bool
+	goal, outcome                                                    bool
+	outcomeBound                                                     *graph.Node
+	outcomeOp                                                        string
 	fresh, permissions, atomic, action, contract, explain, budget    bool
 	maxRoots, timeoutMS, maxDatabaseCalls                            int
 	history, historyAt, receipt, merge, groups, recover, coordinator *graph.Node
@@ -40,6 +42,11 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		var duplicate bool
 		kind := qcode.QTQuery
 		switch dir.Name {
+		case "outcome":
+			if s.r.name == "IntrospectionQuery" || op.Name == "IntrospectionQuery" {
+				return d, errOutcomeShape
+			}
+			duplicate, d.outcome = d.outcome, true
 		case "goal":
 			if s.r.name == "IntrospectionQuery" || op.Name == "IntrospectionQuery" {
 				return d, errors.New("IntrospectionQuery is reserved and cannot be used with @goal")
@@ -83,6 +90,8 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		}
 		for _, a := range dir.Args {
 			switch {
+			case dir.Name == "outcome" && d.outcomeBound == nil && (a.Name == "at_least" || a.Name == "at_most") && (a.Val.Type == graph.NodeNum || a.Val.Type == graph.NodeVar):
+				d.outcomeBound, d.outcomeOp = a.Val, a.Name
 			case target != nil && a.Name == key && *target == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeStr):
 				*target = a.Val
 			case dir.Name == "history" && a.Name == "as_of" && d.historyAt == nil && (a.Val.Type == graph.NodeVar || a.Val.Type == graph.NodeStr):
@@ -129,6 +138,12 @@ func (s *gstate) dataDirectives() (d dataDirectives, err error) {
 		}
 	}
 	if local != nil {
+		if d.outcome && (d.goal || len(local.Directives) != 0 || d.fresh || d.permissions || d.contract || d.explain || d.history != nil || d.historyAt != nil) {
+			return d, errors.New("@outcome can only be combined with @budget")
+		}
+		if d.outcome && d.maxRoots > 0 && (len(op.Fields)+1)/2 > d.maxRoots {
+			return d, errors.New("outcome exceeds @budget max_roots")
+		}
 		if d.goal && d.maxRoots > 0 && len(op.Fields) > d.maxRoots {
 			return d, errors.New("goal exceeds @budget max_roots")
 		}
@@ -210,6 +225,9 @@ func (s *gstate) runDataOperation(ctx context.Context) (err error) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(d.timeoutMS)*time.Millisecond)
 		defer cancel()
+	}
+	if d.outcome {
+		return s.runOutcome(ctx, d)
 	}
 	if d.goal {
 		return s.runGoal(ctx)

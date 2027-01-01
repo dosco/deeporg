@@ -117,6 +117,11 @@ func (s *gstate) executeGoal(ctx context.Context, g *GraphJin, m goalModel, resu
 }
 
 func (s *gstate) checkGoalRows(ctx context.Context, rows []*goalRow) error {
+	if len(rows) > 0 {
+		if err := s.checkGoalFacts(ctx, rows[0], nil); err != nil {
+			return err
+		}
+	}
 	for _, r := range rows {
 		now, err := s.readGoalRow(ctx, r, nil)
 		if err != nil {
@@ -154,6 +159,9 @@ func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction, 
 				return err
 			}
 		}
+		if err := s.checkGoalFacts(c, r, tx); err != nil {
+			return err
+		}
 		// Acquire the durable marker before dispatch. A racing recovery
 		// cannot run the same step, even if the row later changes back.
 		if receipt != nil {
@@ -183,6 +191,9 @@ func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction, 
 		maps.Copy(before, a.effects)
 		if !maps.EqualFunc(before, after, sameGoalValue) {
 			return ErrMatchCount
+		}
+		if err := s.checkGoalFacts(c, r, tx); err != nil {
+			return err
 		}
 		if g.Load() != s.gj || !SourceAccessStillCurrent(c) {
 			return ErrReviewedDataChanged
