@@ -62,6 +62,7 @@ var stagedViewFields = map[string]string{
 	"workflowCache":        "fresh",
 	"mcpHTTPMu":            "fresh",
 	"mcpHTTP":              "fresh",
+	"scheduler":            "fresh", // Outcome checks use liveService().scheduler. Never copy the tick mutex.
 	"watchCoordMu":         "fresh",
 	"watchCoord":           "copy",
 	"dispatch":             "fresh", // Only the live service owns the workers and Redis client.
