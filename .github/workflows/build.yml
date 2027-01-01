@@ -217,6 +217,12 @@ jobs:
           GJ_COLLAB_PROCESSES: '1'
         run: go test -race -count=1 -v -run '^Test(CollaborationProcesses|DocumentEditRetryBoundaries)$/^room12$' ./serv
 
+      - name: Check PostgreSQL collaboration after a server crash
+        if: matrix.db == 'postgres'
+        env:
+          GJ_COLLAB_POSTGRES: '1'
+        run: go test -race -count=1 -v -run '^TestCollaborationPostgresFailover$' ./serv
+
       - name: Check chat takeover, independent caches and recurring tasks
         if: matrix.db == 'sqlite'
         run: go test -race -count=1 -run '^(TestChatTakeover.*|TestSameOwnerAfterColdRestart|TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue

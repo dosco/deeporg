@@ -89,3 +89,16 @@ GJ_COLLAB_PROCESSES=1 GJ_COLLAB_ROUNDS=128 go test ./serv -v -count=1 -run '^Tes
 To include a billable Luna run, set `OPENAI_API_KEY` and add `GJ_COLLAB_LIVE=1` to either command. Only the 48-person room starts the live worker. One server accepts a question for the primary bot. Once the other claims it, people post and edit. Both servers must show the shared count and reserve the private order status for the requester.
 
 If another writer commits first, [edit preparation](../serv/document_edit.go) continues from the last revision it checked. It verifies every intervening change and rechecks current access. The original draft can fall at most 32 revisions behind. Overlapping edits require review, and a replacement grant cannot authorize an old draft.
+
+### PostgreSQL server failover
+
+The [failover test](../serv/collaboration_failover_test.go) opens 12 signed-in tabs across a native server and a Linux server in Docker. On macOS the two servers use separate kernels on the same machine. On a Linux runner they share a kernel. Both servers use one disposable PostgreSQL 15 database. They use the same configured source identity even though the native connection pool reaches PostgreSQL through a forwarded port.
+
+The test kills the Linux server with `SIGKILL` after a person's edit commits but before the HTTP response leaves the server. The six disconnected tabs open new sessions on the survivor. The test reads back the saved edit, retries a message with its original client ID and checks the revision history, authors, visible sections and final revision on every stream. PostgreSQL stays up throughout. The PostgreSQL CI job runs this case with the race detector.
+
+```sh
+GJ_COLLAB_POSTGRES=1 go test -count=1 -v -run '^TestCollaborationPostgresFailover$' ./serv
+GJ_COLLAB_POSTGRES=1 GJ_COLLAB_LIVE=1 go test -count=1 -v -run '^TestCollaborationPostgresFailover$' ./serv
+```
+
+The second command adds [two live primary bots](../serv/collaboration_failover_live_test.go). It requires a local `redis-server` and an exported `OPENAI_API_KEY` for billable OpenAI `gpt-6-luna` calls. The Linux server receives the key over standard input. Both bots edit their own assigned sections while people save changes. One stops after a checked draft and the other after committing its edit. The survivor's normal queue workers recover the original runs when their leases expire. The test checks for one edit and one reply per bot, with the original owner and speaker. Recovery timing includes the default run lease and any additional model calls.

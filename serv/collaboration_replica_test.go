@@ -150,6 +150,18 @@ var collaborationCount = regexp.MustCompile(`\b1\b`)
 // Verify the clients after both the shared and private runs have finished.
 func observeCollaborationLuna(t *testing.T, worker *graphjinService) (<-chan struct{}, func()) {
 	t.Helper()
+	started, verify := trackCollaborationLuna(t, worker)
+	return started, func() {
+		t.Helper()
+		if n := verify(); n != 2 {
+			t.Fatalf("expected separate shared and private clients, got %d", n)
+		}
+		t.Log("verified both Ax clients used OpenAI gpt-6-luna")
+	}
+}
+
+func trackCollaborationLuna(t *testing.T, worker *graphjinService) (<-chan struct{}, func() int) {
+	t.Helper()
 	cfg := &worker.conf().Agent
 	cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = "openai", "gpt-6-luna", "OPENAI_API_KEY", 75
 	type modelInfo interface {
@@ -182,18 +194,17 @@ func observeCollaborationLuna(t *testing.T, worker *graphjinService) (<-chan str
 		return client, nil
 	}
 
-	return started, func() {
+	return started, func() int {
 		t.Helper()
-		if len(clients) != 2 {
-			t.Fatalf("expected separate shared and private clients, got %d", len(clients))
-		}
+		mu.Lock()
+		defer mu.Unlock()
 		for _, client := range clients {
 			provider, model := client.GetName(), client.GetLastUsedChatModel()
-			t.Logf("Ax provider=%s model=%v", provider, model)
 			if !strings.EqualFold(provider, cfg.Provider) || model != cfg.Model {
-				t.Fatal("unverified Luna run")
+				t.Fatal("unverified Luna run", provider, model)
 			}
 		}
+		return len(clients)
 	}
 }
 

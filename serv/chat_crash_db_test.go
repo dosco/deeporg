@@ -20,6 +20,7 @@ import (
 type testStoreServer struct {
 	kind, addr string
 	admin      *sql.DB
+	container  string
 }
 
 func startTestStoreServer(t *testing.T) testStoreServer {
@@ -51,6 +52,7 @@ func startTestStoreServerFor(t *testing.T, kind string) testStoreServer {
 		t.Fatalf("starting %s: %v", image, err)
 	}
 	id := strings.TrimSpace(string(out))
+	s.container = id
 	t.Cleanup(func() {
 		// Forced removal also needs -v to delete the image's anonymous data volume.
 		if out, err := exec.Command("docker", "rm", "-f", "-v", id).CombinedOutput(); err != nil {

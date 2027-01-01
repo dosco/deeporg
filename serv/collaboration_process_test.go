@@ -30,10 +30,6 @@ func TestCollaborationProcessServer(t *testing.T) {
 		t.Skip("child of TestCollaborationProcesses")
 	}
 	s := openCollaborationService(t, path)
-	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if os.Getenv("GJ_TEST_COLLAB_ROLE") == "worker" {
 		_, verify := observeCollaborationLuna(t, s)
 		ctx, stop := context.WithCancel(t.Context())
@@ -44,16 +40,25 @@ func TestCollaborationProcessServer(t *testing.T) {
 			verify()
 		}()
 	}
+	server := httptest.NewServer(collaborationHandler(t, s))
+	defer server.Close()
+	fmt.Println("listening", server.URL)
+	// EOF from the parent also shuts down a child after an interrupted trial.
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func collaborationHandler(t *testing.T, s *graphjinService) http.Handler {
+	t.Helper()
+	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hs := &HttpService{}
 	hs.Store(s)
 	mux := http.NewServeMux()
 	mux.Handle(routeAgentDocuments, hs.AgentDocuments(ah, nil))
 	mux.Handle(routeConversations+"/", hs.conversationsHTTP(ah))
-	server := httptest.NewServer(workspaceRoute(mux))
-	defer server.Close()
-	fmt.Println("listening", server.URL)
-	// EOF from the parent also shuts down a child after an interrupted trial.
-	_, _ = io.Copy(io.Discard, os.Stdin)
+	return workspaceRoute(mux)
 }
 
 func collaborationServer(t *testing.T, path string, live bool) string {
