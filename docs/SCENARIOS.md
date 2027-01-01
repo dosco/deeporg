@@ -140,6 +140,8 @@ The JSON history contains the original comparison, selection, proposal rationale
 
 ## Monitor every limit and propose recovery
 
+“Use a two-hour follow-up window” sets `expect.within_hours` to 2. Omit `expect.scenarios.monitor` for this request. The service checks the primary target once. “Check both limits in two hours” asks for one observation of all limits, so include `"monitor":{"checks":1}`. Ask separately for recovery proposals to enable `recover`.
+
 A credit can meet both limits when approved. A separate cancellation tomorrow might leave the overdue balance under its ceiling while total revenue falls below the agreed floor. The original decision should still say what the owner approved. The follow-up should show which limit failed and what can be done with today's data.
 
 For the [worker example](#compare-with-the-worker), suppose finance also verified that subscription 1 may be restored to 1,460,000 cents if its recorded value changes. Read both rows first. Supply only alternatives that the owner may legitimately consider. The worker can take this instruction together with the two saved metric revision IDs.

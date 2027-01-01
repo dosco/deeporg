@@ -42,6 +42,13 @@ func TestWorkerScenarios(t *testing.T) {
 			!strings.Contains(next, "expect.scenarios.monitor") || !strings.Contains(next, "No approval") {
 			t.Fatal("comparison must distinguish finishing from submitting", out)
 		}
+		// The same instructions travel with the result and the finalization
+		// reminder. A time window alone must not suggest an extra schedule.
+		for _, rule := range []string{"keep expect.within_hours and omit expect.scenarios.monitor", "only if asked to check all limits", "only if asked to propose recovery"} {
+			if !strings.Contains(next, rule) {
+				t.Fatalf("missing monitoring guidance %q in %q", rule, next)
+			}
+		}
 	}
 	rt.state.instruction = "Which option minimizes the total count of open tickets?"
 	data, ok := rt.state.lastExecutionData()
