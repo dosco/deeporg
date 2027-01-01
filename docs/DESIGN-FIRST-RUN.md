@@ -499,14 +499,14 @@ An agent is given the server's address and nothing else. No secret is copied by 
 - The client registers itself, sends the person's browser to the server, and the console shows "Allow Claude Code to connect?" with the account it will act as and where it sends the browser afterwards (`serv/web/src/pages/ConnectApprove.jsx`). A client that is not on the person's own computer is named by its site, with a warning. The link survives sign-in, and setup on a server that has no admin yet.
 - Allowing it gives the client a one-hour token and a 30-day one to renew it with. The token names the account and the client. The role is read from the account store on each request, as for a console session.
 - **The token works at the MCP endpoint only.** GraphQL, REST and the console's own endpoints refuse it, so a connected agent can do what the MCP tools let it do and no more.
-- The console has a Connect page with the command for Claude Code and the address for other agents (`serv/web/src/pages/Connect.jsx`). `deeporg mcp add claude <url>` works too and now says to finish in Claude Code with `/mcp`.
+- The console has a Connect page with the command for Claude Code and the address for other agents (`serv/web/src/pages/Connect.jsx`). In Claude Code, use `/mcp` to finish connecting.
 - This reuses the authorization-code and PKCE code written for single sign-on. Only who vouches for the person differs.
 - It is off when the config sets `mcp.oauth`, defines an `anon` role, has no console, or is a demo with its own sign-in.
 
 Two bugs found by running a real client:
 
 - **Every tool disappeared for a strict client.** A field that can hold anything was described with the schema `true`. The MCP client library Claude Code is built on accepts only an object there and throws away the whole tool list. Such fields are now described as `{}`, which means the same.
-- **`deeporg mcp add claude <url>` set up Codex.** The client named as an argument was read and then ignored. This is the command the server prints when it starts.
+- **The former CLI installer set up Codex when asked for Claude Code.** It ignored the client named in the command.
 
 What it does not do:
 

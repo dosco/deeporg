@@ -30,7 +30,7 @@ codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
 claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
 ```
 
-Use the address from **Connect** in the console if the server listens elsewhere. DeepORG's legacy `mcp add` command is deprecated and remains available to existing scripts.
+Use the address from **Connect** in the console if the server listens elsewhere.
 
 For hosted DeepORG:
 

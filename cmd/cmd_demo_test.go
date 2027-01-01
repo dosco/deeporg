@@ -14,7 +14,6 @@ import (
 	hostedbigquery "github.com/dosco/graphjin/hostedemu/bigquery"
 	hostedsnowflake "github.com/dosco/graphjin/hostedemu/snowflake"
 	"github.com/dosco/graphjin/serv/v4"
-	"github.com/spf13/cobra"
 )
 
 func TestParseDBFlagsRequireNamedSources(t *testing.T) {
@@ -113,14 +112,13 @@ func TestDemoStatusWritesToProvidedWriter(t *testing.T) {
 }
 
 func TestDemoHelpDoesNotExposePersistFlag(t *testing.T) {
-	for _, cmd := range []*cobra.Command{servCmd(), mcpCmd()} {
-		if flag := cmd.Flags().Lookup("persist"); flag != nil {
-			t.Fatalf("%s still exposes --persist", cmd.Name())
-		}
-		help := cmd.UsageString()
-		if strings.Contains(help, "--persist") {
-			t.Fatalf("%s help still mentions --persist:\n%s", cmd.Name(), help)
-		}
+	cmd := servCmd()
+	if flag := cmd.Flags().Lookup("persist"); flag != nil {
+		t.Fatalf("%s still exposes --persist", cmd.Name())
+	}
+	help := cmd.UsageString()
+	if strings.Contains(help, "--persist") {
+		t.Fatalf("%s help still mentions --persist:\n%s", cmd.Name(), help)
 	}
 }
 

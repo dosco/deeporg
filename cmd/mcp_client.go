@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const routeMCPPath = "/api/v1/mcp"
+
 // MCP HTTP client settings shared by the `cli` subcommands. The server URL
 // and token come from the configuration written by `deeporg cli setup`.
 var (

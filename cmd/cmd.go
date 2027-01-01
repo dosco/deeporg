@@ -81,7 +81,7 @@ func newRootCmd() *cobra.Command {
 		cmd.GroupID = "developer"
 		rootCmd.AddCommand(cmd)
 	}
-	rootCmd.AddCommand(mcpCmd(), sampleDataCmd())
+	rootCmd.AddCommand(sampleDataCmd())
 
 	return rootCmd
 }
