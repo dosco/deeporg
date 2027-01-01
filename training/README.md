@@ -7,7 +7,7 @@ scoped to that company. The generic agent remains the baseline.
 Go runs the organization and grades each attempt. Python supplies the model,
 coordinates training through Ax and compares the resulting checkpoints.
 The Go modules pin `github.com/ax-llm/ax/packages/go` at
-`v0.0.0-20261216195456-9425165766ef`. All three Python extras pin the same
+`v0.0.0-20270101221234-b84348d86765`. All three Python extras pin the same
 Ax release as the base package.
 
 **Documentation is at <https://deeporg.io/environment/>.** This file covers
@@ -16,11 +16,11 @@ only what is in this directory. New to training a model? Start with
 follow the step-by-step guide at <https://deeporg.io/environment/training/>.
 
 ```bash
-pip install -e training     # pulls in axllm==25.6.13 from PyPI
+pip install -e training     # pulls in axllm==25.6.19 from PyPI
 ```
 
 Step-driven training goes through Ax's built-in trainer, `axllm.train`
-(Ax 25.6.13). `deeporg env serve --step` speaks ax-step/1 revision 3,
+(Ax 25.6.19). `deeporg env serve --step` speaks ax-step/1 revision 3,
 the protocol of Ax's own step servers, so `axllm.train.remote.RemoteAgent`
 drives it and Ax's TRL, verl and Tinker adapters train on it. This package
 keeps only what is DeepORG's own (`graphjin_env/deeporg.py`): the server as an

@@ -285,7 +285,7 @@ func pythonWithAx(t *testing.T) string {
 	if python == "" {
 		python = "python3"
 	}
-	if output, err := exec.Command(python, "-c", "import axllm.train, importlib.metadata as m; assert m.version('axllm') == '25.6.13'").CombinedOutput(); err != nil {
+	if output, err := exec.Command(python, "-c", "import axllm.train, importlib.metadata as m; assert m.version('axllm') == '25.6.19'").CombinedOutput(); err != nil {
 		if os.Getenv("GJ_TRAINING_PYTHON") != "" {
 			t.Fatalf("explicit training Python %s: %v\n%s", python, err, output)
 		}
