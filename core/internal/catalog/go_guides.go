@@ -4,7 +4,7 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
-		GuideSummary: GuideSummary{"go:scenarios", "Compare scenarios and optimize a choice", "Compare changes with doing nothing, check several limits, and explain a decision from its original evidence."},
+		GuideSummary: GuideSummary{"go:scenarios", "Compare scenarios and optimize a choice", "Compare options with doing nothing, monitor every limit, explain a decision or check a recovery proposal."},
 		Language:     "go", Summary: "CompareScenarios runs each binding of a filtered update on one serializable snapshot and rolls it back. Each measure is one @outcome. Use min or max preferences in priority order. WithScenarios binds an owner's selection to all trial evidence for a durable row review. History reconstructs the decision from the saved comparison, receipt and later observation.",
 		Examples: []GuideExample{{Code: `update := gql.From("orders").Where(gql.In("id", gql.Param("ids"))).
     Update(gql.Values{"status":"paid"}).Returning("id")
@@ -22,7 +22,16 @@ plan := core.ScenarioPlan{
     }}},
     Search:&core.ScenarioSearch{Combine:"ids",MaxPicks:2,MaxTrials:3,RequireBest:true},
 }
-report, err := engine.CompareScenarios(ctx, targets, plan)`}},
+report, err := engine.CompareScenarios(ctx, targets, plan)`}, {Code: `// After a verified commit, use the approved plan and selected option.
+obs, event, err := engine.VerifyScenario(ctx, targets, plan, report, selected, checkedAt)
+if err != nil { return err }
+evidence.Observations = append(evidence.Observations, obs)
+if event.Kind == "miss" && recoveryRequested {
+    candidate, err := engine.PlanScenarioRecovery(ctx, targets, plan, report, selected)
+    if err != nil { return err }
+    // A proposed candidate still requires a new owner review.
+    _ = candidate
+}`}},
 		Outcome: "Best names the first eligible choice by preference, then fewer members and lexical name. Baseline can win. An empty best means no tested option passed. Check Complete, Trials and Total before describing a result as optimal.",
 		Limits: []string{
 			"Use a trusted rollback-safe table, one filtered update, 1–16 options and 1–4 measures on one source.",
@@ -30,7 +39,8 @@ report, err := engine.CompareScenarios(ctx, targets, plan)`}},
 			`{"query":"mutation { invoices(where:{id:{eq:$id}},update:{amount:$value}) {id amount} }","variables":{"id":8,"value":60},"expect":{"metric_id":"PRIMARY","op":"lte","value":"75","within_hours":2,"scenarios":{"options":[{"name":"one","variables":{"id":8,"value":60}},{"name":"two","variables":{"id":8,"value":30}}],"prefer":"min","constraints":[{"metric_id":"OTHER","op":"gte","value":"500"}],"search":{"require_best":true}}}}`,
 			"Use gte or lte for bounds. Prefer only min or max. Omit constraints entirely for one metric. Never repeat the primary metric. In combine mode put exactly one key in each option. Never add a pair or baseline option. Core generates every subset up to max_picks (1–4) within max_trials (1–32). The two options below produce three trials including the pair.",
 			`{"query":"mutation { invoices(where:{id:{in:$ids}},update:{status:\"paid\"}) {id status} }","variables":{"ids":[8]},"expect":{"metric_id":"PRIMARY","op":"lte","value":"0","within_hours":1,"scenarios":{"options":[{"name":"a","variables":{"ids":[8]}},{"name":"b","variables":{"ids":[9]}}],"prefer":"min","search":{"combine":"ids","max_picks":2,"max_trials":3,"require_best":true}}}}`,
-			"Read result.scenarios directly and finish from its totals and best. For a requested approval only, repeat the same call with expect.scenarios.select set to the exact eligible name, expect.scenarios.rationale and matching top-level variables. Keep every option and bound. For a+b use ids [8,9]. Never submit the mutation alone.",
+			`Only when asked to track all bounds, include "monitor":{"checks":3,"recover":true} inside expect.scenarios. Set checks to the requested count (1–32). within_hours is the interval (at least one minute, total at most 720 hours). Use recover:true only when asked for recovery proposals. Keep monitor on submission. A miss stops checks. Core may propose an original alternative, never execute it. Every recovery needs new owner approval. Read gj_approval.decision_history for events[].measures, recovery_status and recovery_approval. Check the linked approval's current status. An unavailable check is unknown.`,
+			"For comparison alone, final from result.scenarios. When asked to submit an eligible choice, make two calls before final. First compare. Then call execute_graphql with the same query, options and bounds, adding expect.scenarios.select, rationale and any requested monitor. Match the selected variables at the top level. For a+b use ids [8,9]. Never submit the mutation alone.",
 		},
 		Related: []string{"language:directive.outcome", "go:impact", "go:preview"},
 	},

@@ -12,6 +12,7 @@ const (
 	skillDataDiscovery   = "data_discovery"
 	skillDataAggregation = "data_aggregation"
 	skillDataWrite       = "data_write"
+	skillDecisionHistory = "decision_history"
 	skillCodeRead        = "code_read"
 	skillCodeWrite       = "code_write"
 	skillWorkflowRead    = "workflow_read"
@@ -100,6 +101,11 @@ var builtinSkills = []skillDefinition{
 	{
 		id: skillDataWrite, name: "Data write", summary: "Insert, update or delete application rows, or propose such a change.", content: dataWriteInstruction, write: true,
 		requiresAnyActions: []string{CapabilityActionDataInsert, CapabilityActionDataUpdate, CapabilityActionDataDelete, CapabilityActionAPIWrite, CapabilityActionAPIDelete},
+	},
+	{
+		id: skillDecisionHistory, name: "Decision history",
+		summary: "Check an approval, the owner's reason, measured results and the current status of a linked recovery.",
+		content: decisionHistoryInstruction, requiresAllRoots: []string{systemRootApproval},
 	},
 	{id: skillCodeRead, name: "Code read", summary: "Read CodeSQL source: gj_code symbols, references and docs.", content: codeReadInstruction},
 	{id: skillCodeWrite, name: "Code write", summary: "Change CodeSQL source through the gj_code preview/apply path.", content: codeWriteInstruction, write: true, requiresAllActions: []string{CapabilityActionCodeWrite}},
@@ -462,6 +468,10 @@ func profileHasAllSystemRoots(profile *CapabilityProfile, roots []string) bool {
 	}
 	return true
 }
+
+// The service owns the authorized query shape. Never mark approval reads
+// as covered by this guide or copy a private decision into the skill.
+const decisionHistoryInstruction = `Skill: decision_history. For a supplied approval ID, open query_catalog({id:"help:gj_approval"}) and use its example to read id, status and decision_history for that ID. If unavailable, stop. Distinguish the proposal rationale from the owner's reason. Only a committed event proves a write. Report measured values and gaps. A proposed recovery can already be rejected. For its current status read id and status for the exact recovery_approval returned. Keep the original history. Missing evidence is unknown. Never decide or change anything.`
 
 const dataDiscoveryInstruction = `Skill: data_discovery. Before querying, inspect relevant GraphJin source:<name>, table, column, or relationship details by reusing exact catalog IDs; never shorten or invent them. For cross-source work, inspect the named source and application relationship, then query the joined field instead of a same-named local table. ` +
 	`Author every query yourself: validate the shape, then execute_graphql. Answer only from observed results and fields, stating derived numbers plainly. An id names nothing to the user: select a row's name column too, through its relationship for a foreign key ({ products { price categories { name } } }). ` +

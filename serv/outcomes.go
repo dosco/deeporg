@@ -302,7 +302,7 @@ func (s *graphjinService) claimOutcomeCheck(ctx context.Context, row map[string]
 	token := notificationTime(now) + "#" + taskRandomHex()[:8]
 	prev := stringMapValue(row, "outcome_status")
 	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", "id").
-		Where(gql.Eq("id", id), gql.Eq("outcome_status", prev), gql.Eq("outcome_checked_at", stringMapValue(row, "outcome_checked_at"))).
+		Where(gql.Eq("id", id), gql.Eq("outcome_status", prev), gql.Eq("outcome_due_at", stringMapValue(row, "outcome_due_at")), gql.Eq("outcome_checked_at", stringMapValue(row, "outcome_checked_at"))).
 		Update(map[string]any{"outcome_status": outcomeChecking, "outcome_checked_at": token})); err != nil {
 		return nil, false
 	}
@@ -335,6 +335,10 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 			defer cancel()
 			leaseErr = s.checkApprovalWatchLease(measureCtx, row, lease)
 		}
+	}
+	if exp != nil && exp.Metric != nil && exp.Metric.Scenario != nil && exp.Metric.Scenario.Request.Monitor != nil {
+		s.checkScenarioMonitor(ctx, measureCtx, row, exp, now)
+		return
 	}
 	status, observedText := outcomeError, ""
 	var observed float64

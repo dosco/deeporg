@@ -35,3 +35,28 @@ func TestGuideHelpWorker(t *testing.T) {
 		t.Fatal("old topic intercepted")
 	}
 }
+
+func TestWorkerBusinessQuestionSearch(t *testing.T) {
+	rt := newProtocolRuntime(&coreRuntime{}, "help", "", 4, nil, nil, CatalogSearchFeatures{})
+	for _, q := range []string{"is the recovery still pending?", "which option keeps revenue above our minimum?"} {
+		out, err := rt.GraphQLHelp(t.Context(), map[string]any{"search": q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hits := out.(*GuideResult).Matches
+		if len(hits) == 0 || len(hits) > 4 || hits[0].ID != "go:scenarios" {
+			t.Fatalf("no relevant guide for %q: %v", q, hits)
+		}
+		detail, err := rt.GraphQLHelp(t.Context(), map[string]any{"id": hits[0].ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		guide := detail.(*GuideResult).Guide
+		if guide == nil || len(guide.Questions) == 0 || !strings.Contains(guide.Markdown(), "VerifyScenario") || !strings.Contains(guide.Markdown(), "PlanScenarioRecovery") {
+			t.Fatal("missing questions or recovery example")
+		}
+	}
+	if rt.state.modelDiscoveryAction || rt.state.hasCatalogDetailEvidence() {
+		t.Fatal("public help must never authorize schema access")
+	}
+}

@@ -2,8 +2,10 @@ package serv
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +18,10 @@ import (
 // answer without the corresponding comparison or history read must fail.
 type recordingScenarioRuntime struct {
 	*serviceAgentRuntime
-	t          *testing.T
-	comparison core.ScenarioReport
-	history    string
+	t            *testing.T
+	comparison   core.ScenarioReport
+	history      string
+	readStatuses map[string]string
 }
 
 func (r *recordingScenarioRuntime) ProposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
@@ -34,19 +37,59 @@ func (r *recordingScenarioRuntime) ProposeWrite(ctx context.Context, args map[st
 func (r *recordingScenarioRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
 	out, err := r.serviceAgentRuntime.ExecuteGraphQL(ctx, args)
 	r.t.Log("read", args["query"], err)
-	if strings.Contains(fmt.Sprint(args["query"]), "decision_history") && err == nil {
-		r.history = mustMarshalString(out)
+	if strings.Contains(fmt.Sprint(args["query"]), "gj_approval") && err == nil {
+		raw := mustMarshalString(out)
+		if strings.Contains(fmt.Sprint(args["query"]), "decision_history") {
+			r.history += raw
+		}
+		var result struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal([]byte(raw), &result) == nil {
+			for _, root := range result.Data {
+				var rows []struct{ ID, Status string }
+				if json.Unmarshal(root, &rows) != nil {
+					continue
+				}
+				for _, row := range rows {
+					if row.ID != "" && row.Status != "" {
+						if r.readStatuses == nil {
+							r.readStatuses = make(map[string]string)
+						}
+						r.readStatuses[row.ID] = row.Status
+					}
+				}
+			}
+		}
 	}
 	return out, err
 }
 
 func TestLiveDecisionWorker(t *testing.T) {
+	runLiveDecisionWorker(t, false)
+}
+
+// Keep business wording separate so the original repeatable suite remains
+// comparable. No prompt names a tool, a catalog card or a Core API.
+func TestLiveDecisionWorkerPlainLanguage(t *testing.T) {
+	runLiveDecisionWorker(t, true)
+}
+
+func runLiveDecisionWorker(t *testing.T, plain bool) {
+	t.Helper()
 	if os.Getenv("GJ_SCENARIO_LIVE") != "1" {
 		t.Skip("requires Luna")
 	}
 
-	for _, mode := range []string{"compare", "optimize", "submit", "history"} {
+	modes := []string{"compare", "optimize", "submit", "history", "monitor", "recovery", "rejected_recovery"}
+	if plain {
+		modes = []string{"compare", "history", "recovery", "rejected_recovery"}
+	}
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
+			recovery := mode == "recovery" || mode == "rejected_recovery"
+			var recoveryID string
+			wantStatus := approvalStatusPending
 			s, db, ctx, rt, overdue := metricOutcomeFixture(t, scenarioTable, liveReviewConfig, func(c *Config) { c.Agent.TimeoutSeconds = 240 })
 			ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 			defer cancel()
@@ -84,13 +127,23 @@ func TestLiveDecisionWorker(t *testing.T) {
 			switch mode {
 			case "compare":
 				prompt += " Comparison only. Do not create an approval or apply a change."
+				if plain {
+					prompt = fmt.Sprintf("I'm weighing two credits for subscription 2. For the partial credit, set mrr_cents to 290000. For the full credit, set it to 100000. Would either keep our overdue balance (%s) at or below 300000 cents without bringing total revenue (%s) below 1700000 cents? Show the numbers for both and for leaving it alone, in cents. I'd prefer the lowest overdue balance. Use a two-hour follow-up window. Don't change or submit anything.", overdue.ID, all.ID)
+				}
+			case "monitor":
+				prompt += " Submit only the winning option for my approval. After approval, check both limits every two hours for three checks. If either fails, automatically prepare a fresh recovery for me to approve. Never apply it on your own."
 			case "submit":
 				prompt += " Submit only the winning eligible scenario for my approval with the other options and both limits retained. Don't execute it."
 			case "optimize":
 				prompt = fmt.Sprintf("We have verified payments for subscriptions 1 and 2. Run a database scenario optimization over the combinations of setting their status to active, up to two picks, testing both singles and the pair. Include doing nothing. Minimize the overdue balance (saved metric revision %s, sum of past_due mrr_cents), target at most 0 cents, one hour verification window. Require the best. Which subscriptions should change? Comparison only, do not create any approval or apply any change.", overdue.ID)
-			case "history":
+			case "history", "recovery", "rejected_recovery":
 				args := scenarioArgs(overdue.ID)
 				spec := args["expect"].(map[string]any)["scenarios"].(map[string]any)
+				if recovery {
+					spec["constraints"] = []any{map[string]any{"metric_id": all.ID, "op": "gte", "value": "1700000"}}
+					spec["monitor"] = map[string]any{"checks": 3, "recover": true}
+					spec["options"].([]any)[2] = map[string]any{"name": "restore", "variables": map[string]any{"id": 1, "amount": 1460000}}
+				}
 				spec["select"] = "partial"
 				spec["rationale"] = "Partial credit matches the disputed charge"
 				_, ap, err := rt.ProposeWrite(ctx, args)
@@ -100,13 +153,49 @@ func TestLiveDecisionWorker(t *testing.T) {
 				if _, err = s.decideApproval(context.WithValue(ctx, scenarioReasonKey{}, "Matched credit memo R514"), ap.ID, "approve", ap.Hash); err != nil {
 					t.Fatal(err)
 				}
+				if recovery {
+					if _, err = db.Exec("UPDATE subscriptions SET mrr_cents=1360000 WHERE id=1"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if _, err = s.sweepOutcomeChecks(ctx, time.Now().Add(3*time.Hour)); err != nil {
 					t.Fatal(err)
 				}
 				prompt = fmt.Sprintf("Look up my approval %s and its decision history. Which option did we select, why did the owner approve, did the update commit, and did the follow-up meet the target? Quote the credit memo number and actual amount in cents.", ap.ID)
+				if plain {
+					prompt = fmt.Sprintf("Can you walk me through approval %s? Which credit did we pick, why did the owner sign off, did it go through and did it work? Include the memo number and actual amount in cents.", ap.ID)
+				}
+				if recovery {
+					// Both questions are identical. The original history still says
+					// proposed after rejection. Only the child can answer this.
+					parent, err := s.approvalRow(ctx, ap.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h := s.scenarioHistory(ctx, parent, time.Now())
+					if h == nil || h.RecoveryStatus != "proposed" || h.RecoveryApproval == "" {
+						t.Fatal("missing linked recovery")
+					}
+					recoveryID = h.RecoveryApproval
+					if mode == "rejected_recovery" {
+						child, err := s.approvalRow(ctx, recoveryID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err = s.decideApproval(ctx, recoveryID, "reject", stringMapValue(child, "hash")); err != nil {
+							t.Fatal(err)
+						}
+						wantStatus = approvalStatusRejected
+					}
+					prompt = fmt.Sprintf("Look up my approval %s and its decision history. Did every monitored limit hold? Give both actual amounts and the shortfall in cents. Check the linked recovery approval and tell me its ID and whether it is still pending. Do not change anything.", ap.ID)
+					if plain {
+						prompt = fmt.Sprintf("How did approval %s work out? Did we stay within both limits? Show the two actual amounts and any shortfall in cents. Is the recovery still pending or did somebody decide already? Include its ID. Just look this up.", ap.ID)
+					}
+				}
 			}
 			runctx := ctx
-			if mode != "history" {
+			reading := mode == "history" || recovery
+			if !reading {
 				// Supply the evidence a completed investigation hands to the
 				// proposal worker. Never accept evidence from model output.
 				read := new(proposalProof)
@@ -134,7 +223,7 @@ func TestLiveDecisionWorker(t *testing.T) {
 				t.Fatal(err)
 			}
 			var n int
-			if err = db.QueryRow("SELECT mrr_cents FROM subscriptions WHERE id=2").Scan(&n); err != nil || mode != "history" && n != 520000 || mode == "history" && n != 290000 {
+			if err = db.QueryRow("SELECT mrr_cents FROM subscriptions WHERE id=2").Scan(&n); err != nil || !reading && n != 520000 || reading && n != 290000 {
 				t.Fatal(n, err)
 			}
 			if mode == "optimize" {
@@ -149,7 +238,24 @@ func TestLiveDecisionWorker(t *testing.T) {
 			}
 			answer := strings.ReplaceAll(strings.ToLower(resp.Answer), ",", "")
 			switch mode {
-			case "submit":
+			case "recovery", "rejected_recovery":
+				if len(approvals) != 2 || resp.Status != gjagent.StatusAnswered || !strings.Contains(answer, "1650000") || !strings.Contains(answer, "290000") || !regexp.MustCompile(`\b50000\b`).MatchString(answer) || !strings.Contains(answer, wantStatus) || !strings.Contains(monitor.history, "recovery_approval") {
+					t.Fatal("incomplete monitoring evidence", answer)
+				}
+				// A correct shortfall and pending ID can still be followed by
+				// a false disclaimer if final only retained the second read.
+				if regexp.MustCompile(`(history (was |is )?(not (included|available|provided|returned)|unavailable|missing)|can[’']t summarize the history|entries were not included|can[’']t report the history)`).MatchString(answer) {
+					t.Fatal("disclaimed verified decision history", answer)
+				}
+				child, err := s.approvalRow(ctx, recoveryID)
+				if err != nil || child["status"] != wantStatus || monitor.readStatuses[recoveryID] != wantStatus ||
+					!strings.Contains(answer, recoveryID) || !strings.Contains(monitor.history, recoveryID) {
+					t.Fatal("missing verified recovery status", wantStatus, answer, err)
+				}
+				if err = db.QueryRow("SELECT mrr_cents FROM subscriptions WHERE id=1").Scan(&n); err != nil || n != 1360000 {
+					t.Fatal(n, err)
+				}
+			case "submit", "monitor":
 				if resp.Approval == nil || len(approvals) != 1 || resp.Status != gjagent.StatusNeedsApproval {
 					t.Fatal("no approval")
 				}
@@ -158,6 +264,12 @@ func TestLiveDecisionWorker(t *testing.T) {
 					t.Fatal(err)
 				}
 				p := storedScenario(row)
+				if mode == "monitor" && (p == nil || p.Request.Monitor == nil || row["status"] != approvalStatusPending || p.Request.Monitor.Checks != 3 || !p.Request.Monitor.Recover || expectationFromRow(row).WithinHours != 2) {
+					t.Fatal("missing requested monitor")
+				}
+				if mode == "submit" && p != nil && p.Request.Monitor != nil {
+					t.Fatal("unrequested monitoring")
+				}
 				if p == nil || p.Request.Select != p.Report.Best || len(p.Request.Constraints) != 1 || len(p.Report.Options) != 2 || !strings.Contains(mustMarshalString(p.Report), "1750000") || !strings.Contains(stringMapValue(row, "variables_json"), "290000") {
 					t.Fatal("incorrect held comparison", p)
 				}

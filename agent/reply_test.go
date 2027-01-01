@@ -182,6 +182,16 @@ func TestAnsweredReplyCannotClaimAnUnheldApproval(t *testing.T) {
 	}
 }
 
+func TestScenarioRecoveryLookupKeepsExistingPendingReview(t *testing.T) {
+	// A read can confirm a recovery that the background checker already
+	// proposed. The guard can speak only for this turn.
+	const answer = "Recovery approval apr_123 is still pending."
+	got := settleReply(Response{Status: StatusAnswered, Answer: answer}, replyFacts{})
+	if got.Status != StatusAnswered || got.Approval != nil || got.Answer != answer+"\n\nThis turn created no new approval request." {
+		t.Fatalf("existing recovery confused with a new request: %+v", got)
+	}
+}
+
 func TestClaimsPendingApproval(t *testing.T) {
 	for answer, want := range map[string]bool{
 		"The change is awaiting administrator approval":             true,

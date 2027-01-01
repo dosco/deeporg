@@ -52,6 +52,26 @@ func testScenariosSQL(t *testing.T, ctx context.Context, g *core.GraphJin, db *s
 		if !report.Complete || report.Trials != 6 || report.Total != 6 || report.Baseline.Metrics[0].Total != "500" || report.Best != "one+three" || report.Options[3].Metrics[0].Total != "900" || report.Options[2].Eligible || report.Options[4].Eligible || report.Options[5].Eligible {
 			t.Fatalf("comparison %+v", report)
 		}
+		obs, event, err := g.VerifyScenario(ctx, r, p, report, report.Best, "2027-01-02T00:00:00Z")
+		if err != nil || len(obs.Totals) != 2 || obs.Totals[0] != "500" || event.Kind != "miss" || event.Measures[0].Check.Gap != "50" || !event.Measures[1].Check.Met {
+			t.Fatal("multi-measure verification", obs, event, err)
+		}
+		repair, err := g.PlanScenarioRecovery(ctx, r, p, report, report.Best)
+		if err != nil || repair.Status != "proposed" || repair.Selection != "one+three" || !reflect.DeepEqual(repair.Comparison, report) {
+			t.Fatal("recovery", repair, err)
+		}
+		var binding struct {
+			IDs []int `json:"ids"`
+		}
+		if err = json.Unmarshal(repair.Variables, &binding); err != nil || !reflect.DeepEqual(binding.IDs, []int{1, 3}) {
+			t.Fatal("bindings", binding, err)
+		}
+		partial := p
+		partial.Search = &core.ScenarioSearch{Combine: "ids", MaxPicks: 2, MaxTrials: 3}
+		incomplete, err := g.PlanScenarioRecovery(ctx, r, partial, report, report.Best)
+		if err != nil || incomplete.Status != "incomplete" || incomplete.Selection != "" || len(incomplete.Variables) != 0 {
+			t.Fatal("truncated", incomplete, err)
+		}
 		if i == 0 {
 			first = report
 		} else if !reflect.DeepEqual(report, first) {

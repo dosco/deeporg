@@ -95,7 +95,7 @@ For the same account, owner, goal approval and version, the serving instance all
 
 ## Verify the later result
 
-The service records a pending check and its due time in the same store transaction that records successful approval execution. `within_hours` must be positive and at most 720. A check runs once when due, subject to scheduler delay. The approval's `outcome` contains the status and observed value. The owner receives an Inbox notice.
+The service records a pending check and its due time in the same store transaction that records successful approval execution. `within_hours` must be positive and at most 720. By default a check runs once when due, subject to scheduler delay. The approval's `outcome` contains the status and observed value. For repeated checks across several metrics, opt into [scenario monitoring](SCENARIOS.md#monitor-every-limit-and-propose-recovery). For monitored scenarios, `outcome` reports the schedule and status. The owner reads individual measurements in decision history. Recovery always requires a separate approval. The owner receives an Inbox notice.
 
 | Observed at the check | Status | Interpretation |
 | --- | --- | --- |
@@ -126,5 +126,5 @@ Creation measures the current value to establish a baseline. The default `crossi
 
 * Use `gte` or `lte` with integer stored units. Pass amounts as canonical decimal strings to preserve precision above 2^53. There is no currency conversion. Multi-currency groupings, floating-point sums and counts of nullable non-key columns cannot use this form.
 * A saved metric can be explained on a physical SQLite, PostgreSQL, MySQL, MariaDB or SQL Server table with a single visible primary key. Core checks up to 1,000 contributors, or 16 with `want`. Use a narrower definition for larger populations. A partial page cannot substantiate a total.
-* Routes are independent per row. The owner chooses which records and actions deserve review. GraphJin does not optimize a group of interventions or keep executing until a target holds.
+* Routes are independent per row. The owner chooses which records and actions deserve review. A scenario can compare bounded combinations of one safe update. Every subsequent change requires a new decision.
 * Run `go test ./serv -run '^TestMetricOutcome'` for explanations, exact watch crossings, permission changes, review, recovery and delayed verification. Run `go test ./tests/revision -run '^TestOutcomeSQL$'` for the SQLite driver contract and `go test ./agent -run '^TestSavedMetricNeedsReview$'` for worker enforcement.

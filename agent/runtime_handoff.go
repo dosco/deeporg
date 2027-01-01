@@ -42,6 +42,7 @@ type graphJinCodeRuntime struct {
 	completionContinuation func() string
 	clarificationNudge     func() string
 	queriesRun             func() []any
+	decisionReplyEvidence  func() map[string]any
 }
 
 // WithHandoffFallback supplies runtime-only evidence gathered by GraphJin
@@ -194,6 +195,7 @@ func (r *graphJinCodeRuntime) CreateSession(globals map[string]ax.Value, options
 		completionContinuation: r.completionContinuation,
 		clarificationNudge:     r.clarificationNudge,
 		queriesRun:             r.queriesRun,
+		decisionReplyEvidence:  r.decisionReplyEvidence,
 		originalInstruction:    stringFromMap(inputs, "instruction"),
 		seedContext:            normalizeValue(context[protocolContextKey]),
 	}, nil
@@ -208,6 +210,7 @@ type graphJinCodeSession struct {
 	completionContinuation func() string
 	clarificationNudge     func() string
 	queriesRun             func() []any
+	decisionReplyEvidence  func() map[string]any
 	originalInstruction    string
 	seedContext            any
 	executorRequest        any
@@ -275,7 +278,7 @@ func (s *graphJinCodeSession) Execute(code string, options map[string]ax.Value) 
 					"attempt":           runtimeFinalEvidenceValue(result),
 				},
 			}
-			if protocolCode == "database_computation_required" {
+			if protocolCode == "database_computation_required" || protocolCode == "scenario_intent_check" || protocolCode == "decision_read_check" {
 				// A step's result is not shown to the next model call; what it
 				// printed is. Without this line the model sees "(no output)"
 				// after its final() and cannot tell it was refused, or why.
@@ -320,11 +323,18 @@ const runtimeQueriesRunKey = "queries_run"
 // context. The reply step judges the answer from that context alone, so a
 // result such as {"count_id": 8} needs the query that filtered it beside it.
 func (s *graphJinCodeSession) withQueriesRun(result ax.Value) ax.Value {
-	if !s.executorStage || s.queriesRun == nil || runtimeCompletionType(result) != "final" {
+	if !s.executorStage || runtimeCompletionType(result) != "final" {
 		return result
 	}
-	queries := s.queriesRun()
-	if len(queries) == 0 {
+	var queries []any
+	if s.queriesRun != nil {
+		queries = s.queriesRun()
+	}
+	var decision map[string]any
+	if s.decisionReplyEvidence != nil {
+		decision = s.decisionReplyEvidence()
+	}
+	if len(queries) == 0 && len(decision) == 0 {
 		return result
 	}
 	step := mapValue(result)
@@ -348,7 +358,9 @@ func (s *graphJinCodeSession) withQueriesRun(result ax.Value) ax.Value {
 	case args[1] != nil:
 		context["evidence"] = args[1]
 	}
-	if _, taken := context[runtimeQueriesRunKey]; !taken {
+	// Keep verified decision facts separate from the list of queries run.
+	maps.Copy(context, decision)
+	if _, taken := context[runtimeQueriesRunKey]; !taken && len(queries) > 0 {
 		context[runtimeQueriesRunKey] = queries
 	}
 	args[1] = context
@@ -378,6 +390,8 @@ func (s *graphJinCodeSession) refreshLastExecutionBinding(options map[string]ax.
 func pendingFinalProtocol(message string) (string, string) {
 	for _, item := range []struct{ prefix, code string }{
 		{"execution_repair_required:", "execution_repair_required"},
+		{"scenario_intent_check:", "scenario_intent_check"},
+		{"decision_read_check:", "decision_read_check"},
 		{"database_computation_required:", "database_computation_required"},
 	} {
 		if strings.HasPrefix(message, item.prefix) {

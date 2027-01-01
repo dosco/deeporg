@@ -45,6 +45,18 @@ if len(hits) > 0 {
 
 `core.SearchGuides("", 0)` lists all guides by ID. Use `core.GuidePrompt` as a short routing hint for clients that expose `graphql_help`. IDs beginning with `language:` also identify catalog cards. IDs beginning with `go:` describe Go APIs. Names, keys and revision tokens in examples are illustrative. Discover real tables and permissions under the caller's identity before using any example.
 
+For guides with business examples, `guide.Questions` contains plain-language prompts. The structured response uses the optional `questions` array. The same questions appear in `guide.Markdown()` and help rank search results. Keep the short list in the prompt and fetch the chosen guide when needed. A guide never grants access to a table or proves that a record exists.
+
+| Ask | Start with | What it helps establish |
+| --- | --- | --- |
+| How do we get this order shipped? | `language:directive.goal` | A route through permitted actions, if one exists |
+| Why did revenue drop? | `language:directive.outcome` | Which records account for a difference between two totals. A cause needs separate evidence. |
+| What happens if I issue a credit? | `go:impact` | How a single proposed edit changes a metric |
+| Which option protects revenue while reducing overdue balances? | `go:scenarios` | How alternatives compare against several limits |
+| Is the recovery still pending? | `go:scenarios` | How to check a decision and then read the linked approval in a host that provides this view |
+
+See [the worker walkthrough](../docs/SCENARIOS.md#ask-the-worker) for how the same guides lead to authorized checks.
+
 ## Explain a metric and verify a change
 
 For saved definitions, watch schedules and human approvals in DeepORG, see [Using a saved metric to review a change](../docs/METRIC-OUTCOMES.md). The examples below also work in an embedded Core application.
@@ -231,6 +243,12 @@ An internal data worker can use this `execute_graphql` argument object with appr
 * Only for an explicit change request, keep the constraints, set `expect.scenarios.select` to a passing name and add `expect.scenarios.rationale`. Pass its exact variables at the top level. This creates a pending owner review after another preview. A baseline win needs no write.
 * To test subsets, use a single primary key predicate such as `where:{id:{in:$ids}}`, identical assignments and one distinct key in each option's `ids` list. Set `search` to `{"combine":"ids","max_picks":2,"max_trials":10,"require_best":true}`. A result such as `a+c` combines keys in member order. If `complete` is false, identify the best among the tested options and disclose the limit. A required optimum needs a complete search.
 * The host uses `RowReview.WithScenarios` and the reviewed mutation receipt. Changes to losing options can invalidate the choice. The worker can read `query { gj_approval { id status decision_history } }` with current owner access. Distinguish the proposal, the owner's decision, a confirmed commit and the later observation. Never approve, retry a write or infer causality from a follow-up.
+
+### Verify all bounds after a decision
+
+By default the later check measures only the primary target once. For an explicit monitoring request add `"monitor":{"checks":3,"recover":true}` inside `expect.scenarios` and keep it on the submitted selection. Check every bound together at each `within_hours` interval (1–32 checks, minimum one minute, at most 720 planned hours). Omit `recover` for observation only. The first miss or unavailable check stops the series. An unavailable reading is unknown. A miss may trigger a fresh bounded comparison. Only a complete search with a failing baseline and eligible option can create a separate pending approval. No change runs until the owner approves again.
+
+Go applications call `VerifyScenario` with the original targets, pinned plan, approved comparison, selection and time. Keep the returned observations in `DecisionEvidence`. On a miss, `PlanScenarioRecovery` can return a new selection and private variable bindings for a fresh review. The worker reads `decision_history.events[].measures` and can look up `recovery_approval` by ID for current status. The service rechecks scope, active revisions and receipts. Never infer execution from a linked proposal.
 
 See [Scenarios, decision history and optimization](../docs/SCENARIOS.md) for the full contract, opt-in and examples.
 

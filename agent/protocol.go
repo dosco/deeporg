@@ -70,7 +70,11 @@ type discoveryState struct {
 	mutationAttempted bool
 	mutationSucceeded bool
 	// pendingApproval is the write this run held for the user's approval.
-	pendingApproval *Approval
+	pendingApproval       *Approval
+	scenarioIntentChecked bool
+	approvalReadChecked   bool
+	recoveryReadChecked   bool
+	linkedDecisionEvents  []string
 	// lastColumns describes lastExecution's fields, for display hints.
 	lastColumns            []core.ResultColumn
 	lastMutationFailure    string
@@ -1081,6 +1085,8 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		out, approval, err = proposer.ProposeWrite(ctx, args)
 		if errors.Is(err, ErrProposalEvidence) {
 			out, err = policyFinalFailure("proposal_evidence_required", err.Error(), nil), nil
+		} else if err != nil && approval == nil && out == nil {
+			err = comparisonReferenceError(err, r.state.instruction, args["expect"])
 		}
 	} else {
 		execCtx := ctx
@@ -1097,14 +1103,16 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		if comparison, ok := out.(map[string]any); ok && comparison["scenarios"] != nil && comparison["executed"] == false && comparison["approval_created"] == false {
 			r.state.pendingFailedQueryKey = ""
 			r.state.resolveSuccessfulExecutionViolations()
-			// A projected outcome is evidence for the answer. Preserve the
-			// existing tool response while giving the executor and finalizer
-			// their usual result.data shape. No mutation ran or was held.
+			// A comparison is final only for a comparison request. Keep the
+			// handoff explicit here so the worker sees it next to the result,
+			// even when the comparison ran before the executor started.
+			comparison = cloneAnyMap(comparison)
+			comparison["next"] = scenarioComparisonNext
 			read := map[string]any{"data": comparison}
 			item := r.state.recordExecution(toolExecuteGraphQL, args, read)
 			item["scenario_comparison"] = true
 			r.state.finishAction(action, toolExecuteGraphQL, args, read, nil)
-			return out, nil
+			return comparison, nil
 		}
 	}
 	if approval.Decided() {
@@ -1678,12 +1686,18 @@ func (s *discoveryState) recordExecution(tool string, args map[string]any, out a
 		}
 	}
 	s.executions = append(s.executions, item)
+	s.linkedDecisionEvents = nil
 	if item["has_data"] == true {
+		prev := s.lastExecution
 		s.lastColumns = executionColumns(out)
 		s.lastExecution = map[string]any{
 			"tool":   tool,
 			"args":   redactArgs(args),
 			"result": normalizeValue(out),
+		}
+		if n := len(s.executions); n >= 2 && s.executions[n-2]["has_data"] == true &&
+			strings.Contains(stringArg(args, "query"), systemRootApproval) && !executionFailed(out) {
+			s.linkedDecisionEvents = linkedApprovalEvents(prev, s.lastExecution)
 		}
 	}
 	return item
@@ -1835,6 +1849,7 @@ func (s *discoveryState) selectCachedExecution(tool string, args map[string]any,
 	}
 	s.emptySearchStreak = 0
 	s.emptyDetailStreak = 0
+	s.linkedDecisionEvents = nil
 	s.lastColumns = executionColumns(out)
 	s.lastExecution = map[string]any{
 		"tool":   tool,
@@ -1988,6 +2003,92 @@ func (s *discoveryState) pendingRequiredFinalization() string {
 	return s.pendingDatabaseComputation()
 }
 
+// This reminder never chooses an option, infers consent or executes a call.
+// The comparison alone does not tell us whether the user asked to submit.
+const scenarioComparisonNext = `Only a comparison exists. Read the original request and the verified projections at globalThis.graphjinLastExecution.result.data.scenarios. Do not repeat the comparison. For comparison only, or if no eligible change was requested, finish now with the comparison and do not propose anything. Only if explicitly asked to submit an eligible choice for approval, call execute_graphql again before final. Reuse the query, options and bounds. Set expect.scenarios.select and rationale and match the top-level variables. For a follow-up window alone, keep expect.within_hours and omit expect.scenarios.monitor. The primary target is already checked once. Include monitor only if asked to check all limits after approval or repeat checks. Set recover to true only if asked to propose recovery. No approval or schedule exists yet.`
+
+// scenarioForReply returns only the projected metrics and choices for the
+// latest successful trial. Never send mutation inputs or stale projections
+// after a submission, execution failure or policy refusal.
+func (s *discoveryState) scenarioForReply() any {
+	n := len(s.executions)
+	if n == 0 || s.executions[n-1]["scenario_comparison"] != true ||
+		s.pendingApproval != nil || s.mutationAttempted || s.pendingFailedQueryKey != "" || s.hasBlockingViolation() {
+		return nil
+	}
+	result := mapValue(mapValue(s.lastExecution)["result"])
+	return mapValue(result["data"])["scenarios"]
+}
+
+// Only a single approval from the managed read can establish a link.
+func singleApprovalRead(execution any) map[string]any {
+	step := mapValue(execution)
+	roots := QueryRootFields(stringArg(mapValue(step["args"]), "query"))
+	if len(roots) != 1 || roots[0] != systemRootApproval {
+		return nil
+	}
+	data := mapValue(mapValue(step["result"])["data"])
+	rows := anySlice(data[systemRootApproval])
+	if len(rows) != 1 {
+		return nil
+	}
+	return mapValue(rows[0])
+}
+
+// linkedApprovalEvents carries only the event kinds from a parent read to
+// the immediately following read of its recovery. Never carry owner notes,
+// amounts, bindings, receipts or data from another approval into that reply.
+func linkedApprovalEvents(parent, child any) []string {
+	history := mapValue(singleApprovalRead(parent)["decision_history"])
+	id := stringFromMap(history, "recovery_approval")
+	if id == "" || id != stringFromMap(singleApprovalRead(child), "id") {
+		return nil
+	}
+	var kinds []string
+	for _, event := range anySlice(history["events"]) {
+		switch k := stringFromMap(mapValue(event), "kind"); k {
+		case "proposed", "approved", "committed", "hit", "miss":
+			kinds = append(kinds, k)
+		default:
+			return nil
+		}
+	}
+	return kinds
+}
+
+// The parent's recovery_status records creation. It never tells us
+// whether an owner has since approved or rejected the separate request.
+func (s *discoveryState) unverifiedRecoveryLink() bool {
+	n := len(s.executions)
+	if n == 0 || s.executions[n-1]["has_data"] != true || s.pendingApproval != nil || s.mutationAttempted || s.pendingFailedQueryKey != "" || s.hasBlockingViolation() {
+		return false
+	}
+	if !strings.Contains(stringFromMap(s.executions[n-1], "query"), systemRootApproval) {
+		return false
+	}
+	history := mapValue(singleApprovalRead(s.lastExecution)["decision_history"])
+	return stringFromMap(history, "recovery_approval") != "" && history["recovery_status"] == "proposed"
+}
+
+func (s *discoveryState) decisionReplyEvidence() map[string]any {
+	if comparison := s.scenarioForReply(); comparison != nil {
+		return map[string]any{"scenario_comparison": comparison}
+	}
+	if s.unverifiedRecoveryLink() {
+		return map[string]any{"current_recovery_approval_status": "unknown", "recovery_status_note": "The original proposal is historical. Current approval status was not verified."}
+	}
+	if len(s.linkedDecisionEvents) != 0 && !s.hasBlockingViolation() && !s.mutationAttempted && s.pendingFailedQueryKey == "" && s.pendingApproval == nil {
+		status := stringFromMap(singleApprovalRead(s.lastExecution), "status")
+		switch status {
+		case "pending", "approved", "rejected", "expired", "executed", "failed":
+		default:
+			status = "unknown"
+		}
+		return map[string]any{"original_decision_history_event_kinds": s.linkedDecisionEvents, "current_recovery_approval_status": status}
+	}
+	return nil
+}
+
 // gateFinalization is the runtime's final gate: the pending requirement,
 // with the database-computation requirement refused once in a run and then
 // let through.
@@ -2014,6 +2115,25 @@ func (s *discoveryState) pendingRequiredFinalization() string {
 // for.
 func (s *discoveryState) gateFinalization() string {
 	message := s.pendingRequiredFinalization()
+	// A help card describes a read but cannot answer a record lookup. Only
+	// remind after a successful exact detail request, never on a search hit.
+	if message == "" && !s.approvalReadChecked && len(s.executions) == 0 && !s.mutationAttempted &&
+		s.pendingApproval == nil && !s.hasBlockingViolation() && containsStringFold(s.catalogDetails, systemRootHelpIDs[systemRootApproval]) {
+		s.approvalReadChecked = true
+		return "decision_read_check: You have the approval guide only. If the user requested a lookup and supplied an approval ID, use execute_graphql with query { gj_approval(where:{id:{eq:$id}}) { id status decision_history } } and variables {id: the supplied ID} before final. For a requested linked status read only id and status for recovery_approval next. Keep the first read's events and measures in final evidence. For help alone finish now. Never guess an ID or change anything."
+	}
+	if message == "" && !s.recoveryReadChecked && s.unverifiedRecoveryLink() {
+		s.recoveryReadChecked = true
+		return "decision_read_check: The original decision records only that a recovery was proposed. This is not its current status. If the user asks for the linked status, retain the original history and measures, then use execute_graphql to read id and status from gj_approval for exactly decision_history.recovery_approval before final. Never infer pending from proposed. If the status cannot be read, report it as unknown. For the original decision alone, finish now."
+	}
+	// An executor can call final in the very step that runs the comparison,
+	// before seeing its result. Give it one chance to finish a requested
+	// submission. Do not replay trials, block a genuine comparison, override
+	// a refusal or encourage another attempt after a failed write.
+	if message == "" && !s.scenarioIntentChecked && s.scenarioForReply() != nil {
+		s.scenarioIntentChecked = true
+		return "scenario_intent_check: " + scenarioComparisonNext
+	}
 	if !strings.HasPrefix(message, "database_computation_required:") {
 		return message
 	}
