@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,11 +296,19 @@ func TestGoalCompetingApprovalDecisions(t *testing.T) {
 }
 
 func TestGoalApprovalFailedPrefix(t *testing.T) {
-	svc, rt := goalApprovalService(t)
-	db := svc.dbs()["main"]
-	if _, err := db.Exec(`CREATE TRIGGER fail_second BEFORE UPDATE ON users WHEN NEW.name='Grace' BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
+	// Install the failure before any background store readers start.
+	// Keep the normal pool and service running for the entire decision.
+	path := createSQLiteDBFile(t, "goals.sqlite3", true)
+	fixture, err := sql.Open("sqlite", path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = fixture.Exec(`CREATE TRIGGER fail_second BEFORE UPDATE ON users WHEN NEW.name='Grace' BEGIN SELECT RAISE(ABORT,'blocked'); END`)
+	if err := errors.Join(err, fixture.Close()); err != nil {
+		t.Fatal(err)
+	}
+	svc, rt := goalApprovalServiceAt(t, path, filepath.Join(t.TempDir(), "config"))
+	db := svc.dbs()["main"]
 	ctx := approvalUserCtx("user_1")
 	args := map[string]any{"query": userGoal, "variables": map[string]any{"id": 1}, "propose_goal": true}
 	_, approval, err := rt.ProposeWrite(withAgentCaller(ctx), args)
@@ -788,5 +797,74 @@ func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(stringMapValue(approvedReplacement, "result_json")), &stored) != nil ||
 		stored.Run == nil || !slices.Equal(stored.Run.Excluded, []string{"users.firstRename"}) {
 		t.Fatalf("the replacement lost its run history: %+v %v", stored, err)
+	}
+}
+
+func TestGoalApprovalConcurrentPreparation(t *testing.T) {
+	s, rt := goalApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	args := map[string]any{"query": userGoal, "variables": map[string]any{"id": 1}, "propose_goal": true}
+	_, ap, err := rt.ProposeWrite(withAgentCaller(ctx), args)
+	if err != nil || ap == nil {
+		t.Fatal(ap, err)
+	}
+	// Model a request paused after it began preparation but before claiming
+	// the approval. A staged view must coordinate with the serving instance.
+	key := goalPreparationKey{workAccountID(ctx), "user_1", ap.ID, ap.Hash}
+	release, err := s.beginGoalPreparation(ctx, key.owner, key.id, key.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A duplicate request must not even read the approval. Hold the sole
+	// connection, as a goal transaction on the shared source could do.
+	db, _, _, ok := s.artifactDB()
+	if !ok {
+		t.Fatal("missing shared store")
+	}
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	duplicate, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if _, err := s.stagedView().decideApproval(duplicate, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+		t.Fatal(err)
+	}
+	if _, err := s.decideApproval(duplicate, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, denied := range []context.Context{approvalUserCtx("user_2"), withAgentCaller(ctx)} {
+		if _, err := s.decideApproval(denied, ap.ID, "approve", ap.Hash); !errors.Is(err, errApprovalNotFound) {
+			t.Fatalf("unrelated caller saw another preparation: %v", err)
+		}
+	}
+	if _, err := s.decideApproval(ctx, ap.ID, "approve", "wrong"); !errors.Is(err, errApprovalStale) {
+		t.Fatalf("incorrect version saw another preparation: %v", err)
+	}
+	current, err := s.approvalRow(ctx, ap.ID)
+	if err != nil || current["status"] != approvalStatusPending {
+		t.Fatal(current, err)
+	}
+	release()
+	// A failed preparation must free its slot without consuming the decision.
+	s.conf().Agent.ReadOnly = true
+	if _, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash); err == nil {
+		t.Fatal("approval ran after losing write access")
+	}
+	s.conf().Agent.ReadOnly = false
+	if _, busy := s.goalPreparations.Load(key); busy {
+		t.Fatal("preparation leaked after failed validation")
+	}
+	result, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash)
+	if err != nil || result["status"] != approvalStatusExecuted {
+		t.Fatal(result, err)
+	}
+	if _, busy := s.goalPreparations.Load(key); busy {
+		t.Fatal("preparation leaked after settlement")
 	}
 }

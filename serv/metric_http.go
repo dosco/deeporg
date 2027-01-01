@@ -17,12 +17,15 @@ import (
 // The console manages the signed-in person's definitions, independently
 // of feedback reports (which are readable by an operator).
 type metricCommand struct {
-	Version    string `json:"version,omitempty"`
-	Team       string `json:"team,omitempty"`
-	Action     string `json:"action"`
-	MessageID  string `json:"message_id,omitempty"`
-	Correction string `json:"correction,omitempty"`
-	ID         string `json:"id,omitempty"`
+	Op         string                     `json:"op,omitempty"`
+	Value      json.RawMessage            `json:"value,omitempty"`
+	Want       map[string]json.RawMessage `json:"want,omitempty"`
+	Version    string                     `json:"version,omitempty"`
+	Team       string                     `json:"team,omitempty"`
+	Action     string                     `json:"action"`
+	MessageID  string                     `json:"message_id,omitempty"`
+	Correction string                     `json:"correction,omitempty"`
+	ID         string                     `json:"id,omitempty"`
 }
 
 type metricView struct {
@@ -74,7 +77,12 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 }
 
 func (s *graphjinService) metricCommand(ctx context.Context, ns string, cmd metricCommand) (any, error) {
+	if cmd.Action != "explain" && (cmd.Op != "" || len(cmd.Value) > 0 || cmd.Want != nil) {
+		return nil, errMetricSyntax
+	}
 	switch cmd.Action {
+	case "explain":
+		return s.explainMetric(ctx, ns, cmd)
 	case "check_organization":
 		defaults, err := s.organizationDefaults(ctx, ns, "")
 		if err != nil {

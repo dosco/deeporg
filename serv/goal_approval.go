@@ -347,9 +347,6 @@ func (s *graphjinService) settleGoal(ctx context.Context, row map[string]any, ch
 	if err == nil && change.status != approvalStatusExpired {
 		s.recordTaskGoal(context.WithoutCancel(ctx), row, change)
 		id := stringMapValue(row, "id")
-		if change.status == approvalStatusExecuted {
-			s.scheduleOutcomeCheck(ctx, id)
-		}
 		s.continueAfterDecision(ctx, id)
 	}
 	return settled, err

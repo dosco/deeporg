@@ -983,6 +983,12 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		}
 	}
 	proposeGoal, _ := args["propose_goal"].(bool)
+	if HasMetricExpectation(args["expect"]) && !proposeGoal && (!r.writeApproval || !heldWrite(query)) {
+		err := fmt.Errorf("a saved metric target needs a data change held for approval. No write ran")
+		action := r.state.startAction("model", "execute_graphql", args)
+		r.state.finishAction(action, "execute_graphql", args, nil, err)
+		return nil, err
+	}
 	if proposeGoal {
 		if err := r.checkGoalProposal(ctx, query); err != nil {
 			action := r.state.startAction("model", "execute_graphql", args)
@@ -1667,6 +1673,9 @@ func (s *discoveryState) recordExecution(tool string, args map[string]any, out a
 }
 
 func executionQueryKey(args map[string]any) string {
+	if HasMetricExpectation(args["expect"]) {
+		return "metric_review:" + stringify(normalizeValue(args))
+	}
 	if propose, _ := args["propose_goal"].(bool); propose {
 		return "propose_goal:" + stringify(normalizeValue(args))
 	}

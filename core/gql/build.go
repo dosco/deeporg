@@ -94,6 +94,11 @@ func (q Query) buildOperation(rowMutation bool) (core.Document, map[string]json.
 	}
 	b.op.Query = b.text.Bytes()
 	doc := graph.NewDocument(b.op)
+	if slices.ContainsFunc(b.op.Directives, func(d graph.Directive) bool { return d.Name == "outcome" }) {
+		if err := core.ValidateOutcomeDocument(doc, b.values); err != nil {
+			return core.Document{}, nil, err
+		}
+	}
 	if b.goal {
 		if err := core.ValidateGoalDocument(doc, b.values); err != nil {
 			return core.Document{}, nil, err

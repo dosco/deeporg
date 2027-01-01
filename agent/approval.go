@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -315,4 +316,29 @@ func mutationTargetQuery(query string, fields []string, limit int) (string, bool
 	}
 	read, _, err := targets.Select(fields).Build()
 	return read.String(), err == nil
+}
+
+// HasMetricExpectation recognizes the worker's saved metric request even
+// when the JSON argument came through as text. The service validates the
+// actual revision, bounds and authorization before creating a decision.
+func HasMetricExpectation(raw any) bool {
+	if raw == nil {
+		return false
+	}
+	if args, ok := raw.(map[string]any); ok {
+		_, found := args["metric_id"]
+		return found
+	}
+	var data []byte
+	if str, ok := raw.(string); ok {
+		data = []byte(str)
+	} else {
+		data, _ = json.Marshal(raw)
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(data, &args) != nil {
+		return false
+	}
+	_, found := args["metric_id"]
+	return found
 }

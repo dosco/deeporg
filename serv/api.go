@@ -79,6 +79,7 @@ type graphjinService struct {
 	documentCache               documentCache
 	knowledgeSends              sync.Map // pending question key -> in-flight send on the serving instance
 	documentSubmissions         sync.Map // active request ID -> completion channel
+	goalPreparations            sync.Map // goalPreparationKey -> active initial preparation on the serving instance
 	storeReads                  storeReadCache
 	dispatch                    *taskDispatch
 	artifactProjectionRefreshes atomic.Int64

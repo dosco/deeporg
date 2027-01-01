@@ -39,6 +39,7 @@ type dir struct {
 }
 
 var dirTypes []dir = []dir{
+	{name: "outcome", desc: "Explain a count or integer sum with the caller's visible contributors. Use at most one inclusive bound.", locs: []string{LOC_QUERY}, args: []dirArg{{"at_least", "Minimum current total", "Int"}, {"at_most", "Maximum current total", "Int"}}},
 	{name: "budget", desc: "Limit document roots or apply an execution deadline.", locs: []string{LOC_QUERY, LOC_MUTATION}, args: []dirArg{{"max_roots", "Maximum roots in this document", "Int"}, {"timeout_ms", "Execution timeout in milliseconds", "Int"}}},
 	{name: "recover", desc: "Commit mutation roots with durable receipts and resume partially applied operations.", locs: []string{LOC_MUTATION}, args: []dirArg{{"key", "Application retry key", "String"}, {"coordinator", "Source for the recovery manifest", "String"}}},
 	{name: "contract", desc: "Describe the data policies for one currently visible row by id.", locs: []string{LOC_QUERY}},

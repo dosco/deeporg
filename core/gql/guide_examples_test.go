@@ -62,6 +62,14 @@ INSERT INTO orders VALUES (1,1,1,30,'new'),(2,1,2,40,'new'),(481,1,3,50,'new');`
 		"directive.not_related", "directive.cache_control", "directive.object", "directive.include", "directive.skip", "directive.permissions", "directive.contract", "directive.budget", "directive.explain"} {
 		t.Run(id, func(t *testing.T) { run(t, id) })
 	}
+	outcome, ok := core.LookupGuide("language:directive.outcome")
+	if !ok || len(outcome.Examples) != 3 {
+		t.Fatal("missing outcome examples")
+	}
+	for _, ex := range outcome.Examples {
+		res, err := engine.GraphQL(ctx, ex.Code, ex.Variables, nil)
+		reportOf(t, res, err)
+	}
 	for _, replay := range []bool{false, true} {
 		r := run(t, "directive.receipt")
 		if r.Extensions == nil || r.Extensions.Receipt == nil || r.Extensions.Receipt.Replay != replay {

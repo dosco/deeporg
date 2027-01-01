@@ -688,7 +688,10 @@ func (p *Parser) parseArgs(args []Arg) ([]Arg, error) {
 			return nil, fmt.Errorf("too many args (max %d)", maxArgs)
 		}
 
-		if p.peek(itemEOF, itemArgsClose) {
+		if p.peek(itemEOF) {
+			return nil, p.eofErr("argument list")
+		}
+		if p.peek(itemArgsClose) {
 			p.ignore()
 			break
 		}

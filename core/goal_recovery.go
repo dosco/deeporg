@@ -91,6 +91,9 @@ func (s *gstate) goalRunRequest(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if p := goalPolicyFrom(ctx); p != nil {
+		scope = goalDigest("goal-scope-v1", scope, p.digest)
+	}
 	return goalDigest("goal-request-v1", scope, s.role, s.r.namespace, s.r.query, s.r.vars), nil
 }
 
