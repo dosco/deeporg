@@ -549,9 +549,7 @@ func (s *graphjinService) watchScheduleEventInput(
 
 func (s *graphjinService) publishScheduledWatchEvent(ctx context.Context, def *watchRuntimeDefinition, input map[string]any, inserted bool) error {
 	if !inserted {
-		// An older replica may have written the event without moving the clock
-		// or advancing the delivery revision.
-		return s.bumpArtifactRevision(ctx, "watch_events")
+		return nil
 	}
 	eventID := stringMapValue(input, "id")
 	dataJSON, evidenceJSON := jsonMapString(input, "data_json"), jsonMapString(input, "evidence_json")
@@ -565,12 +563,6 @@ func (s *graphjinService) publishScheduledWatchEvent(ctx context.Context, def *w
 		}
 	}
 	if err := s.pruneWatchEvents(ctx, def); err != nil {
-		return err
-	}
-	// The watch_events revision is what wakes the delivery loop on every
-	// replica; delivery itself is the same claim-and-deliver path data events
-	// take.
-	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
 		return err
 	}
 	if notify {

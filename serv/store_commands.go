@@ -15,7 +15,10 @@ var (
 	adminVersionInsert = mustStoreRows(insertColumns(paramCols.Table, paramCols.Key, paramCols.Value).
 				IgnoreConflict(paramCols.Key))
 
-	revisionCols      = storecols.Revisions
+	revisionCols       = storecols.Revisions
+	revisionInitialize = mustStoreRows(gql.Rows(revisionCols).
+				Insert(gql.Set(revisionCols.Domain, gql.Param("v2")), gql.Set(revisionCols.Revision, 0),
+			gql.Set(revisionCols.UpdatedAt, gql.Param("v1"))).IgnoreConflict(revisionCols.Domain))
 	revisionIncrement = mustStoreRows(gql.Rows(revisionCols).
 				Where(gql.Match(revisionCols.Domain, "eq", gql.Param("v2"))).
 				Update(gql.Set(revisionCols.UpdatedAt, gql.Param("v1"))).

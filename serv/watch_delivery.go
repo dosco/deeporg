@@ -929,15 +929,14 @@ func (s *graphjinService) storeWatchEnrichment(ctx context.Context, eventID, del
 		"seen_at":         nullableSeenAt(seen, now),
 		"updated_at":      now,
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).
+	write := s.storeQuery("watch_events", "id").
 		Where(gql.Eq("id", eventID)).Require(gql.Eq("delivery_status", "enriching")).
-		Update(input)); err != nil {
+		Update(input)
+	owner, _ := artifactUserID(ctx)
+	if err := s.writeWithWatchEventRevision(ctx, workAccountID(ctx), owner, write); err != nil {
 		if errors.Is(err, core.ErrMatchCount) {
 			return nil
 		}
-		return err
-	}
-	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
 		return err
 	}
 	s.markWatchChanged("watch enrichment")

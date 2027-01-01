@@ -791,14 +791,46 @@ func TestWatchScheduleFailedInsertLeavesTickDue(t *testing.T) {
 	}
 }
 
-// Seed an event without its checkpoint for legacy recovery and delivery tests.
+func TestWatchScheduleRevisionFailureRollsBackEventAndTick(t *testing.T) {
+	db, replicas := newScheduleWatchReplicas(t, 1)
+	svc := replicas[0]
+	ctx := artifactUserCtx("user_1")
+	row := insertScheduleWatch(t, svc, ctx, "revision_outage", map[string]any{"cron": "0 * * * *"})
+	id := stringFromAny(row["id"])
+	due := time.Now().UTC().Truncate(time.Hour)
+	setWatchNextFire(t, db, id, due)
+	if _, err := db.Exec(`CREATE TRIGGER reject_watch_revision BEFORE UPDATE ON _graphjin_revisions
+		WHEN NEW.domain='watch_events' BEGIN SELECT RAISE(ABORT,'revision unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if sweep, err := svc.sweepWatchSchedules(ctx, due.Add(time.Second)); err == nil || sweep.Fired != 0 {
+		t.Fatalf("sweep with unavailable revision: %+v %v", sweep, err)
+	}
+	if got := storedWatchNextFire(t, db, id); got != formatWatchFireTime(due) {
+		t.Fatalf("failed revision advanced checkpoint: %s", got)
+	}
+	if ids := watchEventIDs(t, db); len(ids) != 0 {
+		t.Fatalf("failed revision left events: %v", ids)
+	}
+	if _, err := db.Exec(`DROP TRIGGER reject_watch_revision`); err != nil {
+		t.Fatal(err)
+	}
+	if sweep, err := svc.sweepWatchSchedules(ctx, due.Add(time.Minute)); err != nil || sweep.Fired != 1 {
+		t.Fatalf("retry due tick: %+v %v", sweep, err)
+	}
+	if revision := sqliteRevision(t, db, "watch_events"); revision != 1 {
+		t.Fatalf("delivery revision after retry = %d", revision)
+	}
+}
+
+// Seed an event and wake delivery without advancing the checkpoint.
 func (svc *graphjinService) insertWatchScheduleEvent(ctx context.Context, def *watchRuntimeDefinition,
 	proposal watchActionProposal, schedule watchSchedule, due, now time.Time, metric map[string]any, access *routineReportAccess) (bool, error) {
 	input, err := svc.watchScheduleEventInput(def, proposal, schedule, due, now, metric, access)
 	if err != nil {
 		return false, err
 	}
-	if err := svc.insertStoreRow(ctx, "watch_events", input); err != nil {
+	if err := svc.writeWithWatchEventRevision(ctx, def.AccountID, def.OwnerID, svc.storeQuery("watch_events", "id").Insert(input)); err != nil {
 		return false, err
 	}
 	return true, svc.publishScheduledWatchEvent(ctx, def, input, true)

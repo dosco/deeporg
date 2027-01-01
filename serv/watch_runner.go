@@ -622,9 +622,6 @@ func (s *graphjinService) sweepWatchAbsence(
 			OwnerID: def.OwnerID, AccountID: def.AccountID, WatchID: def.ID,
 		}, true)
 	}
-	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
-		return inserted, err
-	}
 	if err := s.bumpWorkRevision(ctx, "watches", def.AccountID, def.OwnerID); err != nil {
 		return inserted, err
 	}
@@ -1113,22 +1110,12 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 			"receipt_json": nil, "enrichment_json": nil, "seen": false, "account_id": def.AccountID, "owner_id": def.OwnerID,
 			"created_at": now, "updated_at": now,
 		}
-		insert := s.storeQuery("watch_events", "id").As("event").Insert(input)
-		if _, err := s.internalStoreRows(ctx, gql.ChangeSet(write, insert)); err != nil {
-			if errors.Is(err, core.ErrMatchCount) {
-				return "", false, nil
-			}
-			existing, loadErr := s.internalWatchEventStoreRow(ctx, eventID)
-			if loadErr != nil {
-				return "", false, loadErr
-			}
-			if existing == nil {
-				return "", false, err
-			}
-			inserted = false
+		claimed, created, err := s.commitWatchEvent(ctx, write, input)
+		if err != nil || !claimed {
+			return "", false, err
 		}
-	}
-	if !inserted {
+		inserted = created
+	} else {
 		if _, err := s.internalStoreRows(ctx, write); err != nil {
 			if errors.Is(err, core.ErrMatchCount) {
 				return "", false, nil
@@ -1148,11 +1135,6 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 	}
 	if err := s.pruneWatchEvents(ctx, def); err != nil {
 		return "", inserted, err
-	}
-	if inserted {
-		if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
-			return "", inserted, err
-		}
 	}
 	if inserted && notifyEvent {
 		s.notifyWatchEventsResourceScope(watchEventScope{OwnerID: def.OwnerID, AccountID: def.AccountID, WatchID: def.ID}, true)

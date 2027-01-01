@@ -166,8 +166,19 @@ func (step *changeSetStep) prepare(ctx context.Context, db *dbContext, tx *sql.T
 }
 
 func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
-	if rc := s.r.requestconfig; rc != nil && (rc.Tx != nil || len(rc.Vars) != 0) {
-		return ErrAtomicChangeSetUnavailable
+	var tx *sql.Tx
+	if rc := s.r.requestconfig; rc != nil {
+		if len(rc.Vars) != 0 {
+			return ErrAtomicChangeSetUnavailable
+		}
+		tx = rc.Tx
+		if tx != nil {
+			// A private store can add work to its managed transaction. The
+			// trusted caller owns source selection, isolation and rollback.
+			if _, managed := cacheTransactions.Load(tx); !managed || !s.trustedReservedRole {
+				return ErrAtomicChangeSetUnavailable
+			}
+		}
 	}
 	if s.gj.abacEnabled && !s.trustedReservedRole && !sourceAccessFixesRole(ctx) {
 		return fmt.Errorf("%w: requires a fixed request role", ErrAtomicChangeSetUnavailable)
@@ -176,7 +187,7 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 		return errReportRead
 	}
 	journal, observing := ctx.Value(operationJournalKey{}).(operationJournal)
-	if observing && (!journal.guardedMatch || journal.query != string(s.r.query) || journal.mutation == nil) {
+	if observing && (tx != nil || !journal.guardedMatch || journal.query != string(s.r.query) || journal.mutation == nil) {
 		return ErrAtomicChangeSetUnavailable
 	}
 	steps, db, err := s.planChangeSetRoots(ctx, true)
@@ -200,6 +211,7 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 			return nil, ErrAtomicChangeSetUnavailable
 		}
 		ctx = context.WithValue(WithoutDataCache(ctx), matchTransactionKey{}, tx)
+		ctx = withSourceAccessTransaction(ctx, pool, tx)
 		for _, step := range steps {
 			step.s.audit = s.audit
 			step.s.queryStarted = time.Now()
@@ -262,6 +274,10 @@ func (s *gstate) runAtomicChangeSet(ctx context.Context) (err error) {
 		}
 		s.data, s.dhash = data, sha256.Sum256(data)
 		return &Result{Data: data, Hash: s.dhash, mutationTargets: targets}, nil
+	}
+	if tx != nil {
+		_, err := execute(ctx, db.db, tx)
+		return err
 	}
 	if observing {
 		// The receipt claims its key in the same transaction as all roots.

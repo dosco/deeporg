@@ -112,14 +112,11 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 		}
 		return s.gj().GraphQL(ctx, query, json.RawMessage(vars), rc)
 	}
-	dbName, table, reason, failures := s.approvalDryRunTarget(ctx, query, vars, ns)
-	if reason != "" || len(failures) > 0 || dbName != stringMapValue(details, "database") || table != stringMapValue(details, "table") {
-		return nil, errTargetChanged
-	}
-	target, err := s.approvalTargets(ctx, dbName, table, query, vars, ns)
+	target, err := s.reviewedApprovalTargets(ctx, details, query, vars, ns)
 	if err != nil {
-		return nil, errTargetChanged
+		return nil, err
 	}
+	dbName := target.review.Source
 	db := s.dbs()[dbName]
 	kind, _ := s.dryRunDatabaseKind(dbName)
 	// Pin the connection through COMMIT cleanup. Never replay the data write.
@@ -160,4 +157,16 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 
 func approvalDigest(row map[string]any) string {
 	return stringMapValue(mapFromAny(parseJSONValue(stringMapValue(row, "summary_json"))), "target_digest")
+}
+
+func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, details map[string]any, query, vars, ns string) (*approvalTargets, error) {
+	dbName, table, reason, failures := s.approvalDryRunTarget(ctx, query, vars, ns)
+	if reason != "" || len(failures) > 0 || dbName != stringMapValue(details, "database") || table != stringMapValue(details, "table") {
+		return nil, errTargetChanged
+	}
+	target, err := s.approvalTargets(ctx, dbName, table, query, vars, ns)
+	if err != nil {
+		return nil, errTargetChanged
+	}
+	return target, nil
 }

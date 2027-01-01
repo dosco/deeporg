@@ -28,23 +28,24 @@ func approvalReceiptRequest(row map[string]any) (key, query string, vars json.Ra
 	return
 }
 
-// Enrol ordinary single-source inserts when the operator has provisioned
-// Core's receipt table. Reviewed updates and deletes own a different target
-// snapshot transaction. Managed writes and document forms have distinct
-// settlement contracts.
+// Enrol ordinary single-source writes when the operator has provisioned
+// Core's receipt table. Reviewed writes also require the stored row digest.
 func (s *graphjinService) canReceiptApproval(ctx context.Context, row map[string]any) bool {
 	id := stringMapValue(row, "id")
-	if isDocumentApproval(id) || isConfigApproval(row) || approvalDigest(row) != "" ||
+	if isDocumentApproval(id) || isConfigApproval(row) ||
 		strings.HasPrefix(id, connectorApprovalPrefix) {
 		return false
 	}
-	key, query, vars, rc := approvalReceiptRequest(row)
+	query, vars := stringMapValue(row, "query"), stringMapValue(row, "variables_json")
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
-	if len(actions) != 1 || actions[0] != gjagent.CapabilityActionDataInsert ||
-		len(gjagent.MutationRootFields(query)) != 1 {
+	if len(actions) != 1 || len(gjagent.MutationRootFields(query)) != 1 {
 		return false
 	}
-	database, table, reason, failures := s.approvalDryRunTarget(ctx, query, string(vars), stringMapValue(row, "namespace"))
+	reviewed := approvalDigest(row) != ""
+	if reviewed && !changesExistingRows(actions) || !reviewed && actions[0] != gjagent.CapabilityActionDataInsert {
+		return false
+	}
+	database, table, reason, failures := s.approvalDryRunTarget(ctx, query, vars, stringMapValue(row, "namespace"))
 	if reason != "" || len(failures) > 0 || strings.HasPrefix(table, "gj_") {
 		return false
 	}
@@ -53,7 +54,7 @@ func (s *graphjinService) canReceiptApproval(ctx context.Context, row map[string
 	default:
 		return false
 	}
-	_, err := s.gj().InspectMutationReceipt(ctx, key, query, vars, rc)
+	_, err := s.inspectApprovalReceipt(ctx, row)
 	return err == nil
 }
 
@@ -71,8 +72,12 @@ func (s *graphjinService) runReceiptedApproval(ctx, execCtx context.Context, row
 	}); err != nil {
 		return nil, err
 	}
-	key, query, vars, rc := approvalReceiptRequest(row)
-	result, receipt, err := s.gj().GraphQLWithReceipt(attempt, key, query, vars, rc)
+	result, receipt, err := s.applyReceiptedApproval(attempt, row)
+	if errors.Is(err, errTargetChanged) || errors.Is(err, core.ErrReviewedDataChanged) {
+		return s.transitionApproval(ctx, row, approvalChange{
+			from: approvalStatusApproved, status: approvalStatusFailed, message: errTargetChanged.Error(),
+		})
+	}
 	if err != nil || receipt.ID == "" {
 		return nil, errApprovalCommitUnconfirmed
 	}
@@ -82,9 +87,31 @@ func (s *graphjinService) runReceiptedApproval(ctx, execCtx context.Context, row
 	return s.settleApprovalReceipt(ctx, row, result)
 }
 
-func (s *graphjinService) checkApprovalCommit(ctx, execCtx context.Context, row map[string]any) (map[string]any, error) {
+func (s *graphjinService) applyReceiptedApproval(ctx context.Context, row map[string]any) (*core.Result, core.MutationReceipt, error) {
 	key, query, vars, rc := approvalReceiptRequest(row)
-	receipt, err := s.gj().InspectMutationReceipt(execCtx, key, query, vars, rc)
+	details := mapFromAny(parseJSONValue(stringMapValue(row, "summary_json")))
+	digest := stringMapValue(details, "target_digest")
+	if digest == "" {
+		return s.gj().GraphQLWithReceipt(ctx, key, query, vars, rc)
+	}
+	target, err := s.reviewedApprovalTargets(ctx, details, query, string(vars), stringMapValue(row, "namespace"))
+	if err != nil {
+		return nil, core.MutationReceipt{}, err
+	}
+	return s.gj().GraphQLWithReviewedReceipt(ctx, key, query, vars, rc, target.review, digest)
+}
+
+func (s *graphjinService) inspectApprovalReceipt(ctx context.Context, row map[string]any) (core.MutationReceipt, error) {
+	key, query, vars, rc := approvalReceiptRequest(row)
+	details := mapFromAny(parseJSONValue(stringMapValue(row, "summary_json")))
+	if digest := stringMapValue(details, "target_digest"); digest != "" {
+		return s.gj().InspectReviewedMutationReceipt(ctx, key, query, vars, rc, stringMapValue(details, "database"), digest)
+	}
+	return s.gj().InspectMutationReceipt(ctx, key, query, vars, rc)
+}
+
+func (s *graphjinService) checkApprovalCommit(ctx, execCtx context.Context, row map[string]any) (map[string]any, error) {
+	receipt, err := s.inspectApprovalReceipt(execCtx, row)
 	if err != nil || receipt.ID == "" {
 		return nil, errApprovalCommitUnconfirmed
 	}

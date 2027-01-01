@@ -202,19 +202,11 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 		"task_id": "", "approved_by": approvedBy, "approved_at": approvedAt,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	var rows []map[string]any
-	if existing == nil {
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
-	} else {
-		err = s.updatePublicationRevision(ctx, input, revision-1)
-		if errors.Is(err, errSkillChanged) {
-			return nil, errBotChanged
-		}
+	rows, err := s.writePublicationArtifact(ctx, existing, input, revision-1)
+	if errors.Is(err, errSkillChanged) {
+		return nil, errBotChanged
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 		return nil, err
 	}
 	s.markArtifactChanged("agent profile mutation")
