@@ -78,8 +78,8 @@ func mcpAddCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "add [client] [server-url]",
 		Short: "Add DeepORG to Claude Code or OpenAI Codex",
-		Long: `Add DeepORG to an MCP-capable AI client. Also install the GraphJin core,
-environment and evaluation skills for the selected client and scope.
+		Long: `Add DeepORG to an MCP-capable AI client. Also install the bundled deployment,
+GraphJin core, environment and evaluation skills for the selected client and scope.
 
 Defaults:
   client: codex
@@ -623,7 +623,11 @@ type evalSkillInstallResult struct {
 //go:embed tmpl/skills
 var tmpl embed.FS
 
-var installedSkills = []string{"graphjin-eval", "graphjin-env", "graphjin-core"}
+var installedSkills = []string{"graphjin-eval", "graphjin-env", "graphjin-core", "deeporg-deploy"}
+
+func bundledSkillPath(skill string) string {
+	return "tmpl/skills/" + skill + "/SKILL.md"
+}
 
 func installGraphJinEvalSkills(opts mcpInstallOptions) []evalSkillInstallResult {
 	var results []evalSkillInstallResult
@@ -634,7 +638,7 @@ func installGraphJinEvalSkills(opts mcpInstallOptions) []evalSkillInstallResult 
 }
 
 func installOneSkill(opts mcpInstallOptions, skill string) []evalSkillInstallResult {
-	embedded := "tmpl/skills/" + skill + "/SKILL.md"
+	embedded := bundledSkillPath(skill)
 	data, err := tmpl.ReadFile(embedded)
 	if err != nil {
 		return []evalSkillInstallResult{{Client: opts.Client, Path: "embedded:" + embedded, Err: err}}

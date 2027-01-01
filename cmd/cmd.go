@@ -66,6 +66,7 @@ func newRootCmd() *cobra.Command {
 
 	rootCmd.AddCommand(servCmd())
 	rootCmd.AddCommand(tickCmd())
+	rootCmd.AddCommand(skillsCmd())
 	rootCmd.AddCommand(mcpCmd())
 	rootCmd.AddCommand(cliCmd())
 	rootCmd.AddCommand(configCmd())

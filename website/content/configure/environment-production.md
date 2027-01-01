@@ -7,6 +7,11 @@ doc_kind: "reference"
 weight: 70
 ---
 
+The DeepORG binary bundles a deployment skill for coding agents. Run
+`deeporg skills show deeporg-deploy` before starting the server for guidance on
+local installs, Docker, Cloud Run, AWS, Cloudflare, Azure and Kubernetes.
+`deeporg mcp add` also installs the skill for the selected client.
+
 ## Choose a store
 
 DeepORG 4 needs an empty store for a new installation. Keep older installations separate. [Accounts](/start/accounts/) explains what to recreate.

@@ -586,9 +586,10 @@ func TestInstallGraphJinEvalSkillsIdempotent(t *testing.T) {
 	// Each installed skill must land for each client, and must actually be the
 	// skill it claims to be — a copy of the wrong file installs silently.
 	marker := map[string]string{
-		"graphjin-eval": "deeporg eval bench",
-		"graphjin-env":  "catalog_match",
-		"graphjin-core": "GraphQLWithReceipt",
+		"deeporg-deploy": "deeporg tick",
+		"graphjin-eval":  "deeporg eval bench",
+		"graphjin-env":   "catalog_match",
+		"graphjin-core":  "GraphQLWithReceipt",
 	}
 	for _, client := range []string{"claude", "codex"} {
 		for skill := range marker {
