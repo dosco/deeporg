@@ -211,8 +211,9 @@ func (s *graphjinService) restoreDocument(ctx context.Context, ns string, head d
 // process. Never queue model calls behind a document save. The database
 // revision and access version still arbitrate changes across replicas.
 type documentWriter struct {
-	token chan struct{}
-	users int
+	token   chan struct{}
+	users   int
+	changed bool
 }
 
 func (h *documentHub) beginEdit(ctx context.Context, key documentRoomKey) (func(), error) {
@@ -232,6 +233,9 @@ func (h *documentHub) beginEdit(ctx context.Context, key documentRoomKey) (func(
 		w.users--
 		if w.users == 0 {
 			delete(h.writers, key)
+			if w.changed {
+				notifyDocumentPeers(h.rooms[key], "")
+			}
 		}
 		h.mu.Unlock()
 	}

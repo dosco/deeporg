@@ -338,7 +338,7 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 	if err != nil {
 		return empty, err
 	}
-	s.documentRooms.changed(documentRoomKey{account, ns, c.ID})
+	s.documentRooms.audienceChanged(documentRoomKey{account, ns, c.ID})
 	return s.documentAudience(ctx, c.ID, a.owner, version)
 }
 
@@ -353,14 +353,22 @@ type documentReadGuardKey struct{}
 type documentReadGuard map[string]documentReadGrant
 
 type documentReadGrant struct {
-	grant string
-	owner context.Context
+	grant      string
+	owner      context.Context
+	ownerGrant workspaceGrant
+}
+
+func (g documentReadGrant) current(ctx context.Context, a documentAccess) bool {
+	if a.Role == docOwner {
+		return g.grant == "" && core.SourceAccessStillCurrent(ctx)
+	}
+	return g.owner != nil && g.grant == a.Grant && shareScopesCurrent(g.owner, ctx)
 }
 
 func (g *documentReadGuard) current(ctx context.Context, s *graphjinService, ns string) bool {
 	for id, grant := range *g {
 		a, _, err := s.documentAccessFor(ctx, ns, id)
-		if err != nil || a.Grant != grant.grant || !shareScopesCurrent(grant.owner, ctx) {
+		if err != nil || !grant.current(ctx, a) {
 			return false
 		}
 	}

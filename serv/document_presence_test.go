@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	gjagent "github.com/dosco/graphjin/agent/v4"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 type presenceRecorder struct {
@@ -31,6 +33,9 @@ func (w *presenceRecorder) next(t *testing.T, accept func(documentPresence) bool
 	for {
 		select {
 		case raw := <-w.frames:
+			if raw == ": ping\n\n" {
+				continue
+			}
 			if accept == nil && strings.Contains(raw, "event: access") {
 				return documentPresence{}
 			}
@@ -177,6 +182,166 @@ func TestDocumentRealtime(t *testing.T) {
 	cursor.Session = two
 	if _, err = s.documentCommand(editor, "", cursor); err == nil {
 		t.Fatal("prior session revived")
+	}
+}
+
+func openDocumentPresence(t *testing.T, s *graphjinService, reader context.Context, ref gjagent.DocumentRef) (*presenceRecorder, documentPresence) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(reader)
+	w := &presenceRecorder{httptest.NewRecorder(), make(chan string, 16)}
+	done := make(chan error, 1)
+	go func() {
+		done <- s.collaborateDocument(ctx, "", w, documentCommand{Action: "collaborate", DocumentRef: ref})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("stream leaked")
+		}
+	})
+	return w, w.next(t, func(p documentPresence) bool { return p.Head == ref.Revision })
+}
+
+func TestDocumentPresenceReconcilesIdleReplica(t *testing.T) {
+	f := newShareFixture(t)
+	owner := f.scoped(t, f.manager)
+	note := gjagent.DocumentBlock{Kind: "markdown", ID: "note", Text: "private"}
+	out, err := f.svc.documentCommand(owner, "", documentCommand{Action: "create", Patch: &gjagent.DocumentPatch{Title: "Brief", Put: []gjagent.DocumentBlock{note}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := out.(documentView).Document.DocumentRef
+	docShare(t, f, ref, docViewer, "")
+
+	// A separate hub shares the installation store but never receives the
+	// writer's local wakeups. Only the periodic check can see these changes.
+	replica := f.svc.stagedView()
+	reader := f.scoped(t, f.reader)
+	// Measure the existing domain operations so the limits don't depend on
+	// the number of queries used by a particular permission implementation.
+	guard := new(documentReadGuard)
+	probe, calls := core.WithDatabaseCallCounter(context.WithValue(reader, documentReadGuardKey{}, guard))
+	if _, err := replica.loadDocument(probe, "", ref); err != nil {
+		t.Fatal(err)
+	}
+	load := calls()
+	if !guard.current(probe, replica, "") {
+		t.Fatal("grant is not current")
+	}
+	check := calls() - load
+	ctx, streamCalls := core.WithDatabaseCallCounter(reader)
+	w, first := openDocumentPresence(t, replica, ctx, ref)
+	opening := streamCalls()
+	if opening > load+check {
+		t.Fatalf("opening cost %d database calls, want at most one load (%d) and one check (%d)", opening, load, check)
+	}
+	select {
+	case raw := <-w.frames:
+		if raw != ": ping\n\n" {
+			t.Fatalf("unexpected idle frame %q", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no idle heartbeat")
+	}
+	if idle := streamCalls() - opening; idle > check {
+		t.Fatalf("idle poll cost %d database calls, want at most one check (%d)", idle, check)
+	}
+	out, err = f.svc.documentCommand(owner, "", documentCommand{Action: "edit", DocumentRef: ref, Patch: &gjagent.DocumentPatch{Title: "New title"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = out.(documentView).Document.DocumentRef
+	w.next(t, func(p documentPresence) bool { return p.Session == first.Session && p.Head == ref.Revision })
+	// Even a replacement for the same reader at the same head must end
+	// the old session.
+	docShare(t, f, ref, docEditor, "")
+	w.next(t, nil)
+}
+
+func TestDocumentPresenceDisabledLogin(t *testing.T) {
+	f := newShareFixture(t)
+	s := f.svc
+	person, err := s.accounts.create(t.Context(), "casey@example.test", inviteTestPassword, accountRoleUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := s.workspaceDirectory
+	p, err := d.register(t.Context(), s.localPrincipal(person))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.setMember(t.Context(), f.owner.ID, p.id, "member", 0); err != nil {
+		t.Fatal(err)
+	}
+	members, err := d.memberships(t.Context(), p)
+	if err != nil || len(members) != 1 {
+		t.Fatal("local membership", err)
+	}
+	local := context.WithValue(t.Context(), localAccountKey{}, person.ID)
+	local = context.WithValue(local, localAccountInstanceKey{}, person.InstanceID)
+	local = s.workspaceContext(local, p, members[0])
+	external := f.scoped(t, f.reader)
+	// The local user owns one document and reads another. Disabling only
+	// their login leaves both memberships and document grants in place.
+	open := func(owner, reader context.Context) *presenceRecorder {
+		t.Helper()
+		note := gjagent.DocumentBlock{Kind: "markdown", ID: "note", Text: "private"}
+		out, err := s.documentCommand(owner, "", documentCommand{Action: "create", Patch: &gjagent.DocumentPatch{Title: "Brief", Put: []gjagent.DocumentBlock{note}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := out.(documentView).Document.DocumentRef
+		id, _ := artifactUserID(reader)
+		if _, err := s.manageDocumentShares(owner, "", documentCommand{Action: "share", DocumentRef: ref, Sharing: &documentShareChange{Recipient: id, Mode: docViewer}}); err != nil {
+			t.Fatal(err)
+		}
+		w, _ := openDocumentPresence(t, s, reader, ref)
+		return w
+	}
+	owned, shared := open(local, external), open(external, local)
+	disabled := *person
+	disabled.Disabled = true
+	if err := s.accounts.store.upsert(t.Context(), accountKind, person.ID, &disabled, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	owned.next(t, nil)
+	shared.next(t, nil)
+}
+
+func TestDocumentPresenceCoalescesEditsOnly(t *testing.T) {
+	var h documentHub
+	key := documentRoomKey{"account", "", "doc"}
+	p := &documentPeer{member: "reader", wake: make(chan struct{}, 1)}
+	token, err := h.join(key, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.leave(key, token)
+	release, err := h.beginEdit(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.changed(key)
+	h.changed(key)
+	if len(p.wake) != 0 {
+		t.Fatal("woke readers during queued edits")
+	}
+	h.audienceChanged(key)
+	select {
+	case <-p.wake:
+	default:
+		t.Fatal("delayed access change")
+	}
+	release()
+	select {
+	case <-p.wake:
+	default:
+		t.Fatal("missed final revision")
 	}
 }
 

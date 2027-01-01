@@ -232,8 +232,9 @@ func (s *graphjinService) loadDocument(ctx context.Context, ns string, ref gjage
 	// the owner. Business queries always run as the actual reader. Only
 	// the authorized subset leaves this function.
 	owner := ctx
+	var ownerGrant workspaceGrant
 	if a.Role != docOwner {
-		owner = s.ownerContext(ctx, a.owner, accountRoleUser, workAccountID(ctx))
+		owner, ownerGrant = s.runOwnerContextWithGrant(ctx, a.owner, accountRoleUser, workAccountID(ctx), "")
 		if !shareScopesCurrent(owner, ctx) || !s.documentAllowed(owner, systemActionUpdate) || s.documentScope(owner, ns) != a.scope {
 			return empty, errDocumentAccess
 		}
@@ -265,7 +266,7 @@ func (s *graphjinService) loadDocument(ctx context.Context, ns string, ref gjage
 			if old, ok := (*guard)[ref.ID]; ok && old.grant != a.Grant {
 				return empty, errDocumentAccess
 			}
-			(*guard)[ref.ID] = documentReadGrant{a.Grant, owner}
+			(*guard)[ref.ID] = documentReadGrant{grant: a.Grant, owner: owner, ownerGrant: ownerGrant}
 		}
 		if a.Role == docReport {
 			v.Origin = nil

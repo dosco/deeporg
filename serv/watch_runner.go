@@ -948,6 +948,13 @@ func (s *graphjinService) ownerContext(parent context.Context, ownerID, ownerRol
 // A service identity replaces the data user, never the membership that owns
 // this work. Its configured user ID can itself look like a membership ID.
 func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRole, accountID, serviceID string) context.Context {
+	owner, _ := s.runOwnerContextWithGrant(ctx, ownerID, ownerRole, accountID, serviceID)
+	return owner
+}
+
+// Long-lived readers can recheck a local login against the original grant
+// without resolving the directory entry twice or rebuilding the owner scope.
+func (s *graphjinService) runOwnerContextWithGrant(ctx context.Context, ownerID, ownerRole, accountID, serviceID string) (context.Context, workspaceGrant) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -978,7 +985,7 @@ func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRol
 			// the data source accepts numeric IDs.
 			denied, cancel := context.WithCancel(context.Background())
 			cancel()
-			return context.WithValue(denied, core.IdentityVarsKey, map[string]any{})
+			return context.WithValue(denied, core.IdentityVarsKey, map[string]any{}), workspaceGrant{}
 		}
 		user = fmt.Sprint(grant.principal.id)
 	}
@@ -1009,7 +1016,7 @@ func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRol
 		vars["account_ref"] = safeArtifactIdentity(accountID, false)
 	}
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, vars)
-	return s.scopeWorkspacePolicy(ctx, grant.member, serviceID != "")
+	return s.scopeWorkspacePolicy(ctx, grant.member, serviceID != ""), grant
 }
 
 func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRuntimeDefinition, res *core.Result) (string, bool, error) {

@@ -117,9 +117,14 @@ func TestCollaborationScale(t *testing.T) {
 		return stream{w, initial.Session, stop}
 	}
 	streams := make([]stream, len(people))
+	joining := time.Now()
+	var slowest time.Duration
 	for i := range streams {
+		before := time.Now()
 		streams[i] = open(i)
+		slowest = max(slowest, time.Since(before))
 	}
+	t.Logf("opened %d streams in %v, slowest first frame %v", len(streams), time.Since(joining), slowest)
 	// Remove an active editor, rejoin the conversation with a fresh
 	// membership generation, and try to use the old document session.
 	first, err := s.sendConversation(owner, room.ID, conversationSend{ClientID: "before", Audience: room.Version, Content: "Before removal"})

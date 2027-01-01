@@ -144,11 +144,26 @@ func (h *documentHub) activity(key documentRoomKey, stage string) func() {
 		notifyDocumentPeers(h.rooms[key], "")
 	}
 }
+
+// Announce the latest revision once a local batch of competing saves drains.
+// The two-second reconciliation still sees commits during a long batch.
 func (h *documentHub) changed(key documentRoomKey) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if w := h.writers[key]; w != nil {
+		w.changed = true
+		return
+	}
+	notifyDocumentPeers(h.rooms[key], "")
+}
+
+// Never queue access changes behind edits.
+func (h *documentHub) audienceChanged(key documentRoomKey) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	notifyDocumentPeers(h.rooms[key], "")
 }
+
 func (h *documentHub) leave(key documentRoomKey, token string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -214,6 +229,23 @@ func (h *documentHub) update(ctx context.Context, key documentRoomKey, c documen
 	return nil
 }
 
+// Disabling a local login can leave both the membership and document grant
+// intact. Check the signed-in session and the owner's original login instance
+// even when the only outgoing bytes are a heartbeat.
+func (s *graphjinService) documentPresenceCurrent(ctx context.Context, g documentReadGrant, a documentAccess) bool {
+	if isLocalAccountContext(ctx) {
+		if _, ok, err := s.workspacePrincipal(ctx); err != nil || !ok {
+			return false
+		}
+	}
+	if g.ownerGrant.principal.localID != "" {
+		if login, err := s.grantLogin(ctx, g.ownerGrant); err != nil || login == nil {
+			return false
+		}
+	}
+	return g.current(ctx, a)
+}
+
 // Send only current-revision positions and a revision invalidation. Clients
 // fetch content through the normal authorized read. Coalesce bursts and
 // periodically check for commits or revocations handled by another process.
@@ -224,26 +256,28 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 		return errDocumentAccess
 	}
 	ref := gjagent.DocumentRef{ID: c.ID}
-	first, err := s.loadDocument(ctx, ns, ref)
-	if err != nil || first.Access.Role == docReport || c.Revision < first.Access.From || c.Revision > first.Head {
+	rt := s.runtime()
+	guard := new(documentReadGuard)
+	ctx = context.WithValue(ctx, documentReadGuardKey{}, guard)
+	v, err := s.loadDocument(ctx, ns, ref)
+	if err != nil || v.Access.Role == docReport || c.Revision < v.Access.From || c.Revision > v.Head {
 		return errDocumentAccess
 	}
 	key := documentRoomKey{workAccountID(ctx), ns, c.ID}
 	member, _ := artifactUserID(ctx)
-	peer := &documentPeer{member: member, policy: workspaceScope(ctx).version, grant: first.Access.Grant, wake: make(chan struct{}, 1)}
+	peer := &documentPeer{member: member, policy: workspaceScope(ctx).version, grant: v.Access.Grant, wake: make(chan struct{}, 1)}
 	token, err := s.documentRooms.join(key, peer)
 	if err != nil {
 		return err
 	}
 	defer s.documentRooms.leave(key, token)
-	rt := s.runtime()
 	expiry := consoleSessionExpiry(auth.UserClaims(ctx), time.Now())
 	// A cursor wake can occur many times a second. Follow the newest
 	// capture once per owner stream, with reconciliation for other replicas.
 	const reconcile = 2 * time.Second
 	var captures <-chan core.QueryChangeBatch
 	var latest string
-	if first.Access.Role == docOwner {
+	if v.Access.Role == docOwner {
 		live, cancel := context.WithCancel(ctx)
 		defer cancel()
 		captures, err = s.storeQuery("document_captures", "id").As("captures").
@@ -265,39 +299,55 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 		}
 	}
 	startSSE(w)
-	poll := time.NewTicker(reconcile)
-	defer poll.Stop()
+	var head int64
+	var version string
+	var cursors bool
 	for {
-		v, err := s.loadDocument(ctx, ns, ref)
-		now := time.Now()
-		if err != nil || v.Access.Grant != peer.grant || v.Access.Role == docReport || s.runtime() != rt || !now.Before(expiry) {
+		if err != nil || v.Head != 0 && (v.Access.Grant != peer.grant || v.Access.Role == docReport) {
 			writeSSE(w, flusher, 0, "access", nil)
 			return nil
 		}
-		frame := s.documentRooms.snapshot(key, token, v, now)
-		if v.Access.Role == docOwner {
-			frame.Latest = latest
-		}
-		body, err := json.Marshal(frame)
-		// Pin both the membership grant and the audience, so a cursor cannot
-		// outlive removal while the response is being encoded.
-		a, head, check := s.documentAccessFor(ctx, ns, c.ID)
-		if err != nil || check != nil || a.Grant != peer.grant || !core.SourceAccessStillCurrent(ctx) {
-			writeSSE(w, flusher, 0, "access", nil)
-			return nil
-		}
-		if a.version == v.Access.version && head == v.Head {
-			// Bound a blocked client so it cannot occupy a room indefinitely.
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if _, err = fmt.Fprintf(w, "event: presence\ndata: %s\n\n", body); err != nil {
-				return nil
+		// Use the joining read for the first frame. Between frames retain
+		// only the revision and audience, never the projected document.
+		var body []byte
+		if v.Head != 0 {
+			frame := s.documentRooms.snapshot(key, token, v, time.Now())
+			if v.Access.Role == docOwner {
+				frame.Latest = latest
 			}
-			flusher.Flush()
+			head, version, cursors = v.Head, v.Access.version, len(frame.Cursors) > 0
+			body, err = json.Marshal(frame)
+			v = documentView{}
 		}
+		// Recheck access even on idle polls and after encoding a frame.
+		a, current, check := s.documentAccessFor(ctx, ns, c.ID)
+		if err != nil || check != nil || a.Grant != peer.grant || !s.documentPresenceCurrent(ctx, (*guard)[c.ID], a) ||
+			s.runtime() != rt || !time.Now().Before(expiry) {
+			writeSSE(w, flusher, 0, "access", nil)
+			return nil
+		}
+		if a.version != version || current != head {
+			v, err = s.loadDocument(ctx, ns, ref)
+			continue
+		}
+		// Bound a blocked client so it cannot occupy a room indefinitely.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if body == nil {
+			_, err = w.Write([]byte(": ping\n\n"))
+		} else {
+			_, err = fmt.Fprintf(w, "event: presence\ndata: %s\n\n", body)
+		}
+		if err != nil {
+			return nil
+		}
+		flusher.Flush()
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-poll.C:
+		case <-time.After(reconcile):
+			if !cursors {
+				continue
+			}
 		case batch, open := <-captures:
 			if !open || batch.Err != nil {
 				writeSSE(w, flusher, 0, "access", nil)
@@ -312,7 +362,13 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 				return nil
 			case <-time.After(35 * time.Millisecond):
 			}
+			// The next read covers all changes in the coalescing window.
+			select {
+			case <-peer.wake:
+			default:
+			}
 		}
+		v, err = s.loadDocument(ctx, ns, ref)
 	}
 }
 
