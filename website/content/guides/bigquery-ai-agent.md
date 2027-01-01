@@ -58,8 +58,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-deeporg mcp add claude
-deeporg mcp add codex
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
 ```
 
 Your client's model plans the queries; BigQuery runs them; DeepORG checks each one against your rules first.

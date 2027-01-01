@@ -8,21 +8,19 @@ import (
 func cliCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "cli",
-		Short: "HTTP client commands against a running DeepORG server",
-		Long: `Send commands to a running DeepORG server. MCP connects to the lead agent. Data commands use the account API.
-
-Configuration is read from ~/.config/graphjin/client.json — run
-` + "`deeporg cli setup <server-url>`" + ` once to point this CLI at a server and
-sign in. After that, every subcommand below uses the saved server + token.
+		Short: "Run scripts against a signed-in DeepORG account",
+		Long: `Sign in with deeporg cli setup <server-url>. The CLI uses the saved
+server and account token. Data commands use the account API.
+ask_graphjin_agent uses the server's HTTP MCP endpoint.
 
 Examples:
   deeporg cli setup http://localhost:8080
-  deeporg cli query list
-  deeporg cli fragment list
-  deeporg cli workflow list
+  deeporg cli setup show
+  deeporg cli query run weekly_orders
   deeporg cli schema tables
-  deeporg cli health
-  deeporg cli config show`,
+  deeporg cli artifacts export ./artifacts`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 
 	// Shared client flags: --header, --timeout, --format. There is intentionally
@@ -31,23 +29,15 @@ Examples:
 
 	c.AddCommand(setupCmd())
 	c.AddCommand(mcpQueryCmd())
-	c.AddCommand(mcpFragmentCmd())
-	c.AddCommand(mcpWorkflowCmd())
 	c.AddCommand(mcpArtifactsCmd())
 	c.AddCommand(mcpSchemaCmd())
-	c.AddCommand(mcpExplainCmd())
-	c.AddCommand(mcpAuditCmd())
-	c.AddCommand(mcpHealthCmd())
 
-	// Tool-name parity: every MCP tool is a top-level subcommand.
+	// Preserve the script-facing command names for the lead and account API.
 	for _, cmd := range mcpParityToolCmds() {
 		c.AddCommand(cmd)
 	}
 	for _, name := range serv.CLIDataCommands() {
 		c.AddCommand(mcpExactToolCmd(name))
-	}
-	for _, cmd := range mcpParityResourceCmds() {
-		c.AddCommand(cmd)
 	}
 	c.AddCommand(mcpResourcesCmd())
 

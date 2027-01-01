@@ -15,7 +15,7 @@ import (
 func mcpQueryCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "query",
-		Short: "Inspect and execute saved GraphQL queries on a running DeepORG server",
+		Short: "Execute and subscribe to GraphQL queries on a running DeepORG server",
 		Long: `Use the account API for saved queries and direct GraphQL execution.
 
 Uses the server saved in ~/.config/graphjin/client.json (set with
@@ -24,50 +24,12 @@ Uses the server saved in ~/.config/graphjin/client.json (set with
 Output is JSON on stdout so that results compose with | jq, | grep, > file.
 Use --format=table for a human-readable flat-list view where applicable.`,
 	}
-	c.AddCommand(mcpQueryListCmd())
-	c.AddCommand(mcpQuerySearchCmd())
-	c.AddCommand(mcpQueryGetCmd())
+	c.Args = cobra.NoArgs
+	c.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 	c.AddCommand(mcpQueryRunCmd())
 	c.AddCommand(mcpQueryExecCmd())
 	c.AddCommand(mcpQuerySubscribeCmd())
 	return c
-}
-
-func mcpQueryListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List all saved queries",
-		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			runToolCmd(cmd, "list_saved_queries", nil)
-		},
-	}
-}
-
-func mcpQuerySearchCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "search <term>",
-		Short: "Fuzzy-search saved queries by name or tags",
-		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			runToolCmd(cmd, "search_saved_queries", map[string]any{
-				"query": args[0],
-			})
-		},
-	}
-}
-
-func mcpQueryGetCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "get <name>",
-		Short: "Show a saved query's source and metadata",
-		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			runToolCmd(cmd, "get_saved_query", map[string]any{
-				"name": args[0],
-			})
-		},
-	}
 }
 
 var (

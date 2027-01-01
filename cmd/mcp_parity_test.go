@@ -7,14 +7,7 @@ import (
 	"github.com/dosco/graphjin/serv/v4"
 )
 
-// TestMCPCLIParity enforces the hard rule: every MCP tool the server may
-// expose must have a corresponding CLI subcommand with the exact same
-// name. The CLI is the only path users have without an MCP-aware client,
-// so drift here silently strands a capability for those users.
-//
-// If this test fails after adding/removing/renaming an MCP tool, the
-// fix is in cmd/mcp_tools.go::mcpParityToolCmds (which builds from
-// serv.MCPAllToolNames) — not by editing the test.
+// Keep the exact script command for public MCP tools such as ask_graphjin_agent.
 func TestMCPCLIParity(t *testing.T) {
 	serverTools := append([]string(nil), serv.MCPAllToolNames()...)
 	cliTools := append([]string(nil), mcpExactToolNames()...)
@@ -53,27 +46,5 @@ func TestMCPCLIParity(t *testing.T) {
 	if t.Failed() {
 		t.Logf("server (%d): %v", len(serverTools), serverTools)
 		t.Logf("cli    (%d): %v", len(cliTools), cliTools)
-	}
-}
-
-// TestMCPCLIResourceParity enforces the same rule for first-class MCP
-// resource shortcuts (catalog_overview, catalog_entrypoints, etc.).
-// Surfaced via mcpParityResourceCmds in cmd_cli.go.
-func TestMCPCLIResourceParity(t *testing.T) {
-	serverResources := serv.MCPCLIResources()
-	cliResourceCmds := mcpParityResourceCmds()
-
-	if len(cliResourceCmds) != len(serverResources) {
-		t.Fatalf("resource parity drift: %d server-side, %d cli-side", len(serverResources), len(cliResourceCmds))
-	}
-
-	cliNames := make(map[string]bool, len(cliResourceCmds))
-	for _, c := range cliResourceCmds {
-		cliNames[c.Use] = true
-	}
-	for _, r := range serverResources {
-		if !cliNames[r.Command] {
-			t.Errorf("MCP resource %q (%s) has no CLI command", r.Command, r.URI)
-		}
 	}
 }

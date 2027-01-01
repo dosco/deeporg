@@ -76,8 +76,8 @@ From then on the join is on the map, the agent can follow it, and the engine com
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-deeporg mcp add claude
-deeporg mcp add codex
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
 ```
 
 Sign in to the running server. Your client uses the same access rules as your account in the console.

@@ -20,12 +20,6 @@ workflows:
     write: false
 ```
 
-Run a workflow by name on a running server:
-
-```bash
-deeporg cli workflow run nightly-report --vars-file report-vars.json
-```
-
 Workflows can call DeepORG tools and GraphQL when allowed by configuration. They respect declared variables, timeouts, context cancellation, and workflow execution policy.
 
 Workflows live in the managed database. The server resolves each name for the verified user in the active account.

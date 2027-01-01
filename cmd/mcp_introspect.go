@@ -2,18 +2,16 @@ package main
 
 import "github.com/spf13/cobra"
 
-// mcpSchemaCmd wires `deeporg cli schema ...` — schema introspection tools.
-// The cobra command is named `schema`; the *file* is mcp_introspect.go to
-// avoid visual collision with cmd_schema.go (DB DDL under `db`).
+// mcpSchemaCmd exposes account-scoped catalog lookups.
 func mcpSchemaCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "schema",
-		Short: "Explore schema, relationships, and join paths on a running DeepORG server",
+		Short: "List tables and look up their catalog details",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	c.AddCommand(mcpSchemaTablesCmd())
 	c.AddCommand(mcpSchemaDescribeCmd())
-	c.AddCommand(mcpSchemaExploreCmd())
-	c.AddCommand(mcpSchemaPathCmd())
 	return c
 }
 
@@ -51,50 +49,5 @@ func mcpSchemaDescribeCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&mcpSchemaDescribeDatabase, "database", "", "Database name when the table is ambiguous across DBs")
-	return c
-}
-
-var (
-	mcpSchemaExploreDatabase string
-	mcpSchemaExploreDepth    int
-)
-
-func mcpSchemaExploreCmd() *cobra.Command {
-	c := &cobra.Command{
-		Use:   "explore <table>",
-		Short: "Walk the relationship graph around a table",
-		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			args0 := map[string]any{
-				"table":    args[0],
-				"database": mcpSchemaExploreDatabase,
-			}
-			if mcpSchemaExploreDepth > 0 {
-				args0["depth"] = mcpSchemaExploreDepth
-			}
-			runToolCmd(cmd, "explore_relationships", args0)
-		},
-	}
-	c.Flags().StringVar(&mcpSchemaExploreDatabase, "database", "", "Database name when the table is ambiguous across DBs")
-	c.Flags().IntVar(&mcpSchemaExploreDepth, "depth", 0, "Relationship depth to walk (1-3; server default when 0)")
-	return c
-}
-
-var mcpSchemaPathDatabase string
-
-func mcpSchemaPathCmd() *cobra.Command {
-	c := &cobra.Command{
-		Use:   "path <from> <to>",
-		Short: "Find the shortest join path between two tables",
-		Args:  cobra.ExactArgs(2),
-		Run: func(cmd *cobra.Command, args []string) {
-			runToolCmd(cmd, "find_path", map[string]any{
-				"from_table": args[0],
-				"to_table":   args[1],
-				"database":   mcpSchemaPathDatabase,
-			})
-		},
-	}
-	c.Flags().StringVar(&mcpSchemaPathDatabase, "database", "", "Database name when tables are ambiguous across DBs")
 	return c
 }

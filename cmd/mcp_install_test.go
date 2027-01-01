@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -443,9 +446,7 @@ func TestPrintPostInstallGuide(t *testing.T) {
 	}
 }
 
-// `deeporg mcp add claude <url>` is the command the server prints when it
-// starts. The client named there was read and then thrown away, so the
-// command set up Codex, or asked which client was meant.
+// The legacy installer accepts the client and server as positional arguments.
 func TestSplitMCPAddArgs(t *testing.T) {
 	for _, tc := range []struct {
 		args           []string
@@ -486,5 +487,72 @@ func TestPostInstallGuideSaysHowToSignIn(t *testing.T) {
 	printPostInstallGuide(&out, mcpInstallOptions{Client: "claude", Server: "http://127.0.0.1:8080/api/v1/mcp"}, codexInstallPlan{})
 	if strings.Contains(out.String(), "Authenticate") {
 		t.Errorf("a server with no sign-in was given sign-in steps:\n%s", out.String())
+	}
+}
+
+func TestDeprecatedMCPAddKeepsConnectionSetupWithoutInstallingSkills(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, client := range []string{".claude", ".codex"} {
+		skillPath := filepath.Join(dir, client, "skills", "graphjin-core", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(skillPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(skillPath, []byte("local guidance\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/v1/mcp" {
+			t.Errorf("unexpected MCP probe path %s", req.URL.Path)
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer resource_metadata=\"https://example.test/oauth-metadata\"")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLookPath, previousCommandContext := lookPathFn, commandContextFn
+	t.Cleanup(func() { lookPathFn, commandContextFn = previousLookPath, previousCommandContext })
+	lookPathFn = func(string) (string, error) { return executable, nil }
+	var invocations [][]string
+	commandContextFn = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		invocations = append(invocations, append([]string{name}, args...))
+		return exec.CommandContext(ctx, executable, "-test.list=^$")
+	}
+
+	cmd := newRootCmd()
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetArgs([]string{"mcp", "add", "all", server.URL, "--yes"})
+	if err := cmd.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "deprecated") {
+		t.Fatalf("legacy installer emitted no deprecation warning: %q", output.String())
+	}
+	url := server.URL + "/api/v1/mcp"
+	wantClaude := []string{"claude", "mcp", "add", "--transport", "http", "--scope", "project", "deeporg", url}
+	if !slices.ContainsFunc(invocations, func(args []string) bool { return slices.Equal(args, wantClaude) }) {
+		t.Fatalf("missing native Claude configuration: %v", invocations)
+	}
+	codex, err := os.ReadFile(filepath.Join(dir, ".codex", "config.toml"))
+	if err != nil || !bytes.Contains(codex, []byte(url)) {
+		t.Fatalf("Codex connection was not configured: %s, %v", codex, err)
+	}
+	for _, client := range []string{".claude", ".codex"} {
+		skillsDir := filepath.Join(dir, client, "skills")
+		entries, err := os.ReadDir(skillsDir)
+		if err != nil || len(entries) != 1 || entries[0].Name() != "graphjin-core" {
+			t.Fatalf("%s skills changed: %v, %v", client, entries, err)
+		}
+		data, err := os.ReadFile(filepath.Join(skillsDir, "graphjin-core", "SKILL.md"))
+		if err != nil || string(data) != "local guidance\n" {
+			t.Fatalf("%s local skill changed: %q, %v", client, data, err)
+		}
 	}
 }

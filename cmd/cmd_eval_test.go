@@ -565,69 +565,6 @@ func TestEvalResumeFlagConflict(t *testing.T) {
 	}
 }
 
-func TestInstallGraphJinEvalSkillsIdempotent(t *testing.T) {
-	original, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(original) //nolint:errcheck
-
-	opts := mcpInstallOptions{Client: "all", Scope: "project"}
-	first := installGraphJinEvalSkills(opts)
-	second := installGraphJinEvalSkills(opts)
-	want := len(installedSkills) * 2 // two clients
-	if len(first) != want || len(second) != want {
-		t.Fatalf("results first=%+v second=%+v", first, second)
-	}
-	// Each installed skill must land for each client, and must actually be the
-	// skill it claims to be — a copy of the wrong file installs silently.
-	marker := map[string]string{
-		"deeporg-deploy": "deeporg tick",
-		"graphjin-eval":  "deeporg eval bench",
-		"graphjin-env":   "catalog_match",
-		"graphjin-core":  "GraphQLWithReceipt",
-	}
-	for _, client := range []string{"claude", "codex"} {
-		for skill := range marker {
-			path := filepath.Join(dir, "."+client, "skills", skill, "SKILL.md")
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(data), marker[skill]) {
-				t.Fatalf("installed %s/%s skill is not the one it claims to be", client, skill)
-			}
-			info, _ := os.Stat(path)
-			if info.Mode().Perm() != 0o600 {
-				t.Fatalf("%s skill mode = %o, want 600", skill, info.Mode().Perm())
-			}
-		}
-	}
-	// The two evaluation skills must know the other exists, or a coding agent that
-	// loads one is steered away from half the surface.
-	for _, pair := range [][2]string{{"graphjin-eval", "graphjin-env"}, {"graphjin-env", "graphjin-eval"}} {
-		data, err := os.ReadFile(filepath.Join(dir, ".claude", "skills", pair[0], "SKILL.md"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), pair[1]) {
-			t.Fatalf("the %s skill never mentions %s", pair[0], pair[1])
-		}
-	}
-}
-
-func TestEvalSkillUnsupportedFallbackMessage(t *testing.T) {
-	var output bytes.Buffer
-	printEvalSkillInstallResults(&output, []evalSkillInstallResult{{Client: "future", Path: "embedded:skill", Err: errors.New("unsupported")}})
-	if !strings.Contains(output.String(), "MCP install succeeded") || !strings.Contains(output.String(), "embedded:skill") {
-		t.Fatalf("unexpected fallback: %s", output.String())
-	}
-}
-
 func TestEvalSuiteStatusWithBaseline(t *testing.T) {
 	original := cpath
 	cpath = t.TempDir()

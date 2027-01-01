@@ -17,8 +17,8 @@ deeporg serve --demo
 In another terminal, run the command for your client. The demo listens on port 8083.
 
 ```bash
-deeporg mcp add claude http://localhost:8083
-deeporg mcp add codex http://localhost:8083
+claude mcp add --transport http --scope user deeporg http://localhost:8083/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8083/api/v1/mcp
 ```
 
 Choose a model for DeepORG in Setup. Your client can then ask the lead agent questions such as “Which customers need a follow-up this week?” See the other [demo companies](/start/demos/) and the [catalog benchmarks](/benchmarks/deeporg/).
@@ -26,11 +26,11 @@ Choose a model for DeepORG in Setup. Your client can then ask the lead agent que
 ## Connect to a running server
 
 ```bash
-deeporg mcp add codex
-deeporg mcp add claude
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
 ```
 
-The default server is `http://localhost:8080`. The command checks `/api/v1/mcp` on the running server, then adds the connection to the current project. Use `--global` to make it available outside the project.
+Use the address from **Connect** in the console if the server listens elsewhere. DeepORG's legacy `mcp add` command is deprecated and remains available to existing scripts.
 
 For hosted DeepORG:
 

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -76,10 +75,10 @@ func mcpAddCmd() *cobra.Command {
 	var yes bool
 
 	c := &cobra.Command{
-		Use:   "add [client] [server-url]",
-		Short: "Add DeepORG to Claude Code or OpenAI Codex",
-		Long: `Add DeepORG to an MCP-capable AI client. Also install the bundled deployment,
-GraphJin core, environment and evaluation skills for the selected client and scope.
+		Use:        "add [client] [server-url]",
+		Short:      "Configure an HTTP MCP client using the legacy installer",
+		Deprecated: "use Connect in the DeepORG console or your client's HTTP MCP setup",
+		Long: `Configure Claude Code or Codex to reach a running DeepORG server over HTTP.
 
 Defaults:
   client: codex
@@ -172,7 +171,6 @@ the MCP client handles sign-in.`,
 			}
 
 			printPostInstallGuide(cmd.OutOrStdout(), opts, codexPlan)
-			printEvalSkillInstallResults(cmd.OutOrStdout(), installGraphJinEvalSkills(opts))
 		},
 	}
 
@@ -604,103 +602,6 @@ func printPostInstallGuide(w io.Writer, opts mcpInstallOptions, codexPlan codexI
 		}
 	}
 
-	fmt.Fprintln(w)
-}
-
-type evalSkillInstallResult struct {
-	Client    string
-	Path      string
-	Installed bool
-	Err       error
-}
-
-// installedSkills are the skills `deeporg mcp add` writes onto a machine.
-//
-// Names are stable on purpose: writeEvalSkill writes by path and never prunes,
-// so renaming one would strand the old copy on every machine that has ever run
-// this command, still teaching whatever it said at the time.
-//
-//go:embed tmpl/skills
-var tmpl embed.FS
-
-var installedSkills = []string{"graphjin-eval", "graphjin-env", "graphjin-core", "deeporg-deploy"}
-
-func bundledSkillPath(skill string) string {
-	return "tmpl/skills/" + skill + "/SKILL.md"
-}
-
-func installGraphJinEvalSkills(opts mcpInstallOptions) []evalSkillInstallResult {
-	var results []evalSkillInstallResult
-	for _, skill := range installedSkills {
-		results = append(results, installOneSkill(opts, skill)...)
-	}
-	return results
-}
-
-func installOneSkill(opts mcpInstallOptions, skill string) []evalSkillInstallResult {
-	embedded := bundledSkillPath(skill)
-	data, err := tmpl.ReadFile(embedded)
-	if err != nil {
-		return []evalSkillInstallResult{{Client: opts.Client, Path: "embedded:" + embedded, Err: err}}
-	}
-	wd, wdErr := os.Getwd()
-	home, homeErr := os.UserHomeDir()
-	var results []evalSkillInstallResult
-	install := func(client, base string, baseErr error) {
-		path := "embedded:" + embedded
-		if baseErr == nil {
-			path = filepath.Join(base, "."+client, "skills", skill, "SKILL.md")
-		}
-		result := evalSkillInstallResult{Client: client, Path: path, Err: baseErr}
-		if result.Err == nil {
-			result.Err = writeEvalSkill(path, data)
-			result.Installed = result.Err == nil
-		}
-		results = append(results, result)
-	}
-	base, baseErr := wd, wdErr
-	if opts.Scope == "global" {
-		base, baseErr = home, homeErr
-	}
-	if usesClaude(opts.Client) {
-		install("claude", base, baseErr)
-	}
-	if usesCodex(opts.Client) {
-		install("codex", base, baseErr)
-	}
-	return results
-}
-
-func writeEvalSkill(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	existing, err := os.ReadFile(path)
-	if err == nil && bytes.Equal(existing, data) {
-		return os.Chmod(path, 0o600)
-	}
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
-}
-
-func printEvalSkillInstallResults(w io.Writer, results []evalSkillInstallResult) {
-	if len(results) == 0 {
-		return
-	}
-	fmt.Fprintln(w, "DeepORG coding skills")
-	for _, result := range results {
-		if result.Installed {
-			fmt.Fprintf(w, "  %s: installed %s\n", result.Client, result.Path)
-		} else {
-			fmt.Fprintf(w, "  %s: MCP install succeeded; skill install unavailable (%v)\n", result.Client, result.Err)
-			fmt.Fprintf(w, "  bundled skill: %s\n", result.Path)
-		}
-	}
 	fmt.Fprintln(w)
 }
 

@@ -51,7 +51,7 @@ Sign in to the console, open **Connect**, and copy the command it shows. For Cla
 claude mcp add --transport http --scope user deeporg http://127.0.0.1:8080/api/v1/mcp
 ```
 
-Claude Code then signs in as you in your browser, so there is no token to copy. `deeporg mcp add claude <url>` does the same from the terminal, and `deeporg mcp add codex <url>` sets up Codex. If an earlier version added the server as `GraphJin` or `graphjin`, adding it again replaces that entry. See [MCP](/agentic/mcp/) and [OAuth](/agentic/oauth/) for other ways to sign clients in.
+Claude Code opens your browser to sign in. See [MCP](/agentic/mcp/#connect-to-a-running-server) for the Codex command and [OAuth](/agentic/oauth/) for sign-in details.
 
 ## Other ways to run it
 
@@ -62,6 +62,6 @@ Most people never need these.
 **Connect your AI client to the demo.** Leave the demo running and use the command for your client in a second terminal.
 
 ```bash
-deeporg mcp add claude http://localhost:8083
-deeporg mcp add codex http://localhost:8083
+claude mcp add --transport http --scope user deeporg http://localhost:8083/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8083/api/v1/mcp
 ```
