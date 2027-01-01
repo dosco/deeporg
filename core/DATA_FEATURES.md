@@ -20,6 +20,7 @@ A remote client can send the GraphQL operations below. The Go builder in `github
 | Retry an uncertain write | `mutation Save @receipt(key: $key)` | `.Receipt(key)` or `.RunWithReceipt(...)` |
 | Show which edits are available | `query Actions @permissions` on a row by ID | `.Permissions()` |
 | Hide and recover a row | Keyed `delete: true` and `restore: true` on a soft-delete table | `.Delete()`, `.Restore()` |
+| [Explain a total and check an edit against it](DATA_OPERATIONS.md#explain-a-metric-and-verify-a-change) | `query @outcome(at_most: 0)` | `gql.Outcome(...).AtMost(0)`, `write.PreviewImpact(...)`, `engine.ApplyReviewedImpact(...)` |
 | Review a proposed change | Supply a read document and a mutation to a trusted host | `write.PreviewMutation(...)`, then `engine.ApplyReviewedMutation(...)` |
 | Keep an ordered list in sync | Supply an ordered list query to the host. For a single-source full view use a subscription. | `list.SyncQuery(...)`, `list.WatchQueryChanges(...)` |
 | Process every committed write | A configured source records events automatically | `engine.ReadMutationEvents(...)` for trusted consumers |

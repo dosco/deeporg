@@ -58,6 +58,7 @@ func cloneFeatures(in []Feature) []Feature {
 // Bindings pair with Examples by position. Keep identity, receipt and revision
 // values illustrative. A reader must supply the real tokens at execution.
 var languageBindings = map[string][]string{
+	"directive.outcome":             {`{"state":"paid"}`, `{"state":"new"}`, `{"state":"paid","final":"shipped"}`},
 	"directive.goal":                {`{"id":481}`, `{"order":481,"package":12}`, `{"id":481,"changes":{"status":"shipped"}}`, `{"id":481,"state":"paid"}`},
 	"pattern.cursor":                {`{"products_cursor":null}`},
 	"pattern.subscription":          {`{"cursor":null}`},
@@ -82,6 +83,24 @@ var languageBindings = map[string][]string{
 }
 
 var languageFeatures = []Feature{
+	{
+		ID: "directive.outcome", Kind: "directive", Name: "@outcome", Scope: "query",
+		Summary: "Explain a count or integer sum using its visible contributing rows. Compare two selections or investigate which rows can reach a desired state without performing writes.",
+		Arguments: []FeatureArg{
+			{Name: "at_least", Type: "integer", Summary: "Optional inclusive minimum for the current total. Use at most one bound on the directive."},
+			{Name: "at_most", Type: "integer", Summary: "Optional inclusive maximum for the current total. The check reports met and the remaining gap."},
+			{Name: "where", Type: "object", Summary: "Optional scalar comparisons on a root. The database evaluates the filter."},
+			{Name: "as_of", Type: "scalar", Summary: "Select versions valid at this instant on a configured temporal table."},
+			{Name: "want", Type: "object", Summary: "On one current root, check registered actions independently for each contributor."},
+		},
+		Examples: []string{
+			`query Explain @outcome(at_least:100) { orders(where:{status:{eq:$state}}){sum_total} }`,
+			`query Compare @outcome { allOrders:orders {sum_total} selected:orders(where:{status:{eq:$state}}){sum_total} }`,
+			`query Options @outcome @budget(max_db_calls:80) { orders(where:{status:{eq:$state}},want:{status:$final}){count_id} }`,
+		},
+		CommonMistakes: []string{"Select one count of the primary key or one sum of a physical integer column per root. Compare the same measure and table using unique aliases. Use one consistent unit.", "Only @budget can accompany @outcome. Never supply limit, order_by, joins or pagination. The result needs every contributor, up to 1,000 per selection or 16 with want.", "Route summaries cannot authorize writes. A limited search is inconclusive. A route can reach a state without improving the measure. A change in contribution alone cannot establish causality."},
+		DialectSupport: "SQLite, PostgreSQL, MySQL, MariaDB and SQL Server with one visible primary key.",
+	},
 	{
 		ID: "directive.goal", Kind: "directive", Name: "@goal", Scope: "query",
 		Summary: "Ask Core for a least-cost sequence of registered actions that reaches desired row values. Planning is read-only.",

@@ -18,6 +18,9 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Reconstruct an audited row | `@history(as_of: $instant)` | `.HistoryAt(instant)`, `engine.ReadRowRevisionAt(...)` |
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
+| [Explain a metric and check a target](#explain-a-metric-and-verify-a-change) | `query @outcome` | `gql.Outcome`, `.AtLeast`, `.AtMost` |
+| [Preview an edit against a metric](#preview-and-confirm-an-impact) | Supply one outcome and a mutation to the host | `PreviewImpact`, `ApplyReviewedImpact` |
+| [Protect evidence and restrict actions](#restrict-a-goal-to-a-task-and-protect-evidence) | Host policy on a goal or investigation | `core.WithGoalPolicy` |
 | Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
 | [Resume an interrupted goal](#recover-an-interrupted-goal) | Owner decision on the original approval | `PrepareGoalRun`, `ResumeGoal`, `InspectGoalRun` |
 | [Repair a stale goal](#repair-a-stale-goal) | Compare the remaining steps, then obtain a separate approval | `PlanGoalRepair`, `PrepareGoalRepair` |
@@ -40,6 +43,139 @@ if len(hits) > 0 {
 ```
 
 `core.SearchGuides("", 0)` lists all guides by ID. Use `core.GuidePrompt` as a short routing hint for clients that expose `graphql_help`. IDs beginning with `language:` also identify catalog cards. IDs beginning with `go:` describe Go APIs. Names, keys and revision tokens in examples are illustrative. Discover real tables and permissions under the caller's identity before using any example.
+
+## Explain a metric and verify a change
+
+Suppose a support team wants zero overdue tickets. The team can raise a ticket’s severity today. Will that bring the count down? Start with a precise definition. Here an overdue ticket is open and has a due time before a supplied cutoff. Use the same cutoff when comparing alternatives.
+
+```graphql
+query Overdue @outcome(at_most: 0) @budget(max_db_calls: 80) {
+  support_tickets(
+    where: {status: {eq: "open"}, sla_due_at: {lt: $now}}
+    want: {severity: "urgent"}
+  ) { count_id }
+}
+```
+
+Use a value for `$now` in the table’s time format. The [runnable SQLite example](../tests/revision/example_outcome_test.go) uses integer timestamps and supplies `{"now":100}`. Ticket 2 is high severity and overdue. Another ticket is due later and a third is already resolved. The response includes these values.
+
+| Field in `data.outcome` | Value | Meaning |
+| --- | --- | --- |
+| `current.total` | `"1"` | One visible ticket qualifies. |
+| `check.met`, `check.gap` | `false`, `"1"` | One ticket still needs to leave this selection. |
+| `contributions[0].id` | `2` | The physical primary key identifies the contributor. |
+| `contributions[0].route.actions` | `["raiseOpenTicketToUrgent"]` | A permitted action can reach urgent severity. |
+| `contributions[0].route.measureInputs` | `[]` | It changes neither status nor due time. |
+| `routes[0].label`, `routes[0].total` | `"found"`, `"1"` | The rows with a route currently contribute one ticket. |
+
+In this example, asking for `want: {status: "resolved"}` returns `impossible` because the host has registered only escalation. Previewing the escalation shows a delta of zero. Confirmation with this bound fails. A team can still send a separate escalation for review if that is useful in its own right.
+
+Run the example with `go test -count=1 ./tests/revision -run '^Example_outcome$'`. The same measure in Go can be used with or without a route request.
+
+```go
+tickets := gql.From("support_tickets")
+overdue := tickets.Where(gql.And(
+    gql.Eq("status", "open"), gql.Lt("sla_due_at", gql.Param("now")),
+)).Select("count_id")
+measure := gql.Outcome(overdue).AtMost(0)
+options := gql.Outcome(overdue.Want(gql.Values{"severity": "urgent"})).AtMost(0)
+prepared, err := options.Prepare(ctx, engine)
+if err != nil { return err }
+result, err := prepared.Run(ctx, gql.Vars{"now": 100})
+```
+
+For raw queries use `engine.GraphQL` or `gql.Prepare(ctx, engine, text)`. Each run uses current bindings and permissions and bypasses the response cache. The worker can investigate through its authorized query runtime. It can find examples in `language:directive.outcome`, `go:impact` and `go:goal_policy` with the Core guide lookup. A route carries no approval or executable proof. To propose a change to a selected record, plan a fresh [keyed goal](#plan-from-registered-actions) and follow the normal owner review.
+
+### Reconcile two totals
+
+Use one root for a breakdown. Supply two distinct root labels to compare the same measure on the same table, schema and source. The first root is the baseline. The second is current. For example, a finance team might ask how including past-due subscriptions changes a monthly total. Assume one currency and integer cents per month.
+
+```graphql
+query Compare @outcome(at_least: $target) {
+  active: subscriptions(where: {status: {eq: "active"}}) { sum_monthly_cents }
+  expanded: subscriptions(where: {or: [
+    {status: {eq: "active"}}, {status: {eq: "past_due"}}
+  ]}) { sum_monthly_cents }
+}
+```
+
+```go
+subs := gql.From("subscriptions").Select("sum_monthly_cents")
+active := gql.Eq("status", "active")
+compare := gql.Outcome(
+    subs.As("active").Where(active),
+    subs.As("expanded").Where(gql.Or(active, gql.Eq("status", "past_due"))),
+).AtLeast(gql.Param("target"))
+result, err := compare.Run(ctx, engine, gql.Vars{"target": 20000})
+```
+
+With 14,600 active cents and two past-due rows of 4,800 and 400, the expanded total is 19,800. The delta is +5,200 and the gap to the threshold is 200. This answers a question about membership. It cannot establish that any past-due amount will be collected.
+
+* `baseline` and `current` each have `label`, `rows` and `total`. `delta` is current minus baseline. Totals, contributions, deltas, targets and gaps are exact decimal integer strings. Row counts are JSON numbers. An empty selection totals zero.
+* `contributions` is sorted by the encoded key. A single selection has kind `included`. A comparison returns `entered`, `left`, `changed` or `unchanged` for every key in either set. An absent side omits its value. An actual zero is `"0"`. The signed row deltas add up to the total delta.
+* Choose one optional inclusive integer bound, `at_least` or `at_most`. `check` describes the current total with `operator`, `target`, `met` and the remaining nonnegative `gap`. A missed threshold still returns the read result.
+* To compare dates, use `as_of: $then` and `as_of: $now` on a table with configured, visible validity columns. In Go use `.AsOf(...)`. Core compares physical keys. If two versions use different keys, expect a departure and an entry. A filtered comparison of today’s data alone cannot reconstruct yesterday’s state.
+
+### Find permitted actions for contributors
+
+On a single current selection, add `want` to run the existing deterministic goal planner separately for each row. The `routes` array groups **current** totals by status. `found` gives action names and cost, `satisfied` means the row already matches, `impossible` describes the eligible actions under current permissions, and `limited` leaves reachability unresolved. A reason such as `no_eligible_action` can help explain a blocker without exposing hidden actions.
+
+`measureInputs` lists explicitly filtered or summed fields whose values would change in a modeled step. A changed amount can move in either direction. A changed filter field can still pass the filter. Triggers, timing, effects on other rows and interactions between plans require separate verification. Routes are independent fresh observations, so check again before acting. Core does not pick a combination of rows, forecast a future result or perform any writes during investigation.
+
+For an explanation, Core asks the database for the aggregate, count and ordered contributions together. It verifies that the distinct visible keys and integer contributions account for the result. A truncated result, missing key, null contribution or mismatch fails with `core.ErrOutcomeIncomplete`. A selection beyond the caps returns `core.ErrOutcomeLimit`. Database errors, including overflow, propagate. Keep the same units, time window and access scope in any figures you compare.
+
+| Boundary | Supported scope |
+| --- | --- |
+| Sources | Ordinary physical tables with one visible primary key on SQLite, PostgreSQL, MySQL, MariaDB and SQL Server. Use literal `@database` and `@schema` names when needed. |
+| Measures | One count of the primary key or one sum of a visible physical integer column. Both `sum_amount` and `sum(column: amount)` work. Use minor units for money. |
+| Filters | Visible scalar columns with one `eq`, `neq`, `gt`, `gte`, `lt` or `lte` comparison each. Use `and` or `or` lists for groups, up to eight levels deep. Keep filter bindings within 64 across both roots. |
+| Size | Up to 1,000 contributors per selection. With `want` the limit is 16 and historical reads are unavailable. Narrow the predicate instead of paging, ordering or joining. |
+| Execution | Only `@budget` may accompany `@outcome`. The root budget counts supplied selections. Route, policy and authorization reads can cost additional database calls. Use a normal data request without a caller transaction or variable overrides. |
+
+### Preview and confirm an impact
+
+A trusted Go host can measure the same selection immediately before and after a **local transactional mutation**. The preview runs the mutation and rolls it back. Check every trigger and function first. Sequences may advance. External requests and other nontransactional effects cannot be undone. Keep them out of this path.
+
+```go
+measure := gql.Outcome(gql.From("orders").
+    Where(gql.Eq("status", "paid")).Select("sum_total")).AtLeast(100)
+write := gql.From("orders").ByID(481).Require(gql.Eq("status", "new")).
+    Update(gql.Values{"status": "paid"}).Returning("id")
+preview, err := write.PreviewImpact(ctx, engine, measure, nil, nil)
+if err != nil { return err }
+// Present preview.Impact and preview.Mutation for a separate owner decision.
+// Retain the original preview privately. After authorizing and claiming that decision:
+result, err := engine.ApplyReviewedImpact(ctx, preview)
+```
+
+For raw documents call `engine.PreviewImpact(ctx, core.ReviewQuery{Query: text, Variables: bindings}, mutation, mutationBindings, nil)`. Use a single selection without `want`. Choose an explicit mutation guard such as `.Require(...)` or a revision as well. The measure covers only its contributors. The host still checks the mutation’s scope and permissions, binds the owner, sets an expiry and claims the decision once.
+
+A missed bound returns a preview with `check.met` false. Confirmation rejects it with `core.ErrOutcomeUnmet`. For an eligible preview, Core rechecks the original selection, executes the original mutation and verifies the exact resulting selection before committing. A different set of keys or contributions can fail even when the total agrees. On `core.ErrReviewedDataChanged` get a fresh review. The private proof is tied to the running engine and caller. JSON and an edited display report cannot recreate it. For longer workflows use the durable goal and approval paths and measure again after the final step.
+
+### Restrict a goal to a task and protect evidence
+
+An order may ship only while its invoice is paid. Pin **both** the order’s invoice reference and the evidence on that invoice. Otherwise the order could point elsewhere while the original invoice stays paid. Supply the policy in trusted host code, with fully qualified keys where needed.
+
+```go
+scoped, err := core.WithGoalPolicy(ctx, core.GoalPolicy{
+    AllowedActions: []string{"shipOrder"},
+    Require: []core.GoalFact{
+        {Source: "main", Table: "orders", ID: 481,
+            Values: map[string]any{"invoice_id": 72}},
+        {Source: "main", Table: "invoices", ID: 72,
+            Values: map[string]any{"status": "paid"}},
+    },
+})
+if err != nil { return err }
+const goal = `query @goal { orders(id:481, want:{status:"shipped"}) }`
+plan, err := engine.PlanGoal(scoped, goal, nil, nil)
+```
+
+Use the same scoped context with `gql.Goal(...).Run`, a prepared query or an outcome investigation. A nil action list leaves existing permissions in force. An explicitly empty list blocks all actions. Core removes disallowed actions before choosing a route and excludes modeled assignments that would break a required fact, even temporarily. The policy can only narrow planning. It grants no permissions and does not govern unrelated mutations. Keep database constraints for rules that apply to every writer.
+
+Core copies the policy, binds it to the review fingerprint and durable run, and checks visible evidence on the same source as the targets. Use the stored scalar type for each key and value. Up to 128 allowed action names, 16 evidence rows and 128 expected fields are supported. Facts test current values. Include a revision if an intervening change and reversal must invalidate review.
+
+Rebuild the same policy from trusted stored inputs in the same fact order for confirmation, inspection, resume and repair. Each serializable step checks evidence before writing and after the action, including changes made by triggers. A failed check rolls back that step. Earlier committed steps remain committed. Changed or unreadable evidence can also block recovery inspection. Keep the original run and receipts, reconcile committed work and obtain a new review before continuing. Never retry an uncertain external effect.
 
 ## Plan from registered actions
 

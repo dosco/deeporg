@@ -4,6 +4,33 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
+		GuideSummary: GuideSummary{"go:impact", "Measure the impact of an edit", "Check exactly which rows enter, leave or change a measured total before committing."},
+		Language:     "go", Summary: "PreviewImpact measures a single outcome before and after a transactional mutation and rolls it back. ApplyReviewedImpact rechecks both selections during confirmation.",
+		Examples: []GuideExample{{Code: `measure := gql.Outcome(gql.From("orders").Where(gql.Eq("status", "paid")).Select("sum_total")).AtLeast(100)
+write := gql.From("orders").ByID(481).Require(gql.Eq("status", "new")).
+    Update(gql.Values{"status":"paid"}).Returning("id")
+review, err := write.PreviewImpact(ctx, engine, measure, nil, nil)`}, {Code: `result, err := engine.ApplyReviewedImpact(ctx, review)`}},
+		Outcome: "Show review.Impact and require a separate owner decision before applying it. An unmet bound blocks confirmation. A mismatched result rolls back.",
+		Limits:  []string{"Use trusted single-source operations with transactional effects only. A sequence can advance during preview. Enforce identity, expiry and single use in the host."},
+		Related: []string{"language:directive.outcome", "go:preview"},
+	},
+	{
+		GuideSummary: GuideSummary{"go:goal_policy", "Restrict planning with task evidence", "Protect a prerequisite or narrow the action set for a delegated task."},
+		Language:     "go", Summary: "WithGoalPolicy filters actions before search and pins explicit read-only facts. Rebuild the same policy from trusted data for confirmation, resume and repair.",
+		Examples: []GuideExample{{Code: `scoped, err := core.WithGoalPolicy(ctx, core.GoalPolicy{
+    AllowedActions: []string{"shipOrder"},
+    Require: []core.GoalFact{
+        {Source:"main", Table:"orders", ID:481, Values:map[string]any{"invoice_id":72}},
+        {Source:"main", Table:"invoices", ID:72, Values:map[string]any{"status":"paid"}},
+    },
+})
+if err != nil { return err }
+plan, err := engine.PlanGoal(scoped, query, vars, nil)`}},
+		Outcome: "Only eligible actions compete. Each step checks the facts in its transaction, including after the mutation.",
+		Limits:  []string{"Evidence requires a single source. An empty action list blocks all actions. A nil list imposes no extra action restriction. Host authorization still applies."},
+		Related: []string{"language:directive.goal", "go:review_goal", "go:repair_goal"},
+	},
+	{
 		GuideSummary: GuideSummary{"go:prepare_goal", "Prepare a goal query", "Reuse a raw or fluent goal with different inputs, current access and fresh row values."},
 		Language:     "go", Summary: "Prepare checks the document and its visible targets. ResolveGoalTargets returns source, schema and table in request order. Each Run builds a new read-only plan. Use a literal alias with After or pass a Param for a variable.",
 		Examples: []GuideExample{
