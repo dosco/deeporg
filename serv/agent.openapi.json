@@ -606,6 +606,21 @@
         },
         "type": "object"
       },
+      "AgentCollaborationVisibility": {
+        "additionalProperties": false,
+        "properties": {
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationMember"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentConnectionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -646,6 +661,246 @@
             "type": "string"
           },
           "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversation": {
+        "additionalProperties": false,
+        "properties": {
+          "earlier": {
+            "type": "boolean"
+          },
+          "head": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "me": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationMember"
+            },
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationMessage"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationRequest"
+            },
+            "type": "array"
+          },
+          "reset": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "seen": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "withdrawn": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationMessage"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationMember": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "author_id": {
+            "type": "string"
+          },
+          "bot_id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mentions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reply_to": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationPrivateAsk": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationPrivateReply": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationPrivateTurn"
+            },
+            "type": "array"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationPrivateTurn": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "duplicate": {
+            "type": "boolean"
+          },
+          "message": {
+            "$ref": "#/components/schemas/AgentConversationMessage"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationRequest"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bot_id": {
+            "type": "string"
+          },
+          "bot_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationSend": {
+        "additionalProperties": false,
+        "properties": {
+          "ask_bots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "audience_version": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "notify_members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "replace_request": {
+            "type": "string"
+          },
+          "replace_version": {
+            "type": "integer"
+          },
+          "reply_to": {
             "type": "string"
           }
         },
@@ -856,7 +1111,22 @@
           "grant": {
             "type": "string"
           },
+          "limited": {
+            "type": "boolean"
+          },
+          "no_chat_edit": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "private_only": {
+            "type": "boolean"
+          },
           "role": {
+            "type": "string"
+          },
+          "visibility": {
             "type": "string"
           }
         },
@@ -897,6 +1167,9 @@
         "properties": {
           "can_preview_sections": {
             "type": "boolean"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/AgentDocumentRecipient"
           },
           "recipients": {
             "items": {
@@ -1116,6 +1389,9 @@
           },
           "before_revision": {
             "type": "integer"
+          },
+          "block": {
+            "type": "string"
           },
           "capture": {
             "type": "string"
@@ -1427,6 +1703,15 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "sections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "shared_title": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -1597,6 +1882,15 @@
             "type": "string"
           },
           "recipient": {
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "shared_title": {
             "type": "string"
           },
           "version": {
@@ -5874,7 +6168,7 @@
         ]
       },
       "post": {
-        "description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Owners use replay with id, revision, capture and replay containing the proposed private edit rule, head, expected schedule version, timezone and one to eight capture ids in captures. For fixed dates use the template baseline or an earlier baseline id. For rolling use the saved window name in rolling and its recorded timezone. Set draft to true with a single capture to generate preview notes. Replay cannot apply edits or issue approvals. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Owners use timeline to list recent revision and checkpoint labels. For older points pass before_revision as a revision number or before_capture as a capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict. Send uploads as a map of file IDs to base64 bytes with application/vnd.deeporg.document-upload+json on create or edit. Fetch file with id, revision, file and optional capture. Resolve a person with id, revision and an exact account email in person.",
+        "description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Owners use replay with id, revision, capture and replay containing the proposed private edit rule, head, expected schedule version, timezone and one to eight capture ids in captures. For fixed dates use the template baseline or an earlier baseline id. For rolling use the saved window name in rolling and its recorded timezone. Set draft to true with a single capture to generate preview notes. Replay cannot apply edits or issue approvals. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Owners use timeline to list recent revision and checkpoint labels. For older points pass before_revision as a revision number or before_capture as a capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Use visibility with id, revision, block and optional capture to explain who can see a section. Only owners get names. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Live grants automatically filter sections by reader permissions. An optional nonempty sharing.sections array of block IDs and sharing.shared_title further limit a live grant. Use preview_share with the same inputs to see the current title and eligible sections without granting access. Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict. Send uploads as a map of file IDs to base64 bytes with application/vnd.deeporg.document-upload+json on create or edit. Fetch file with id, revision, file and optional capture. Resolve a person with id, revision and an exact account email in person.",
         "operationId": "manageDocument",
         "requestBody": {
           "content": {
@@ -5908,6 +6202,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AgentDocumentAudience"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentCollaborationVisibility"
                     },
                     {
                       "$ref": "#/components/schemas/AgentDocumentStatus"
@@ -8127,6 +8424,806 @@
         ]
       },
       "x-graphjin-feature": "status"
+    },
+    "/api/v1/agent/threads": {
+      "get": {
+        "operationId": "listConversations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "conversations": {
+                      "items": {
+                        "$ref": "#/components/schemas/AgentConversation"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "conversations"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Visible conversations"
+          }
+        },
+        "summary": "List shared conversations for the selected membership",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "createConversation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "recipients": {
+                    "items": {
+                      "description": "Email or membership ID",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": {
+                    "description": "Conversation title",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "recipients"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversation"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid title or recipients"
+          }
+        },
+        "summary": "Start a shared conversation",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/events": {
+      "get": {
+        "operationId": "followConversation",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "SSE frames",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Revision and access hints"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Receive hints to check for updates",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/members": {
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "editConversationMembers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "recipient": {
+                    "description": "Recipient",
+                    "type": "string"
+                  },
+                  "remove": {
+                    "description": "Remove this membership",
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "description": "Expected audience version",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "recipient"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "updated": {
+                      "description": "Change applied",
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Audience changed"
+          }
+        },
+        "summary": "Invite or remove a member as the conversation owner",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/messages": {
+      "get": {
+        "operationId": "readConversation",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "Exclusive earlier sequence",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Exclusive later sequence",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "description": "Last applied request revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "around",
+            "schema": {
+              "description": "Visible message ID to locate",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verify",
+            "schema": {
+              "items": {
+                "description": "Loaded bot reply ID",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversation"
+                }
+              }
+            },
+            "description": "Authorized page"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Read an authorized window or newer messages",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "sendConversationMessage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConversationSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversationReceipt"
+                }
+              }
+            },
+            "description": "Identical retry"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversationReceipt"
+                }
+              }
+            },
+            "description": "Committed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Audience or send conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid message or target"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Try again"
+          }
+        },
+        "summary": "Commit a message and any addressed bot requests",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/private": {
+      "get": {
+        "operationId": "readPrivateConversationReplies",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "items": {
+                "description": "Bot request ID, up to 80 per page",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "history",
+            "schema": {
+              "description": "Repeat a single request ID to open its private follow-ups",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentConversationPrivateReply"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Current private answers for these requests"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Recheck and read the requester's own private answers",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "askPrivateConversation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConversationPrivateAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversationPrivateReply"
+                }
+              }
+            },
+            "description": "Updated private discussion"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Discussion changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid question or no verified answer"
+          }
+        },
+        "summary": "Ask a private follow-up as the original requester",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/requests/{request_id}/stop": {
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Bot request ID",
+          "in": "path",
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "stopConversationRequest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "version": {
+                    "description": "Expected request version as a decimal string",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "stopped": {
+                      "description": "Request stopped",
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Stopped"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Request changed"
+          }
+        },
+        "summary": "Stop an unfinished request as its requester",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/seen": {
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "markConversationSeen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "through": {
+                    "description": "Last seen sequence as a decimal string",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "through"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "seen": {
+                      "description": "Acknowledged sequence",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Acknowledged"
+          }
+        },
+        "summary": "Advance the caller’s read position",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/visibility": {
+      "get": {
+        "operationId": "getConversationVisibility",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "message",
+            "required": true,
+            "schema": {
+              "description": "Message ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCollaborationVisibility"
+                }
+              }
+            },
+            "description": "Current readers"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Check who can read a visible message now",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "x-graphjin-feature": "conversations"
     },
     "/api/v1/notifications": {
       "get": {

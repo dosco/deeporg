@@ -43,7 +43,7 @@ function QueryRanges({ ranges, rows }) {
   </details>;
 }
 
-export default function Spreadsheet({ block, rows, saved, patch, onChange, initialCell, onSelect, live, workspace, peers = [] }) {
+export default function Spreadsheet({ block, rows, saved, patch, onChange, initialCell, onSelect, allowChatEdits = true, live, workspace, peers = [] }) {
   const [active, setActive] = useState(initialCell || "A1");
   const [size, setSize] = useState([7, 5]);
   const [message, setMessage] = useState("");
@@ -123,7 +123,7 @@ export default function Spreadsheet({ block, rows, saved, patch, onChange, initi
   </>;
   const selectionControls = onSelect && <>
     <Button size="sm" variant={workspace ? "ghost" : "outline"} onClick={() => onSelect({cell:active})}>Ask about {active}</Button>
-    {onChange && <Button size="sm" variant="ghost" onClick={() => onSelect({cell:active},true)}>Edit {active} in chat</Button>}
+    {onChange && allowChatEdits && <Button size="sm" variant="ghost" onClick={() => onSelect({cell:active},true)}>Edit {active} in chat</Button>}
   </>;
   const sizeControls = onChange && <>
     {height < 100 && <Button size="sm" variant="ghost" onClick={() => setSize([Math.min(100, height + 10), width])}>Add rows</Button>}

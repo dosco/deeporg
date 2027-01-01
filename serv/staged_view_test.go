@@ -30,6 +30,7 @@ var stagedViewFields = map[string]string{
 	"agentNow":                    "copy",
 	"agentRateLimiterMu":          "fresh",
 	"agentRateLimiter":            "copy",
+	"blueprintProofKey":           "fresh", // Proofs use the key on liveService.
 	"watchSubscribeForTest":       "copy",
 	"operatorSeed":                "copy",
 	"demoSignIn":                  "copy",
@@ -69,6 +70,11 @@ var stagedViewFields = map[string]string{
 	"discoveryBgMu":        "fresh",
 	"discoveryBgCancel":    "fresh",
 	"revisions":            "fresh",
+
+	"conversationWake":         "fresh", // Workers and room notifications belong to liveService.
+	"conversationSignals":      "fresh",
+	"conversationSQLiteWrites": "fresh", // Writers serialize on liveService.
+
 	"revisionSignalWG":     "fresh",
 	"revisionConsumerWG":   "fresh",
 	"catalogMu":            "fresh",
@@ -123,6 +129,32 @@ func TestStagedViewCoversEveryField(t *testing.T) {
 	}
 	if len(stale) != 0 {
 		t.Errorf("stagedViewFields lists fields graphjinService no longer has: %v", stale)
+	}
+}
+
+func TestStagedViewSignalsLiveConversationWorkers(t *testing.T) {
+	live := seedRuntime(&graphjinService{
+		conversationWake:    make(chan struct{}, 1),
+		conversationSignals: make(chan string, 1),
+	}, runtimeSnapshot{conf: &Config{}})
+	view := live.stagedView()
+	if view.conversationWake != nil || view.conversationSignals != nil {
+		t.Fatal("a staged view must leave worker channels on the live service")
+	}
+	view.signalConversationWork()
+	view.signalConversationRoom("account", "room")
+	select {
+	case <-live.conversationWake:
+	default:
+		t.Fatal("live workers were not signalled")
+	}
+	select {
+	case key := <-live.conversationSignals:
+		if key != conversationRevisionKey("account", "room") {
+			t.Fatal("unexpected room signal", key)
+		}
+	default:
+		t.Fatal("live room was not signalled")
 	}
 }
 

@@ -71,6 +71,7 @@ type documentPeer struct {
 	until                 time.Time
 }
 type documentHub struct {
+	writers map[documentRoomKey]*documentWriter
 	working map[documentRoomKey]map[string]string
 	mu      sync.Mutex
 	rooms   map[documentRoomKey]map[string]*documentPeer
@@ -86,7 +87,7 @@ func (h *documentHub) join(key documentRoomKey, p *documentPeer) (string, error)
 		h.rooms = make(map[documentRoomKey]map[string]*documentPeer)
 	}
 	room := h.rooms[key]
-	if h.count >= 1024 || len(room) >= 48 {
+	if h.count >= 1024 || len(room) >= maxCollaborators {
 		return "", errDocumentConflict
 	}
 	tabs := 0
@@ -175,7 +176,7 @@ func (h *documentHub) snapshot(key documentRoomKey, token string, v documentView
 	}
 	for id, other := range room {
 		if id == token || other.position.Block == "" || other.revision != v.Head || other.policy != room[token].policy ||
-			other.audience != v.Access.version || !now.Before(other.until) {
+			other.audience != v.Access.version || !now.Before(other.until) || !other.position.valid(v.Document) {
 			continue
 		}
 		out.Cursors = append(out.Cursors, documentCursor{other.member, other.position})

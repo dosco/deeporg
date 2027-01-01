@@ -14,6 +14,7 @@ import (
 )
 
 type documentCommand struct {
+	Block       string                       `json:"block,omitempty"`
 	File        string                       `json:"file,omitempty"`
 	Uploads     map[string]string            `json:"uploads,omitempty"`
 	Person      string                       `json:"person,omitempty"`
@@ -45,7 +46,7 @@ type documentCommand struct {
 }
 
 func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
-	if (c.File != "") != (c.Action == "file") || (c.Person != "") != (c.Action == "person") || c.Uploads != nil && c.Action != "edit" && c.Action != "create" {
+	if (c.Block != "") != (c.Action == "visibility") || (c.File != "") != (c.Action == "file") || (c.Person != "") != (c.Action == "person") || c.Uploads != nil && c.Action != "edit" && c.Action != "create" {
 		return nil, errDocumentAccess
 	}
 	if (c.Replay != nil) != (c.Action == "replay") || (c.Maintenance != nil) != (c.Action == "maintenance") || (c.ApprovalID != "") != (c.Action == "proposal") {
@@ -72,7 +73,7 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	switch c.Action {
 	case "archived", "archive", "unarchive":
 		return s.documentArchive(ctx, ns, c)
-	case "access", "share", "revoke":
+	case "access", "preview_share", "share", "revoke":
 		return s.manageDocumentShares(ctx, ns, c)
 	}
 	if c.Sharing != nil {
@@ -100,7 +101,7 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	} else if c.Action != "create" || c.Revision != 0 {
 		return nil, errDocumentAccess
 	}
-	if v.Access.Role == docReport && c.Action != "history" && c.Action != "status" && ((c.Action != "frozen" && c.Action != "file") || c.Capture != v.Access.capture) {
+	if v.Access.Role == docReport && c.Action != "history" && c.Action != "status" && ((c.Action != "frozen" && c.Action != "file" && c.Action != "visibility") || c.Capture != v.Access.capture) {
 		return nil, errDocumentAccess
 	}
 	if c.Session != "" || c.Cursor != nil {
@@ -115,6 +116,8 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 	}
 	switch c.Action {
+	case "visibility":
+		return s.documentVisibility(ctx, ns, v, c)
 	case "form_access":
 		if isAgentCaller(ctx) || v.Head != c.Revision || c.Revision <= 0 || !v.Access.editable() {
 			return nil, errDocumentAccess
@@ -167,7 +170,8 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 		if c.Action == "edit" {
 			v.uploads = c.Uploads
-			return s.saveDocumentEdit(ctx, ns, v, d)
+			saved, err := s.saveDocumentEdit(ctx, ns, v, d)
+			return saved.forReader(), err
 		}
 		v, err = s.previewDocument(ctx, ns, d, nil)
 		v.uploads = c.Uploads
@@ -273,7 +277,7 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 			}
 			return s.captureDocument(ctx, live, c.Digest)
 		}
-		return live, nil
+		return live.forReader(), nil
 	default:
 		return nil, errors.New("invalid document action")
 	}
@@ -316,7 +320,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 				fail(400, "Invalid document request")
 				return
 			}
-			if (cmd.Action == "archive" || cmd.Action == "unarchive" || cmd.Action == "person" || cmd.Action == "replay" || cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "form_access" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
+			if (cmd.Action == "visibility" || cmd.Action == "archive" || cmd.Action == "unarchive" || cmd.Action == "person" || cmd.Action == "replay" || cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "form_access" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
 				fail(403, errDocumentAccess.Error())
 				return
 			}
@@ -341,7 +345,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 			fail(404, errDocumentAccess.Error())
 		case errors.Is(err, errDocumentConflict):
 			fail(409, errDocumentConflict.Error())
-		case errors.Is(err, errDocumentInUse), errors.Is(err, errDocumentFile), errors.Is(err, errReportInputs), errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
+		case errors.Is(err, errDocumentPrivate), errors.Is(err, errDocumentInUse), errors.Is(err, errDocumentFile), errors.Is(err, errReportInputs), errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
 			fail(422, err.Error())
 		case errors.Is(err, errDocumentRead):
 			fail(422, errDocumentRead.Error())

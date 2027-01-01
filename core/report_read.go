@@ -17,6 +17,10 @@ var errReportRead = errors.New("expected a bounded single-source table report")
 // on the specified database. Check the authorized plan before any dispatch,
 // including managed handlers and multi-source plans.
 func WithReportRead(ctx context.Context, source string) context.Context {
+	// Never replace a different report restriction or an audience check.
+	if prior := ctx.Value(reportSourceKey{}); prior != nil && prior != source {
+		return context.WithValue(ctx, reportSourceKey{}, sharedReadAudience(nil))
+	}
 	return context.WithValue(ctx, reportSourceKey{}, source)
 }
 

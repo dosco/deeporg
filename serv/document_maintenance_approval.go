@@ -20,7 +20,10 @@ const documentEditOperation = "Edit document definition"
 // receipt only identifies the proposal. Access to the preview is checked
 // again when the owner opens it.
 type heldDocumentEdit struct {
-	Routine                                *routineEditBinding `json:"routine,omitempty"`
+	IsolatedBlock                          string `json:"isolated_block,omitempty"`
+	SharingVerified                        bool
+	Dependencies                           []core.AuditFragment `json:"dependencies,omitempty"`
+	Routine                                *routineEditBinding  `json:"routine,omitempty"`
 	Document                               gjagent.WorkDocument
 	Audience, Policy, Account, Thread, Run string
 }
@@ -40,7 +43,7 @@ func (s *graphjinService) proposeDocumentEdit(ctx context.Context, ns string, ba
 	if err != nil || !privateMetricThread(ctx, thread) {
 		return nil, errDocumentAccess
 	}
-	row := s.documentEditRow(ctx, ns, base, next.Document, nil)
+	row := s.documentEditRow(ctx, ns, base, next, nil)
 	id, hash := stringMapValue(row, "id"), stringMapValue(row, "hash")
 	receipt, err := gjagent.CheckpointContext(ctx, documentCheckpoint, hash, true, func(ctx context.Context) (string, error) {
 		return id, s.insertStoreRow(ctx, "approvals", row)
@@ -61,11 +64,11 @@ const documentEditSummary = "Review the proposed changes to this document."
 func documentEditReceipt(row map[string]any) *gjagent.Approval {
 	return &gjagent.Approval{ID: stringMapValue(row, "id"), Hash: stringMapValue(row, "hash"), Summary: documentEditSummary, Query: documentEditOperation, Preview: mapFromAny(parseJSONValue(jsonMapString(row, "preview_json"))), ExpiresAt: stringMapValue(row, "expires_at")}
 }
-func (s *graphjinService) documentEditRow(ctx context.Context, ns string, base documentView, d gjagent.WorkDocument, binding *routineEditBinding) map[string]any {
+func (s *graphjinService) documentEditRow(ctx context.Context, ns string, base, next documentView, binding *routineEditBinding) map[string]any {
 	owner, _ := artifactUserID(ctx)
 	run := runThreadFrom(ctx)
 	role, account := runtimeRoleClass(ctx), workAccountID(ctx)
-	payload := jsonText(heldDocumentEdit{Document: d, Routine: binding, Audience: base.Access.version, Policy: documentHash(base.maintenance), Account: account, Thread: run.threadID, Run: run.runID})
+	payload := jsonText(heldDocumentEdit{Document: next.Document, IsolatedBlock: next.isolatedBlock, SharingVerified: !next.Access.PrivateOnly && !base.Access.PrivateOnly, Dependencies: next.dependencies, Routine: binding, Audience: base.Access.version, Policy: documentHash(base.maintenance), Account: account, Thread: run.threadID, Run: run.runID})
 	hash := approvalHash(documentEditOperation, payload, ns, owner, role)
 	id := maintenanceApprovalPrefix + hash
 
@@ -109,6 +112,20 @@ func (s *graphjinService) reviewDocumentEdit(ctx context.Context, ns string, row
 		return empty, empty, errApprovalStale
 	}
 	next.Access, next.dependencies, next.maintenance = base.Access, base.dependencies, base.maintenance
+	next.Access.PrivateOnly = !held.SharingVerified || base.Access.PrivateOnly
+	if next.Access.PrivateOnly && base.Access.Collaborative {
+		return empty, empty, errApprovalStale
+	}
+	if len(held.Dependencies) > 0 {
+		if !s.gj().CanReadSharedAudit(ctx, held.Dependencies, false) {
+			return empty, empty, errApprovalStale
+		}
+		next.dependencies, err = documentDependenciesForSave(base.dependencies, held.Dependencies)
+		if err != nil {
+			return empty, empty, errApprovalStale
+		}
+	}
+	next.isolatedBlock = held.IsolatedBlock
 	next.checkpoint = definitionCheckpoint(base.Document, next.Document, "agent")
 	if b := held.Routine; b != nil {
 		if b.Watch != stringMapValue(row, "watch_id") || b.Event != stringMapValue(row, "event_id") || stringMapValue(row, "origin") != approvalOriginRoutine {

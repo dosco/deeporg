@@ -48,21 +48,31 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
-	reflect.TypeOf(botConfig{}):             "AgentBotConfig",
-	reflect.TypeOf(extensionDefinition{}):   "AgentCapabilityTemplate",
-	reflect.TypeOf(capabilityKind{}):        "AgentCapabilityKind",
-	reflect.TypeOf(capabilityRule{}):        "AgentCapabilityRule",
-	reflect.TypeOf(connectorHealth{}):       "AgentConnectorHealth",
-	reflect.TypeOf(capabilityActivity{}):    "AgentCapabilityActivity",
-	reflect.TypeOf(capabilityEvent{}):       "AgentCapabilityEvent",
-	reflect.TypeOf(capabilityConnection{}):  "AgentCapabilityConnection",
-	reflect.TypeOf(capabilityConnections{}): "AgentCapabilityConnections",
-	reflect.TypeOf(effectiveAccess{}):       "AgentEffectiveAccess",
-	reflect.TypeOf(accessItem{}):            "AgentAccessItem",
-	reflect.TypeOf(extensionCommand{}):      "AgentExtensionCommand",
-	reflect.TypeOf(extensionDirectory{}):    "AgentExtensionDirectory",
-	reflect.TypeOf(extensionView{}):         "AgentExtensionView",
-	reflect.TypeOf(connectorSignIn{}):       "AgentConnectorSignIn",
+	reflect.TypeOf(conversationPrivateAsk{}):   "AgentConversationPrivateAsk",
+	reflect.TypeOf(conversationPrivateTurn{}):  "AgentConversationPrivateTurn",
+	reflect.TypeOf(conversationPrivateReply{}): "AgentConversationPrivateReply",
+	reflect.TypeOf(conversationSend{}):         "AgentConversationSend",
+	reflect.TypeOf(conversationReceipt{}):      "AgentConversationReceipt",
+	reflect.TypeOf(conversationView{}):         "AgentConversation",
+	reflect.TypeOf(collaborationVisibility{}):  "AgentCollaborationVisibility",
+	reflect.TypeOf(conversationMember{}):       "AgentConversationMember",
+	reflect.TypeOf(conversationMessage{}):      "AgentConversationMessage",
+	reflect.TypeOf(conversationRequestView{}):  "AgentConversationRequest",
+	reflect.TypeOf(botConfig{}):                "AgentBotConfig",
+	reflect.TypeOf(extensionDefinition{}):      "AgentCapabilityTemplate",
+	reflect.TypeOf(capabilityKind{}):           "AgentCapabilityKind",
+	reflect.TypeOf(capabilityRule{}):           "AgentCapabilityRule",
+	reflect.TypeOf(connectorHealth{}):          "AgentConnectorHealth",
+	reflect.TypeOf(capabilityActivity{}):       "AgentCapabilityActivity",
+	reflect.TypeOf(capabilityEvent{}):          "AgentCapabilityEvent",
+	reflect.TypeOf(capabilityConnection{}):     "AgentCapabilityConnection",
+	reflect.TypeOf(capabilityConnections{}):    "AgentCapabilityConnections",
+	reflect.TypeOf(effectiveAccess{}):          "AgentEffectiveAccess",
+	reflect.TypeOf(accessItem{}):               "AgentAccessItem",
+	reflect.TypeOf(extensionCommand{}):         "AgentExtensionCommand",
+	reflect.TypeOf(extensionDirectory{}):       "AgentExtensionDirectory",
+	reflect.TypeOf(extensionView{}):            "AgentExtensionView",
+	reflect.TypeOf(connectorSignIn{}):          "AgentConnectorSignIn",
 
 	reflect.TypeOf(gjagent.DocumentMaintenance{}): "AgentDocumentMaintenance",
 	reflect.TypeOf(documentCheckpointInfo{}):      "AgentDocumentCheckpoint",
@@ -263,7 +273,7 @@ func agentOpenAPIPaths() map[string]any {
 	documentInput[documentUploadType] = documentInput["application/json"]
 	fileData := objectOf(map[string]any{"data": prop("string", "Base64-encoded attachment")}, "data")
 	member := objectOf(map[string]any{"member": prop("string", "Account member ID")}, "member")
-	documentContent := jsonContent(map[string]any{"oneOf": []any{ref("AgentDocumentView"), ref("AgentDocumentActionReceipt"), ref("AgentDocumentPage"), ref("AgentDocumentAudience"), ref("AgentDocumentStatus"), ref("AgentDocumentReplay"), fileData, member, history, proposal, timeline}})
+	documentContent := jsonContent(map[string]any{"oneOf": []any{ref("AgentDocumentView"), ref("AgentDocumentActionReceipt"), ref("AgentDocumentPage"), ref("AgentDocumentAudience"), ref("AgentCollaborationVisibility"), ref("AgentDocumentStatus"), ref("AgentDocumentReplay"), fileData, member, history, proposal, timeline}})
 	documentContent["text/event-stream"] = map[string]any{"schema": prop("string", "Subscribe for query invalidations or collaborate for presence frames containing session, head and active cursors. Owners can also receive agent activity and the latest capture id. Read content through live.")}
 	body := func(schema any) map[string]any {
 		return map[string]any{"required": true, "content": jsonContent(schema)}
@@ -368,6 +378,69 @@ func agentOpenAPIPaths() map[string]any {
 				"summary":     "Agent readiness and what the caller may do",
 				"responses":   map[string]any{"200": jsonResponse("Readiness, model settings and the caller's capability profile.", ref("AgentStatus"))},
 			},
+		},
+		routeConversations: map[string]any{
+			"x-graphjin-feature": "conversations",
+			"get": map[string]any{"operationId": "listConversations", "tags": agentTag, "summary": "List shared conversations for the selected membership",
+				"responses": map[string]any{"200": jsonResponse("Visible conversations", objectOf(map[string]any{"conversations": arrayOf(ref("AgentConversation"))}, "conversations"))}},
+			"post": map[string]any{"operationId": "createConversation", "tags": agentTag, "summary": "Start a shared conversation",
+				"requestBody": body(objectOf(map[string]any{"title": text("Conversation title"), "recipients": arrayOf(text("Email or membership ID"))}, "title", "recipients")),
+				"responses":   map[string]any{"201": jsonResponse("Created", ref("AgentConversation")), "422": jsonResponse("Invalid title or recipients", errorBody())}},
+		},
+		routeConversations + "/{thread_id}/visibility": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"get": map[string]any{"operationId": "getConversationVisibility", "tags": agentTag, "summary": "Check who can read a visible message now",
+				"parameters": []any{map[string]any{"name": "message", "in": "query", "required": true, "schema": text("Message ID")}},
+				"responses":  map[string]any{"200": jsonResponse("Current readers", ref("AgentCollaborationVisibility")), "404": jsonResponse("Unavailable", errorBody())}},
+		},
+		routeConversations + "/{thread_id}/messages": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"get": map[string]any{"operationId": "readConversation", "tags": agentTag, "summary": "Read an authorized window or newer messages",
+				"parameters": []any{
+					map[string]any{"name": "before", "in": "query", "schema": text("Exclusive earlier sequence")},
+					map[string]any{"name": "after", "in": "query", "schema": text("Exclusive later sequence")},
+					map[string]any{"name": "revision", "in": "query", "schema": text("Last applied request revision")},
+					map[string]any{"name": "around", "in": "query", "schema": text("Visible message ID to locate")},
+					map[string]any{"name": "verify", "in": "query", "schema": arrayOf(text("Loaded bot reply ID"))},
+				},
+				"responses": map[string]any{"200": jsonResponse("Authorized page", ref("AgentConversation")), "404": jsonResponse("Unavailable", errorBody())}},
+			"post": map[string]any{"operationId": "sendConversationMessage", "tags": agentTag, "summary": "Commit a message and any addressed bot requests",
+				"requestBody": body(ref("AgentConversationSend")), "responses": map[string]any{
+					"201": jsonResponse("Committed", ref("AgentConversationReceipt")), "200": jsonResponse("Identical retry", ref("AgentConversationReceipt")),
+					"409": jsonResponse("Audience or send conflict", errorBody()), "422": jsonResponse("Invalid message or target", errorBody()), "429": jsonResponse("Try again", errorBody()),
+				}},
+		},
+		routeConversations + "/{thread_id}/private": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"get": map[string]any{"operationId": "readPrivateConversationReplies", "tags": agentTag, "summary": "Recheck and read the requester's own private answers",
+				"parameters": []any{map[string]any{"name": "request", "in": "query", "required": true, "schema": arrayOf(text("Bot request ID, up to 80 per page"))},
+					map[string]any{"name": "history", "in": "query", "schema": text("Repeat a single request ID to open its private follow-ups")}},
+				"responses": map[string]any{"200": jsonResponse("Current private answers for these requests", arrayOf(ref("AgentConversationPrivateReply"))), "404": jsonResponse("Unavailable", errorBody())}},
+			"post": map[string]any{"operationId": "askPrivateConversation", "tags": agentTag, "summary": "Ask a private follow-up as the original requester",
+				"requestBody": body(ref("AgentConversationPrivateAsk")), "responses": map[string]any{"200": jsonResponse("Updated private discussion", ref("AgentConversationPrivateReply")), "404": jsonResponse("Unavailable", errorBody()), "409": jsonResponse("Discussion changed", errorBody()), "422": jsonResponse("Invalid question or no verified answer", errorBody())}},
+		},
+		routeConversations + "/{thread_id}/events": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"get": map[string]any{"operationId": "followConversation", "tags": agentTag, "summary": "Receive hints to check for updates",
+				"responses": map[string]any{"200": map[string]any{"description": "Revision and access hints", "content": map[string]any{"text/event-stream": map[string]any{"schema": text("SSE frames")}}}, "404": jsonResponse("Unavailable", errorBody())}},
+		},
+		routeConversations + "/{thread_id}/members": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"post": map[string]any{"operationId": "editConversationMembers", "tags": agentTag, "summary": "Invite or remove a member as the conversation owner",
+				"requestBody": body(objectOf(map[string]any{"version": text("Expected audience version"), "recipient": text("Recipient"), "remove": prop("boolean", "Remove this membership")}, "version", "recipient")),
+				"responses":   map[string]any{"200": jsonResponse("Updated", objectOf(map[string]any{"updated": prop("boolean", "Change applied")})), "409": jsonResponse("Audience changed", errorBody())}},
+		},
+		routeConversations + "/{thread_id}/seen": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"post": map[string]any{"operationId": "markConversationSeen", "tags": agentTag, "summary": "Advance the caller’s read position",
+				"requestBody": body(objectOf(map[string]any{"through": text("Last seen sequence as a decimal string")}, "through")),
+				"responses":   map[string]any{"200": jsonResponse("Acknowledged", objectOf(map[string]any{"seen": text("Acknowledged sequence")}))}},
+		},
+		routeConversations + "/{thread_id}/requests/{request_id}/stop": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID"), pathParam("request_id", "Bot request ID")},
+			"post": map[string]any{"operationId": "stopConversationRequest", "tags": agentTag, "summary": "Stop an unfinished request as its requester",
+				"requestBody": body(objectOf(map[string]any{"version": text("Expected request version as a decimal string")}, "version")),
+				"responses":   map[string]any{"200": jsonResponse("Stopped", objectOf(map[string]any{"stopped": prop("boolean", "Request stopped")})), "409": jsonResponse("Request changed", errorBody())}},
 		},
 		routeThreadShares: map[string]any{
 			"x-graphjin-feature": "thread_shares",
@@ -666,7 +739,7 @@ func agentOpenAPIPaths() map[string]any {
 				"responses": map[string]any{"200": jsonResponse("Recent documents", arrayOf(ref("AgentDocumentSummary"))), "403": jsonResponse("Documents unavailable", errorBody())}},
 			"post": map[string]any{
 				"operationId": "manageDocument", "tags": agentTag, "summary": "Create, share, edit, refresh or capture a document",
-				"description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Owners use replay with id, revision, capture and replay containing the proposed private edit rule, head, expected schedule version, timezone and one to eight capture ids in captures. For fixed dates use the template baseline or an earlier baseline id. For rolling use the saved window name in rolling and its recorded timezone. Set draft to true with a single capture to generate preview notes. Replay cannot apply edits or issue approvals. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Owners use timeline to list recent revision and checkpoint labels. For older points pass before_revision as a revision number or before_capture as a capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict. Send uploads as a map of file IDs to base64 bytes with application/vnd.deeporg.document-upload+json on create or edit. Fetch file with id, revision, file and optional capture. Resolve a person with id, revision and an exact account email in person.",
+				"description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Owners use replay with id, revision, capture and replay containing the proposed private edit rule, head, expected schedule version, timezone and one to eight capture ids in captures. For fixed dates use the template baseline or an earlier baseline id. For rolling use the saved window name in rolling and its recorded timezone. Set draft to true with a single capture to generate preview notes. Replay cannot apply edits or issue approvals. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Owners use timeline to list recent revision and checkpoint labels. For older points pass before_revision as a revision number or before_capture as a capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Use visibility with id, revision, block and optional capture to explain who can see a section. Only owners get names. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Live grants automatically filter sections by reader permissions. An optional nonempty sharing.sections array of block IDs and sharing.shared_title further limit a live grant. Use preview_share with the same inputs to see the current title and eligible sections without granting access. Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict. Send uploads as a map of file IDs to base64 bytes with application/vnd.deeporg.document-upload+json on create or edit. Fetch file with id, revision, file and optional capture. Resolve a person with id, revision and an exact account email in person.",
 				"requestBody": map[string]any{"required": true, "content": documentInput},
 				"responses": map[string]any{
 					"200": map[string]any{"description": "Document view, receipt, access list, status, next page, history, maintenance replay or change stream", "content": documentContent},
@@ -874,7 +947,7 @@ func TestAgentOpenAPICoversEveryAgentRoute(t *testing.T) {
 	if err := json.Unmarshal(agentOpenAPISpec, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{routeAgent, routeAgentStatus, routeGuide, routeLegacyContext, routeDefinitions, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
+	for _, route := range []string{routeAgent, routeAgentStatus, routeConversations, routeGuide, routeLegacyContext, routeDefinitions, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
 		found := false
 		for path := range doc.Paths {
 			if path == route || strings.HasPrefix(path, strings.TrimSuffix(route, "/")+"/") {

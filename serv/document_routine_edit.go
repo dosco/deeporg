@@ -282,7 +282,7 @@ func (r documentReportRunner) saveUpdates(ctx context.Context, ns string, before
 					return errDocumentAccess
 				}
 				binding := &routineEditBinding{r.def.ID, reportScheduleVersion(row), id, r.event.ID}
-				approval = s.documentEditRow(ctx, ns, head, draft, binding)
+				approval = s.documentEditRow(ctx, ns, head, documentView{Document: draft}, binding)
 				live.Snapshot.Checkpoint.Approval = stringMapValue(approval, "id")
 			}
 		}

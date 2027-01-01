@@ -14,6 +14,10 @@ import (
 // The flat document layout keeps existing stored revisions readable. Only the
 // service can write the extra fields. They never enter a document patch.
 type storedDocumentRevision struct {
+	// Only new revisions with complete provenance can be shared. Missing
+	// metadata on pre-release revisions means owner-only.
+	SharingVerified bool                       `json:"sharing_verified"`
+	Sections        map[string]documentSection `json:"section_provenance,omitempty"`
 	gjagent.WorkDocument
 	Maintenance *gjagent.DocumentMaintenance `json:"maintenance,omitempty"`
 	Checkpoint  *documentCheckpointInfo      `json:"checkpoint,omitempty"`

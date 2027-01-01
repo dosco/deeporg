@@ -23,6 +23,16 @@ func (s *graphjinService) documentChatBinding(ctx context.Context, ns string, p 
 	return documentHash(workAccountID(ctx), member, chatScope(ctx), s.documentScope(ctx, ns), grant, p)
 }
 
+// An attachment to the whole document means the sections visible in that
+// specific revision. A narrower view must never reopen a wider chat.
+func (s *graphjinService) visibleDocumentBinding(ctx context.Context, ns string, p gjagent.DocumentSelection, a documentAccess) string {
+	key := s.documentChatBinding(ctx, ns, p, a.Grant)
+	if a.Limited {
+		return documentHash(key, a.Visibility)
+	}
+	return key
+}
+
 // A new attachment carries the grant seen in the open document. Subsequent
 // turns can use the server's binding. Neither replaces live authorization.
 func (s *graphjinService) chatDocument(ctx context.Context, ns string, p *documentChatRequest) (documentView, error) {
@@ -57,7 +67,13 @@ func (s *graphjinService) chatDocumentLocation(ctx context.Context, ns string, p
 	} else if _, _, err = p.Resolve(v.Document); err != nil {
 		return empty, errDocumentAccess
 	}
-	binding := s.documentChatBinding(ctx, ns, p.DocumentSelection, v.Access.Grant)
+	if p.Edit {
+		_, isolated := isolatedDocumentSection(v.Document, &p.DocumentSelection)
+		if v.Access.Limited && !isolated || s.checkAgentEdit(ctx, v, p.Block) != nil {
+			return empty, errDocumentAccess
+		}
+	}
+	binding := s.visibleDocumentBinding(ctx, ns, p.DocumentSelection, v.Access)
 	if p.Binding != "" && p.Binding != binding || p.Binding == "" && p.Grant != v.Access.Grant {
 		return empty, errDocumentAccess
 	}
@@ -75,7 +91,7 @@ func (s *graphjinService) bindDocumentChat(ctx context.Context, thread map[strin
 	if err != nil {
 		return err
 	}
-	p.Binding = s.documentChatBinding(ctx, req.Namespace, p.DocumentSelection, v.Access.Grant)
+	p.Binding = s.visibleDocumentBinding(ctx, req.Namespace, p.DocumentSelection, v.Access)
 	req.DocumentSelection = &p.DocumentSelection
 	return nil
 }

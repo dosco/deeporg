@@ -4,7 +4,7 @@ import { Button } from "./button";
 
 // Each thread starts at the latest message. Keep following streamed content
 // and late layout changes only while the reader stays at the bottom.
-export function MessageScroller({ children, pending, empty = false }) {
+export function MessageScroller({ children, pending, empty = false, compact = false }) {
   const viewport = useRef(null);
   const content = useRef(null);
   const following = useRef(true);
@@ -82,7 +82,7 @@ export function MessageScroller({ children, pending, empty = false }) {
       <div ref={viewport} role="region" aria-label="Messages" tabIndex={0} onScroll={empty ? undefined : onScroll}
         data-slot="message-scroller-viewport"
         className="scrollbar-thin scrollbar-gutter-stable size-full overflow-y-auto overscroll-contain contain-content [overflow-anchor:none]">
-        <div ref={content} role="log" aria-relevant="additions" className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6 p-(--gutter)">
+        <div ref={content} role="log" aria-relevant="additions" className={"mx-auto flex min-h-full w-full max-w-3xl flex-col p-(--gutter) " + (compact ? "gap-3" : "gap-6")}>
           {children}
         </div>
       </div>

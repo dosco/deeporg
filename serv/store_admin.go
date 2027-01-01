@@ -13,7 +13,7 @@ func (s *graphjinService) storeTableNames() []string {
 	return configStoreTableNames(s.conf())
 }
 
-var threadStoreTables = []string{"threads", "messages", "runs", "run_events", "chat_receipt_cleanup"}
+var threadStoreTables = []string{"threads", "messages", "runs", "run_events", "chat_receipt_cleanup", "conversations", "conversation_members", "conversation_posts", "conversation_requests", "conversation_private_replies"}
 
 // configStoreTableNames lists the store tables a config creates. Schema
 // discovery depends on it, so it is part of the discovery fingerprint: a

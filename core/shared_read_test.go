@@ -39,6 +39,40 @@ func TestSharedAuditScope(t *testing.T) {
 			}
 			defer g.Close()
 			caller := ctx("analyst", "7")
+			denied := WithSharedReadAudience(caller, ctx("blocked", "7"))
+			for _, scoped := range []context.Context{
+				WithSharedReadAudience(caller),
+				WithSharedReadAudience(denied, caller),
+				WithReportRead(denied, "app"),
+				WithSharedReadAudience(WithReportRead(caller, "other"), caller),
+			} {
+				if _, err := g.GraphQL(scoped, "query { sales(limit:1) { id } }", nil, nil); err == nil {
+					t.Fatal("missing or overridden read restriction")
+				}
+			}
+			// A forbidden selection, including filter-only dependencies, must
+			// stop before any rows are dispatched to the requesting agent.
+			for _, tc := range []struct {
+				viewer  context.Context
+				query   string
+				allowed bool
+			}{
+				{ctx("limited", "7"), "query { sales { id } }", mode != AccessModeOwner},
+				{ctx("limited", "7"), "query { sales { amount: sum_total } }", false},
+				{ctx("limited", "7"), "query { sales(where:{total:{gt:10}}) { id } }", false},
+				{ctx("limited", "7"), "query { sales(order_by:{total:asc}) { id } }", false},
+				{ctx("blocked", "7"), "query { sales { id } }", false},
+				{ctx("filtered", "7"), "query { sales { id } }", false},
+				{ctx("analyst", "9"), "query { sales { id } }", false},
+				{caller, "query { projected { id } }", false},
+			} {
+				var a ExecutionAudit
+				check := WithExecutionAudit(WithSharedReadAudience(caller, caller, tc.viewer), func(_ context.Context, got ExecutionAudit) { a = got })
+				_, err := g.GraphQL(check, tc.query, nil, nil)
+				if (err == nil) != tc.allowed || !tc.allowed && len(a.Fragments) != 0 {
+					t.Fatalf("audience check for %s: err=%v audit=%+v", tc.query, err, a)
+				}
+			}
 			a := captureExecution(t, g, caller, `query { purchases:sales { amount:sum_total } }`, false)
 			if got := g.CanReadSharedAudit(caller, a.Fragments, true); got != (mode != AccessModeOwner) {
 				t.Fatalf("expected eligible only for shared scopes, got %v: %+v", got, a)

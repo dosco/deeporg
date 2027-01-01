@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Recheck each intervening revision, including edits that were later undone.
@@ -17,6 +18,10 @@ func (s *graphjinService) prepareDocumentEdit(ctx context.Context, ns string, ba
 }
 
 func (s *graphjinService) prepareDocumentChange(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument, agentEdit bool) (documentView, error) {
+	return s.prepareDocumentDraft(ctx, ns, base, draft, agentEdit, "")
+}
+
+func (s *graphjinService) prepareDocumentDraft(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument, agentEdit bool, isolatedBlock string) (documentView, error) {
 	var empty documentView
 	if !base.Access.editable() || draft.ID != base.Document.ID || draft.Revision != base.Document.Revision+1 || !s.documentAllowed(ctx, systemActionUpdate) {
 		return empty, errDocumentAccess
@@ -32,23 +37,29 @@ func (s *graphjinService) prepareDocumentChange(ctx context.Context, ns string, 
 		base.maintenance != nil && base.maintenance.Edits == "review" && (base.Document.Revision != head.Head || base.Access.version != head.Access.version)) {
 		return empty, errDocumentConflict
 	}
-	prev := base.Document
-	for n := prev.Revision + 1; n <= head.Head; n++ {
-		next := head
-		if n < head.Head {
-			next, err = s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: prev.ID, Revision: n})
-			if err != nil || next.Access.Grant != head.Access.Grant {
-				return empty, errDocumentAccess
-			}
-		}
-		draft, err = gjagent.RebaseDocument(prev, draft, next.Document)
+	if head.Head > base.Document.Revision {
+		draft, err = s.rebaseDocumentEdit(ctx, ns, base, head, draft, agentEdit)
 		if err != nil {
-			return empty, errDocumentConflict
+			return empty, err
 		}
-		prev = next.Document
 	}
 	if agentEdit {
 		if err := head.maintenance.CheckEdit(head.Document, draft); err != nil {
+			return empty, errDocumentAccess
+		}
+	}
+	if base.Access.Limited != head.Access.Limited || base.Access.Visibility != head.Access.Visibility {
+		return empty, errDocumentConflict
+	}
+	if head.Access.Limited || isolatedBlock != "" {
+		if agentEdit && isolatedBlock == "" {
+			return empty, errDocumentAccess
+		}
+		patch, err := sectionEdits(head.Document, draft)
+		if err != nil {
+			return empty, err
+		}
+		if isolatedBlock != "" && (!agentEdit || len(patch.Put) != 1 || patch.Put[0].ID != isolatedBlock || s.checkAgentEdit(ctx, head, isolatedBlock) != nil) {
 			return empty, errDocumentAccess
 		}
 	}
@@ -61,6 +72,7 @@ func (s *graphjinService) prepareDocumentChange(ctx context.Context, ns string, 
 	v.checkpoint = definitionCheckpoint(head.Document, draft, "manual")
 	if agentEdit {
 		v.checkpoint.Source = "agent"
+		v.isolatedBlock = isolatedBlock
 	}
 	if v.Access.Role == docEditor {
 		// An editor cannot bind an owner to data the owner cannot access.
@@ -72,7 +84,71 @@ func (s *graphjinService) prepareDocumentChange(ctx context.Context, ns string, 
 	return v, nil
 }
 
+// The authorized head pins the grant, owner and revision range. Fetch
+// immutable history in small batches instead of looking up the same member,
+// owner and grant again for every intervening keystroke. Decode and project
+// each revision separately. The final save still compares the audience and
+// head in the transaction, so a replacement grant cannot inherit the edit.
+func (s *graphjinService) rebaseDocumentEdit(ctx context.Context, ns string, base, head documentView, draft gjagent.WorkDocument, agentEdit bool) (gjagent.WorkDocument, error) {
+	var empty gjagent.WorkDocument
+	prev := base.Document
+	if prev.Revision < head.Access.From || head.Access.owner != base.Access.owner || head.Access.scope != base.Access.scope {
+		return empty, errDocumentAccess
+	}
+	owner := ctx
+	if head.Access.Role == docEditor && prev.Revision+1 < head.Head {
+		owner = s.ownerContext(ctx, head.Access.owner, accountRoleUser, workAccountID(ctx))
+		if !shareScopesCurrent(owner, ctx) {
+			return empty, errDocumentAccess
+		}
+	}
+	for prev.Revision+1 < head.Head {
+		size := min(8, int(head.Head-prev.Revision-1))
+		rows, err := s.internalStoreRows(owner, s.storeQuery("document_revisions", "id body evidence dependencies").
+			Where(gql.Eq("document_id", prev.ID), gql.Gt("revision", prev.Revision), gql.Lt("revision", head.Head)).
+			OrderBy(gql.Asc("revision")).Limit(size))
+		if err != nil || len(rows) != size {
+			return empty, errDocumentAccess
+		}
+		for _, row := range rows {
+			next, err := s.decodeDocumentRevision(owner, row)
+			if err != nil || next.Document.ID != prev.ID || next.Document.Revision != prev.Revision+1 {
+				return empty, errDocumentAccess
+			}
+			if head.Access.Role == docEditor {
+				if next.Access.PrivateOnly {
+					return empty, errDocumentAccess
+				}
+				next.Access = head.Access
+				next.Access.Limited, next.Access.Visibility = false, ""
+				next, err = s.visibleDocument(owner, ctx, ns, next, false)
+				if err != nil {
+					return empty, errDocumentAccess
+				}
+			}
+			if agentEdit && documentHash(base.maintenance) != documentHash(next.maintenance) {
+				return empty, errDocumentConflict
+			}
+			draft, err = gjagent.RebaseDocument(prev, draft, next.Document)
+			if err != nil {
+				return empty, errDocumentConflict
+			}
+			prev = next.Document
+		}
+	}
+	merged, err := gjagent.RebaseDocument(prev, draft, head.Document)
+	if err != nil {
+		return empty, errDocumentConflict
+	}
+	return merged, nil
+}
+
 func (s *graphjinService) saveDocumentEdit(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument) (documentView, error) {
+	release, err := s.liveService().documentRooms.beginEdit(ctx, documentRoomKey{workAccountID(ctx), ns, base.Document.ID})
+	if err != nil {
+		return documentView{}, err
+	}
+	defer release()
 	for range 3 {
 		v, err := s.prepareDocumentEdit(ctx, ns, base, draft)
 		if err != nil {
@@ -118,6 +194,10 @@ func (s *graphjinService) restoreDocument(ctx context.Context, ns string, head d
 	}
 	restored.restored = true
 	restored.Access, restored.dependencies = head.Access, head.dependencies
+	restored.Access.PrivateOnly = source.Access.PrivateOnly
+	if restored.Access.PrivateOnly && head.Access.Collaborative {
+		return empty, errDocumentPrivate
+	}
 	restored.maintenance = head.maintenance
 	restored.checkpoint = definitionCheckpoint(head.Document, restored.Document, "restore")
 	restored.checkpoint.Label = fmt.Sprintf("Restored revision %d", c.RestoreRevision)
@@ -125,4 +205,41 @@ func (s *graphjinService) restoreDocument(ctx context.Context, ns string, head d
 		return empty, err
 	}
 	return restored, nil
+}
+
+// Serialize the short rebase and commit phase of competing edits in this
+// process. Never queue model calls behind a document save. The database
+// revision and access version still arbitrate changes across replicas.
+type documentWriter struct {
+	token chan struct{}
+	users int
+}
+
+func (h *documentHub) beginEdit(ctx context.Context, key documentRoomKey) (func(), error) {
+	h.mu.Lock()
+	if h.writers == nil {
+		h.writers = make(map[documentRoomKey]*documentWriter)
+	}
+	w := h.writers[key]
+	if w == nil {
+		w = &documentWriter{token: make(chan struct{}, 1)}
+		h.writers[key] = w
+	}
+	w.users++
+	h.mu.Unlock()
+	drop := func() {
+		h.mu.Lock()
+		w.users--
+		if w.users == 0 {
+			delete(h.writers, key)
+		}
+		h.mu.Unlock()
+	}
+	select {
+	case <-ctx.Done():
+		drop()
+		return nil, ctx.Err()
+	case w.token <- struct{}{}:
+		return func() { <-w.token; drop() }, nil
+	}
 }

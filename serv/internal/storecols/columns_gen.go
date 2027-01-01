@@ -304,6 +304,156 @@ var Configs = struct {
 	Bundle:     "bundle",
 }
 
+var ConversationMembers = struct {
+	gql.Table
+	ID             gql.Column[string]
+	AccountID      gql.Column[string]
+	OwnerID        gql.Column[string]
+	ConversationID gql.Column[string]
+	MemberID       gql.Column[string]
+	Generation     gql.Column[string]
+	JoinedSeq      gql.Column[int64]
+	SeenSeq        gql.Column[int64]
+}{
+	Table:          gql.Table{Name: "conversation_members"},
+	ID:             "id",
+	AccountID:      "account_id",
+	OwnerID:        "owner_id",
+	ConversationID: "conversation_id",
+	MemberID:       "member_id",
+	Generation:     "generation",
+	JoinedSeq:      "joined_seq",
+	SeenSeq:        "seen_seq",
+}
+
+var ConversationPosts = struct {
+	gql.Table
+	ID             gql.Column[string]
+	AccountID      gql.Column[string]
+	OwnerID        gql.Column[string]
+	ConversationID gql.Column[string]
+	Seq            gql.Column[int64]
+	AuthorID       gql.Column[string]
+	BotID          gql.Column[string]
+	ClientID       gql.Column[string]
+	SendDigest     gql.Column[string]
+	ReplyTo        gql.Column[string]
+	RequestID      gql.Column[string]
+	Mentions       gql.Column[string]
+	Content        gql.Column[string]
+	Evidence       gql.Column[string]
+	CreatedAt      gql.Column[string]
+}{
+	Table:          gql.Table{Name: "conversation_posts"},
+	ID:             "id",
+	AccountID:      "account_id",
+	OwnerID:        "owner_id",
+	ConversationID: "conversation_id",
+	Seq:            "seq",
+	AuthorID:       "author_id",
+	BotID:          "bot_id",
+	ClientID:       "client_id",
+	SendDigest:     "send_digest",
+	ReplyTo:        "reply_to",
+	RequestID:      "request_id",
+	Mentions:       "mentions",
+	Content:        "content",
+	Evidence:       "evidence",
+	CreatedAt:      "created_at",
+}
+
+var ConversationPrivateReplies = struct {
+	gql.Table
+	ID             gql.Column[string]
+	AccountID      gql.Column[string]
+	ScopeKey       gql.Column[string]
+	OwnerID        gql.Column[string]
+	ConversationID gql.Column[string]
+	Generation     gql.Column[string]
+	BotID          gql.Column[string]
+	Revision       gql.Column[int64]
+	History        gql.Column[string]
+	Content        gql.Column[string]
+	Evidence       gql.Column[string]
+	CreatedAt      gql.Column[string]
+}{
+	Table:          gql.Table{Name: "conversation_private_replies"},
+	ID:             "id",
+	AccountID:      "account_id",
+	ScopeKey:       "scope_key",
+	OwnerID:        "owner_id",
+	ConversationID: "conversation_id",
+	Generation:     "generation",
+	BotID:          "bot_id",
+	Revision:       "revision",
+	History:        "history",
+	Content:        "content",
+	Evidence:       "evidence",
+	CreatedAt:      "created_at",
+}
+
+var ConversationRequests = struct {
+	gql.Table
+	ID             gql.Column[string]
+	AccountID      gql.Column[string]
+	ScopeKey       gql.Column[string]
+	OwnerID        gql.Column[string]
+	ConversationID gql.Column[string]
+	MessageID      gql.Column[string]
+	BotID          gql.Column[string]
+	Audience       gql.Column[string]
+	Generation     gql.Column[string]
+	Input          gql.Column[string]
+	State          gql.Column[string]
+	Version        gql.Column[int64]
+	ChangedAt      gql.Column[int64]
+	DueAt          gql.Column[int64]
+	Deadline       gql.Column[int64]
+	Attempts       gql.Column[int64]
+}{
+	Table:          gql.Table{Name: "conversation_requests"},
+	ID:             "id",
+	AccountID:      "account_id",
+	ScopeKey:       "scope_key",
+	OwnerID:        "owner_id",
+	ConversationID: "conversation_id",
+	MessageID:      "message_id",
+	BotID:          "bot_id",
+	Audience:       "audience",
+	Generation:     "generation",
+	Input:          "input",
+	State:          "state",
+	Version:        "version",
+	ChangedAt:      "changed_at",
+	DueAt:          "due_at",
+	Deadline:       "deadline",
+	Attempts:       "attempts",
+}
+
+var Conversations = struct {
+	gql.Table
+	ID            gql.Column[string]
+	AccountID     gql.Column[string]
+	OwnerID       gql.Column[string]
+	ScopeKey      gql.Column[string]
+	Title         gql.Column[string]
+	AccessVersion gql.Column[string]
+	Head          gql.Column[int64]
+	Revision      gql.Column[int64]
+	UpdatedAt     gql.Column[string]
+}{
+	Table:         gql.Table{Name: "conversations"},
+	ID:            "id",
+	AccountID:     "account_id",
+	OwnerID:       "owner_id",
+	ScopeKey:      "scope_key",
+	Title:         "title",
+	AccessVersion: "access_version",
+	Head:          "head",
+	Revision:      "revision",
+	UpdatedAt:     "updated_at",
+}
+
 var DocumentCaptures = struct {
 	gql.Table
 	ID         gql.Column[string]
@@ -373,6 +523,7 @@ var DocumentShares = struct {
 	MemberID      gql.Column[string]
 	GrantID       gql.Column[string]
 	AccessMode    gql.Column[string]
+	SectionAccess gql.Column[string]
 	ConfigVersion gql.Column[string]
 	Revision      gql.Column[int64]
 	CaptureID     gql.Column[string]
@@ -386,6 +537,7 @@ var DocumentShares = struct {
 	MemberID:      "member_id",
 	GrantID:       "grant_id",
 	AccessMode:    "access_mode",
+	SectionAccess: "section_access",
 	ConfigVersion: "config_version",
 	Revision:      "revision",
 	CaptureID:     "capture_id",

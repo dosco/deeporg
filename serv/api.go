@@ -136,25 +136,28 @@ type graphjinService struct {
 	// runtimeSnapshot). Background loops hold it for reading so one refresh
 	// sees one runtime throughout, and the engine it uses is not closed under
 	// it.
-	runtimeSwapMu        runtimeSwapLock
-	configPreviews       *configPreviewStore
-	configMu             sync.Mutex
-	configLock           *sync.Mutex      // set on scoped copies; see configLocker
-	root                 *graphjinService // set on scoped copies; see liveService
-	workflowMu           sync.Mutex
-	workflowCache        *workflowRegistrySnapshot
-	mcpHTTPMu            sync.Mutex
-	mcpHTTP              *mcpHTTPTransportCache
-	watchCoordMu         sync.Mutex
-	watchCoord           watchCoordinator
-	watchSnoozeMu        sync.Mutex
-	watchSnoozeLastSweep time.Time
-	discoveryBgMu        sync.Mutex
-	discoveryBgCancel    context.CancelFunc
-	revisions            revisionHub
-	revisionSignalWG     sync.WaitGroup
-	revisionConsumerWG   sync.WaitGroup
-	catalogMu            sync.Mutex
+	runtimeSwapMu            runtimeSwapLock
+	configPreviews           *configPreviewStore
+	configMu                 sync.Mutex
+	configLock               *sync.Mutex      // set on scoped copies; see configLocker
+	root                     *graphjinService // set on scoped copies; see liveService
+	workflowMu               sync.Mutex
+	workflowCache            *workflowRegistrySnapshot
+	mcpHTTPMu                sync.Mutex
+	mcpHTTP                  *mcpHTTPTransportCache
+	watchCoordMu             sync.Mutex
+	watchCoord               watchCoordinator
+	watchSnoozeMu            sync.Mutex
+	watchSnoozeLastSweep     time.Time
+	discoveryBgMu            sync.Mutex
+	discoveryBgCancel        context.CancelFunc
+	revisions                revisionHub
+	conversationWake         chan struct{}
+	conversationSignals      chan string
+	conversationSQLiteWrites sync.Mutex
+	revisionSignalWG         sync.WaitGroup
+	revisionConsumerWG       sync.WaitGroup
+	catalogMu                sync.Mutex
 	// agentCatalogViews caches the data agent's saved-query-free view of each
 	// caller snapshot.
 	agentCatalogViews gjagent.CatalogViews
@@ -865,6 +868,7 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		s.startOutcomeChecker(context.Background())
 		s.startThreadSweeper(context.Background())
 	}
+	s.startConversationWorkers(context.Background())
 	// A copy of a server looks for setup changes other copies made. It starts
 	// once the service is built: applying one commits a new runtime, and the
 	// steps above still change the runtime in place (see

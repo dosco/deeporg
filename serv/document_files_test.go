@@ -37,6 +37,16 @@ func TestDocumentFileAccess(t *testing.T) {
 		t.Fatal("bad bytes")
 	}
 	run(reader, read, false)
+	// The same membership can read the note without gaining the image,
+	// even with a known file ID and the exact revision.
+	run(owner, documentCommand{Action: "share", DocumentRef: ref, Sharing: &documentShareChange{
+		Recipient: f.member.owner(), Mode: docViewer, Sections: []string{note.ID},
+	}}, true)
+	limited := run(reader, documentCommand{Action: "live", DocumentRef: ref}, true).(documentView)
+	if !limited.Access.Limited || strings.Contains(jsonText(limited), file.ID) || strings.Contains(jsonText(limited), file.Name) {
+		t.Fatal("file metadata in note grant")
+	}
+	run(reader, read, false)
 	other := selectionDoc(t, f)
 	run(owner, documentCommand{Action: "file", File: file.ID, DocumentRef: other}, false)
 	run(owner, documentCommand{Action: "edit", DocumentRef: other, Patch: &gjagent.DocumentPatch{Put: []gjagent.DocumentBlock{photo}}}, false)

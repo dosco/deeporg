@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 )
 
@@ -102,4 +103,71 @@ func noteByteIndex(s string, n int) int {
 		n--
 	}
 	return len(s)
+}
+
+// ApplySectionDraft checks a completed (possibly journaled) one-block draft
+// against the original selection. Reconstruct the allowed change from the
+// saved block so a replay cannot widen a highlight or change a sibling cell.
+func (p DocumentSelection) ApplySectionDraft(d, draft WorkDocument) (WorkDocument, error) {
+	b, _, err := p.Resolve(d)
+	invalid := errors.New("invalid section draft")
+	if err != nil || !p.Edit || draft.ID != d.ID || draft.Revision != d.Revision+1 ||
+		len(draft.Blocks) != 1 || len(draft.Definitions) != 0 || draft.Period != nil || b.Source != "" {
+		return WorkDocument{}, invalid
+	}
+	next := draft.Blocks[0]
+	switch {
+	case b.Kind == "markdown":
+		if p.End != 0 {
+			prefix, suffix := b.Text[:noteByteIndex(b.Text, p.Start)], b.Text[noteByteIndex(b.Text, p.End):]
+			if len(next.Text) < len(prefix)+len(suffix) || !strings.HasPrefix(next.Text, prefix) || !strings.HasSuffix(next.Text, suffix) {
+				return WorkDocument{}, invalid
+			}
+		} else {
+			b.Title = next.Title
+		}
+		b.Text = next.Text
+	case b.Records != nil:
+		// Restrict the writer to existing cells. The table's people and
+		// files are references, and require the ordinary picker controls.
+		rows, ok := mergeRecords(b.Records, next.Records, b.Records)
+		if !ok {
+			return WorkDocument{}, invalid
+		}
+		for i, row := range b.Records.Rows {
+			for _, col := range b.Records.Columns {
+				if col.Type != "person" && col.Type != "files" {
+					continue
+				}
+				before, had := row.Cells[col.ID]
+				after, has := rows.Rows[i].Cells[col.ID]
+				if had != has || !reflect.DeepEqual(before, after) {
+					return WorkDocument{}, invalid
+				}
+			}
+		}
+		b.Title, b.Records = next.Title, rows
+	case b.Sheet != nil && next.Sheet != nil && len(next.Sheet.Ranges) == 0:
+		if p.Cell != "" {
+			format := next.Sheet.Formats[p.Cell]
+			if format == "" {
+				format = "general"
+			}
+			b.Sheet = b.Sheet.edited(DocumentSheetEdit{
+				Cells:   map[string]any{p.Cell: next.Sheet.Cells[p.Cell]},
+				Formats: map[string]string{p.Cell: format},
+			})
+		} else {
+			b.Title, b.Sheet = next.Title, next.Sheet
+		}
+	default:
+		return WorkDocument{}, invalid
+	}
+	if b.Sheet != nil && len(b.Sheet.Formats) == 0 && len(next.Sheet.Formats) == 0 {
+		b.Sheet.Formats = next.Sheet.Formats
+	}
+	if !reflect.DeepEqual(b, next) {
+		return WorkDocument{}, invalid
+	}
+	return d.Apply(DocumentPatch{Put: []DocumentBlock{b}}, nil)
 }

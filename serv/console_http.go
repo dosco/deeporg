@@ -121,6 +121,9 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			DefaultPath:  "/user/agent",
 			Capabilities: consoleWorkspaceCapabilities(roots, features, "user"),
 		}}
+		if s.conversationAllowed(ctx) {
+			workspaces[0].Capabilities = append(workspaces[0].Capabilities, "conversations")
+		}
 		if consoleAdminWorkspaceAvailable(roots, features) {
 			workspaces = append(workspaces, consoleBootstrapWorkspace{
 				ID:           "admin",

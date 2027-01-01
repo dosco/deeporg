@@ -284,7 +284,7 @@ func TestDocumentMaintenanceDirect(t *testing.T) {
 		}
 		j := gjagent.WithStepJournal(withRunThread(withAgentCaller(editor), f.tid, "run"), func(ctx context.Context, step string, _ any, _ bool, call func(context.Context) (json.RawMessage, error)) (json.RawMessage, error) {
 			if step == "document_draft" {
-				return json.Marshal(documentDraft{Grant: current.Access.Grant, Document: draft})
+				return json.Marshal(documentDraft{Grant: current.Access.Grant, Document: draft, Checked: true})
 			}
 			return call(ctx)
 		})

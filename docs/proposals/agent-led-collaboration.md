@@ -2,6 +2,8 @@
 
 **Status** · Design proposal for review. All new settings, records and UI described here are proposed. Existing installations keep their current behavior by default.
 
+For the messaging architecture, human experience, measured baseline and rollout gates, see [Continuous conversation with people and bots](continuous-threads.md).
+
 [What we can reuse](#what-we-can-reuse) · [Permissions](#delegating-authority-to-a-bot) · [Participation](#participation-modes) · [Coordination](#responsibilities-decisions-and-coordination) · [Costs](#usage-cost-and-limits) · [Phased plan](#phased-implementation-plan) · [First PRs](#first-implementation-prs)
 
 ## What changes for a team

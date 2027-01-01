@@ -3,9 +3,12 @@ package serv
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
@@ -21,6 +24,11 @@ const (
 )
 
 type documentAccess struct {
+	NoChatEdit                                      []string `json:"no_chat_edit,omitempty"`
+	PrivateOnly                                     bool     `json:"private_only,omitempty"`
+	Limited                                         bool     `json:"limited,omitempty"`
+	Visibility                                      string   `json:"visibility,omitempty"`
+	sections                                        *documentSectionGrant
 	Collaborative                                   bool   `json:"collaborative,omitempty"`
 	Role                                            string `json:"role"`
 	From                                            int64  `json:"from_revision"`
@@ -31,25 +39,30 @@ type documentAccess struct {
 func (a documentAccess) editable() bool { return a.Role == docOwner || a.Role == docEditor }
 
 type documentShareChange struct {
-	Version   string `json:"version"`
-	Recipient string `json:"recipient,omitempty"`
-	Mode      string `json:"mode,omitempty"`
-	Grant     string `json:"grant,omitempty"`
+	Sections    []string `json:"sections,omitempty"`
+	SharedTitle string   `json:"shared_title,omitempty"`
+	Version     string   `json:"version"`
+	Recipient   string   `json:"recipient,omitempty"`
+	Mode        string   `json:"mode,omitempty"`
+	Grant       string   `json:"grant,omitempty"`
 }
 type documentRecipient struct {
-	Member   string `json:"member"`
-	Grant    string `json:"grant"`
-	Mode     string `json:"mode"`
-	Revision int64  `json:"revision"`
-	Capture  string `json:"capture,omitempty"`
+	Sections    []string `json:"sections,omitempty"`
+	SharedTitle string   `json:"shared_title,omitempty"`
+	Member      string   `json:"member"`
+	Grant       string   `json:"grant"`
+	Mode        string   `json:"mode"`
+	Revision    int64    `json:"revision"`
+	Capture     string   `json:"capture,omitempty"`
 }
 type documentAudience struct {
-	CanPreviewSections bool                `json:"can_preview_sections,omitempty"`
+	Preview            *documentRecipient  `json:"preview,omitempty"`
 	Version            string              `json:"version"`
 	Recipients         []documentRecipient `json:"recipients"`
+	CanPreviewSections bool                `json:"can_preview_sections,omitempty"`
 }
 
-const documentGrantFields = "id document_id member_id grant_id owner_id account_id access_mode revision capture_id config_version"
+const documentGrantFields = "id document_id member_id grant_id owner_id account_id access_mode revision capture_id config_version section_access"
 
 // Load the account-bound head before resolving any content. Never use
 // owner authority to execute a recipient's query, action or preview.
@@ -83,6 +96,16 @@ func (s *graphjinService) documentAccessFor(ctx context.Context, ns, id string) 
 	if a.Grant == "" || a.From <= 0 || a.From > head || stringMapValue(g, "config_version") != s.conf().storeVersion {
 		return none, 0, errDocumentAccess
 	}
+	// An older server must reject a section grant, even when the reader
+	// could otherwise open the entire document.
+	if strings.HasPrefix(a.Role, "sections_") {
+		a.Role = strings.TrimPrefix(a.Role, "sections_")
+		if (a.Role != docViewer && a.Role != docEditor) || json.Unmarshal([]byte(stringMapValue(g, "section_access")), &a.sections) != nil || a.sections == nil || len(a.sections.Blocks) == 0 {
+			return none, 0, errDocumentAccess
+		}
+	} else if stringMapValue(g, "section_access") != "" {
+		return none, 0, errDocumentAccess
+	}
 	switch a.Role {
 	case docViewer, docEditor:
 		if a.capture != "" {
@@ -112,47 +135,78 @@ func documentDependenciesForSave(previous []core.AuditFragment, reads []core.Aud
 	return set.fragments, nil
 }
 
-func (s *graphjinService) documentShareAllowed(owner, viewer context.Context, ns string, v documentView, publish bool) bool {
-	if owner.Err() != nil || viewer.Err() != nil || !shareScopesCurrent(owner, viewer) ||
-		!s.documentAllowed(owner, systemActionUpdate) || !s.documentAllowed(viewer, systemActionRead) ||
-		s.documentScope(owner, ns) != v.Access.scope ||
-		!s.gj().CanReadSharedAudit(owner, v.dependencies, publish) || !s.gj().CanReadSharedAudit(viewer, v.dependencies, false) {
-		return false
+// Validate the owner's complete evidence before considering a narrower
+// projection. The returned check belongs to this reader and request only.
+// An invalid owner is different from a reader who can see just a subset.
+func (s *graphjinService) documentReader(owner, viewer context.Context, ns string, v documentView, publish bool) (collaborationAccess, bool) {
+	if v.Access.PrivateOnly || !s.documentAllowed(owner, systemActionUpdate) ||
+		!s.documentAllowed(viewer, systemActionRead) || s.documentScope(owner, ns) != v.Access.scope ||
+		!s.collaborationSnapshot(owner, owner, publish).allows(v.dependencies) {
+		return collaborationAccess{}, false
 	}
+	reader := s.collaborationSnapshot(owner, viewer, false)
+	if !reader.allows(nil) {
+		return collaborationAccess{}, false
+	}
+	whole := reader.allows(v.dependencies)
 	for _, b := range v.Document.Blocks {
 		if b.Form == nil {
 			continue
 		}
-		for _, caller := range []context.Context{owner, viewer} {
-			schema, err := s.gj().GetTableSchemaFor(caller, s.gj().DefaultDatabase(), b.Form.Table)
-			if err != nil || schema == nil || schema.Blocked || schema.Name != b.Form.Table {
-				return false
-			}
-			for _, f := range b.Form.Fields {
-				found := false
-				for _, c := range schema.Columns {
-					if f.Column == c.Name {
-						found = true
-						break
-					}
-				}
-				if !found {
-					return false
-				}
+		if !s.documentFormVisible(owner, b) {
+			return collaborationAccess{}, false
+		}
+		whole = whole && s.documentFormVisible(viewer, b)
+	}
+	return reader, whole
+}
+
+func (s *graphjinService) documentShareAllowed(owner, viewer context.Context, ns string, v documentView, publish bool) bool {
+	reader, whole := s.documentReader(owner, viewer, ns, v, publish)
+	return whole && reader.current()
+}
+
+func (s *graphjinService) documentFormVisible(ctx context.Context, b gjagent.DocumentBlock) bool {
+	schema, err := s.gj().GetTableSchemaFor(ctx, s.gj().DefaultDatabase(), b.Form.Table)
+	if err != nil || schema == nil || schema.Blocked || schema.Name != b.Form.Table {
+		return false
+	}
+	for _, f := range b.Form.Fields {
+		found := false
+		for _, c := range schema.Columns {
+			if f.Column == c.Name {
+				found = true
+				break
 			}
 		}
+		if !found {
+			return false
+		}
 	}
-	return shareScopesCurrent(owner, viewer)
+	return true
 }
 
 func (s *graphjinService) documentAudience(ctx context.Context, id, owner, version string) (documentAudience, error) {
-	out := documentAudience{CanPreviewSections: s.conf().PermissionWorkflows.ReportSections, Version: version, Recipients: []documentRecipient{}}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("document_shares", documentGrantFields).Where(workOwnerScope(ctx, owner), gql.Eq("document_id", id)).OrderBy(gql.Asc("member_id")).Limit(maxRoutineRecipients+1))
+	out := documentAudience{Version: version, Recipients: []documentRecipient{}, CanPreviewSections: s.conf().PermissionWorkflows.ReportSections}
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("document_shares", documentGrantFields).Where(workOwnerScope(ctx, owner), gql.Eq("document_id", id)).OrderBy(gql.Asc("member_id")).Limit(maxCollaborators))
 	if err != nil {
 		return out, err
 	}
 	for _, r := range rows {
-		out.Recipients = append(out.Recipients, documentRecipient{stringMapValue(r, "member_id"), stringMapValue(r, "grant_id"), stringMapValue(r, "access_mode"), int64MapValue(r, "revision"), stringMapValue(r, "capture_id")})
+		item := documentRecipient{Member: stringMapValue(r, "member_id"), Grant: stringMapValue(r, "grant_id"), Mode: stringMapValue(r, "access_mode"), Revision: int64MapValue(r, "revision"), Capture: stringMapValue(r, "capture_id")}
+		if strings.HasPrefix(item.Mode, "sections_") {
+			var policy documentSectionGrant
+			if json.Unmarshal([]byte(stringMapValue(r, "section_access")), &policy) != nil {
+				return out, errDocumentAccess
+			}
+			item.Mode = strings.TrimPrefix(item.Mode, "sections_")
+			item.SharedTitle = policy.Title
+			for id := range policy.Blocks {
+				item.Sections = append(item.Sections, id)
+			}
+			slices.Sort(item.Sections)
+		}
+		out.Recipients = append(out.Recipients, item)
 	}
 	return out, nil
 }
@@ -180,6 +234,7 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 	}
 	var member string
 	var viewer context.Context
+	mode, sectionAccess := ch.Mode, ""
 	switch c.Action {
 	case "revoke":
 		for _, r := range list.Recipients {
@@ -190,7 +245,7 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 		if member == "" {
 			return empty, errDocumentConflict
 		}
-	case "share":
+	case "share", "preview_share":
 		if ch.Mode != docViewer && ch.Mode != docEditor && ch.Mode != docReport || (ch.Mode == docReport) != (c.Capture != "") {
 			return empty, errShareRecipient
 		}
@@ -201,6 +256,9 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 		if err != nil {
 			return empty, errDocumentAccess
 		}
+		if v.Access.PrivateOnly {
+			return empty, errDocumentPrivate
+		}
 		if ch.Mode == docReport {
 			if _, err = s.openCapture(ctx, v, c.Capture); err != nil {
 				return empty, errDocumentAccess
@@ -210,10 +268,36 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 		if err != nil {
 			return empty, err
 		}
-		if !s.documentShareAllowed(ctx, viewer, ns, v, true) || ch.Mode == docEditor && !s.documentAllowed(viewer, systemActionUpdate) {
+		if ch.Mode == docEditor && !s.documentAllowed(viewer, systemActionUpdate) {
 			return empty, errShareRecipient
 		}
-		if len(list.Recipients) >= maxRoutineRecipients && !slices.ContainsFunc(list.Recipients, func(r documentRecipient) bool { return r.Member == member }) {
+		if ch.Mode == docReport {
+			if c.Action == "preview_share" || ch.Sections != nil || ch.SharedTitle != "" || !s.documentShareAllowed(ctx, viewer, ns, v, true) {
+				return empty, errShareRecipient
+			}
+		} else {
+			policy, err := reviewedDocumentSections(v, ch)
+			if err != nil {
+				return empty, err
+			}
+			v.Access.sections = policy
+			visible, err := s.visibleDocument(ctx, viewer, ns, v, true)
+			if err != nil {
+				return empty, errShareRecipient
+			}
+			if c.Action == "preview_share" {
+				preview := &documentRecipient{Member: member, Mode: mode, Revision: head, SharedTitle: visible.Document.Title}
+				for _, b := range visible.Document.Blocks {
+					preview.Sections = append(preview.Sections, b.ID)
+				}
+				list.Preview = preview
+				return list, nil
+			}
+			if policy != nil {
+				mode, sectionAccess = "sections_"+mode, jsonText(policy)
+			}
+		}
+		if len(list.Recipients) >= maxCollaborators-1 && !slices.ContainsFunc(list.Recipients, func(r documentRecipient) bool { return r.Member == member }) {
 			return empty, errShareSize
 		}
 	default:
@@ -231,7 +315,10 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 		return empty, errDocumentAccess
 	}
 	err = storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
-		ctx := withStoreTx(ctx, tx)
+		ctx := withAccessTx(withStoreTx(ctx, tx), db, tx)
+		if !core.SourceAccessStillCurrent(ctx) || viewer != nil && !shareScopesCurrent(ctx, withAccessTx(viewer, db, tx)) {
+			return errDocumentAccess
+		}
 		err := storeStatement(kind, schema, changeDocumentAccess).ExecRevision(ctx, tx,
 			version, c.ID, account, a.owner, a.scope, head, a.version, false)
 		if errors.Is(err, core.ErrRevisionConflict) {
@@ -246,7 +333,7 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 		if c.Action == "revoke" {
 			return nil
 		}
-		return s.insertStoreRow(ctx, "document_shares", map[string]any{"id": id, "account_id": account, "owner_id": a.owner, "document_id": c.ID, "member_id": member, "grant_id": taskRandomHex(), "access_mode": ch.Mode, "config_version": s.conf().storeVersion, "revision": c.Revision, "capture_id": c.Capture})
+		return s.insertStoreRow(ctx, "document_shares", map[string]any{"id": id, "account_id": account, "owner_id": a.owner, "document_id": c.ID, "member_id": member, "grant_id": taskRandomHex(), "access_mode": mode, "section_access": sectionAccess, "config_version": s.conf().storeVersion, "revision": c.Revision, "capture_id": c.Capture})
 	})
 	if err != nil {
 		return empty, err

@@ -372,7 +372,14 @@ func TestDocumentSharingProvenance(t *testing.T) {
 	if _, err = s.internalStoreRows(owner, s.storeQuery("document_revisions", "id").Where(gql.Eq("document_id", ref.ID)).Update(map[string]any{"dependencies": ""})); err != nil {
 		t.Fatal(err)
 	}
-	check()
+	// A source from a private chat cannot be reconstructed from the saved
+	// definitions. The owner still has to satisfy the historical reads.
+	if v, err := s.loadDocument(owner, "", ref); err != nil || !v.Access.PrivateOnly || len(v.dependencies) == 0 {
+		t.Fatal("legacy owner access", err)
+	}
+	if _, err = s.loadDocument(f.scoped(t, f.reader), "", ref); !errors.Is(err, errDocumentAccess) {
+		t.Fatal("incomplete evidence allowed an existing share", err)
+	}
 	d := s.workspaceDirectory
 	p, err := d.currentPolicy(t.Context(), f.owner.ID)
 	if err != nil {

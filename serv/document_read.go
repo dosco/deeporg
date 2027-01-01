@@ -16,6 +16,7 @@ import (
 
 var (
 	errDocumentAccess   = errors.New("document unavailable")
+	errDocumentPrivate  = errors.New("This revision is private because DeepORG could not verify all its sources. Restore a verified revision or start a new document to share it.")
 	errDocumentConflict = errors.New("document or results changed, refresh before saving")
 	errDocumentRead     = errors.New("document needs a permitted ordered table read or a single aggregate on the primary database")
 	errDocumentOrder    = fmt.Errorf("%w: missing order_by", errDocumentRead)
@@ -54,21 +55,24 @@ type documentOrigin struct {
 }
 
 type documentView struct {
-	uploads      map[string]string
-	restored     bool
-	expectedHead int64 // Verified successor of a scheduled template.
-	maintenance  *gjagent.DocumentMaintenance
-	checkpoint   *documentCheckpointInfo
-	Changes      []documentChange `json:"changes,omitempty"`
-	Access       documentAccess   `json:"access"`
-	dependencies []core.AuditFragment
-	Cursors      map[string]string    `json:"cursors,omitempty"`
-	Origin       *documentOrigin      `json:"origin,omitempty"`
-	Document     gjagent.WorkDocument `json:"document"`
-	Head         int64                `json:"head"`
-	Snapshot     documentSnapshot     `json:"snapshot"`
-	Capture      string               `json:"capture,omitempty"`
-	evidence     []core.AuditFragment
+	// Only a service-isolated draft can retain a section's original grant.
+	isolatedBlock string
+	sections      map[string]documentSection
+	uploads       map[string]string
+	restored      bool
+	expectedHead  int64 // Verified successor of a scheduled template.
+	maintenance   *gjagent.DocumentMaintenance
+	checkpoint    *documentCheckpointInfo
+	Changes       []documentChange `json:"changes,omitempty"`
+	Access        documentAccess   `json:"access"`
+	dependencies  []core.AuditFragment
+	Cursors       map[string]string    `json:"cursors,omitempty"`
+	Origin        *documentOrigin      `json:"origin,omitempty"`
+	Document      gjagent.WorkDocument `json:"document"`
+	Head          int64                `json:"head"`
+	Snapshot      documentSnapshot     `json:"snapshot"`
+	Capture       string               `json:"capture,omitempty"`
+	evidence      []core.AuditFragment
 }
 
 func documentHash(parts ...any) string {
