@@ -177,23 +177,23 @@ func (s *scenarioSnapshot) read(ctx context.Context) ([]outcomeSet, string, erro
 	return values, receiptHash([]byte(strings.Join(proofs, "."))), ctx.Err()
 }
 
-func (s *scenarioSnapshot) state(ctx context.Context, doc Document, vars json.RawMessage) (gstate, error) {
+func (s *scenarioSnapshot) state(ctx context.Context, doc Document, vars json.RawMessage) (*gstate, error) {
 	rc := &RequestConfig{Tx: s.tx}
 	if s.target.Namespace != "" {
 		rc.SetNamespace(s.target.Namespace)
 	}
 	req, err := s.engine.documentRequest(doc, vars, rc)
 	if err != nil {
-		return gstate{}, err
+		return nil, err
 	}
 	st, err := newGState(ctx, s.engine, req)
 	if err != nil {
-		return gstate{}, err
+		return nil, err
 	}
 	if st.management || st.trustedReservedRole {
-		return gstate{}, ErrScenario
+		return nil, ErrScenario
 	}
-	return st, nil
+	return &st, nil
 }
 
 // Compile through normal role, state machine and source checks. Only dispatch
