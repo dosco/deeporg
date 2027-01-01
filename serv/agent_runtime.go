@@ -725,6 +725,8 @@ func (r *serviceAgentRuntime) ResolveGoalTargets(ctx context.Context, doc core.D
 	return r.service.gj().ResolveGoalTargets(withAgentCaller(ctx), doc)
 }
 
+const workerDatabaseCallsPerOperation = 256
+
 // ExecuteGraphQL runs through the service-level mutation kill switch before
 // delegating to core. Core remains the authoritative source/role/RLS boundary,
 // but an agent must not bypass mcp.allow_mutations by calling its internal
@@ -737,6 +739,10 @@ func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[strin
 		}
 	}
 	out, err := gjagent.CheckpointContext(ctx, "graphql", args, true, func(ctx context.Context) (any, error) {
+		ctx, err := core.WithDatabaseCallBudget(ctx, workerDatabaseCallsPerOperation)
+		if err != nil {
+			return nil, err
+		}
 		guarded, err := r.service.measureContext(ctx, false)
 		if err != nil {
 			return nil, err
