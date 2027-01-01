@@ -15,6 +15,7 @@ import (
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 const artifactsRootTable = "gj_artifacts"
@@ -376,7 +377,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		"metadata_json": nullableJSONString(metadataJSON), "content_hash": contentHash, "status": status,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context) ([]map[string]any, error) {
+	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context, _ *sql.Tx) ([]map[string]any, error) {
 		if existing == nil {
 			return s.internalStoreRows(txCtx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 		}
@@ -397,7 +398,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 
 // Commit the catalog's invalidation revision with the artifact. Wake local
 // readers only after the store transaction succeeds.
-func (s *graphjinService) writeVersionedArtifact(ctx context.Context, write func(context.Context) ([]map[string]any, error)) ([]map[string]any, error) {
+func (s *graphjinService) writeVersionedArtifact(ctx context.Context, write func(context.Context, *sql.Tx) ([]map[string]any, error)) ([]map[string]any, error) {
 	db, kind, _, ok := s.artifactDB()
 	if !ok {
 		return nil, fmt.Errorf("artifact store database is not configured")
@@ -405,7 +406,7 @@ func (s *graphjinService) writeVersionedArtifact(ctx context.Context, write func
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	rows, err := storeWithBusyRetry(ctx, kind, func() (rows []map[string]any, err error) {
 		err = storeTransactionWithOptions(ctx, db, kind, nil, func(ctx context.Context, tx *sql.Tx) error {
-			rows, err = write(withStoreTx(ctx, tx))
+			rows, err = write(withStoreTx(ctx, tx), tx)
 			if err != nil {
 				return err
 			}
@@ -442,11 +443,54 @@ func (s *graphjinService) artifactAtRevision(row map[string]any, fields string) 
 }
 
 func (s *graphjinService) updateArtifactAtRevision(ctx context.Context, base, update map[string]any) ([]map[string]any, error) {
+	if tx, ok := ctx.Value(internalStoreTxKey{}).(*sql.Tx); ok {
+		if err := s.mutateArtifactRevisionTx(ctx, tx, base, update); err != nil {
+			return nil, err
+		}
+		row, err := s.rawArtifactRow(ctx, stringMapValue(base, "id"))
+		if err != nil {
+			return nil, err
+		}
+		if row == nil {
+			return nil, core.ErrRevisionConflict
+		}
+		return []map[string]any{row}, nil
+	}
 	rows, err := s.internalStoreRows(ctx, s.artifactAtRevision(base, artifactStoreFields).Update(update))
 	if errors.Is(err, core.ErrMatchCount) {
 		return nil, core.ErrRevisionConflict
 	}
 	return rows, err
+}
+
+// Store row mode compares the same snapshot inside the caller's transaction.
+// The public Core require operation needs to own its transaction.
+func (s *graphjinService) mutateArtifactRevisionTx(ctx context.Context, tx *sql.Tx, base, update map[string]any) error {
+	cols := storecols.Artifacts
+	query := gql.Rows(cols).Where(
+		gql.Match(cols.ID, "eq", gql.Param("v1")),
+		gql.Match(cols.AccountID, "eq", gql.Param("v2")),
+		gql.Match(cols.OwnerID, "eq", gql.Param("v3")),
+		gql.Match(cols.CreatedAt, "eq", gql.Param("v4")),
+		gql.Match(cols.Revision, "eq", gql.Param("v5")),
+	)
+	args := []any{base["id"], base["account_id"], base["owner_id"], base["created_at"], base["revision"]}
+	write := query.Delete()
+	if update != nil {
+		fields := make([]gql.Argument, 0, len(update))
+		for _, field := range sortedKeys(update) {
+			args = append(args, update[field])
+			fields = append(fields, gql.Set(field, gql.Param(fmt.Sprintf("v%d", len(args)))))
+		}
+		write = query.Update(fields...)
+	}
+	doc, err := write.Build()
+	if err != nil {
+		return err
+	}
+	_, kind, _, _ := s.artifactDB()
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	return storeStatement(kind, schema, doc).ExecRevision(ctx, tx, args...)
 }
 
 func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
@@ -510,12 +554,9 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 		})
 		return nil, err
 	}
-	if _, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context) ([]map[string]any, error) {
-		return s.internalStoreRows(txCtx, s.artifactAtRevision(existing, "id").Delete())
+	if _, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context, tx *sql.Tx) ([]map[string]any, error) {
+		return nil, s.mutateArtifactRevisionTx(txCtx, tx, existing, nil)
 	}); err != nil {
-		if errors.Is(err, core.ErrMatchCount) {
-			return nil, core.ErrRevisionConflict
-		}
 		return nil, err
 	}
 	s.markArtifactChanged("artifact delete")

@@ -39,6 +39,12 @@ func TestWatchCheckpointAndArtifactRevisionOnStoreDialect(t *testing.T) {
 	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "atomic_catalog", `query atomic_catalog { orders { id } }`, nil); err != nil {
 		t.Fatalf("artifact with revision: %v", err)
 	}
+	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "atomic_catalog", `query atomic_catalog { orders { id status } }`, nil); err != nil {
+		t.Fatalf("update artifact with revision: %v", err)
+	}
+	if err := svc.deleteUserArtifact(ctx, artifactKindSavedQuery, "atomic_catalog"); err != nil {
+		t.Fatalf("delete artifact with revision: %v", err)
+	}
 }
 
 func TestWatchCheckpointRecoversInterruptedEnrichment(t *testing.T) {

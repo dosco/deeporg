@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -207,7 +208,7 @@ func (h artifactControlPlane) upsertAnnotation(ctx context.Context, root core.Ma
 		"catalog_revision": catalogRevision, "task_id": taskID, "approved_by": approvedBy, "approved_at": approvedAt,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context) ([]map[string]any, error) {
+	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context, _ *sql.Tx) ([]map[string]any, error) {
 		if existing == nil {
 			return s.internalStoreRows(txCtx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 		}

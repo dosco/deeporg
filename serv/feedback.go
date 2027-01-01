@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,7 +107,7 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 		"tier": annotationTierObserved, "task_id": "", "approved_by": "", "approved_at": "",
 		"revision": int64(1), "created_at": now, "updated_at": now,
 	}
-	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context) ([]map[string]any, error) {
+	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context, _ *sql.Tx) ([]map[string]any, error) {
 		if existing == nil {
 			return s.internalStoreRows(txCtx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 		}
