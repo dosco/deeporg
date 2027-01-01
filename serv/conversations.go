@@ -30,13 +30,16 @@ var (
 )
 
 type conversationView struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	OwnerID    string `json:"owner_id"`
-	Me         string `json:"me"`
-	Version    string `json:"version"`
-	Head       int64  `json:"head,string"`
-	Revision   int64  `json:"revision,string"`
+	roster     []conversationBot
+	Bots       []conversationBot `json:"bots,omitempty"`
+	PrimaryBot string            `json:"primary_bot_id,omitempty"`
+	ID         string            `json:"id"`
+	Title      string            `json:"title"`
+	OwnerID    string            `json:"owner_id"`
+	Me         string            `json:"me"`
+	Version    string            `json:"version"`
+	Head       int64             `json:"head,string"`
+	Revision   int64             `json:"revision,string"`
 	account    string
 	scope      string
 	Seen       int64                     `json:"seen,string"`
@@ -129,7 +132,7 @@ var (
 		Where(gql.At("m", gql.Match(roomMembers.MemberID, "eq", gql.Param("v1")), gql.Match(roomMembers.AccountID, "eq", gql.Param("v2"))),
 			gql.At("c", gql.Match(roomCols.ScopeKey, "eq", gql.Param("v3")))).
 		OrderBy(gql.Desc("c.updated_at"), gql.Desc("c.id")).
-		Select(rowField("c", roomCols.ID), rowField("c", roomCols.Title), rowField("c", roomCols.OwnerID), rowField("c", roomCols.AccessVersion), rowField("c", roomCols.Head), rowField("c", roomCols.Revision), rowField("m", roomMembers.JoinedSeq), rowField("m", roomMembers.SeenSeq), rowField("m", roomMembers.Generation))
+		Select(rowField("c", roomCols.ID), rowField("c", roomCols.Title), rowField("c", roomCols.OwnerID), rowField("c", roomCols.AccessVersion), rowField("c", roomCols.Head), rowField("c", roomCols.Revision), rowField("m", roomMembers.JoinedSeq), rowField("m", roomMembers.SeenSeq), rowField("m", roomMembers.Generation), rowField("c", roomCols.BotRoster))
 	listRooms = mustStoreRows(myConversations)
 	getRoom   = mustStoreRows(myConversations.Where(gql.At("c", gql.Match(roomCols.ID, "eq", gql.Param("v4")))))
 	// Checking both the sequence and audience revision makes joining and
@@ -168,8 +171,12 @@ func (s *graphjinService) conversationHeads(ctx context.Context, id string) ([]c
 		out := []conversationView{}
 		for rows.Next() {
 			v := conversationView{Me: me, account: workAccountID(ctx), scope: s.conversationScope(ctx), Messages: []conversationMessage{}}
-			if err := rows.Scan(&v.ID, &v.Title, &v.OwnerID, &v.Version, &v.Head, &v.Revision, &v.joined, &v.Seen, &v.generation); err != nil {
+			var roster sql.NullString
+			if err := rows.Scan(&v.ID, &v.Title, &v.OwnerID, &v.Version, &v.Head, &v.Revision, &v.joined, &v.Seen, &v.generation, &roster); err != nil {
 				return nil, err
+			}
+			if roster.String != "" && json.Unmarshal([]byte(roster.String), &v.roster) != nil {
+				return nil, errConversationChanged
 			}
 			out = append(out, v)
 		}
@@ -399,6 +406,10 @@ func (s *graphjinService) editConversation(ctx context.Context, id, version, rec
 			return err
 		}
 		if remove {
+			v.roster = slices.DeleteFunc(v.roster, func(b conversationBot) bool { return b.AddedBy == member })
+			if err := s.saveConversationRoster(ctx, v); err != nil {
+				return err
+			}
 			_, err = s.internalStoreRows(ctx, q.Where(gql.Eq("member_id", member)).Delete())
 		} else {
 			err = s.addConversationMember(ctx, v, member)
@@ -439,6 +450,8 @@ func (s *graphjinService) readConversation(ctx context.Context, id string, after
 	if err != nil {
 		return conversationView{}, err
 	}
+	v.PrimaryBot = primaryBotID(v.account, v.Me)
+	v.Bots = s.visibleConversationBots(ctx, v)
 	v.Members, err = s.conversationMembers(ctx, v)
 	if err != nil {
 		return conversationView{}, err

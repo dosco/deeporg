@@ -11,6 +11,7 @@ import (
 )
 
 type blueprintCommand struct {
+	Destination *reportDestination   `json:"destination,omitempty"`
 	Cron        string               `json:"cron,omitempty"`
 	Workflow    *workflowBlueprint   `json:"workflow,omitempty"`
 	Instruction string               `json:"instruction,omitempty"`
@@ -167,7 +168,7 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 			}
 			result, err := s.standingCommand(ctx, workflow, cmd, time.Now().UTC(), time.Time{})
 			if err != nil {
-				if errors.Is(err, errBlueprintTeam) || release == revenueRelease && errors.Is(err, errRevenueChanged) {
+				if errors.Is(err, errReportAudience) || errors.Is(err, errBlueprintTeam) || release == revenueRelease && errors.Is(err, errRevenueChanged) {
 					standingError = err.Error()
 				}
 				workspaceError(w, 409, standingError)

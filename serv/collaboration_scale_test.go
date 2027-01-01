@@ -145,6 +145,7 @@ func TestCollaborationScale(t *testing.T) {
 	}
 	// Hold a real, claimed thread job while the humans continue to post.
 	// Determine the answer through an audited read under the room audience.
+	room = joinConversationBot(t, s, owner, room, bot)
 	asked, err := s.sendConversation(people[0], room.ID, conversationSend{ClientID: "ask", Audience: room.Version, Content: "Order count?", Bots: []string{bot}})
 	if err != nil || len(asked.Requests) != 1 {
 		t.Fatal("ask", err)
@@ -305,6 +306,7 @@ func TestCollaborationSingleConnection(t *testing.T) {
 	// Simulate a new HTTP request with its own unresolved label.
 	fresh, cancelSend := context.WithTimeout(f.scoped(t, f.manager), 10*time.Second)
 	defer cancelSend()
+	v = joinConversationBot(t, s, owner, v, bot)
 	r, err := s.sendConversation(fresh, v.ID, conversationSend{ClientID: "one", Audience: v.Version, Content: "Orders?", Bots: []string{bot}})
 	if err != nil || len(r.Requests) != 1 {
 		t.Fatal("mention", err)

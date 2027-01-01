@@ -1,0 +1,72 @@
+# Bots, threads and tasks
+
+Suppose Priya asks her primary bot to count orders waiting to ship every morning. She wants the warehouse conversation to see the number. If the queue grows, she wants an approval request in her Inbox.
+
+| Concept | Question it answers | Where to look |
+| --- | --- | --- |
+| Bot | Who spoke? | [Private speaker and history](../serv/thread_history_access.go), [conversation participants](../serv/conversation_participants.go) |
+| Thread | Who can see the conversation? | [Private threads](../serv/threads.go), [shared conversations](../serv/conversations.go), [current readers](../serv/collaboration_visibility.go) |
+| Blueprint | How is the work done? | [Definitions](../serv/blueprint.go), [local bindings](../serv/blueprint_local.go) |
+| Task | Which bot, owner, skill and version are doing this job? | [Assignment and monitor](../serv/blueprint_recurring.go), [delivery](../serv/blueprint_threads.go) |
+| Permission | Which data or action is allowed, for how long and how often? | [Identity](IDENTITY.md), [bounded checks](../serv/workspace_permission_operation.go), [use and replay](../serv/workspace_permission_use.go) |
+| Inbox | Who needs to review an exception or approve a change? | [Notifications](../serv/notifications.go), [approval targets](../serv/approval_targets.go) |
+
+In this example the existing watch supplies the clock. The task pins the work. A link on its monitor selects a conversation. Any proposed record change needs its own permission. Removing a destination leaves the task running.
+
+## Three rules
+
+1. **Participation grants no access.** Resolve the human membership, current account, role, label and sources at use. Every bot action has an accountable owner. A bot ID on a message has no authority.
+2. **Delegation is explicit.** Recheck the reviewed operation, task, bot and limits at execution and disclosure. Reuse the permission framework and the existing Blueprint protocols. Never copy the owner's credentials or sign-in claims to another participant.
+3. **Remembering requires current access.** Filter context before model execution. Check the result again before delivery and replay. A private answer quoting a note can reveal the note even when direct recall is blocked.
+
+## Following a turn
+
+**Private chat.** The server derives the primary speaker from account and membership. A new membership gets a different primary bot. `default` selects the caller's primary bot in Home and Blueprint APIs. A specialist uses its profile ID. In a specialist chat, type `@Primary agent` to call your primary bot for one turn. The saved bot stays the same. An unavailable specialist stops the request. The private message's `role` is the model role. Its `speaker_id` identifies the human, bot or event. Execution authority stays on the run.
+
+[Turn preparation](../serv/threads_run.go) binds the effective bot before collecting history. [History checks](../serv/thread_history_access.go) compare the bot, profile, policy, role and label, verify audited reads and recheck note and skill dependencies inherited through earlier answers. The owner can still see a transcript that a later model call cannot use. Missing or incomplete audit evidence excludes a turn from model context. Disabling execution audits therefore limits follow-up context. [Recovery](../serv/chat_resume.go) also checks the bound inputs before resuming a durable run.
+
+**Shared conversation.** Add a participant under **People and bots**. The caller can add their own primary bot or a specialist they can use. Only the person who added a bot can resume it. The conversation owner can also pause or remove it. Removing a member drops the bots they added. The account-scoped API accepts `POST /agent/threads/{thread_id}/bots` with `version`, `bot_id` and `action` (`join`, `pause`, `resume`, `leave`). Use `primary_bot_id` from the signed-in reader's conversation. Refresh the audience version after a change.
+
+Human messages commit independently of bot work. The existing [request queue](../serv/conversation_requests.go) accepts explicit mentions of active bots. Only the primary bot's owner can address it. A published specialist can answer other eligible members using their own access. Service identities, extensions and linked profiles are excluded from this shared worker. On a bot post, `bot_id` is the speaker and `author_id` identifies the responsible member.
+
+The [shared worker](../serv/conversation_bot.go) receives the question and a restricted data catalog. Home, personal notes and private follow-ups stay outside its context. A shared response needs a verified read for every current participant. [Private answers](../serv/conversation_private.go) use a separate run and endpoint. The audience version protects work already in flight. Joining later does not grant earlier messages. Read-only [shared editions](../serv/thread_shares.go) remain a separate feature.
+
+## Delivery and delegation
+
+For Priya's count, choose a primary bot and a skill for this assignment, or a specialist with that skill pinned. Save and start the scheduled count. Add the bot to the conversation. The scheduled count component offers **Post here** for eligible conversations and **Stop posting** for linked ones. The link pins the audience version. Each manual or scheduled check can post the published name and number. A private date cutoff, thresholds, notes, action details and approval requests stay out of the conversation.
+
+To manage delivery through the account API, read `GET /agent/profiles/blueprints?view=standing&task=<task>` as the task owner. Review the returned `rooms`. POST to the same URL with the monitor revision and the selected room’s audience version. Use `unlink` with the current revision to stop delivery.
+
+```json
+{
+  "action": "link",
+  "expected": "<monitor.revision>",
+  "destination": { "room": "<room ID>", "version": "<audience version>" }
+}
+```
+
+The service requires a fixed role, the same verifiable publication and a compatible compiled read for each viewer. An organization publication is useful when group claims are available only at sign-in. A changed audience invalidates that destination. The owner receives an Inbox notice when the check drops a link. Other eligible conversations continue. The monitor revision, successful posts and event checkpoint commit together. Replaying a scheduled event or losing a concurrent edit cannot produce an extra post. Readers and the original author must still qualify when a stored count is opened.
+
+For a one-use ticket check, the existing permission binds one owner, bot, open task, source and ticket. An assignment that already selects a bot cannot be used by another. The person approves the request and receives only the overdue verdict in My access. For work across owners, use [Blueprint protocols](../serv/blueprint_protocol.go). For example, Shipping asks Finance to confirm payment. Finance checks its own source and releases a bounded decision. Shipping receives no invoice details or reusable Finance access. Withdrawal invalidates the decision.
+
+## Upgrades and checks
+
+The installation migration adds a nullable bot roster to conversations and reuses the existing message speaker column. Existing private transcripts remain readable. Old turns without a verifiable bot binding stay out of new prompts. Existing conversations begin with an empty bot roster. Add bots explicitly. Existing monitors have no linked destinations. Rebuild the embedded console when changing the UI or its generated queries.
+
+Run the focused checks from the repository root.
+
+```sh
+go test ./serv -run '^Test(PrivateBotHistoryBoundary|PrimaryBotSpeakerAndTaskScope|Conversation.*|BlueprintConversationReport|BlueprintProtocol.*|PermissionBot.*|AgentOpenAPI.*)$' -count=1
+GJ_COLLAB_SCALE=1 go test ./serv -run '^TestCollaborationScale$' -count=1
+npm --prefix serv/web test -- src/pages/AgentChat.test.jsx src/pages/Conversations.test.jsx src/pages/Bots.test.jsx src/pages/ReportMonitor.test.jsx
+```
+
+With `OPENAI_API_KEY` available, these opt-in tests use synthetic data and make billable requests. They check sharing and revoking personal notes, then compare shared and private replies for both primary bots and specialists.
+
+```sh
+GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY \
+GJ_AGENT_LEAD_PROVIDER=openai GJ_AGENT_LEAD_MODEL=gpt-6-luna GJ_AGENT_LEAD_API_KEY_ENV=OPENAI_API_KEY \
+GJ_SHARE_LIVE=1 GJ_COLLAB_LIVE=1 go test ./serv -v -count=1 -run '^TestLive(PrimaryBotHistory|ConversationSplitReply)$'
+```
+
+For storage changes also run the [upgrade and recovery matrix](STORE.md#reproducing-migration-recovery-checks). Test removal followed by re-enrollment, access changes between computation and delivery, stale versions, replay, private notes quoted in earlier replies, and simultaneous human posting while a bot is busy.

@@ -81,7 +81,7 @@ func (s *graphjinService) privateConversationReplies(ctx context.Context, room s
 		bot := stringMapValue(row, "bot_id")
 		stamp, ok := stamps[bot]
 		if !ok {
-			_, stamp = s.conversationProfile(ctx, bot)
+			_, stamp = s.conversationProfile(ctx, bot, v.Me)
 			stamps[bot] = stamp
 		}
 		var proof conversationProof
@@ -156,8 +156,8 @@ func (s *graphjinService) askPrivateConversation(ctx context.Context, room strin
 		return empty, errThreadNotFound
 	}
 	j := conversationJobFrom(rows[0])
-	p, stamp := s.conversationProfile(ctx, j.Bot)
-	if p == nil || j.Bot != reply.bot || stamp != reply.proof.BotStamp || stamp != j.input.BotStamp {
+	p, stamp := s.conversationProfile(ctx, j.Bot, j.owner)
+	if !v.activeBot(j.Bot) || p == nil || j.Bot != reply.bot || stamp != reply.proof.BotStamp || stamp != j.input.BotStamp {
 		return empty, errThreadNotFound
 	}
 	rows, err = s.internalStoreRows(ctx, s.conversationPosts(ctx, v).Where(gql.Eq("id", j.MessageID), gql.Eq("author_id", v.Me), gql.Gt("seq", v.joined)).Limit(1))
@@ -193,7 +193,7 @@ func (s *graphjinService) askPrivateConversation(ctx context.Context, room strin
 	reply.Revision++
 	err = s.conversationTransaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		now, err := s.conversationFor(ctx, room)
-		if err != nil || now.generation != reply.generation || now.Me != j.owner {
+		if err != nil || now.Version != v.Version || !now.activeBot(j.Bot) || now.generation != reply.generation || now.Me != j.owner {
 			return errThreadNotFound
 		}
 		readers, ok := s.conversationReaders(ctx, now, []conversationMember{{ID: v.Me}}, j)

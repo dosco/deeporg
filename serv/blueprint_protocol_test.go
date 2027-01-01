@@ -182,6 +182,21 @@ func TestBlueprintProtocols(t *testing.T) {
 		})
 	}
 }
+func TestBlueprintProtocolPrimaryBots(t *testing.T) {
+	f := newProtocolFixture(t, false, false)
+	f.request.Profile, f.response.Profile = "default", "default"
+	if participantBotID(f.ship, "default") == participantBotID(f.finance, "default") {
+		t.Fatal("shared primary identity")
+	}
+	f.ask(t)
+	f.response.Reference, f.response.Confirmed = "8111", true
+	f.answer(t, "cleared")
+	f.call(t, f.finance, "withdraw", "", f.response)
+	if _, err := f.s.coordinateBlueprint(f.ship, "", "check", "", f.response); err == nil {
+		t.Fatal("withdrawn result survived")
+	}
+}
+
 func TestBlueprintProtocolGuards(t *testing.T) {
 	cycle := blueprintProtocols[0]
 	cycle.Role = "Shipping"

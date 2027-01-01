@@ -108,39 +108,7 @@ INSERT INTO queue_entries VALUES(1,'waiting'),(2,'waiting'),(3,'ready');`)
 		t.Fatal(runs, err)
 	}
 
-	row, err := s.internalWatchStoreRow(owner, cfg.Watch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	def := watchScheduleDefinition(s, row)
-	schedule, _ := parseWatchSchedule("*/5 * * * *", "UTC")
-	due := time.Now().UTC().Truncate(5 * time.Minute)
-	tick := func() {
-		t.Helper()
-		inserted, err := s.insertWatchScheduleEvent(t.Context(), &def, watchActionProposal{}, schedule, due, time.Now().UTC(), nil, nil)
-		if err != nil || !inserted {
-			t.Fatal(inserted, err)
-		}
-		id, _ := watchScheduleEventID(def.ID, due)
-		event, err := s.internalWatchEventStoreRow(owner, id)
-		if err != nil || event == nil {
-			t.Fatal(err)
-		}
-		if err = s.processWatchDeliveryRow(t.Context(), event); err != nil {
-			t.Fatal(err)
-		}
-		// Confirm delivery reached the monitor before replaying the event.
-		// A direct replay alone would mask a missing watch delivery hook.
-		mon, _, err := s.loadStanding(owner, reportMonitor(two))
-		created, ok := parseWatchTime(stringMapValue(event, "created_at"))
-		if err != nil || !ok || !mon.LastEvent.Equal(created) {
-			t.Fatal("watch delivery skipped the monitor", mon.LastEvent, created, err)
-		}
-		if err = s.runStandingWatches(t.Context(), row, watchDeliveryEventFromRow(event)); err != nil {
-			t.Fatal(err)
-		}
-		due = due.Add(5 * time.Minute)
-	}
+	tick := reportWatchTick(t, s, owner, cfg.Watch, two)
 	read := func(task string) standingView {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -277,5 +245,44 @@ func TestBlueprintRecurringRecovery(t *testing.T) {
 	}
 	if m.Case == "" || m.Recovered != 0 || m.RecoveryChecks != 1 {
 		t.Fatal("unknown evidence must interrupt a recovery streak", m)
+	}
+}
+
+// Run the actual schedule delivery hook, then replay the same event as
+// another replica. Verify the worker reached the specified assignment.
+func reportWatchTick(t *testing.T, s *graphjinService, owner context.Context, watch, task string) func() {
+	t.Helper()
+	row, err := s.internalWatchStoreRow(owner, watch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := watchScheduleDefinition(s, row)
+	schedule, _ := parseWatchSchedule("*/5 * * * *", "UTC")
+	due := time.Now().UTC().Truncate(5 * time.Minute)
+	return func() {
+		t.Helper()
+		inserted, err := s.insertWatchScheduleEvent(t.Context(), &def, watchActionProposal{}, schedule, due, time.Now().UTC(), nil, nil)
+		if err != nil || !inserted {
+			t.Fatal(inserted, err)
+		}
+		id, _ := watchScheduleEventID(def.ID, due)
+		event, err := s.internalWatchEventStoreRow(owner, id)
+		if err != nil || event == nil {
+			t.Fatal(err)
+		}
+		if err = s.processWatchDeliveryRow(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+		// Confirm delivery reached the monitor before replaying the event.
+		// A direct replay alone would mask a missing watch delivery hook.
+		mon, _, err := s.loadStanding(owner, reportMonitor(task))
+		created, ok := parseWatchTime(stringMapValue(event, "created_at"))
+		if err != nil || !ok || !mon.LastEvent.Equal(created) {
+			t.Fatal("watch delivery skipped the monitor", mon.LastEvent, created, err)
+		}
+		if err = s.runStandingWatches(t.Context(), row, watchDeliveryEventFromRow(event)); err != nil {
+			t.Fatal(err)
+		}
+		due = due.Add(5 * time.Minute)
 	}
 }

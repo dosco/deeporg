@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -14,12 +15,24 @@ type goalTaskBinding struct {
 }
 
 func (s *graphjinService) currentGoalTask(ctx context.Context, owner, account, id string) (string, error) {
+	return s.currentTaskPin(ctx, owner, account, id, "")
+}
+
+func (s *graphjinService) currentTaskPin(ctx context.Context, owner, account, id, bot string) (string, error) {
 	if !s.canReadReviewTask(ctx) || !systemRootAllowed(s.conf(), taskEntriesRootTable, systemActionRead, runtimeRoleClass(ctx)) {
 		return "", errTaskNotFoundOrClosed
 	}
 	row, err := s.internalTaskStoreRow(ctx, id)
 	if err != nil {
 		return "", err
+	}
+	// A saved Blueprint already chose its bot. A new grant cannot
+	// substitute a different one, even for a task the issuer owns.
+	if bot != "" && strings.HasPrefix(id, "task:bp_") {
+		a, ok := blueprintAssignment(ctx, "", row)
+		if !ok || participantBotID(ctx, a.Mapping.Profile) != bot {
+			return "", errTaskNotFoundOrClosed
+		}
 	}
 	if pin := taskReviewPin(row, owner, account); pin != "" {
 		return pin, nil

@@ -190,7 +190,7 @@ func (s *graphjinService) documentAuthorReads(ctx context.Context, binding strin
 	var deps shareRequirements
 	reads := 0
 	for _, q := range a.Queries {
-		q.EmptyLookup = q.leadLookup != nil && q.leadLookup.Load()
+		q.EmptyLookup = q.leadLookup != nil && q.leadLookup.empty.Load()
 		if err := deps.addQuery(q); err != nil {
 			checked = false
 		} else if !q.EmptyLookup {

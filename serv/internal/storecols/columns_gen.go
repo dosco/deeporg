@@ -438,6 +438,7 @@ var Conversations = struct {
 	ScopeKey      gql.Column[string]
 	Title         gql.Column[string]
 	AccessVersion gql.Column[string]
+	BotRoster     gql.Column[string]
 	Head          gql.Column[int64]
 	Revision      gql.Column[int64]
 	UpdatedAt     gql.Column[string]
@@ -449,6 +450,7 @@ var Conversations = struct {
 	ScopeKey:      "scope_key",
 	Title:         "title",
 	AccessVersion: "access_version",
+	BotRoster:     "bot_roster",
 	Head:          "head",
 	Revision:      "revision",
 	UpdatedAt:     "updated_at",

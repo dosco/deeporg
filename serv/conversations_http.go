@@ -137,6 +137,14 @@ func (s1 *HttpService) conversationsHTTP(ah auth.HandlerFunc) http.Handler {
 			}
 			err = s.setConversationSeen(ctx, room, data.Through)
 			out = map[string]any{"seen": strconv.FormatInt(data.Through, 10)}
+		case len(parts) == 2 && parts[1] == "bots" && r.Method == http.MethodPost:
+			var data conversationBotChange
+			if !decode(&data) {
+				err = errConversationInvalid
+				break
+			}
+			err = s.changeConversationBot(ctx, room, data)
+			out = map[string]bool{"updated": true}
 		case len(parts) == 2 && parts[1] == "members" && r.Method == http.MethodPost:
 			var data struct {
 				Version   string `json:"version"`

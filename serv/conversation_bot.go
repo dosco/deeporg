@@ -31,7 +31,7 @@ func (s *graphjinService) conversationReaders(ctx context.Context, v conversatio
 		if !s.collaborationParticipant(ctx, viewer) {
 			return conversationReaders{}, false
 		}
-		_, current := s.conversationProfile(viewer, j.Bot)
+		_, current := s.conversationProfile(viewer, j.Bot, j.owner)
 		label, err := activeLabel(viewer)
 		if current == "" || current != j.input.BotStamp || err != nil || label.key == "" {
 			return conversationReaders{}, false
@@ -81,7 +81,7 @@ func (s *graphjinService) canReadConversationBot(ctx context.Context, v conversa
 		len(proof.Reads) == 0 || proof.BotStamp == "" || !proof.matches(ctx, v.Me) {
 		return false
 	}
-	if _, stamp := s.conversationProfile(ctx, m.BotID); stamp != proof.BotStamp {
+	if _, stamp := s.conversationProfile(ctx, m.BotID, m.AuthorID); stamp != proof.BotStamp {
 		return false
 	}
 	author := s.ownerContext(ctx, m.AuthorID, accountRoleUser, v.account)
@@ -93,10 +93,10 @@ func (s *graphjinService) canReadConversationBot(ctx context.Context, v conversa
 	if err != nil || len(rows) != 1 {
 		return false
 	}
-	if _, stamp := s.conversationProfile(author, m.BotID); stamp != proof.BotStamp {
+	if _, stamp := s.conversationProfile(author, m.BotID, m.AuthorID); stamp != proof.BotStamp {
 		return false
 	}
-	return s.collaborationAccess(author, ctx, false).allowsBot(proof.Reads) && s.collaborationAccess(author, author, false).allowsBot(proof.Reads) && shareScopesCurrent(ctx, author)
+	return s.canReadReportMetric(ctx, proof.Publication) && s.canReadReportMetric(author, proof.Publication) && s.collaborationAccess(author, ctx, false).allowsBot(proof.Reads) && s.collaborationAccess(author, author, false).allowsBot(proof.Reads) && shareScopesCurrent(ctx, author)
 }
 
 // Use the existing data agent with a runtime limited to ordinary database

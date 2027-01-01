@@ -305,7 +305,7 @@ func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req 
 		s.setReviewDestinations(ctx, &req)
 	}
 	if !protected {
-		runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: choice}
+		runner = metricChat{s: s, next: runner, thread: run.thread, priorRuns: run.inputs.PriorRuns, choiceRevision: choice}
 	}
 	runner = s.withBudgets(runner)
 	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {

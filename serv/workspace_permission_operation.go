@@ -154,7 +154,9 @@ func (s *graphjinService) planBotPermission(ctx context.Context, a permissionAct
 	if !(permissionWindow{p.Starts, p.Expires, p.Limit}).valid(now, p.MaxHours) {
 		return p, errPermissionInput
 	}
-	p.Kind, p.Name, p.Recipient, p.Role, p.BotCheck = botCheckGrant, "Check overdue ticket", a.membership, workspaceScope(ctx).role, b
+	target := *b
+	target.Bot = participantBotID(ctx, target.Bot)
+	p.Kind, p.Name, p.Recipient, p.Role, p.BotCheck = botCheckGrant, "Check overdue ticket", a.membership, workspaceScope(ctx).role, &target
 	p.Scope = recordScope{Source: b.Source, Table: "tickets", Record: b.Ticket, Fields: []string{"status", "due_at"}}
 	if p.Role == workspaceIdentityRole {
 		p.IdentityRole = s.gj().RequestRole(ctx)
@@ -176,14 +178,15 @@ func (s *graphjinService) botPermissionBinding(ctx context.Context, p permission
 		!s.nativeSystemRootAccess(ctx, tasksRootTable, systemActionRead) {
 		return "", errAccessResourceUnavailable
 	}
-	task, err := s.currentGoalTask(ctx, p.issuer(), workAccountID(ctx), b.Task)
+	speaker := participantBotID(ctx, b.Bot)
+	task, err := s.currentTaskPin(ctx, p.issuer(), workAccountID(ctx), b.Task, speaker)
 	if err != nil {
 		return "", errAccessResourceUnavailable
 	}
 	profile := map[string]any{}
-	if b.Bot != "default" {
+	if speaker != primaryBotID(workAccountID(ctx), p.issuer()) {
 		profile, err = s.visibleProfileRow(ctx, b.Bot)
-		if err != nil || profile == nil || stringMapValue(profile, "target_ref") != "" {
+		if err != nil || profile == nil || stringMapValue(profile, "id") != speaker || stringMapValue(profile, "target_ref") != "" {
 			return "", errAccessResourceUnavailable
 		}
 		instructions := s.botInstructions(ctx, profile)

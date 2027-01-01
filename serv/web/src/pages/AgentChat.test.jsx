@@ -619,6 +619,9 @@ it("starts a separate chat with the primary bot and can choose another bot later
     expect(await screen.findByText("Next answer.")).toBeInTheDocument();
     expect(turns[1]).toMatchObject({ bot_id: profiles[0].id, instruction: "How much?", thread_id: thread.id });
     expect(screen.getByRole("combobox", { name: "Conversation bot" })).toHaveValue(profiles[1].id);
+    await user.type(screen.getByPlaceholderText("Ask a question"), "@Primary agent And last month?{Enter}");
+    expect(turns[2]).toMatchObject({ bot_id: "default", instruction: "And last month?", thread_id: thread.id });
+    expect(screen.getByRole("combobox", { name: "Conversation bot" })).toHaveValue(profiles[1].id);
     expect(changes).toEqual(["", profiles[1].id]);
   } finally {
     cleanup();

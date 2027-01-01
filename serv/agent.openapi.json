@@ -669,6 +669,12 @@
       "AgentConversation": {
         "additionalProperties": false,
         "properties": {
+          "bots": {
+            "items": {
+              "$ref": "#/components/schemas/AgentConversationBot"
+            },
+            "type": "array"
+          },
           "earlier": {
             "type": "boolean"
           },
@@ -699,6 +705,9 @@
           "owner_id": {
             "type": "string"
           },
+          "primary_bot_id": {
+            "type": "string"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/AgentConversationRequest"
@@ -725,6 +734,36 @@
               "$ref": "#/components/schemas/AgentConversationMessage"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationBot": {
+        "additionalProperties": false,
+        "properties": {
+          "added_by": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConversationBotChange": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "bot_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -8528,6 +8567,94 @@
           }
         },
         "summary": "Start a shared conversation",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "conversations"
+    },
+    "/api/v1/agent/threads/{thread_id}/bots": {
+      "parameters": [
+        {
+          "description": "Shared conversation ID",
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Use join, pause, resume or leave. For your own primary bot use the primary_bot_id from this conversation. Participation grants no data access.",
+        "operationId": "editConversationBots",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConversationBotChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "updated": {
+                      "description": "Change applied",
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Audience changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bot or action unavailable"
+          }
+        },
+        "summary": "Join, pause, resume or remove a bot using the current audience version",
         "tags": [
           "agent"
         ]

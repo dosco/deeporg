@@ -508,10 +508,11 @@ const OperatorChat = ({ identityKey }) => {
 
   const canMention = !attached && threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
   const connection = useChatConnection(identityKey, threadID, canMention && ready, !!instruction);
+  const mentionBots = activeProfile ? [{ ...primarySpeaker, id: "default" }, ...profiles] : profiles;
   function addressedBot(text) {
     if (!canMention || !text.startsWith("@")) return null;
     if (mention && text.startsWith("@" + mention.name + " ")) return mention;
-    return matchBotMention(text, profiles);
+    return matchBotMention(text, mentionBots);
   }
   const composerBot = addressedBot(instruction.trimStart()) || activeProfile;
   const request = !hasNewer && messages.at(-1)?.response?.connection_request;
@@ -524,7 +525,7 @@ const OperatorChat = ({ identityKey }) => {
     composer.current?.focus();
   }
   const suggestions = canMention && !mention && (showMentions || instruction.startsWith("@"))
-    ? profiles.filter((bot) => showMentions || bot.name.toLowerCase().startsWith(instruction.slice(1).toLowerCase())).slice(0, 6) : [];
+    ? mentionBots.filter((bot) => showMentions || bot.name.toLowerCase().startsWith(instruction.slice(1).toLowerCase())).slice(0, 6) : [];
 
   function chooseMention(bot) {
     setMention(bot);
@@ -841,7 +842,7 @@ const OperatorChat = ({ identityKey }) => {
               )}
               <MessageScrollerItem id={message.id} seq={message.seq}>
                 <ChatMessage message={message} speaker={messageSpeaker(message, profilesByID)}
-                  mention={message.role === "user" ? matchBotMention(message.content, profiles) : null}
+                  mention={message.role === "user" ? matchBotMention(message.content, mentionBots) : null}
                   connectionCard={index === messages.length - 1 && request && canMention && ready && !pending &&
                     (!request.bot ? !botChoice : requestedBot) && threadID && message.threadID === threadID &&
                     <ConnectionCard request={request} name={requestedBot?.name} onOpen={connection.open}
@@ -1243,11 +1244,8 @@ function matchBotMention(text, profiles) {
 }
 
 function messageSpeaker(message, profilesByID) {
-  if (message.role === "user") {
-    return message.speakerID === "event"
-      ? { name: "Automation" }
-      : { name: "You", icon: "Y", user: true };
-  }
+  if (message.speakerID === "event") return { name: "Automation" };
+  if (message.role === "user") return { name: "You", icon: "Y", user: true };
   if (message.speakerID?.startsWith("primary_")) return primarySpeaker;
   if (message.speakerID) return profilesByID.get(message.speakerID) || { name: "Unavailable agent" };
   return message.speaker || unknownSpeaker;

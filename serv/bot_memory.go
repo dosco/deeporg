@@ -18,19 +18,29 @@ const botMemoryTable = "bot_memories"
 
 type botMemoryKey struct{}
 
-// Bind memory to the same effective thread as instructions, including on a
-// replica. A removed bot may still have a fallback watch thread. Neither it
-// nor a continuation that dropped the profile gets personal notes.
-func withThreadBot(ctx context.Context, thread map[string]any, profile *gjagent.ProfileInstructions) context.Context {
+// Both the lead and a resumed worker must use the same memory boundary.
+// A missing key selects personal notes, a profile ID selects bot notes,
+// and an explicit empty value blocks both, including direct artifact reads.
+func withThreadBot(ctx context.Context, thread map[string]any, profile *gjagent.ProfileInstructions, isolated bool) context.Context {
 	id := stringMapValue(thread, "profile")
 	origin := runOriginFrom(ctx)
-	if id == "" && origin.Profile == "" {
-		return ctx
+	if id != "" && profile != nil && (origin.Profile == "" || origin.Profile == id) {
+		ctx = withRunThreadProfile(ctx, id)
+	} else if id != "" || origin.Profile != "" || profile != nil {
+		isolated = true
 	}
-	if profile == nil || id == "" || origin.Profile != "" && origin.Profile != id {
+	if isolated || privateMemoryBlocked(ctx) {
 		return context.WithValue(ctx, botMemoryKey{}, "")
 	}
-	return context.WithValue(withRunThreadProfile(ctx, id), botMemoryKey{}, id)
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, botMemoryKey{}, id)
+}
+
+func privateMemoryBlocked(ctx context.Context) bool {
+	origin := runOriginFrom(ctx)
+	return origin.RunAsID != "" || origin.DelegatedBy != ""
 }
 
 type botMemoryScope struct {
@@ -168,26 +178,31 @@ func (s *graphjinService) botMemoryChoice(ctx context.Context, bot string) (botC
 // A replacement worker can replay a checkpoint containing recalled notes.
 // Bind it to the member's consent and the revisions shared with this bot.
 func (s *graphjinService) botMemoryVersion(ctx context.Context, bot string, web bool) (string, error) {
-	if bot == "" || !s.memoryEnabled() {
-		return "", nil
+	// Check the actual inputs available to the lead, including private
+	// specialist notes and skills. A saved model step may already contain them.
+	key := s.historySkillKey(ctx)
+	if !s.memoryEnabled() || !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) {
+		return key, nil
 	}
-	c, err := s.botMemoryChoice(ctx, bot)
-	if err != nil || !web || (c.Mode != "selected" && c.Mode != "personal") {
-		return c.version, err
+	var rows []map[string]any
+	var err error
+	if bot == "" {
+		rows, err = (graphLeadStore{s: s}).artifacts(ctx, artifactKindMemory)
+	} else {
+		c, e := s.botMemoryChoice(ctx, bot)
+		if e != nil {
+			return "", e
+		}
+		key = reviewKey(key, c.version)
+		if web {
+			ctx = context.WithValue(ctx, connectorAccessKey{}, connectorWebChat)
+		}
+		rows, err = s.recallBotNotes(ctx, bot)
 	}
-	notes, err := s.personalBotNotes(ctx)
 	if err != nil {
 		return "", err
 	}
-	var revisions []string
-	for _, note := range notes {
-		key := stringMapValue(note, "selection")
-		if c.Mode == "personal" || slices.Contains(c.Selected, key) {
-			revisions = append(revisions, key)
-		}
-	}
-	slices.Sort(revisions)
-	return hashString(c.version + "/" + strings.Join(revisions, "/")), nil
+	return reviewKey(key, jsonText(noteKeySet(rows))), nil
 }
 
 func (s *graphjinService) changeBotMemory(ctx context.Context, bot, mode string, selected []string) error {

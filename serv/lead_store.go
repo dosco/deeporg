@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync/atomic"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
@@ -61,7 +60,7 @@ func (st graphLeadStore) Skills(ctx context.Context) ([]gjagent.SkillDoc, error)
 }
 
 func (st graphLeadStore) RecallMemories(ctx context.Context, query string, limit int) ([]gjagent.MemoryDoc, error) {
-	if !st.s.memoryEnabled() {
+	if privateMemoryBlocked(ctx) || !st.s.memoryEnabled() {
 		return nil, nil
 	}
 	var rows []map[string]any
@@ -87,14 +86,57 @@ func (st graphLeadStore) RecallMemories(ctx context.Context, query string, limit
 	for _, row := range ranked {
 		out = append(out, gjagent.MemoryDoc{ID: stringMapValue(row, "id"), Content: stringMapValue(row, "content")})
 	}
+	if rec, _ := ctx.Value(contextInspectorKey{}).(*runAuditRecorder); rec != nil && len(out) > 0 {
+		rec.mu.Lock()
+		for _, doc := range out {
+			rec.audit.Inputs.notes([]string{reviewKey(doc.ID, doc.Content)})
+		}
+		rec.mu.Unlock()
+	}
 	return out, nil
 }
 
 func (st graphLeadStore) Remember(ctx context.Context, content string) (gjagent.MemoryDoc, error) {
+	if privateMemoryBlocked(ctx) {
+		return gjagent.MemoryDoc{}, errMemoryNotFound
+	}
 	if !st.s.memoryEnabled() {
 		return gjagent.MemoryDoc{}, fmt.Errorf("agent memory is disabled: set memory.enabled")
 	}
 	if botID, scoped := ctx.Value(botMemoryKey{}).(string); scoped {
+		if botID == "" {
+			return gjagent.MemoryDoc{}, errMemoryNotFound
+		}
+		// A fact derived from a shared personal note must not outlive its
+		// consent by becoming an independent specialist memory.
+		if rec, _ := ctx.Value(contextInspectorKey{}).(*runAuditRecorder); rec != nil {
+			rec.mu.Lock()
+			restricted := rec.audit.Inputs.Isolated
+			keys := append([]string(nil), rec.audit.Inputs.NoteKeys...)
+			rec.mu.Unlock()
+			if restricted {
+				return gjagent.MemoryDoc{}, errMemoryNotFound
+			}
+			if len(keys) != 0 {
+				own, err := st.s.botMemories(ctx, botID)
+				if err != nil {
+					return gjagent.MemoryDoc{}, errMemoryNotFound
+				}
+				available := noteKeySet(own)
+				for _, key := range keys {
+					if !available[key] {
+						return gjagent.MemoryDoc{}, errMemoryNotFound
+					}
+				}
+			}
+		} else if runThreadFrom(ctx).runID != "" {
+			// Without an audit we cannot exclude a personal note from the
+			// inputs. Only a private bot notebook is safe to write.
+			choice, err := st.s.botMemoryChoice(ctx, botID)
+			if err != nil || choice.Mode != "private" {
+				return gjagent.MemoryDoc{}, errMemoryNotFound
+			}
+		}
 		return st.s.saveBotMemory(ctx, botID, content)
 	}
 	var out struct {
@@ -148,11 +190,18 @@ func (st graphLeadStore) artifacts(ctx context.Context, kind string) ([]map[stri
 	}
 	// Only the lead's own fixed catalog probe can attest that no private
 	// document was returned. Keep the execution in the detailed audit.
-	empty := new(atomic.Bool)
-	ctx = context.WithValue(ctx, leadLookupKey{}, empty)
+	lookup := &leadCatalogLookup{kind: kind}
+	ctx = context.WithValue(ctx, leadLookupKey{}, lookup)
 	err := st.graphql(ctx, leadArtifactQuery, gql.Vars{"kind": kind}, &out)
 	managed, _ := ctx.Value(managedSkillCatalogKey{}).(bool)
-	empty.Store(!managed && err == nil && out.Rows != nil && len(out.Rows) == 0)
+	lookup.empty.Store(!managed && err == nil && out.Rows != nil && len(out.Rows) == 0)
+	if rec, _ := ctx.Value(contextInspectorKey{}).(*runAuditRecorder); rec != nil && kind == artifactKindSkill && err == nil && len(out.Rows) > 0 {
+		d := historyDependencies{SkillKey: hashString(jsonText(out.Rows))}
+		rec.mu.Lock()
+		rec.audit.Inputs.inherit(d)
+		rec.mu.Unlock()
+	}
+
 	return out.Rows, err
 }
 

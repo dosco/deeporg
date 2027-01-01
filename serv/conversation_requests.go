@@ -52,6 +52,7 @@ type conversationInput struct {
 }
 
 type conversationProof struct {
+	Publication             string `json:",omitempty"`
 	Config, Label, BotStamp string
 	Reads                   []core.AuditFragment
 	Labels                  map[string]string `json:",omitempty"`
@@ -122,7 +123,7 @@ func (s *graphjinService) conversationRequestViews(ctx context.Context, v conver
 		}
 		stamp, ok := stamps[j.Bot]
 		if !ok {
-			_, stamp = s.conversationProfile(ctx, j.Bot)
+			_, stamp = s.conversationProfile(ctx, j.Bot, j.owner)
 			stamps[j.Bot] = stamp
 		}
 		if stamp != "" && stamp == j.input.BotStamp {
@@ -132,12 +133,18 @@ func (s *graphjinService) conversationRequestViews(ctx context.Context, v conver
 	return result, nil
 }
 
-func (s *graphjinService) conversationProfile(ctx context.Context, id string) (*gjagent.ProfileInstructions, string) {
+func (s *graphjinService) conversationProfile(ctx context.Context, id, initiator string) (*gjagent.ProfileInstructions, string) {
 	if !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) {
 		return nil, ""
 	}
+	// A primary bot has a stable speaker ID. The shared worker gets
+	// no private instructions, memory, extensions or Home conversation.
+	if initiator != "" && id == primaryBotID(workAccountID(ctx), initiator) {
+		return &gjagent.ProfileInstructions{Name: "Primary bot"}, reviewKey("primary/v1", id)
+	}
 	row, err := s.visibleProfileRow(ctx, id)
-	if err != nil || row == nil || stringMapValue(row, "tier") != annotationTierApproved ||
+	viewer, _ := artifactUserID(ctx)
+	if err != nil || row == nil || (stringMapValue(row, "tier") != annotationTierApproved && (viewer != initiator || stringMapValue(row, "owner_id") != initiator)) ||
 		stringMapValue(row, "target_ref") != "" || readProfileMetadata(row).RunsAs == profileRunsAsService {
 		return nil, ""
 	}
@@ -149,14 +156,14 @@ func (s *graphjinService) conversationProfile(ctx context.Context, id string) (*
 }
 
 func (s *graphjinService) queueConversationRequest(ctx context.Context, v conversationView, msg conversationMessage, bot string) (conversationRequestView, error) {
-	if !validReviewText(bot, 191) {
+	if !validReviewText(bot, 191) || !v.activeBot(bot) {
 		return conversationRequestView{}, errConversationBot
 	}
 	label, err := activeLabel(ctx)
 	if err != nil || label.key == "" {
 		return conversationRequestView{}, errConversationBot
 	}
-	p, stamp := s.conversationProfile(ctx, bot)
+	p, stamp := s.conversationProfile(ctx, bot, v.Me)
 	if p == nil {
 		return conversationRequestView{}, errConversationBot
 	}
@@ -397,10 +404,10 @@ func (s *graphjinService) conversationAnswers(ctx context.Context, j conversatio
 		return result
 	}
 	v, err := s.conversationFor(actor, j.room)
-	if err != nil || v.Version != j.audience || v.generation != j.generation {
+	if err != nil || v.Version != j.audience || !v.activeBot(j.Bot) || v.generation != j.generation {
 		return result
 	}
-	p, stamp := s.conversationProfile(actor, j.Bot)
+	p, stamp := s.conversationProfile(actor, j.Bot, j.owner)
 	if p == nil || stamp != j.input.BotStamp {
 		return result
 	}
@@ -498,7 +505,7 @@ func (s *graphjinService) settleConversationRequest(ctx context.Context, j conve
 			actor = s.conversationJobActor(ctx, j)
 			if actor != nil && v.Version == j.audience && now < j.deadline {
 				active, err := s.conversationFor(actor, v.ID)
-				if err == nil && active.generation == j.generation {
+				if err == nil && active.activeBot(j.Bot) && active.generation == j.generation {
 					if result.shared.text != "" {
 						members, err := s.conversationMembers(actor, active)
 						if err != nil {

@@ -248,7 +248,7 @@ func (s *graphjinService) runChatWorker(ctx context.Context, j *chatJournal, id,
 	if err != nil {
 		return out, "retry"
 	}
-	row = in.effectiveThread(row)
+	row = effectiveBotThread(row, in.BotID)
 	if _, _, err = s.validateChatOwner(owner, grant, in, row, j.id); err != nil {
 		return out, "access"
 	}
@@ -272,7 +272,7 @@ func (s *graphjinService) runChatWorker(ctx context.Context, j *chatJournal, id,
 	if err != nil {
 		return out, "retry"
 	}
-	owner = withWatchCreatedRecorder(withAgentCaller(withRunThread(withThreadBot(owner, row, in.Profile), thread, j.id)))
+	owner = withWatchCreatedRecorder(withAgentCaller(withRunThread(withThreadBot(owner, row, in.Profile, in.Inputs.Isolated), thread, j.id)))
 	owner = context.WithValue(owner, auditDelegateKey{}, job.Index)
 	worker, cancel := context.WithCancel(owner)
 	stop := context.AfterFunc(ctx, cancel)

@@ -169,7 +169,12 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 		workspaceError(w, http.StatusNotFound, "Chat unavailable.")
 		return
 	}
-	history, err := s.threadHistoryBefore(ctx, &auditInputs{}, threadID, 24, threadHistoryOptions{})
+	var inputs auditInputs
+	if _, err = s.bindThreadBot(ctx, thread, &inputs); err != nil {
+		workspaceError(w, http.StatusNotFound, "Chat unavailable.")
+		return
+	}
+	history, err := s.threadHistoryBefore(ctx, &inputs, threadID, 24, threadHistoryOptions{})
 	if err != nil {
 		workspaceError(w, http.StatusServiceUnavailable, "Could not read this chat.")
 		return
@@ -205,7 +210,7 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 		workspaceError(w, http.StatusBadGateway, "Could not draft a bot from this conversation.")
 		return
 	}
-	skills := s.chatSkillIDs(ctx, threadID)
+	skills := s.chatSkillIDs(ctx, threadID, inputs.PriorRuns)
 	if !core.SourceAccessStillCurrent(ctx) {
 		workspaceError(w, http.StatusForbidden, "Your access changed during this request.")
 		return
@@ -214,9 +219,12 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 		"instructions": draft["instructions"], "starters": []string{draft["starter"]}, "skill_ids": skills})
 }
 
-func (s *graphjinService) chatSkillIDs(ctx context.Context, threadID string) []string {
+func (s *graphjinService) chatSkillIDs(ctx context.Context, threadID string, runs []string) []string {
+	if len(runs) == 0 {
+		return nil
+	}
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", "used_skills").
-		Where(visibleLabelRows(ctx), gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
+		Where(visibleLabelRows(ctx), gql.In("id", runs), gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
 	ids := []string{}
 	if err != nil {
 		return ids

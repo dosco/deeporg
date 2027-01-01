@@ -93,6 +93,7 @@ var threads = []ddl.TableBuilder{
 		Column("scope_key", emptyText191).
 		Column("title", emptyText191).
 		Column("access_version", emptyText191).
+		Column("bot_roster", ddl.Text()).
 		Column("head", ddl.Bigint().NotNull()).
 		Column("revision", ddl.Bigint().NotNull().Default(0)).
 		Column("updated_at", timestampNow),

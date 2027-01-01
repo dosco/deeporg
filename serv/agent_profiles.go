@@ -264,19 +264,7 @@ func (s *graphjinService) requestProfile(ctx context.Context, thread map[string]
 }
 
 func (s *graphjinService) resolveThreadBot(ctx context.Context, thread map[string]any) (*gjagent.ProfileInstructions, error) {
-	profileID := stringMapValue(thread, "profile")
-	if profileID == "" || !s.profilesEnabled() {
-		return nil, nil
-	}
-	row, err := s.visibleProfileRow(ctx, profileID)
-	if err != nil || row == nil || stringMapValue(row, "target_ref") != "" {
-		return nil, err
-	}
-	profile := s.botInstructions(ctx, row)
-	if profile == nil {
-		return nil, errProfileSkillUnavailable
-	}
-	return profile, nil
+	return s.bindThreadBot(ctx, thread, &auditInputs{})
 }
 
 func (s *graphjinService) botInstructions(ctx context.Context, row map[string]any) *gjagent.ProfileInstructions {
@@ -336,8 +324,9 @@ func (s *graphjinService) profileHomeThread(ctx context.Context, profileID strin
 	if !ok {
 		return nil, errProfileNotFound
 	}
+	primary := primaryBotID(workAccountID(ctx), ownerID)
 	spec := threadSpec{Title: "Home", ID: primaryHomeThreadID(workAccountID(ctx), ownerID)}
-	if profileID != "default" {
+	if profileID != "default" && profileID != primary {
 		profile, err := s.visibleProfileRow(ctx, profileID)
 		if err != nil {
 			return nil, err

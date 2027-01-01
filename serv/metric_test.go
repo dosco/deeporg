@@ -222,7 +222,8 @@ func TestPersonalMetricChatAndManagement(t *testing.T) {
 	if r := chat(alice, first, "For MRR, exclude past_due subscriptions"); r.Status != gjagent.StatusNeedsClarification {
 		t.Fatal(r)
 	}
-	for _, spec := range []threadSpec{{Channel: "watch"}, {Profile: "removed"}} {
+	specialist := addProfile(t, newArtifactControlPlane(s), alice, "Returns", "Help with returns.")
+	for _, spec := range []threadSpec{{Channel: "watch"}, {Profile: stringMapValue(specialist, "id")}} {
 		thread, err := s.createThread(alice, spec)
 		if err != nil {
 			t.Fatal(err)
@@ -230,6 +231,16 @@ func TestPersonalMetricChatAndManagement(t *testing.T) {
 		if r := chat(alice, stringMapValue(thread, "id"), "MRR"); r.Answer != "Generic answer" {
 			t.Fatal(r)
 		}
+	}
+	// An unavailable specialist must not fall back to the primary bot
+	// and its personal definitions.
+	removed, err := s.createThread(alice, threadSpec{Profile: "removed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := jsonText(map[string]string{"thread_id": stringMapValue(removed, "id"), "instruction": "MRR"})
+	if w := postThreadTurn(t, hs, alice, body, false); w.Code != 404 || !strings.Contains(w.Body.String(), errProfileNotFound.Error()) {
+		t.Fatalf("unavailable specialist: %d %s", w.Code, w.Body.String())
 	}
 	bob := approvalUserCtx("bob")
 	if r := chat(bob, "", "MRR"); r.Answer != "Generic answer" {

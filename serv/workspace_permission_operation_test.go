@@ -318,6 +318,16 @@ func exerciseBotCheck(t *testing.T, scenario string) {
 	}
 	target := botPermissionTarget{Bot: "default", Task: stringMapValue(task, "id"), Source: "app", Ticket: "42"}
 	a := permissionMember(m)
+	if scenario == "all" {
+		// A room can show several primary bots. Only the issuer's own
+		// speaker may be selected, even by its fully qualified ID.
+		foreign := target
+		foreign.Bot = participantBotID(other, "default")
+		grant := permission{Issuer: m.MembershipID, BotCheck: &foreign}
+		if _, e := s.botPermissionBinding(owner, grant); e == nil {
+			t.Fatal("accepted another primary bot")
+		}
+	}
 	bindingChange := scenario == "profile" || scenario == "service" || scenario == "task" || scenario == "owner"
 	if scenario == "B1" || scenario == "B2" || scenario == "rollback" || bindingChange {
 		if scenario == "B1" || bindingChange {
@@ -400,7 +410,9 @@ func exerciseBotCheck(t *testing.T, scenario string) {
 			return
 		}
 		grants, err := s.workspaceDirectory.listPermissions(owner, a, "")
-		if err != nil || len(grants) != 1 || grants[0].BotCheck == nil || *grants[0].BotCheck != target {
+		expected := target
+		expected.Bot = participantBotID(owner, target.Bot)
+		if err != nil || len(grants) != 1 || grants[0].BotCheck == nil || *grants[0].BotCheck != expected {
 			t.Fatal("wrong bot or job", err)
 		}
 		u := permissionUse{grants[0].ID, grants[0].Authority, taskRandomHex(), "open"}
@@ -473,6 +485,9 @@ func exerciseBotCheck(t *testing.T, scenario string) {
 	p := applyPermission(t, s, owner, a, permissionCommand{
 		Action: "issue_bot_check", BotCheck: &target, Purpose: "Support handover", Limit: 1, Expires: time.Now().Add(30 * time.Minute).Unix(),
 	})
+	if p.BotCheck == nil || p.BotCheck.Bot != primaryBotID(workAccountID(owner), m.owner()) || target.Bot != "default" {
+		t.Fatal("incorrect bot binding", p.BotCheck)
+	}
 	u := permissionUse{p.ID, p.Authority, taskRandomHex(), "open"}
 	if _, err = s.usePermission(other, permissionMember(other.Value(workspaceContextKey{}).(workspaceMembership)), u); !errors.Is(err, errAccessResourceUnavailable) {
 		t.Fatalf("B1 borrowed access: %v", err)

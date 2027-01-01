@@ -58,7 +58,7 @@ const reportTemplate = {
   title: "Scheduled count", open: "Set up monitoring", hide: "Hide monitoring",
   description: "Use the saved report’s calculation, bot and skill. Only you receive case updates in Inbox.",
   active: "Monitoring the saved count", outcome: "recovery", check: "Check count now",
-  unavailable: "The saved count could not be verified.", drafts: "The monitor only reads the count and updates your Inbox.",
+  unavailable: "The saved count could not be verified.", drafts: "The monitor checks the count and updates your Inbox.",
   goal: ({ count: c }) => {
     const high = c.direction === "above";
     const target = c.recovery + (high ? " or lower" : " or higher");
@@ -322,6 +322,16 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
   }}>
     <fieldset className={report ? stack + " gap-4 text-sm [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:font-medium" : stack} disabled={command.isPending}>
       {countSummary && <CountSummary view={view} current={options.monitor} mapping={m} actions={options.actions} clock={clock} preview={preview} check={() => send("check")} />}
+      {report && active && options.rooms?.length > 0 && <section className="grid gap-2">
+        <h4 className="font-medium">Post counts to conversations</h4>
+        <p>Each check posts the published name and count. Decisions stay in your Inbox. Review the link again if the participants change.</p>
+        {options.rooms.map(({ room, version, title, linked }) => <div key={room} className="flex items-center justify-between gap-2">
+          <span>{title}</span>
+          <Button type="button" variant="outline" onClick={() => send(linked ? "unlink" : "link", { destination: { room, version } })}>
+            {linked ? "Stop posting" : "Post here"}
+          </Button>
+        </div>)}
+      </section>}
       {active && !countSummary && <>
         <p role="status">{state === "paused" ? "Access, the schedule or a pinned dependency changed. Stop and review the setup again." :
           state === "investigating" ? "Open case · " + view.unpaid + " " + plural(view.unpaid, template.record) + " awaiting " + template.evidence :

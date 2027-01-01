@@ -40,6 +40,14 @@ make gen      # Generate code (stringer, etc.)
 
 ## Coding Guidelines
 
+### Bots, threads and tasks
+
+Read [Bots, threads and tasks](docs/THREAD-TASKS.md) before changing a speaker, bot context, assignment or delivery path. A bot speaks, a thread holds the conversation, a Blueprint describes the work, a task assigns it, a permission limits what can run and Inbox reaches the accountable person.
+
+- Use `threadBotID` and `bindThreadBot` for private turns. Resolve primary bots from the current account and membership. A speaker ID never authorizes a read or write.
+- Reuse the versioned conversation roster, `conversationReaders` and `conversationProofAllowed` for shared work. Recheck current access when reading old replies. Keep private history, personal notes and owner decisions out of shared inputs.
+- Keep task grants in the permission framework and checks between owners in Blueprint protocols. Review any new path from model input to saved history, replay, notifications and shared output.
+
 ### Choosing a database operation for DeepORG
 
 **Use GraphJin Core for database operations across the service, agents, CLI, CodeSQL and console.** Before writing SQL, assembling GraphQL strings or implementing a transaction, retry loop or polling worker, check [Core data features](core/DATA_FEATURES.md), [reusable operations](core/DATA_OPERATIONS.md) and [DeepORG examples](docs/STORE.md#where-deeporg-uses-core-data-operations). Check the actual source, permissions, table policies and required storage. Reuse the existing domain helper when it already supplies the guarantee.

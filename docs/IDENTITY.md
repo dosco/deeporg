@@ -31,12 +31,14 @@ Use the compiler's identity variables for source rules. Memberships bind `$user_
 
 ## Who sees what in a conversation
 
+See [Bots, threads and tasks](THREAD-TASKS.md) for the implementation and tests. A primary bot belongs to one account membership. The server records the speaker separately from the human who initiated the work. Adding a bot to a conversation gives it no access to the owner's private chat, notes or data.
+
 Three permissions answer three different questions.
 
 | Permission | What it lets you do |
 | --- | --- |
 | Conversation membership | Read the human messages posted since you joined, including questions addressed to bots. Treat anything you type in the shared composer as visible to the group. |
-| Access to a particular bot | Ask that bot a question if you can post. Each bot has its own audience. Joining a conversation does not give you access to its bots. |
+| Access to a particular bot | Ask an active participant if you can post and use the bot. Only the owner can address their primary bot. Each bot has its own audience. Joining a conversation does not give you access to its bots. |
 | Access to data | Determines which facts a bot can use for you. A teammate with wider access cannot lend it to you by joining or asking a question. |
 
 For example, you and Sam can use the Orders bot. Both of you can see order counts. Only you can see discounts. If you ask for both, the bot can post the count for everyone and show the discount under **Only visible to you**. **Continue privately** keeps your next question and its answer private. If Sam asks the same question, Sam gets no discount. If Sam cannot use the bot at all, the bot can answer you privately and Sam still sees your original question.

@@ -55,6 +55,8 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(conversationReceipt{}):      "AgentConversationReceipt",
 	reflect.TypeOf(conversationView{}):         "AgentConversation",
 	reflect.TypeOf(collaborationVisibility{}):  "AgentCollaborationVisibility",
+	reflect.TypeOf(conversationBot{}):          "AgentConversationBot",
+	reflect.TypeOf(conversationBotChange{}):    "AgentConversationBotChange",
 	reflect.TypeOf(conversationMember{}):       "AgentConversationMember",
 	reflect.TypeOf(conversationMessage{}):      "AgentConversationMessage",
 	reflect.TypeOf(conversationRequestView{}):  "AgentConversationRequest",
@@ -423,6 +425,13 @@ func agentOpenAPIPaths() map[string]any {
 			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
 			"get": map[string]any{"operationId": "followConversation", "tags": agentTag, "summary": "Receive hints to check for updates",
 				"responses": map[string]any{"200": map[string]any{"description": "Revision and access hints", "content": map[string]any{"text/event-stream": map[string]any{"schema": text("SSE frames")}}}, "404": jsonResponse("Unavailable", errorBody())}},
+		},
+		routeConversations + "/{thread_id}/bots": map[string]any{
+			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},
+			"post": map[string]any{"operationId": "editConversationBots", "tags": agentTag, "summary": "Join, pause, resume or remove a bot using the current audience version",
+				"description": "Use join, pause, resume or leave. For your own primary bot use the primary_bot_id from this conversation. Participation grants no data access.",
+				"requestBody": body(ref("AgentConversationBotChange")),
+				"responses":   map[string]any{"200": jsonResponse("Updated", objectOf(map[string]any{"updated": prop("boolean", "Change applied")})), "409": jsonResponse("Audience changed", errorBody()), "422": jsonResponse("Bot or action unavailable", errorBody())}},
 		},
 		routeConversations + "/{thread_id}/members": map[string]any{
 			"x-graphjin-feature": "conversations", "parameters": []any{pathParam("thread_id", "Shared conversation ID")},

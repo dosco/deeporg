@@ -14,6 +14,7 @@ vi.mock("@/services/agent", () => ({
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const room = { id: "cv_a", title: "Dispatch", owner_id: "7", me: "7", version: "a", revision: "0", head: "0", seen: "0",
+  primary_bot_id: "primary_7", bots: [{ id: "warehouse", added_by: "7" }],
   members: [{ id: "7", name: "Jo" }, { id: "8", name: "Sam" }], messages: [], requests: [] };
 
 function mount(handler) {
@@ -208,4 +209,28 @@ it("checks the audience of the exact message and keeps private bot answers local
     await user.click(dialog.getByRole("button", {name:"Close"}));
   }
   expect(checks).toEqual(["m1","m2"]);
+});
+
+it("adds the member's primary bot and stops addressing it on pause", async () => {
+  let page = room;
+  const commands = [];
+  const { user } = mount((uri, init) => {
+    if (uri.pathname.endsWith("/bots")) {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      page = { ...room, version: "v" + commands.length, bots: [...room.bots, { id: "primary_7", added_by: "7", paused: command.action === "pause" }] };
+      return Response.json({ updated: true });
+    }
+    return Response.json(uri.pathname.endsWith("/messages") ? page : { conversations: [page] });
+  });
+  await user.click(await screen.findByRole("button", { name: /2 people/ }));
+  await user.selectOptions(screen.getByLabelText("Choose a bot"), "primary_7");
+  await user.click(screen.getByRole("button", { name: "Add bot" }));
+  await waitFor(() => expect(commands).toEqual([{ version: "a", action: "join", bot_id: "primary_7" }]));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Pause" })).toHaveLength(2));
+  await user.click(screen.getAllByRole("button", { name: "Pause" })[1]);
+  await screen.findByText("My bot · Paused");
+  expect(commands[1]).toEqual({ version: "v1", action: "pause", bot_id: "primary_7" });
+  await user.keyboard("{Escape}");
+  expect(within(screen.getByLabelText("Address message")).queryByText("My bot")).toBeNull();
 });

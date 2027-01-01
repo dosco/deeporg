@@ -144,6 +144,13 @@ func TestDocumentAgentFollowUpChecksPriorRead(t *testing.T) {
 	f.turn(t, "Check again")
 	owner, reader := f.scoped(t, f.manager), f.scoped(t, f.reader)
 	inputs := auditInputs{ReviewedInputs: true}
+	thread, err := s.ownedThreadStoreRow(owner, f.tid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.bindThreadBot(owner, thread, &inputs); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.threadHistoryBefore(owner, &inputs, f.tid, 12, threadHistoryOptions{}); err != nil || len(inputs.PriorRuns) != 2 {
 		t.Fatal(inputs, err)
 	}

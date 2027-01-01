@@ -90,11 +90,12 @@ func TestDocumentChatSelection(t *testing.T) {
 	if err != nil || strings.Contains(jsonText(events), answer) {
 		t.Fatal("unguarded replay")
 	}
-	history, _ := s.threadHistoryBefore(reader, &auditInputs{}, id, 8, threadHistoryOptions{document: &p})
+	bound := run.inputs
+	history, _ := s.threadHistoryBefore(reader, &bound, id, 8, threadHistoryOptions{document: &p})
 	if len(history) != 2 || history[1].Content != answer {
 		t.Fatal("missing follow-up", history)
 	}
-	plain, _ := s.threadHistoryBefore(reader, &auditInputs{}, id, 8, threadHistoryOptions{})
+	plain, _ := s.threadHistoryBefore(reader, &bound, id, 8, threadHistoryOptions{})
 	if strings.Contains(jsonText(plain), answer) {
 		t.Fatal("ordinary history carried document answer")
 	}

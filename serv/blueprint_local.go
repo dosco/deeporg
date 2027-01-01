@@ -314,7 +314,9 @@ func (s *graphjinService) deliverBlueprint(ctx context.Context, ns string, a blu
 	owner, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
 	id := a.id(ctx, ns)
-	tid := profileHomeThreadID(owner, a.Mapping.Profile)
+	speaker := participantBotID(ctx, a.Mapping.Profile)
+	var tid string
+
 	db, kind, _, _, ok := s.taskDB()
 	if !ok {
 		return errBlueprintStale
@@ -325,20 +327,22 @@ func (s *graphjinService) deliverBlueprint(ctx context.Context, ns string, a blu
 		return true, storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
 			c := withAccessTx(withStoreTx(ctx, tx), db, tx)
 			// A new chat is also rolled back if the task cap or delivery fails.
-			if _, err := s.profileHomeThread(c, a.Mapping.Profile); err != nil {
+			home, err := s.profileHomeThread(c, a.Mapping.Profile)
+			if err != nil {
 				return err
 			}
 			// Require needs a Core-owned transaction. Here the assignment
 			// and message share a caller-owned transaction. Lock the idle
 			// thread with a guarded update and verify the claim below.
-			_, err := s.internalStoreRows(c, s.storeQuery("threads", "id").
+			tid = stringMapValue(home, "id")
+			_, err = s.internalStoreRows(c, s.storeQuery("threads", "id").
 				Where(workOwnerScope(c, owner), gql.Eq("id", tid), gql.Eq("active_run_id", "")).
 				Update(map[string]any{"active_run_id": run}))
 			if err != nil {
 				return err
 			}
 			t, err := s.ownedThreadStoreRow(c, tid)
-			if err != nil || !matchesThreadOwner(t, owner, account) || stringMapValue(t, "profile") != a.Mapping.Profile || stringMapValue(t, "status") != "open" || threadHasSource(t) {
+			if err != nil || !matchesThreadOwner(t, owner, account) || threadBotID(t) != speaker || stringMapValue(t, "status") != "open" || threadHasSource(t) {
 				return errBlueprintStale
 			}
 			if stringMapValue(t, "active_run_id") != run {
@@ -365,7 +369,7 @@ func (s *graphjinService) deliverBlueprint(ctx context.Context, ns string, a blu
 			if !core.SourceAccessStillCurrent(c) {
 				return errBlueprintStale
 			}
-			msg := messageSpec{ThreadID: tid, OwnerID: owner, AccountID: account, Role: "assistant", Content: report.Summary, Status: "answered"}
+			msg := messageSpec{ThreadID: tid, SpeakerID: speaker, OwnerID: owner, AccountID: account, Role: "assistant", Content: report.Summary, Status: "answered"}
 			if a.Mapping.Release == "" {
 				msg.ResponseJSON = mustMarshalString(map[string]string{
 					"status": "answered", "answer": report.Summary, "blueprint_check": id,
@@ -403,26 +407,30 @@ func (s *graphjinService) deliverBlueprint(ctx context.Context, ns string, a blu
 }
 
 func (s *graphjinService) blueprintActor(ctx context.Context, profile, skillID string) (*gjagent.ProfileInstructions, int64, int64) {
-	row, err := s.visibleProfileRow(ctx, profile)
-	if err != nil || row == nil || stringMapValue(row, "id") != profile || stringMapValue(row, "target_ref") != "" || profileRunsAs(row) == profileRunsAsService {
-		return nil, 0, 0
-	}
-	bot := s.botInstructions(ctx, row)
-	if bot == nil {
-		return nil, 0, 0
-	}
-	found := false
-	for _, skill := range bot.Skills {
-		if skill.ID == skillID {
-			found = true
+	var bot *gjagent.ProfileInstructions
+	var revision int64
+	if profile == "default" {
+		// Pin the chosen skill to this assignment only. Home has no profile
+		// artifact and does not gain ambient access to the assignment.
+		skills, err := s.profileSkills(ctx, []string{skillID}, false)
+		if err != nil || len(skills) != 1 || skills[0].ID != skillID {
+			return nil, 0, 0
 		}
-	}
-	if !found {
-		return nil, 0, 0
+		bot = &gjagent.ProfileInstructions{Name: "Primary bot", Skills: skills}
+	} else {
+		row, err := s.visibleProfileRow(ctx, profile)
+		if err != nil || row == nil || stringMapValue(row, "id") != profile || stringMapValue(row, "target_ref") != "" || profileRunsAs(row) == profileRunsAsService {
+			return nil, 0, 0
+		}
+		revision = int64MapValue(row, "revision")
+		bot = s.botInstructions(ctx, row)
+		if bot == nil || !slices.ContainsFunc(bot.Skills, func(skill gjagent.SkillDoc) bool { return skill.ID == skillID }) {
+			return nil, 0, 0
+		}
 	}
 	skillRow, err := s.rawArtifactRow(ctx, skillID)
 	if err != nil || skillRow == nil {
 		return nil, 0, 0
 	}
-	return bot, int64MapValue(row, "revision"), int64MapValue(skillRow, "revision")
+	return bot, revision, int64MapValue(skillRow, "revision")
 }

@@ -96,6 +96,7 @@ func TestConversationDurableBotRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	v = joinConversationBot(t, s, alice, v, bot)
 	send := func(ctx context.Context, key string, bots ...string) conversationReceipt {
 		t.Helper()
 		r, err := s.sendConversation(ctx, v.ID, conversationSend{ClientID: key, Audience: v.Version, Content: "Check our orders", Bots: bots})

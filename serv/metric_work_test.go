@@ -185,7 +185,12 @@ func TestLiveReviewWorkMetrics(t *testing.T) {
 	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
 		t.Skip("run scripts/agent-review-eval.sh")
 	}
-	s, db, _ := newMetricServiceWithConfig(t, func(c *Config) { liveReviewConfig(c); ruleConfig(c); workMetricConfig(c) })
+	s, db, setup := newMetricServiceWithConfig(t, func(c *Config) { liveReviewConfig(c); ruleConfig(c); workMetricConfig(c) })
+	// Both runs need a verified currency before converting cents to dollars.
+	m := measureBinding{Database: "app", Schema: "main", Table: "subscriptions", Column: "mrr_cents", Unit: "cents", Scale: 2, Currency: "USD"}
+	if err := s.saveOperating(setup, "installation", operatingLayer{operatingSettings: operatingSettings{Measures: []measureBinding{m}}}); err != nil {
+		t.Fatal(err)
+	}
 	mixedOrganizationDefaults(t, s)
 	brief := consensusStep(t, s, "Sales", "proposed", "assist_organization")
 	note := stringMapValue(mapFromAny(brief["detail"]), "draft")
@@ -205,7 +210,7 @@ func TestLiveReviewWorkMetrics(t *testing.T) {
 		t.Helper()
 		t.Logf("model=%s selector=%s answer=%s", os.Getenv("GJ_REVIEW_MODEL"), os.Getenv("GJ_AGENT_SELECTION_MODEL"), answer)
 		line := strings.ReplaceAll(strings.ToLower(answer), ",", "")
-		amount := regexp.MustCompile(`(?:[$]\s*` + want + `(?:\.00)?(?:[^.\w]|\.(?:\D|$)|$)|(?:^|[^.\w])` + want + `(?:\.00)?\s*(?:dollars|usd)\b)`)
+		amount := regexp.MustCompile(`(?:(?:[$]|\busd)\s*` + want + `(?:\.00)?(?:[^.\w]|\.(?:\D|$)|$)|(?:^|[^.\w])` + want + `(?:\.00)?\s*(?:dollars|usd)\b)`)
 		if !amount.MatchString(line) || strings.Contains(line, wrong) || !regexp.MustCompile(`\bactive\b`).MatchString(line) {
 			t.Fatal(answer)
 		}

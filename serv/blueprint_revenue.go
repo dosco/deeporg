@@ -26,13 +26,16 @@ type standingOutcome struct {
 	ModelCost  int `json:"model_cost_usd"`
 }
 
+var errReportAudience = errors.New("Each participant needs the bot and the same published count. Review the conversation and try again.")
+
 type standingMonitor struct {
-	PolicyAction               bool        `json:",omitempty"`
-	CountApproval              string      `json:",omitempty"`
-	CountBreach                bool        `json:",omitempty"`
-	LastCount                  string      `json:",omitempty"`
-	Report                     *workMetric `json:",omitempty"`
-	RecoveryChecks             int         `json:",omitempty"`
+	Destinations               []reportDestination `json:",omitempty"`
+	PolicyAction               bool                `json:",omitempty"`
+	CountApproval              string              `json:",omitempty"`
+	CountBreach                bool                `json:",omitempty"`
+	LastCount                  string              `json:",omitempty"`
+	Report                     *workMetric         `json:",omitempty"`
+	RecoveryChecks             int                 `json:",omitempty"`
 	Outcomes                   []standingOutcome
 	Blueprint                  *standingBlueprintBinding `json:",omitempty"`
 	Unknown                    bool
@@ -146,6 +149,7 @@ func (s *graphjinService) standingOptions(ctx context.Context, workflow standing
 			actions = nil
 		}
 	}
+	var rooms []reportRoom
 	var shareable *standingBlueprint
 	if mon.Active {
 		if input, e := s.standingInput(ctx, workflow, mon, false); e != nil || input.pin != mon.Pin {
@@ -154,6 +158,9 @@ func (s *graphjinService) standingOptions(ctx context.Context, workflow standing
 			view.Mapping = nil
 		} else {
 			view.NextCheck = s.standingNextCheck(ctx, mon)
+			if workflow.ReportTask != "" && input.mapping.Before == "" {
+				rooms = s.reportRooms(ctx, mon, input.mapping.Profile)
+			}
 			// Only return the last measured count after revalidating the
 			// owner's current publication, role, assignment and schedule.
 			if workflow.ReportTask != "" && !mon.Unknown && mon.LastCount != "" {
@@ -172,7 +179,7 @@ func (s *graphjinService) standingOptions(ctx context.Context, workflow standing
 	view.Requirements = workflow.permissionRequirements(view, mon.Mapping)
 	return map[string]any{
 		"watches": clocks, "connectors": connectors, "can_create": s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert),
-		"monitor": view, "shareable": shareable, "roles": workflow.Roles, "inputs": workflow.Inputs, "actions": actions,
+		"rooms": rooms, "monitor": view, "shareable": shareable, "roles": workflow.Roles, "inputs": workflow.Inputs, "actions": actions,
 	}, nil
 }
 
@@ -494,11 +501,14 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 		}
 		before.Clock = stringMapValue(w, "id")
 		return before, nil
+	case "link", "unlink":
+		return s.changeReportRoom(ctx, w, cmd, m, rev)
 	case "stop":
 		if cmd.Expected != before.Revision || !m.Active {
 			return empty, errRevenueChanged
 		}
 		m.Active = false
+		m.Destinations = nil
 		if err := saveStandingMonitor(ctx, s.blueprintStore(), w, m, rev); err != nil {
 			return empty, err
 		}
@@ -579,7 +589,8 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 		m.Report = &workMetric{ID: w.ReportTask, Team: p.team, Name: p.Rule.Name, Revision: p.ID, Formula: workFormula(p.Rule)}
 	}
 	m.Pin = pin
-	r, err := s.readStanding(ctx, w, m, input, now)
+	countCtx, audit := s.countAudit(ctx, m)
+	r, err := s.readStanding(countCtx, w, m, input, now)
 	r.scheduled = scheduled
 	if err == nil {
 		if current, e := s.standingInput(ctx, w, m, scheduled); e != nil || current.pin != pin {
@@ -638,6 +649,8 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 	}
 	if setup && cmd.TeamShare != nil {
 		err = s.activateSharedStanding(ctx, w, cmd, m, rev)
+	} else if audit != nil {
+		err = s.saveCountAndPosts(ctx, w, m, rev, input, audit)
 	} else {
 		err = saveStandingMonitor(ctx, s.blueprintStore(), w, m, rev)
 	}

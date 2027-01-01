@@ -148,7 +148,7 @@ func (s *graphjinService) executeChatDelivery(ctx context.Context, ref workRef) 
 	if err != nil || row == nil {
 		return taskqueue.Outcome{Err: errors.New("chat thread unavailable")}
 	}
-	row = in.effectiveThread(row)
+	row = effectiveBotThread(row, in.BotID)
 	run := &threadRun{document: in.Document, s: s, thread: row, threadID: thread, runID: j.id, inputs: in.Inputs, journal: j}
 	// Reads from completed workers precede this process's audit recorder.
 	run.inputs.ReviewedInputs = false
@@ -221,15 +221,6 @@ func (s *graphjinService) executeChatDelivery(ctx context.Context, ref workRef) 
 	return taskqueue.Outcome{}
 }
 
-// Retain a turn-only selection without changing the saved thread default.
-func (in chatInput) effectiveThread(row map[string]any) map[string]any {
-	if in.BotID != "" && row != nil {
-		row = cloneMap(row)
-		row["profile"] = in.BotID
-	}
-	return row
-}
-
 // A remote delegate uses the same grant, source, profile and task checks as
 // a replacement lead. Redis never supplies an identity or a permission.
 func (s *graphjinService) validateChatOwner(owner context.Context, grant string, in chatInput, row map[string]any, runID string) (gjagent.Request, taskWarmStart, error) {
@@ -245,12 +236,14 @@ func (s *graphjinService) validateChatOwner(owner context.Context, grant string,
 	if content, err := s.threadSource(owner, row); err != nil || threadHasSource(row) && jsonText(content) != jsonText(req.Context["inbox_item"]) {
 		return gjagent.Request{}, taskWarmStart{}, errChatAccess
 	}
-	if profile, err := s.resolveThreadBot(owner, row); err != nil || jsonText(profile) != jsonText(in.Profile) {
+	var bound auditInputs
+	if profile, err := s.bindThreadBot(owner, row, &bound); err != nil || jsonText(profile) != jsonText(in.Profile) ||
+		bound.BotKey != in.Inputs.BotKey || bound.Bot != in.Inputs.Bot {
 		return gjagent.Request{}, taskWarmStart{}, errChatAccess
 	} else {
 		req.Profile = profile
 	}
-	if req.Profile != nil {
+	if !in.Inputs.Isolated {
 		version, err := s.botMemoryVersion(owner, stringMapValue(row, "profile"), in.Background == nil && !in.MCP)
 		if err != nil || version != in.BotMemoryVersion {
 			return gjagent.Request{}, taskWarmStart{}, errChatAccess

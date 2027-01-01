@@ -59,13 +59,18 @@ func (r leadRunner) permissionTools(ctx context.Context, req gjagent.Request) *p
 		if !matchesThreadOwner(thread, owner, account) || stringMapValue(thread, "channel") != "web" {
 			return nil
 		}
-		if _, err := s.currentGoalTask(ctx, owner, account, req.TaskID); err != nil {
-			return nil
-		}
-		bot := stringMapValue(thread, "profile")
+		// Use the bot bound to this turn. A one-turn mention can differ
+		// from the private thread's usual speaker.
+		bot := runThreadProfile(ctx)
 		if bot == "" {
+			if req.Profile != nil || origin.Profile != "" || stringMapValue(thread, "profile") != "" {
+				return nil
+			}
 			bot = "default"
 		} else if req.Profile == nil || origin.Profile != "" && origin.Profile != bot {
+			return nil
+		}
+		if _, err := s.currentTaskPin(ctx, owner, account, req.TaskID, participantBotID(ctx, bot)); err != nil {
 			return nil
 		}
 		return &permissionsAgent{s: s, instruction: req.Instruction, botTask: req.TaskID, botProfile: bot}
@@ -97,8 +102,12 @@ func (p *permissionsAgent) previousReplies(ctx context.Context) (any, error) {
 	if err != nil || !privateMetricThread(ctx, thread) {
 		return nil, errAccessResourceUnavailable
 	}
+	var inputs auditInputs
+	if _, err = p.s.bindThreadBot(ctx, thread, &inputs); err != nil {
+		return nil, errAccessResourceUnavailable
+	}
 	var replies []string
-	_, err = p.s.threadHistoryBefore(ctx, &auditInputs{}, id, p.s.conf().Core.EffectiveThreadsConfig().HistoryTurns+1,
+	_, err = p.s.threadHistoryBefore(ctx, &inputs, id, p.s.conf().Core.EffectiveThreadsConfig().HistoryTurns+1,
 		threadHistoryOptions{permissions: true, privateReplies: &replies})
 	if err != nil || len(replies) == 0 {
 		return nil, errAccessResourceUnavailable
@@ -495,7 +504,7 @@ func (s *graphjinService) inspectPermissions(ctx context.Context, caller workspa
 
 func (s *graphjinService) permissionBotID(ctx context.Context, input string) (string, error) {
 	name := strings.TrimSpace(input)
-	if strings.EqualFold(name, "default") || strings.EqualFold(name, "primary bot") {
+	if strings.EqualFold(name, "default") || strings.EqualFold(name, "primary bot") || name != "" && name == participantBotID(ctx, "default") {
 		return "default", nil
 	}
 	if name == "" {

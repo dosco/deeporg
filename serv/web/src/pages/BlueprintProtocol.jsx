@@ -58,8 +58,14 @@ export function Choice({ label, value, options, onChange }) {
   </label>;
 }
 
-export function Actor({ role, fields, edit, bots, skills }) {
+export function blueprintBots(bots, skills) {
   const available = bots.filter(b => !b.target_ref && b.runs_as !== "service" && b.skill_ids?.length);
+  if (skills?.length) available.push({ id: "default", name: "My primary bot", skill_ids: skills.map(s => s.id) });
+  return available;
+}
+
+export function Actor({ role, fields, edit, bots, skills }) {
+  const available = blueprintBots(bots, skills);
   const pinned = available.find(b => b.id === fields.profile)?.skill_ids || [];
   if (!available.length) return <p>Pin a skill to a bot that uses your permissions to start this check.</p>;
   return <>

@@ -21,6 +21,7 @@ type metricChat struct {
 	s              *graphjinService
 	next           graphjinAgentRunner
 	thread         map[string]any
+	priorRuns      []string
 	choiceRevision string
 }
 
@@ -46,6 +47,9 @@ func (c metricChat) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	// Another tab may have advanced the thread since the choice appeared.
 	// Never teach a rule or ask the general agent to interpret a stale click.
 	if c.choiceRevision != "" {
+		if _, err := c.previousEvidence(ctx); err != nil {
+			return metricFailure(errMetricUnavailable), nil
+		}
 		return metricFailure(errPublicationChanged), nil
 	}
 	if question, correction, ok := chatMetricCorrection(req); ok {
@@ -76,13 +80,15 @@ func storedMetricEvidence(answer map[string]any) map[string]any {
 }
 
 // The thread is locked for this run. Only corrections and replies to a
-// clarification need the preceding answer's server-side evidence.
+// clarification need the preceding answer's server-side evidence. Check
+// the actual last reply against the authorized history. Filtering the
+// query by run ID could silently substitute an older clarification.
 func (c metricChat) previousEvidence(ctx context.Context) (map[string]any, error) {
-	rows, err := c.s.internalStoreRows(ctx, c.s.storeQuery("messages", "response_json").
+	rows, err := c.s.internalStoreRows(ctx, c.s.storeQuery("messages", "run_id response_json").
 		Where(visibleLabelRows(ctx), gql.Eq("thread_id", stringMapValue(c.thread, "id")), gql.Eq("role", "assistant")).
 		OrderBy(gql.Desc("seq")).
 		Limit(1))
-	if err != nil || len(rows) == 0 {
+	if err != nil || len(rows) == 0 || !slices.Contains(c.priorRuns, stringMapValue(rows[0], "run_id")) {
 		return nil, errMetricUnavailable
 	}
 	return storedMetricEvidence(rows[0]), nil
@@ -183,6 +189,11 @@ func (c metricChat) teamReply(ctx context.Context, req gjagent.Request) (gjagent
 	}
 	evidence, err := c.previousEvidence(ctx)
 	if err != nil {
+		// The latest visible turn may be an older clarification. A fresh
+		// question can still be answered without using that clarification.
+		if c.choiceRevision == "" {
+			return gjagent.Response{}, false
+		}
 		return metricFailure(errMetricUnavailable), true
 	}
 	var teams []string

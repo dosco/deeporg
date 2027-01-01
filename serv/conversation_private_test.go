@@ -57,7 +57,7 @@ func mixedConversation(t *testing.T) (*shareFixture, conversationView, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, v, bot
+	return f, joinConversationBot(t, s, alice, v, bot), bot
 }
 
 func TestConversationHumanVisibilityWithoutQuerySharing(t *testing.T) {
@@ -291,6 +291,7 @@ func TestConversationRestrictedBot(t *testing.T) {
 	if bot == "" {
 		t.Fatal("missing bot")
 	}
+	v = joinConversationBot(t, s, alice, v, bot)
 	input := conversationSend{ClientID: "secret", Content: "Check our orders", Audience: v.Version, Bots: []string{bot}}
 	if _, err := s.sendConversation(bob, v.ID, input); err != errConversationBot {
 		t.Fatal("unassigned participant could ask", err)
@@ -357,6 +358,7 @@ func TestConversationPrivateReplyMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	room = joinConversationBot(t, s, bob, room, bot)
 	for _, detail := range []bool{false, true} {
 		receipt, err := s.sendConversation(alice, room.ID, conversationSend{
 			ClientID: fmt.Sprint("check-", detail), Content: "Check orders", Bots: []string{bot}, Audience: room.Version,
@@ -415,6 +417,12 @@ func TestLiveConversationSplitReply(t *testing.T) {
 	if os.Getenv("GJ_COLLAB_LIVE") != "1" {
 		t.Skip("set GJ_COLLAB_LIVE=1 with Luna credentials")
 	}
+	t.Run("specialist", func(t *testing.T) { liveSplitReply(t, false) })
+	t.Run("primary", func(t *testing.T) { liveSplitReply(t, true) })
+}
+
+func liveSplitReply(t *testing.T, primary bool) {
+	t.Helper()
 	f, room, bot := mixedConversation(t)
 	s := f.svc
 	s.setMetadataDB("")
@@ -422,6 +430,10 @@ func TestLiveConversationSplitReply(t *testing.T) {
 	cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = "openai", "gpt-6-luna", "OPENAI_API_KEY", 75
 	t.Log("provider", cfg.Provider, "model", cfg.Model)
 	owner, reader := f.scoped(t, f.manager), f.scoped(t, f.reader)
+	if primary {
+		bot = primaryBotID(f.owner.account(), f.owner.owner())
+		room = joinConversationBot(t, s, owner, room, bot)
+	}
 	receipt, err := s.sendConversation(owner, room.ID, conversationSend{ClientID: "trial", Audience: room.Version, Content: "How many orders are there in total? Also give the exact status of the latest order by id if available. Use digits for the count.", Bots: []string{bot}})
 	if err != nil || len(receipt.Requests) != 1 {
 		t.Fatal("admission", err)

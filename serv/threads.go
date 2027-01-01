@@ -453,6 +453,10 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *audit
 	if err != nil {
 		return nil, err
 	}
+	rows, err = s.filterBotHistory(ctx, threadID, rows, inputs)
+	if err != nil {
+		return nil, err
+	}
 	history := make([]gjagent.Turn, 0, len(rows))
 	var binding string
 	auditHistory := !s.conf().Core.Threads.DisableExecutionAudit
@@ -926,7 +930,7 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time, f
 		}
 		failed++
 		if _, err := s.appendMessage(ctx, messageSpec{
-			ThreadID: threadID, Role: "assistant", Status: runStatusFailed, RunID: runID,
+			ThreadID: threadID, Role: "assistant", SpeakerID: "event", Status: runStatusFailed, RunID: runID,
 			Content:   "This run stopped before it finished because the server handling it went away. Ask again to retry.",
 			AccountID: stringMapValue(row, "account_id"), OwnerID: stringMapValue(row, "owner_id"),
 		}); err != nil && s.log != nil {

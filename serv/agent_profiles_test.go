@@ -254,13 +254,13 @@ func TestAgentProfileInstructionsReachOnlyItsRuns(t *testing.T) {
 	if got := turn(alice, plain["id"].(string)); got != nil {
 		t.Fatalf("a thread without a profile carried one: %+v", got)
 	}
-	// A thread pointed at a profile the caller cannot see runs as the default agent.
+	// An unavailable specialist must never fall back to personal memory.
 	stolen, err := svc.createThread(bob, threadSpec{Profile: finance})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := turn(bob, stolen["id"].(string)); got != nil {
-		t.Fatalf("teammate's run used a personal profile: %+v", got)
+	if _, err := svc.prepareThreadRun(bob, stolen["id"].(string), &gjagent.Request{Instruction: "Check"}); err != errProfileNotFound {
+		t.Fatalf("expected a closed profile, got %v", err)
 	}
 }
 

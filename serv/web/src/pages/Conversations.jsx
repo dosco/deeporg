@@ -201,7 +201,11 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
   const endpoint = api + "/" + encodeURIComponent(id);
   const { view, error, history, loadingHistory, refresh } = useConversationFeed(endpoint, account, onRoomChange);
   const profiles = useQuery({ queryKey: ["conversation-bots", account], queryFn: () => listProfiles(), gcTime: 0 });
-  const bots = (profiles.data || []).filter((bot) => (bot.scope === "team" || bot.tier === "approved") && !bot.extension_ids?.length && bot.runs_as !== "service");
+  const roster = view?.bots || [];
+  const bots = (profiles.data || []).filter(bot => !bot.extension_ids?.length && bot.runs_as !== "service");
+  const candidates = [...(view?.primary_bot_id ? [{ id: view.primary_bot_id, name: "My bot" }] : []), ...bots];
+  const [joining, setJoining] = React.useState("");
+  const editBot = (action, bot_id) => command("/bots", { version: view.version, action, bot_id });
   const [draft, setDraft] = React.useState(() => drafts.get(id) || blankDraft);
   const [roomError, setRoomError] = React.useState("");
   const [people, setPeople] = React.useState(false);
@@ -216,7 +220,14 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
   const queue = outbox.items.filter((item) => item.room === id);
   const messageMap = new Map(view?.messages.map((message) => [message.id, message]));
   const displayName = (member) => member === view?.me ? "You" : view?.members?.find(({ id }) => id === member)?.name || "Former participant";
-  const botName = (id) => bots.find((bot) => bot.id === id)?.name || view?.requests.find((r) => r.bot_id === id)?.bot_name || "Shared bot";
+  function botName(id) {
+    const member = roster.find(bot => bot.id === id);
+    if (id?.startsWith("primary_")) {
+      if (id === view?.primary_bot_id) return "My bot";
+      return member ? displayName(member.added_by) + "’s bot" : "Primary bot";
+    }
+    return bots.find(bot => bot.id === id)?.name || view?.requests.find(r => r.bot_id === id)?.bot_name || "Unavailable bot";
+  }
   const audienceChanged = !!view && !!draft.text && !!draft.audience && draft.audience !== view.version;
 
   function write(next) {
@@ -293,7 +304,8 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
 
   const choices = [
     ...(view?.members || []).filter((member) => member.id !== view.me).map((member) => ({ value: "person:" + member.id, name: member.name })),
-    ...bots.map((bot) => ({ value: "bot:" + bot.id, name: bot.name })),
+    ...candidates.filter(bot => roster.some(b => b.id === bot.id && !b.paused))
+      .map(bot => ({ value: "bot:" + bot.id, name: bot.name })),
   ];
   const available = choices.filter((choice) => !draft.targets.includes(choice.value) &&
     (!choice.value.startsWith("bot:") || draft.targets.filter((value) => value.startsWith("bot:")).length < 2));
@@ -320,7 +332,7 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
       <h1 className="min-w-0 grow truncate text-base font-semibold">{view?.title || "Conversation"}</h1>
       {view && newer(view.head, view.seen) && <Button variant="ghost" size="sm"
         onClick={() => command("/seen", { through: view.head })}>Mark read</Button>}
-      {view && <Button variant="outline" size="sm" onClick={() => setPeople(true)}><Users /> {view.members.length} people</Button>}
+      {view && <Button variant="outline" size="sm" onClick={() => setPeople(true)}><Users /> {view.members.length} people · {roster.length} {roster.length === 1 ? "bot" : "bots"}</Button>}
     </header>
     {error && <div role="status" className="border-b px-(--gutter) py-2 text-sm">{view ? "Reconnecting…" : error.message}
       <Button size="sm" variant="ghost" onClick={() => refresh.current(true)}>Refresh</Button>
@@ -431,7 +443,7 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
       </form>
       <Sheet open={people} onOpenChange={setPeople}>
         <SheetContent side="right" className="overflow-y-auto">
-          <SheetHeader><SheetTitle>People in this conversation</SheetTitle><SheetDescription>New participants can read messages sent after they join.</SheetDescription></SheetHeader>
+          <SheetHeader><SheetTitle>People and bots</SheetTitle><SheetDescription>New participants can read messages sent after they join.</SheetDescription></SheetHeader>
           <ul className="mt-4 divide-y">{view.members.map((member) => <li key={member.id} className="flex items-center justify-between gap-2 py-2 text-sm">
             <span>{displayName(member.id)}</span>
             {view.me === view.owner_id && member.id !== view.me && <Button size="sm" variant="ghost" onClick={() => command("/members", { version: view.version, recipient: member.id, remove: true })}>Remove</Button>}
@@ -442,6 +454,23 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
             <Input value={recipient} onChange={(e) => setRecipient(e.target.value)} aria-label="Teammate email or membership ID" placeholder="Email or membership ID" />
             <Button type="submit" disabled={!recipient.trim()}>Add teammate</Button>
           </form>}
+          <section className="mt-6 grid gap-3 border-t pt-4" aria-label="Participating bots">
+            <h3 className="text-sm font-semibold">Bots</h3>
+            <p className={quiet}>Bots answer when asked. Only you can address your primary bot. Shared replies use data everyone can read. Home and personal notes stay private.</p>
+            <ul className="divide-y">{roster.map(bot => <li key={bot.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+              <span className="min-w-0 grow break-words">{botName(bot.id)}{bot.paused && " · Paused"}</span>
+              {(bot.added_by === view.me || view.owner_id === view.me) && <>
+                {(!bot.paused || bot.added_by === view.me) && <Button size="sm" variant="ghost" onClick={() => editBot(bot.paused ? "resume" : "pause", bot.id)}>{bot.paused ? "Resume" : "Pause"}</Button>}
+                <Button size="sm" variant="ghost" onClick={() => editBot("leave", bot.id)}>Remove</Button>
+              </>}
+            </li>)}</ul>
+            <Select aria-label="Choose a bot" value={joining} onChange={e => setJoining(e.target.value)}>
+              <option value="">Choose a bot</option>
+              {candidates.filter(bot => !roster.some(b => b.id === bot.id)).map(bot =>
+                <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+            </Select>
+            <Button disabled={!joining} onClick={() => { void editBot("join", joining); setJoining(""); }}>Add bot</Button>
+          </section>
           {roomError && <p className={errorStyle} role="alert">{roomError}</p>}
         </SheetContent>
       </Sheet>

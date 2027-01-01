@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -15,9 +14,18 @@ import (
 // response, events, history, or instructions. Missing records remain unknown.
 const maxRunAuditBytes = 32 << 10
 
+// A later answer inherits the evidence for every exchange in its prompt.
+type historyDependencies struct {
+	NoteKeys []string `json:"note_keys,omitempty"`
+	SkillKey string   `json:"skill_key,omitempty"`
+}
+
 type auditInputs struct {
+	historyDependencies
 	Bot               string         `json:"bot,omitempty"`
+	BotKey            string         `json:"bot_key,omitempty"`
 	Initiator         string         `json:"initiator,omitempty"`
+	Isolated          bool           `json:"isolated,omitempty"`
 	PermissionHistory bool           `json:"permission_history,omitempty"`
 	LabelKey          string         `json:"label_scope,omitempty"`
 	Operating         map[string]any `json:"operating,omitempty"`
@@ -25,6 +33,29 @@ type auditInputs struct {
 	PriorRuns         []string       `json:"prior_runs,omitempty"`
 	OtherHistory      bool           `json:"other_history,omitempty"`
 	Supplied          bool           `json:"supplied,omitempty"`
+}
+
+func (i *auditInputs) inherit(d historyDependencies) {
+	i.notes(d.NoteKeys)
+	if d.SkillKey != "" {
+		if i.SkillKey != "" && i.SkillKey != d.SkillKey {
+			i.Isolated = true
+		}
+		i.SkillKey = d.SkillKey
+	}
+}
+
+func (i *auditInputs) notes(keys []string) {
+	for _, key := range keys {
+		if slices.Contains(i.NoteKeys, key) {
+			continue
+		}
+		if len(i.NoteKeys) >= 64 {
+			i.Isolated = true
+			return
+		}
+		i.NoteKeys = append(i.NoteKeys, key)
+	}
 }
 
 func (i *auditInputs) history(run string) {
@@ -40,9 +71,10 @@ func (i *auditInputs) history(run string) {
 type threadQueryAudit struct {
 	core.ExecutionAudit
 	EmptyLookup bool `json:"empty_lookup,omitempty"`
-	leadLookup  *atomic.Bool
-	Delegate    *int `json:"delegate,omitempty"`
-	DryRun      bool `json:"dry_run,omitempty"`
+	leadLookup  *leadCatalogLookup
+	LookupKind  string `json:"lookup_kind,omitempty"`
+	Delegate    *int   `json:"delegate,omitempty"`
+	DryRun      bool   `json:"dry_run,omitempty"`
 }
 
 type threadAudit struct {
@@ -60,6 +92,10 @@ type threadAudit struct {
 type auditDelegateKey struct{}
 type auditDryRunKey struct{}
 type leadLookupKey struct{}
+type leadCatalogLookup struct {
+	kind  string
+	empty atomic.Bool
+}
 
 type runAuditRecorder struct {
 	// A verified document selection can authorize an edit of that exact
@@ -102,7 +138,7 @@ func auditCost(a core.ExecutionAudit) int {
 
 func (r *runAuditRecorder) record(ctx context.Context, a core.ExecutionAudit) {
 	q := threadQueryAudit{ExecutionAudit: a}
-	q.leadLookup, _ = ctx.Value(leadLookupKey{}).(*atomic.Bool)
+	q.leadLookup, _ = ctx.Value(leadLookupKey{}).(*leadCatalogLookup)
 	if index, ok := ctx.Value(auditDelegateKey{}).(int); ok {
 		q.Delegate = &index
 	}
@@ -139,7 +175,10 @@ func (r *runAuditRecorder) snapshot() string {
 	r.mu.Unlock()
 	for i := range a.Queries {
 		q := &a.Queries[i]
-		q.EmptyLookup = q.leadLookup != nil && q.leadLookup.Load()
+		if q.leadLookup != nil {
+			q.EmptyLookup = q.leadLookup.empty.Load()
+			q.LookupKind = q.leadLookup.kind
+		}
 	}
 	for {
 		raw, err := json.Marshal(a)
@@ -180,27 +219,21 @@ func (s *graphjinService) threadAuditView(ctx context.Context, row map[string]an
 		return nil
 	}
 	s.inspectRun(ctx, row, &a)
-	a.Inputs.LabelKey = ""
+	a.Inputs.LabelKey, a.Inputs.BotKey = "", ""
+	a.Inputs.historyDependencies = historyDependencies{}
 	a.Config, a.Policy = "", ""
 	a.Inputs.ReviewedInputs = false
 	visible := s.gj().AuditVisibility(ctx)
 	a.Queries = slices.DeleteFunc(a.Queries, func(q threadQueryAudit) bool {
-		for _, f := range q.Fragments {
-			if !visible(f) {
-				a.Coverage = "partial"
-				return true
-			}
-			for _, u := range f.Uses {
-				if strings.HasPrefix(u.Table, "gj_") && systemRootRegistered(s.conf(), u.Table) && !s.nativeSystemRootAccess(ctx, u.Table, systemActionRead) {
-					a.Coverage = "partial"
-					return true
-				}
-			}
+		if !s.auditQueryVisible(ctx, visible, q) {
+			a.Coverage = "partial"
+			return true
 		}
 		return false
 	})
 	for i := range a.Queries {
 		a.Queries[i].EmptyLookup = false
+		a.Queries[i].LookupKind = ""
 		for j := range a.Queries[i].Fragments {
 			f := &a.Queries[i].Fragments[j]
 			f.Mount, f.SchemaKey, f.Opaque = "", "", false

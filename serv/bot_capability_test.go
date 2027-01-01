@@ -167,7 +167,7 @@ func TestBotMemorySharing(t *testing.T) {
 	bot := stringMapValue(addProfile(t, cp, ctx, "Finance", "Check invoices."), "id")
 	other := stringMapValue(addProfile(t, cp, ctx, "Other", "Review."), "id")
 	scoped := func(id string) context.Context {
-		return withThreadBot(ctx, map[string]any{"profile": id}, &gjagent.ProfileInstructions{})
+		return withThreadBot(ctx, map[string]any{"profile": id}, &gjagent.ProfileInstructions{}, false)
 	}
 	run := context.WithValue(scoped(bot), connectorAccessKey{}, connectorWebChat)
 	remember := func(c context.Context, text string) gjagent.MemoryDoc {

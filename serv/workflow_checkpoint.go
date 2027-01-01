@@ -236,7 +236,7 @@ func (s *graphjinService) startWorkflowReview(ctx context.Context, wf core.Catal
 		ID: q.ID, Question: q.Question, Options: q.Options, Route: q.Route, TaskID: q.TaskID, WatchID: q.WatchID, Linked: true,
 	}}
 	if _, err = s.appendMessage(ctx, messageSpec{
-		ThreadID: q.Thread, Role: "assistant", Content: answer, RunID: q.Run, Status: string(resp.Status),
+		ThreadID: q.Thread, Role: "assistant", SpeakerID: "event", Content: answer, RunID: q.Run, Status: string(resp.Status),
 		ResponseJSON: s.storedResponseJSON(resp), OwnerID: owner, AccountID: account,
 	}); err != nil {
 		return nil, err
