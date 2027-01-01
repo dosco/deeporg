@@ -43,6 +43,7 @@ const (
 )
 
 var (
+	errGoalPreparing    = errors.New("another request is preparing this goal. Check the original approval")
 	errApprovalDecided  = errors.New("approval was already decided or changed")
 	errApprovalNotFound = errors.New("approval not found")
 	errApprovalStale    = errors.New("approval hash does not match: the proposal changed or the hash is wrong")
@@ -982,6 +983,17 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		}
 		return settled, err
 	}
+	// Permission checks and receipt preparation can contend with the
+	// winning request's SQLite transaction. Exclude local duplicates from
+	// both phases through settlement. The durable claim still arbitrates
+	// rejection and other replicas. Resume uses its own attempt lease.
+	if goal && decision == "approve" {
+		active := &s.liveService().goalPreparations
+		if _, busy := active.LoadOrStore(id, struct{}{}); busy {
+			return nil, errGoalPreparing
+		}
+		defer active.Delete(id)
+	}
 	if isDocumentApproval(id) {
 		if err := s.checkDocumentApproval(ctx, row); err != nil {
 			return nil, err
@@ -1722,7 +1734,7 @@ func writeApprovalResult(w http.ResponseWriter, data any, err error) {
 		writeJSONStatus(w, http.StatusOK, data)
 	case errors.Is(err, errApprovalNotFound):
 		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": err.Error()})
-	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, core.ErrGoalRecovery), errors.Is(err, core.ErrReviewedDataChanged), errors.Is(err, errApprovalCommitUnconfirmed):
+	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, errGoalPreparing), errors.Is(err, core.ErrGoalRecovery), errors.Is(err, core.ErrReviewedDataChanged), errors.Is(err, errApprovalCommitUnconfirmed):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": err.Error()})
 	default:
 		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})

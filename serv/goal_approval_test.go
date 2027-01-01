@@ -790,3 +790,43 @@ func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
 		t.Fatalf("the replacement lost its run history: %+v %v", stored, err)
 	}
 }
+
+func TestGoalApprovalConcurrentPreparation(t *testing.T) {
+	s, rt := goalApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	args := map[string]any{"query": userGoal, "variables": map[string]any{"id": 1}, "propose_goal": true}
+	_, ap, err := rt.ProposeWrite(withAgentCaller(ctx), args)
+	if err != nil || ap == nil {
+		t.Fatal(ap, err)
+	}
+	// Model a request paused after it began preparation but before claiming
+	// the approval. A staged view must coordinate with the serving instance.
+	s.goalPreparations.Store(ap.ID, struct{}{})
+	if _, err := s.stagedView().decideApproval(ctx, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+		t.Fatal(err)
+	}
+	if _, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+		t.Fatal(err)
+	}
+	current, err := s.approvalRow(ctx, ap.ID)
+	if err != nil || current["status"] != approvalStatusPending {
+		t.Fatal(current, err)
+	}
+	s.goalPreparations.Delete(ap.ID)
+	// A failed preparation must free its slot without consuming the decision.
+	s.conf().Agent.ReadOnly = true
+	if _, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash); err == nil {
+		t.Fatal("approval ran after losing write access")
+	}
+	s.conf().Agent.ReadOnly = false
+	if _, busy := s.goalPreparations.Load(ap.ID); busy {
+		t.Fatal("preparation leaked after failed validation")
+	}
+	result, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash)
+	if err != nil || result["status"] != approvalStatusExecuted {
+		t.Fatal(result, err)
+	}
+	if _, busy := s.goalPreparations.Load(ap.ID); busy {
+		t.Fatal("preparation leaked after settlement")
+	}
+}

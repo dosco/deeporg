@@ -92,6 +92,7 @@ var stagedViewFields = map[string]string{
 	"storeApplyMu":         "fresh",
 	"documentRooms":        "fresh", // Cursor sessions belong to the serving instance.
 	"knowledgeSends":       "fresh", // Send coordination always uses liveService.
+	"goalPreparations":     "fresh", // Duplicate requests coordinate on liveService.
 	"documentSubmissions":  "fresh", // Only the serving instance coordinates live submissions.
 	"documentCache":        "fresh", // Cached rows belong to one live runtime.
 	"storeReads":           "fresh", // Prepared queries belong to one engine.
