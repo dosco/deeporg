@@ -173,6 +173,9 @@
             "description": "Who or what decided it: the owner, or autonomy:\u003crule\u003e when a configured rule let it run.",
             "type": "string"
           },
+          "decision_history": {
+            "description": "Authorized scenario comparison, owner decision, commit receipt and later observation when available."
+          },
           "delegated_by": {
             "description": "Whom a service-identity run acted for.",
             "type": "string"
@@ -5490,6 +5493,10 @@
                       "repair",
                       "check_commit"
                     ],
+                    "type": "string"
+                  },
+                  "decision_reason": {
+                    "description": "Optional owner explanation for approving or rejecting a scenario, up to 512 bytes.",
                     "type": "string"
                   },
                   "hash": {

@@ -1,3 +1,4 @@
+import { ScenarioReview } from "./ScenarioReview";
 import { Button } from "@/components/ui/button";
 import { DocumentApproval } from "./DocumentApproval";
 import { PermissionEffects } from "./PermissionReview";
@@ -11,11 +12,15 @@ import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 export function ApprovalCard({ approval, account, onDecided, onDecision, showReplacement = true }) {
   const goal = approval.preview?.kind === "goal" || approval.id?.startsWith("apr_goal_");
   const permissions = approval.preview?.kind === "permissions";
-  const checkBeforeDecision = goal || permissions;
+  const scenario = approval.preview?.kind === "scenario";
+  const [note, setNote] = React.useState("");
+  const checkBeforeDecision = goal || permissions || scenario;
   const shared = permissions && approval.preview.shared_profile;
   const [confirmed, setConfirmed] = React.useState("");
   const [state, setState] = React.useState(() => ({
-    status: permissions && !onDecision ? "loading" : approval.status || (checkBeforeDecision && !onDecision ? "loading" : "pending"),
+    history: onDecision ? approval.decision_history : null,
+    variables: onDecision ? approval.variables : null,
+    status: (permissions || scenario) && !onDecision ? "loading" : approval.status || (checkBeforeDecision && !onDecision ? "loading" : "pending"),
     error: approval.error || "", result: approval.result || null, outcome: approval.outcome || null,
   }));
   const [deciding, setDeciding] = React.useState("");
@@ -29,6 +34,8 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       .then((row) => {
         if (!cancelled && row?.status) {
           setState(current => ({
+            history: row.hash === approval.hash ? row.decision_history : null,
+            variables: row.variables,
             status: row.status, result: row.result || null, outcome: row.outcome || null,
             error: row.error || (row.status === "pending" && goal ? current.error : ""),
           }));
@@ -40,7 +47,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
     return () => {
       cancelled = true;
     };
-  }, [approval.id, account, onDecision, goal, checkBeforeDecision, refresh]);
+  }, [approval.id, approval.hash, account, onDecision, goal, checkBeforeDecision, refresh]);
 
   const resumeAfter = goal && state.status === "approved" && state.result?.resumeAfter;
   React.useEffect(() => {
@@ -56,7 +63,12 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
     setDeciding(decision);
     setRepairError("");
     try {
-      const row = onDecision ? await onDecision(decision) : await decideApproval(approval.id, decision, approval.hash, account);
+      const reason = scenario && decision !== "check_commit" && note.trim();
+      const row = onDecision
+        ? await (reason ? onDecision(decision, reason) : onDecision(decision))
+        : await (reason ? decideApproval(approval.id, decision, approval.hash, account, reason)
+          : decideApproval(approval.id, decision, approval.hash, account));
+      if (scenario && !onDecision) reload();
       setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null, repair: row?.repair });
       await onDecided?.();
     } catch (error) {
@@ -124,6 +136,9 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       {approval.expect && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
       )}
+      {scenario && (state.history ?
+        <ScenarioReview history={state.history} variables={state.variables} pending={pending} note={note} setNote={setNote} disabled={Boolean(deciding)} /> :
+        pending && <p role="alert">The comparison is unavailable. Request a fresh proposal before approving.</p>)}
       {goal && preview.repair && <GoalRepairDetails repair={preview.repair} />}
       {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} status={state.status} added={preview.repair?.added} />}
       {!goal && sample.length > 0 && (
@@ -164,7 +179,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
               <X aria-hidden="true" className="size-4" />
               {deciding === "reject" ? "Rejecting…" : "Reject request"}
             </Button>}
-            <Button type="button" variant={shared ? "outline" : "ghost"} className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length)} onClick={() => needsConfirmation ? setConfirmed(confirmation) : decide("approve")}>
+            <Button type="button" variant={shared ? "outline" : "ghost"} className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length) || (scenario && !state.history)} onClick={() => needsConfirmation ? setConfirmed(confirmation) : decide("approve")}>
               {!needsConfirmation && <Check aria-hidden="true" className="size-4" />}
               {deciding === "approve" ? "Applying…" : needsConfirmation ? "Review profile change" : shared ? "Approve for whole profile" : external ? "Approve and send" : "Approve"}
             </Button>

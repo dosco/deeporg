@@ -397,7 +397,7 @@ function ExistingReview({ row }) {
   if (row.kind === "write" || row.kind === "configuration") {
     return <ApprovalCard approval={{ ...d, summary: d.summary?.text || row.title, expect: d.expect?.text }}
       account={row.workspace_id} showReplacement={false}
-      onDecision={async (action) => (await decision.mutateAsync({ action }))?.detail} />;
+      onDecision={async (action, reason) => (await decision.mutateAsync(reason ? { action, value: reason } : { action }))?.detail} />;
   }
   if (row.kind === "work_metric") return <Card as="article" compact><WorkMetricForm row={row} inbox /></Card>;
   if (row.kind === "metric") {

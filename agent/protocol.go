@@ -1091,6 +1091,16 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		}
 		out, err = r.base.ExecuteGraphQL(execCtx, args)
 	}
+	// A comparison is a rollback-only result. Do not cache the mutation,
+	// satisfy a requested write or consume the run's approval slot.
+	if held && approval == nil && err == nil && HasMetricExpectation(args["expect"]) {
+		if comparison, ok := out.(map[string]any); ok && comparison["scenarios"] != nil && comparison["executed"] == false && comparison["approval_created"] == false {
+			r.state.pendingFailedQueryKey = ""
+			r.state.resolveSuccessfulExecutionViolations()
+			r.state.finishAction(action, "execute_graphql", args, out, nil)
+			return out, nil
+		}
+	}
 	if approval.Decided() {
 		// An autonomy rule ran the write at once: out is its real result, and
 		// it is handled like any execution below.

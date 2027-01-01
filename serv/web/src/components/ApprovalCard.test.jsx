@@ -212,3 +212,43 @@ it("checks the receipt for an interrupted insert", async () => {
   expect(decide).toHaveBeenCalledExactlyOnceWith("check_commit");
   expect(await screen.findByText("Approved and applied.")).toBeVisible();
 });
+
+const scenarioApproval = {
+  id: "apr_example", hash: "reviewed", variables: { id: 2, amount: 250 }, preview: { kind: "scenario", available: true, rows: 1 },
+  decision_history: {
+    selection: "credit", rationale: "Protect margin", events: [{ kind: "proposed" }],
+    comparison: {
+      baseline: { name: "baseline", metrics: [{ name: "target", label: "Debt", total: "500", check: { operator: "at_most", target: "300", met: false, gap: "200" } }] },
+      options: [{ name: "credit", eligible: true, metrics: [{ name: "target", total: "250", delta: "-250" }] }],
+      trials: 1, total: 3, complete: false, best: "credit",
+    },
+  },
+};
+
+it("shows the comparison and sends only the owner's note with the choice", async () => {
+  const decide = vi.fn(async () => ({ status: "rejected" }));
+  render(<ApprovalCard approval={scenarioApproval} onDecision={decide} />);
+  expect(screen.getByText("No change")).toBeVisible();
+  expect(screen.getByText('{"id":2,"amount":250}')).toBeVisible();
+  expect(screen.getByText("Misses by 200")).toBeVisible();
+  expect(screen.getByText(/Other combinations may be better/)).toBeVisible();
+  await userEvent.type(screen.getByRole("textbox", { name: /Decision reason/ }), "Recheck payment");
+  await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+  expect(decide).toHaveBeenCalledWith("reject", "Recheck payment");
+});
+
+it("withholds scenario approval after losing access to decision history", async () => {
+  fetchApproval.mockResolvedValueOnce({ status: "pending", hash: "reviewed" });
+  render(<ApprovalCard approval={scenarioApproval} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("comparison is unavailable");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(screen.queryByText("Protect margin")).toBeNull();
+});
+
+it("separates projections from a confirmed commit and follow-up miss", () => {
+  const events = [{ kind: "committed", receipt: { id: "tx12" } }, { kind: "miss", actual: "320", difference: "70" }];
+  render(<ApprovalCard approval={{ ...scenarioApproval, status: "executed", decision_history: { ...scenarioApproval.decision_history, events } }} onDecision={vi.fn()} />);
+  expect(screen.getByText("Receipt tx12")).toBeVisible();
+  expect(screen.getByText(/Observed 320/)).toHaveTextContent("Difference from projection 70");
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
