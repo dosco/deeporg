@@ -467,10 +467,12 @@ const dataDiscoveryInstruction = `Skill: data_discovery. Before querying, inspec
 	`Author every query yourself: validate the shape, then execute_graphql. Answer only from observed results and fields, stating derived numbers plainly. An id names nothing to the user: select a row's name column too, through its relationship for a foreign key ({ products { price categories { name } } }). ` +
 	`On graphjin_repair, treat the failure as a query-authoring error: re-discover real fields, re-author, and retry in the same run; never advise schema or data changes.`
 
-const dataAggregationInstruction = `Skill: data_aggregation. The model plans, the database computes. Limited lists are pages; never compute totals, counts, averages, extremes, or rankings from rows. ` +
-	`Prefer native: { products { count_id sum_price avg_price min_price max_price } }. Alias count(column: id) as count_id: count(column: id). Hasura-compatible: { products_aggregate { aggregate { count sum { price } avg { price } min { price } max { price } } } }. ` +
-	`Never omit aggregate: { products_aggregate { count } } is invalid. On an aggregate error, copy its Supported form or Native equivalent; do not repeat it or restart discovery. ` +
-	`max_<date_col> is latest. Group by selecting dimension plus aggregate; no group_by argument. For top-N, order_by aggregate desc, limit N: { products(order_by:{sum_price:desc},limit:1){category sum_price} }. Use resolve_period for relative windows in the reporting zone and state the window. max_<date_col> checks freshness only. Next or upcoming: filter from the local date {gte: local_date} before order_by asc. On result.truncation, re-author with aggregates.`
+const dataAggregationInstruction = `Skill: data_aggregation. The model plans, the database computes. Limited lists are pages. Never compute totals, counts, averages, extremes or rankings from rows. ` +
+	`Native: { products { count_id sum_price avg_price min_price max_price } }. Alias: count_id: count(column: id). Hasura: { products_aggregate { aggregate { count sum { price } avg { price } min { price } max { price } } } }. ` +
+	`Invalid: { products_aggregate { count } }. On an aggregate error, copy its Supported form or Native equivalent and do not repeat it or restart discovery. ` +
+	`Group with dimension plus aggregate, no group_by. Top N uses order_by aggregate desc, limit N: { products(order_by:{sum_price:desc},limit:1){category sum_price} }. ` +
+	`Use resolve_period for calendar windows in the reporting zone and state the window. Only if explicitly ending at the latest event, read max_<date_col> first. Bind that exact timestamp unchanged for lte. Match its format and precision for the start. Changing Z to .000Z can drop rows. ` +
+	`Upcoming: filter {gte: local_date} before order_by asc. On result.truncation, use aggregates.`
 
 const dataWriteInstruction = `Skill: data_write. ` +
 	`Inspect table details or a mutation_pattern by exact catalog IDs. Discovery alone returns no inserted rows. For a clear, permitted write, call execute_graphql before final() and report its result. Omit generated IDs on insert. Never repeat an uncertain write. ` +
