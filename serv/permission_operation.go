@@ -10,9 +10,9 @@ import (
 )
 
 type PermissionWorkflowConfig struct {
-	TeamReports    bool `mapstructure:"team_reports" json:"team_reports" jsonschema:"default=false"`
-	ReportSections bool `mapstructure:"report_sections" json:"report_sections" jsonschema:"default=false"`
-	BotChecks      bool `mapstructure:"bot_checks" json:"bot_checks" jsonschema:"default=false"`
+	TeamReports    bool `mapstructure:"team_reports" json:"team_reports" jsonschema:"default=true"`
+	ReportSections bool `mapstructure:"report_sections" json:"report_sections" jsonschema:"default=true"`
+	BotChecks      bool `mapstructure:"bot_checks" json:"bot_checks" jsonschema:"default=true"`
 }
 
 // encoding/json accepts repeated keys and case aliases. Reviewed commands

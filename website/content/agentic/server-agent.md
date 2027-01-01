@@ -363,6 +363,10 @@ agent:
     startup_budget_ms: 2000
 ```
 
+This profile also receives eligible questions from **Accounts and access**.
+Set `agent.selection.permissions` to `false` if you want to keep those
+questions on the lead.
+
 `agent.selection.reviews` is off by default and independent of catalog
 selection. With it on, the decision model can see a proposed question
 and the eligible subjects, workflow names and metric names. When a
@@ -738,7 +742,9 @@ agent:
     context_bytes: 98304
 ```
 
-The feature is disabled by default. The selector has its own model configuration;
+Catalog and skill selection are off by default. A profile with a provider,
+model and key variable also handles eligible permission questions unless
+you set `agent.selection.permissions` to `false`. The selector has its own model configuration;
 it does not inherit the execution model. Ax handles provider-specific decision
 APIs. An unfinished or failed guide decision retains all permitted guides;
 catalog failures preserve completed guide selection and successful detail reads.

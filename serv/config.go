@@ -59,9 +59,9 @@ type Config struct {
 type Serv struct {
 	PermissionWorkflows PermissionWorkflowConfig `mapstructure:"permission_workflows"`
 
-	// Opt in to daily, per-membership evidence for standing access reviews.
+	// Retain daily evidence per membership for standing access reviews.
 	// Zero disables observation. Read and write evidence expires by UTC day.
-	AccessUsageDays int `mapstructure:"access_usage_days" jsonschema:"title=Access usage retention in days,minimum=0,maximum=365,default=0"`
+	AccessUsageDays int `mapstructure:"access_usage_days" jsonschema:"title=Access usage retention in days,minimum=0,maximum=365,default=30"`
 
 	// Application name is used in log and debug messages
 	AppName string `mapstructure:"app_name" jsonschema:"title=Application Name"`
@@ -673,6 +673,9 @@ func NewConfig(config, format string) (*Config, error) {
 	if err := decoder.Decode(settings); err != nil {
 		return nil, fmt.Errorf("failed to decode config: %w", err)
 	}
+	if c.AccessUsageDays < 0 || c.AccessUsageDays > 365 {
+		return nil, fmt.Errorf("access_usage_days must be between 0 and 365")
+	}
 	if _, ok := c.Core.System.Capabilities["config.write"]; ok {
 		return nil, fmt.Errorf("system.capabilities.config.write was removed")
 	}
@@ -762,6 +765,12 @@ func applyRuntimeModeDefaults(c *Config) {
 		return
 	}
 
+	// A complete, independent Ax profile can handle permission lookups.
+	// Never infer a destination from the lead, a provider default or a key.
+	if !c.settingExplicit("agent.selection.permissions") {
+		s := &c.Agent.Selection
+		s.Permissions = strings.TrimSpace(s.Provider) != "" && strings.TrimSpace(s.Model) != "" && strings.TrimSpace(s.APIKeyEnv) != ""
+	}
 	if !c.settingExplicit("artifacts.enabled") {
 		c.Core.Artifacts.Enabled = true
 	}
@@ -878,6 +887,8 @@ func normalizeAgentConfig(c *Config) error {
 }
 
 func (c *Config) applyDefaults() {
+	c.PermissionWorkflows = PermissionWorkflowConfig{TeamReports: true, ReportSections: true, BotChecks: true}
+	c.AccessUsageDays = 30
 	c.HostPort = "0.0.0.0:8080"
 	c.WebUI = true
 	c.LogLevel, c.LogFormat = "info", "auto"

@@ -141,6 +141,9 @@ func (d *workspaceDirectory) permissionReplay(ctx context.Context, db accessQuer
 }
 
 func (d *workspaceDirectory) savePermission(ctx context.Context, tx *sql.Tx, a permissionActor, p permission, op, fp, action string, now time.Time) error {
+	if p.Revision == 1 && p.workflows() != (PermissionWorkflowConfig{}) {
+		p.WorkflowsDefaultOn = true
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err

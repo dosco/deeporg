@@ -21,8 +21,6 @@ func TestPermissionFrameworkHandover(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.conf().SetStoreVersion("0")
-	flags := &s.conf().PermissionWorkflows
-	flags.TeamReports, flags.ReportSections, flags.BotChecks = true, true, true
 	compiler, err := s.gj().StoreCompilerForSource("ops", "", "tickets")
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +110,9 @@ func TestPermissionFrameworkHandover(t *testing.T) {
 			}
 			var preview permission
 			for _, g := range rows {
+				if !g.WorkflowsDefaultOn {
+					t.Fatal("new grant lost the workflow defaults", g.Kind)
+				}
 				if g.Team != job.team || g.Expires != command.Recipients[j].End {
 					t.Fatal("recipient or time mismatch")
 				}

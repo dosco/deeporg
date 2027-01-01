@@ -1166,16 +1166,23 @@ group membership because scheduled jobs have no live group claims. Remove
 the link or withdraw the publication if access to the formula must end.
 A change to the calculation needs a fresh check and confirmation.
 
-### Optional permission workflows
+### Permission workflows and usage reviews
 
-Each workflow defaults to disabled. Enable the workflows you want to make available in the selected installation.
+Team reports, private report sections and one-use bot checks are available by default. Each grant still requires authorization and confirmation. The following settings show the defaults. You can omit the entire block.
 
 ```yaml
 permission_workflows:
   team_reports: true
   report_sections: true
   bot_checks: true
+access_usage_days: 30
 ```
+
+Set an individual workflow to `false` to stop issuance and use, including use of existing grants. Revocation and audit history remain available. A recorded withdrawal requires a fresh grant even if you turn the workflow back on.
+
+Standing access reviews keep daily observations for 30 UTC days by default. Set `access_usage_days` to 1–365 to change retention or `0` to disable collection. Old rows are pruned on the next observation in the account. Disabling recording hides prior usage and leaves the permission audit history intact.
+
+These defaults apply when loading existing settings too. Explicit overrides remain in effect. Embedders constructing a Go `serv.Config` directly keep the literal values they supply. Use `serv.NewConfig` for installation defaults.
 
 See [group reports, private sections and bounded bot checks](docs/IDENTITY.md#group-reports-private-sections-and-bounded-bot-checks) for the available controls and account-scoped API.
 
@@ -1186,14 +1193,15 @@ The catalog, document editor, review assistant and Permissions Agent share the A
 ```yaml
 agent:
   selection:
-    permissions: true
     provider: typesafe
     model: jev-latest
     api_key_env: TYPESAFE_API_KEY
     startup_budget_ms: 2000
 ```
 
-`permissions` defaults to false. Enabling it lets the private **Accounts and access** panel send eligible single-message questions and a proposed lookup description to this model. The description uses names from the question. The selector receives no tool access, account directory, report contents, prior conversation or answers. The question itself may include personal information. Use a provider approved for that data.
+The Permissions Agent uses a selection profile automatically when `provider`, `model` and `api_key_env` are all configured under `agent.selection`. This also applies to existing profiles used for documents, reviews or catalog discovery. Set `agent.selection.permissions: false` or `GJ_AGENT_SELECTION_PERMISSIONS=false` to keep permission questions on the lead. Each other selection switch remains independent.
+
+The private **Accounts and access** panel can send eligible single-message questions and a proposed lookup description to this model. The description uses names from the question. The selector receives no tool access, account directory, report contents, prior conversation or answers. The question itself may include personal information. Use a provider approved for that data.
 
 The service can match editable fields, recorded usage, bot memory settings, viewing an existing private report and displaying pending access requests. A positive match only selects a lookup. The server rechecks its scope and obtains the result from the same account handlers. Opening a private result or acting on a request still requires a click. Corrections, ambiguous requests, incomplete evidence, refusal and timeout use the normal Permissions Agent. The model never sets a permission, target, duration or use count. Ordinary chat stays on the lead.
 
@@ -1203,7 +1211,7 @@ For local tests, set the profile variables explicitly in the shell. The live scr
 export GJ_AGENT_SELECTION_PROVIDER=typesafe
 export GJ_AGENT_SELECTION_MODEL=jev-latest
 export GJ_AGENT_SELECTION_API_KEY_ENV=TYPESAFE_API_KEY
-GJ_AGENT_SELECTION_PERMISSIONS=true scripts/agent-permissions-eval.sh --compare
+scripts/agent-permissions-eval.sh --compare
 ```
 
 The corresponding switches for documents, reviews and catalog discovery are `GJ_AGENT_SELECTION_DOCUMENTS`, `GJ_AGENT_SELECTION_REVIEWS` and `GJ_AGENT_SELECTION_ENABLED`.
@@ -1235,7 +1243,8 @@ by name can use published definitions visible to that requester. These
 settings explain recommendations. The group checks still decide access.
 
 To use a separate Ax decision model for review questions, set these
-fields under the existing `agent` block.
+fields under the existing `agent` block. To use the model for reviews alone,
+include `permissions: false` under `selection`.
 
 ```yaml
 agent:

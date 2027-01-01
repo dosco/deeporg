@@ -911,7 +911,6 @@ func (x *frameworkSession) directControl(id string) {
 func exerciseRoster(t *testing.T, id string) {
 	x := frameworkLogin(t, "Team coverage", false)
 	s := x.f.service
-	s.conf().PermissionWorkflows.TeamReports = true
 	other := enrollReportContact(t, x.f, "rae@example.test")
 	policy := x.policyNow()
 	policy.Teams = append(policy.Teams, workspaceTeam{ID: "shift", Name: "Shift", Members: map[string]workspaceTeamRights{x.person.owner(): {}, other.owner(): {}}})

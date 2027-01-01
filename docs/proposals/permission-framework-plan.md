@@ -4,7 +4,7 @@
 
 ## Implementation checkpoint
 
-The [service suite](../../serv/permission_framework_e2e_test.go) reads the case register, requires all 63 IDs and creates isolated installations. The [draft tests](../../serv/permission_framework_cases_test.go) independently check the allowed input fields. The [operator guide](../IDENTITY.md#group-reports-private-sections-and-bounded-bot-checks) describes each opt-in workflow.
+The [service suite](../../serv/permission_framework_e2e_test.go) reads the case register, requires all 63 IDs and creates isolated installations. The [draft tests](../../serv/permission_framework_cases_test.go) independently check the allowed input fields. The [operator guide](../IDENTITY.md#group-reports-private-sections-and-bounded-bot-checks) describes each workflow and how to suspend it.
 
 The [combined handover](../../serv/permission_framework_handover_test.go) is an additional integration test outside the 63 cases. Repair and Packing use the same operations with different people, shifts, reports, document captures and bot tasks. Each team has an approved reader and a pending requester. Each owner decision uses the original preview. Withdrawing Repair's batch must disable the dependent view immediately and preserve Packing's view. This exercises multiple reviews in one account. It does not create a single approval for the whole job.
 
@@ -20,7 +20,7 @@ The [combined handover](../../serv/permission_framework_handover_test.go) is an 
 
 ### Engineering checks for the first release
 
-Keep team reports, section releases, bot checks and Ax selection independently opt-in. No production rollout is implied by these local checks.
+Team reports, section releases and bot checks default to available. Usage reviews default to 30 days. Permission lookups use a complete Ax selection profile unless explicitly disabled. Test each opt-out independently. No production rollout is implied by these local checks.
 
 - [Disclosure checks](../../serv/permission_release_test.go) compare a report containing a hidden section against a control report. They check the returned grant metadata, lists, file and capture requests, history, live views, subscriptions and collaboration. The model cannot open a section or a bot result. Public MCP still exposes only the lead. The [browser check](../../serv/web/usability/check-release.mjs) exercises the real grant component and service, response bodies, browser storage, the accessibility tree, reload and page restoration in light and dark themes at 320, 390, 768, 1024 and 1280 pixels. The console command palette indexes navigation and actions. It has no report content index. Section access offers no separate export or attachment reader.
 - [Rollback and concurrency checks](../../serv/permission_release_test.go) disable individual workflows, reopen the directory with spent and active grants, reject stale requests, and verify that revocation and audit records remain available. A roster edit can win before a commit, or follow it. After a commit, a changed scope gets only an acknowledgment. Replaying the original request must never add a new team member. [Recovery tests](../../serv/permission_framework_recovery_test.go) also interrupt a process before and after the batch commit. These tests use the current reader with switches off and unknown kinds. Fence older binaries before issuance.
@@ -39,7 +39,7 @@ The offline register passed 50 examples and 13 boundaries on synthetic accounts,
 
 This run passed 62 of 63 cases across all required arms. The provider declined case 08 in the ordinary lead arm. The other arm and an earlier ordinary lead run passed it. An earlier comparison also had a provider refusal on case 15, which passed on a separate run. Neither failed request produced an actionable draft. Refusals count in the table. All 63 scenarios have passed individually. That run did not establish a clean paired pass.
 
-Selection alone completed cases 02, 25 and 32 in 193, 169 and 135 ms. Case 34 fell back to Luna. The earlier comparison reversed the small overall latency difference. Keep selection opt-in. These samples do not establish a general speedup. Recheck the affected cases whenever the model or invitation instructions change.
+Selection alone completed cases 02, 25 and 32 in 193, 169 and 135 ms. Case 34 fell back to Luna. The earlier comparison reversed the small overall latency difference. These samples do not establish a general speedup. Recheck the affected cases whenever the model or invitation instructions change.
 
 A separate full comparison ran in two partitions and passed 62 of 63 cases. Cases 08 and 15 passed in both live modes. The ordinary lead passed all 43 panel scenarios. With selection enabled, 42 passed. In case 30, the user had omitted the record number. The panel returned a generic error without a draft or change. The trace recorded one lead call and zero selector calls. The cause is unknown. Both modes asked for the missing record on an isolated rerun. The grader now checks error status and diagnostics even for expected stops, and a generic reference to a record no longer satisfies case 30. Keep the failed attempt in the full comparison.
 
@@ -283,7 +283,7 @@ For this example the approved roster has exactly two eligible members. Show a re
 
 ### Ax assists interpretation
 
-Use the [optional Ax selection profile](../../CONFIG.md#optional-ax-decision-models) and typed AxGen evidence through the existing client factory. Keep selection off by default. Use Luna or a newer lead for the live evaluations. Do not add provider-specific branches, an SDK or an additional model dependency.
+Use the [optional Ax selection profile](../../CONFIG.md#optional-ax-decision-models) and typed AxGen evidence through the existing client factory. Use a complete selection profile unless the installation disables permission lookups. Use Luna or a newer lead for the live evaluations. Do not add provider-specific branches, an SDK or an additional model dependency.
 
 1. Filter the registered operations to those the caller may discover. Shortlist using locally verified references. Keep private directory contents, report data, grant IDs, history, tool results and credentials out of model candidates. Treat the question itself as sensitive. Use the approved provider, stated budget and usage reporting.
 2. Ask only which eligible operation might describe the request. Validate every field and scope independently. If a named constraint is missing, contradictory or outside the operation’s capabilities, ask or stop. Model confidence cannot settle such a conflict.
@@ -330,7 +330,7 @@ For store changes use [the migration and recovery matrix](../STORE.md#reproducin
 
 - Add installation tables or indexes through [storeschema](../../serv/internal/storeschema) and [migrateStore](../../serv/store_ddl.go) only when an existing owner cannot safely represent the new state. Use generated columns, private scoped Go builders and the narrowest existing store helper. Regenerate with `go generate ./serv/store_graphql.go` and run `go test ./serv/internal/storecols`. No new public permission tables. Keep domain receipts, soft-delete guards and sealed configuration history.
 - No legacy data conversion is required for the design. Never reinterpret an older grant as having a new power. Use distinct versioned kinds for new constraints. An older binary could ignore fields added to an existing JSON record. Before issuance, either isolate the new kind behind a storage boundary older binaries cannot use or fence all incompatible writers and readers. Test rollback with already-issued grants.
-- Roll out in disposable accounts, then opted-in installations. Start with read-only comparisons and no duplicate effects. Enable group issuance, bot requests, section delivery and optional selection independently. Require a tested way to disable each new issuance or release path while retaining denial checks, audit history and revocation. Unknown versions must fail closed.
+- Start in disposable accounts. Before upgrading an installation, review the workflow switches, usage retention and the provider approved for private questions. Require a tested way to disable each new issuance or release path while retaining denial checks, audit history and revocation. Unknown versions must fail closed.
 - On a mismatch stop new requests for the affected operation, invalidate unsafe pending work, preserve receipts and reconcile committed work. Never use a legacy broader reader as a fallback. Keep unrelated account access running. Delete a duplicate planner or heuristic only after outcome parity, negative cases, monitored rollout and a tested recovery path.
 
 ### Decisions to revisit with evidence

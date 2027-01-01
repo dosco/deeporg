@@ -2,9 +2,9 @@
 # Isolated synthetic SQLite installations. Only --framework-local runs offline.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset GJ_PERMISSIONS_FRAMEWORK_PAIRED
+unset GJ_PERMISSIONS_FRAMEWORK_PAIRED GJ_PERMISSIONS_COMPARE
 if [[ "${1:-}" == "--framework-paired" ]]; then
-  export GJ_AGENT_SELECTION_PERMISSIONS=true GJ_PERMISSIONS_FRAMEWORK_PAIRED=1
+  export GJ_PERMISSIONS_FRAMEWORK_PAIRED=1
   shift
   set -- --framework "$@"
 fi
@@ -24,7 +24,16 @@ export GJ_AGENT_MODEL="${GJ_AGENT_MODEL:-gpt-6-luna}"
 export GJ_AGENT_API_KEY_ENV="${GJ_AGENT_API_KEY_ENV:-OPENAI_API_KEY}"
 source scripts/agent-eval-models.sh
 load_eval_key "$GJ_AGENT_API_KEY_ENV"
-if [[ "${GJ_AGENT_SELECTION_PERMISSIONS:-false}" == true ]]; then load_eval_selection; fi
+selection="${GJ_AGENT_SELECTION_PERMISSIONS:-}"
+if [[ -z $selection && -n ${GJ_AGENT_SELECTION_PROVIDER:-} && -n ${GJ_AGENT_SELECTION_MODEL:-} && -n ${GJ_AGENT_SELECTION_API_KEY_ENV:-} ]]; then
+  selection=true
+fi
+if [[ $selection == true ]]; then
+  load_eval_selection
+elif [[ ${GJ_PERMISSIONS_FRAMEWORK_PAIRED:-} == 1 || ${1:-} == --compare ]]; then
+  echo "Comparison requires a configured Ax selection profile with permission lookups enabled." >&2
+  exit 2
+fi
 export GJ_PERMISSIONS_LIVE=1
 if [[ "${1:-}" == "--history" ]]; then
   exec go test ./serv -count=1 -timeout 6m -v -run '^TestPermissionHistoryLive$'
@@ -34,10 +43,7 @@ if [[ "${1:-}" == "--framework" ]]; then
   exec go test ./serv -count=1 -timeout 25m -v -run "$framework_run"
 fi
 if [[ "${1:-}" == "--compare" ]]; then
-  if [[ "${GJ_AGENT_SELECTION_PERMISSIONS:-false}" != true ]]; then
-    echo "Set GJ_AGENT_SELECTION_PERMISSIONS=true and configure the Ax selection profile" >&2
-    exit 2
-  fi
+  export GJ_PERMISSIONS_COMPARE=1
   exec go test ./serv -v -timeout 10m -count=1 -run '^TestLivePermissionLookups$'
 fi
 if [[ "${1:-}" == "--trial" ]]; then

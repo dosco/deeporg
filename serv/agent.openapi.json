@@ -3998,8 +3998,7 @@
             "type": "string"
           },
           "permissions": {
-            "default": false,
-            "description": "Match private permission questions to verified lookups",
+            "description": "Match private permission questions to verified lookups. A complete Ax selection profile enables this option unless set to false.",
             "type": "boolean"
           },
           "provider": {

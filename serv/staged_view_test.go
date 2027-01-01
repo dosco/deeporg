@@ -30,6 +30,7 @@ var stagedViewFields = map[string]string{
 	"agentNow":                    "copy",
 	"agentRateLimiterMu":          "fresh",
 	"agentRateLimiter":            "copy",
+	"blueprintProofKey":           "fresh", // Proofs use the key on liveService.
 	"watchSubscribeForTest":       "copy",
 	"operatorSeed":                "copy",
 	"demoSignIn":                  "copy",
@@ -151,5 +152,18 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 	}
 	if view.liveService() != live || view.configLocker() != &live.configMu {
 		t.Fatal("view must act on the live service and share its config lock")
+	}
+}
+
+func TestStagedViewUsesLiveBlueprintProofKey(t *testing.T) {
+	live := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}})
+	view := live.stagedView()
+	ctx := t.Context()
+	proof := view.blueprintProof(ctx, "ops", "install", "reviewed")
+	if proof == "" || view.blueprintProofKey.Load() != nil || live.blueprintProofKey.Load() == nil {
+		t.Fatal("the live service must own the preview key")
+	}
+	if proof != live.blueprintProof(ctx, "ops", "install", "reviewed") || proof == live.blueprintProof(ctx, "ops", "install", "changed") {
+		t.Fatal("the preview must verify only the reviewed change on the live service")
 	}
 }

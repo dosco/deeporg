@@ -60,7 +60,9 @@ func newTrialAccount(t *testing.T, cfg gjagent.Config, task string) *trialAccoun
 	s.conf().Core.Mode = modeAgentic
 	s.conf().Memory.Enabled = true
 	d.db.SetMaxOpenConns(6) // Bot policy checks revalidate membership while a transaction is open.
-	s.conf().AccessUsageDays = 90
+	defaults := parsedPermissionConfig(t, "")
+	s.conf().PermissionWorkflows = defaults.PermissionWorkflows
+	s.conf().AccessUsageDays = defaults.AccessUsageDays
 	compiler, err := s.gj().StoreCompilerForSource("ops", "", "tickets", "customers")
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +127,6 @@ func newTrialAccount(t *testing.T, cfg gjagent.Config, task string) *trialAccoun
 		}
 		// Seed a legitimate 31-day-old grant and its audit event at the same
 		// instant. Its entire 30-day observation window is covered.
-		s.conf().AccessUsageDays = 30
 		then := time.Now().Add(-31 * 24 * time.Hour)
 		issue.Request = taskRandomHex()
 		config, err := s.workspaceAccessConfigRevision(adminCtx)

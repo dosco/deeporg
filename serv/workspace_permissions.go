@@ -30,6 +30,10 @@ type recordScope struct {
 }
 
 type permission struct {
+	// Older grants treated removal of a workflow setting as a withdrawal.
+	// Preserve that history even after the installation defaults change.
+	WorkflowsDefaultOn bool `json:"workflows_default_on,omitempty"`
+
 	ActionPolicy *recordActionPolicy      `json:"action_policy,omitempty"`
 	DayUsed      int                      `json:"day_used,omitempty"`
 	Claims       map[string]string        `json:"claims,omitempty"`
@@ -200,6 +204,7 @@ func (s *graphjinService) viewPermission(ctx context.Context, a permissionActor,
 	state := s.permissionActive(ctx, s.workspaceDirectory.db, a.account, p, config, now)
 	v := permissionView{permission: p, State: state, CanUse: !a.manage && p.Recipient == a.membership && state == "active", CanEdit: a.editable(p)}
 	v.Claims = nil
+	v.WorkflowsDefaultOn = false
 	if p.Kind == recordPolicyGrant {
 		v.CanUse = false
 		v.DayUsed = p.dailyUses(now)
