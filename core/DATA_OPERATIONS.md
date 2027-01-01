@@ -438,7 +438,7 @@ Use `@budget(max_db_calls: 8)` to refuse the ninth database dispatch. The counte
 
 Set an application-side limit with `core.WithDatabaseCallBudget(ctx, maxCalls)`. A GraphQL directive can tighten that limit. `max_roots` still covers registered action roots, and `timeout_ms` sets a deadline. An exhausted call budget returns `DATABASE_CALL_BUDGET_EXCEEDED`.
 
-Use a host-side budget for workloads such as agent tools and public endpoints. A query can have one root and still make many database calls when it joins distinct keys across sources. The call limit bounds that work alongside the deadline.
+Use a host-side budget for workloads such as agent tools and public endpoints. A query can have one root and still make many database calls when it joins distinct keys across sources. The call limit bounds that work alongside the deadline. Hosts with managed handlers can use `WithPhysicalDatabaseCallBudget` to cap Core database calls while retaining each handler's own limits. An explicit directive still requires a budget for the whole operation.
 
 ## Recovery across sources
 

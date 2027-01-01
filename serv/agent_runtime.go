@@ -739,9 +739,14 @@ func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[strin
 		}
 	}
 	out, err := gjagent.CheckpointContext(ctx, "graphql", args, true, func(ctx context.Context) (any, error) {
-		ctx, err := core.WithDatabaseCallBudget(ctx, workerDatabaseCallsPerOperation)
-		if err != nil {
-			return nil, err
+		// Legacy write destinations can use a journal's unconfirmed-write
+		// path when the source cannot join a budgeted transaction.
+		if !gjagent.ContainsMutationOperation(stringArg(args, "query")) {
+			bounded, err := core.WithPhysicalDatabaseCallBudget(ctx, workerDatabaseCallsPerOperation)
+			if err != nil {
+				return nil, err
+			}
+			ctx = bounded
 		}
 		guarded, err := r.service.measureContext(ctx, false)
 		if err != nil {

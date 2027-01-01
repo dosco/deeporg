@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
@@ -29,5 +30,22 @@ func TestWorkerBoundsDatabaseCalls(t *testing.T) {
 	_, err := rt.ExecuteGraphQL(approvalUserCtx("user_1"), map[string]any{"query": "query { orders { id } }"})
 	if !errors.Is(err, core.ErrDatabaseCallBudgetExceeded) {
 		t.Fatalf("worker database budget: %v", err)
+	}
+}
+
+func TestWorkerBudgetKeepsManagedQueriesAvailable(t *testing.T) {
+	_, _, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{`query { gj_artifacts { id } }`, `"gj_artifacts"`},
+		{`query @budget(max_db_calls: 10) { gj_artifacts { id } }`, "database call budgets are unavailable for managed queries"},
+	} {
+		out, err := rt.ExecuteGraphQL(ctx, map[string]any{"query": tc.query})
+		if err != nil || !strings.Contains(jsonText(out), tc.want) {
+			t.Fatalf("managed query returned %s: %v", jsonText(out), err)
+		}
 	}
 }
