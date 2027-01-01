@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +50,11 @@ func ValidateOutcomeDocument(doc Document, bound map[string]json.RawMessage) err
 }
 
 func (s *gstate) resolveOutcome(ctx context.Context, partial bool, d dataDirectives) (outcomeSpec, error) {
-	if ctx.Value(reportSourceKey{}) != nil || s.management || s.trustedReservedRole || s.tx() != nil || s.r.requestconfig != nil && len(s.r.requestconfig.Vars) != 0 {
+	return s.resolveOutcomeOn(ctx, partial, d, nil)
+}
+
+func (s *gstate) resolveOutcomeOn(ctx context.Context, partial bool, d dataDirectives, tx *sql.Tx) (outcomeSpec, error) {
+	if ctx.Value(reportSourceKey{}) != nil || s.management || s.trustedReservedRole || s.tx() != tx || s.r.requestconfig != nil && len(s.r.requestconfig.Vars) != 0 {
 		return outcomeSpec{}, errors.New("outcome requires a scoped data query without transaction or variable overrides")
 	}
 	if err := ctx.Err(); err != nil {

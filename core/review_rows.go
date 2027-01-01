@@ -18,6 +18,7 @@ type RowReview struct {
 	Keys                    []string
 	Count, Rows             Document
 	Variables               json.RawMessage
+	impact                  *rowImpact
 }
 
 // PreviewRowsTx checks completeness before running a trusted preview callback
@@ -25,16 +26,24 @@ type RowReview struct {
 // uses that same transaction for the callback's mutation and access checks.
 func (g *GraphJin) PreviewRowsTx(ctx context.Context, tx *sql.Tx, review RowReview, preview func(context.Context, []map[string]any) error) (string, error) {
 	var digest string
+	var report OutcomeReport
 	err := RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
 		rows, observed, err := g.reviewRows(ctx, tx, review)
 		if err != nil {
 			return err
 		}
-		digest = observed
-		return preview(ctx, rows)
+		if review.impact == nil {
+			digest = observed
+			return preview(ctx, rows)
+		}
+		digest, report, err = g.reviewImpactTx(ctx, tx, review, observed, "", func(c context.Context) error { return preview(c, rows) })
+		return err
 	})
 	if err != nil {
 		return "", err
+	}
+	if review.impact != nil && review.impact.report != nil {
+		*review.impact.report = report
 	}
 	return digest, nil
 }
@@ -48,6 +57,10 @@ func (g *GraphJin) ApplyReviewedRowsTx(ctx context.Context, tx *sql.Tx, review R
 	}
 	_, observed, err := g.reviewRows(ctx, tx, review)
 	if err != nil {
+		return err
+	}
+	if review.impact != nil {
+		_, _, err = g.reviewImpactTx(ctx, tx, review, observed, expected, apply)
 		return err
 	}
 	return applyIfReviewed(ctx, observed, expected, apply)

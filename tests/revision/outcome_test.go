@@ -106,6 +106,7 @@ func TestOutcomeSQL(t *testing.T) {
 	if v := verify(measure.Run(ctx, g)); v.Current.Total != "450" {
 		t.Fatal(v)
 	}
+	testReviewedOutcome(t, ctx, g, db, kind)
 	goal := `query @goal {outcome_cases(id:1,want:{phase:"done"})}`
 	route, err := g.PlanGoal(scoped, goal, nil, nil)
 	if err != nil || len(route.Steps) != 1 {
@@ -116,5 +117,125 @@ func TestOutcomeSQL(t *testing.T) {
 	}
 	if v := verify(measure.Run(ctx, g)); v.Current.Total != "0" || v.Current.Rows != 0 {
 		t.Fatal(v)
+	}
+}
+
+// Exercise the service's durable review protocol on each driver, including
+// the caller's transaction, a single pooled connection and scope changes.
+func testReviewedOutcome(t *testing.T, ctx context.Context, g *core.GraphJin, db *sql.DB, kind string) {
+	t.Helper()
+	q := gql.From("outcome_cases")
+	write := q.Where(gql.Eq("id", 1)).Update(gql.Values{"amount": 455}).Returning("id")
+	doc, vars, err := write.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := gql.MutationTargets(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, _, err := selection.Select("count_id").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := selection.Select("id", "phase", "amount").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := core.RowReview{Source: "app", Root: "outcome_cases", Keys: []string{"id"}, Rows: rows, Count: count, Variables: vars}
+	measurement := core.ReviewQuery{Query: `query @outcome(at_least:$min){ outcome_cases {sum_amount} }`, Variables: json.RawMessage(`{"min":555}`)}
+	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
+	attempts := 0
+	do := func(ctx context.Context, tx *sql.Tx, amt int) error {
+		attempts++
+		res, err := q.Where(gql.Eq("id", 1)).Update(gql.Values{"amount": amt}).Returning("id").RunWith(ctx, g, nil, &core.RequestConfig{Tx: tx})
+		if err == nil && (res == nil || len(res.Errors) != 0) {
+			t.Fatalf("update result %+v", res)
+		}
+		return err
+	}
+	preview := func(c context.Context, review core.RowReview) (string, error) {
+		tx, err := db.BeginTx(c, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.PreviewRowsTx(c, tx, review, func(c context.Context, observed []map[string]any) error {
+			if len(observed) != 1 {
+				t.Fatal(observed)
+			}
+			return do(c, tx, 455)
+		})
+	}
+	check := func(want int) {
+		t.Helper()
+		var amount int
+		if err := db.QueryRowContext(ctx, "SELECT amount FROM outcome_cases WHERE id=1").Scan(&amount); err != nil || amount != want {
+			t.Fatalf("amount %d, want %d: %v", amount, want, err)
+		}
+	}
+	for _, bad := range []string{`query {outcome_cases {sum_amount}}`, `query @outcome {a:outcome_cases{sum_amount} b:outcome_cases{sum_amount}}`, `query @outcome {outcome_cases(want:{phase:"done"}){count_id}}`} {
+		if d, err := preview(ctx, r.WithOutcome(core.ReviewQuery{Query: bad}, nil)); err == nil || d != "" || attempts != 0 {
+			t.Fatal(bad, d, err, attempts)
+		}
+	}
+	bounded, err := core.WithDatabaseCallBudget(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := preview(bounded, r.WithOutcome(measurement, nil)); err == nil || d != "" || attempts != 0 {
+		t.Fatalf("budget bypass %q %v %d", d, err, attempts)
+	}
+	miss := measurement
+	miss.Variables = json.RawMessage(`{"min":556}`)
+	var report core.OutcomeReport
+	if d, err := preview(ctx, r.WithOutcome(miss, &report)); err != nil || d != "" || report.Check == nil || report.Check.Met || report.Check.Gap != "1" {
+		t.Fatal("miss", d, report, err)
+	}
+	check(450)
+	digest, err := preview(ctx, r.WithOutcome(measurement, &report))
+	if err != nil || digest == "" || report.Baseline == nil || report.Baseline.Total != "550" || report.Current.Total != "555" || report.Delta != "5" {
+		t.Fatal("preview", report, err)
+	}
+	check(450)
+	apply := func(c context.Context, m core.ReviewQuery, amt int) error {
+		attempts = 0
+		run := func(c context.Context, tx *sql.Tx) error {
+			return g.ApplyReviewedRowsTx(c, tx, r.WithOutcome(m, nil), digest, func(c context.Context) error { return do(c, tx, amt) })
+		}
+		if kind == "sqlite" {
+			return core.RunSQLiteTransaction(c, db, opts, run)
+		}
+		tx, err := db.BeginTx(c, opts)
+		if err != nil {
+			return err
+		}
+		return core.RunCacheTransaction(c, tx, func(c context.Context) error { return run(c, tx) })
+	}
+	stale := func(c context.Context, m core.ReviewQuery, amount, writes int) {
+		t.Helper()
+		if err := apply(c, m, amount); !errors.Is(err, core.ErrReviewedDataChanged) || attempts != writes {
+			t.Fatalf("expected stale proof, got %v after %d attempts", err, attempts)
+		}
+		check(450)
+	}
+	stale(context.WithValue(ctx, core.UserIDKey, "different"), measurement, 455, 0)
+	stale(ctx, miss, 455, 0)
+	// The actual effect still meets the bound but differs from the reviewed projection.
+	stale(ctx, measurement, 456, 1)
+	// Same target, total and value. A different contributor must invalidate the proof.
+	if _, err := db.Exec("UPDATE outcome_cases SET id=4 WHERE id=3"); err != nil {
+		t.Fatal(err)
+	}
+	stale(ctx, measurement, 455, 0)
+	if _, err := db.Exec("UPDATE outcome_cases SET id=3 WHERE id=4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(ctx, measurement, 455); err != nil || attempts != 1 {
+		t.Fatal("apply", err, attempts)
+	}
+	check(455)
+	staleDigest, err := preview(ctx, r.WithOutcome(measurement, nil))
+	if err != nil || staleDigest == digest {
+		t.Fatal("review did not advance", err)
 	}
 }
