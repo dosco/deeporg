@@ -66,6 +66,7 @@ var fixedSystemRoots = []string{
 	systemRootTask,
 	systemRootTaskEntry,
 	systemRootAccessHistory,
+	systemRootApproval,
 }
 
 // skillDefinition is GraphJin-owned prompt content plus server-side filtering

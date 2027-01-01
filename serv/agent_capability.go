@@ -26,6 +26,9 @@ func (s *graphjinService) agentCapabilityProfile(ctx context.Context) *gjagent.C
 		return nil
 	}
 	roots := systemRootNames(mp.AvailableRoots)
+	if s.canDiscoverDecisionHistory(ctx) {
+		roots = append(roots, approvalsRootTable)
+	}
 	actions := mp.AllowedActions
 	// The agent proposes a configuration change through gj_config, held for
 	// approval (agent_config_guard.go); it never calls the MCP config tool.

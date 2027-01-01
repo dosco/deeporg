@@ -24,7 +24,14 @@ plan := core.ScenarioPlan{
 }
 report, err := engine.CompareScenarios(ctx, targets, plan)`}},
 		Outcome: "Best names the first eligible choice by preference, then fewer members and lexical name. Baseline can win. An empty best means no tested option passed. Check Complete, Trials and Total before describing a result as optimal.",
-		Limits:  []string{"Only use a trusted rollback-safe table. Supply 1–16 options and 1–4 measures on one source. A combined search accepts one key per option, identical remaining variables, up to four picks and 32 trials.", "Internal workers can use execute_graphql with expect {metric_id,op,value,within_hours,scenarios:{options:[{name,variables}],prefer,constraints:[{metric_id,op,value,prefer}],search:{combine,max_picks,max_trials,require_best}}}. Compare first without select. For an explicit change request add select and rationale inside scenarios and use exactly the selected variables. Use active saved revisions, integer strings and gte or lte. Consult help:data_operations for the full example. Read gj_approval.decision_history only with current owner access."},
+		Limits: []string{
+			"Use a trusted rollback-safe table, one filtered update, 1–16 options and 1–4 measures on one source.",
+			"Worker examples below are complete execute_graphql arguments. Substitute the provided active revision IDs directly. They are not catalog IDs. Use where, supply top-level variables for preflight and repeat all bindings in each option. Core adds the no-change baseline automatically.",
+			`{"query":"mutation { invoices(where:{id:{eq:$id}},update:{amount:$value}) {id amount} }","variables":{"id":8,"value":60},"expect":{"metric_id":"PRIMARY","op":"lte","value":"75","within_hours":2,"scenarios":{"options":[{"name":"one","variables":{"id":8,"value":60}},{"name":"two","variables":{"id":8,"value":30}}],"prefer":"min","constraints":[{"metric_id":"OTHER","op":"gte","value":"500"}],"search":{"require_best":true}}}}`,
+			"Use gte or lte for bounds. Prefer only min or max. Omit constraints entirely for one metric. Never repeat the primary metric. In combine mode put exactly one key in each option. Never add a pair or baseline option. Core generates every subset up to max_picks (1–4) within max_trials (1–32). The two options below produce three trials including the pair.",
+			`{"query":"mutation { invoices(where:{id:{in:$ids}},update:{status:\"paid\"}) {id status} }","variables":{"ids":[8]},"expect":{"metric_id":"PRIMARY","op":"lte","value":"0","within_hours":1,"scenarios":{"options":[{"name":"a","variables":{"ids":[8]}},{"name":"b","variables":{"ids":[9]}}],"prefer":"min","search":{"combine":"ids","max_picks":2,"max_trials":3,"require_best":true}}}}`,
+			"Read result.scenarios directly and finish from its totals and best. For a requested approval only, repeat the same call with expect.scenarios.select set to the exact eligible name, expect.scenarios.rationale and matching top-level variables. Keep every option and bound. For a+b use ids [8,9]. Never submit the mutation alone.",
+		},
 		Related: []string{"language:directive.outcome", "go:impact", "go:preview"},
 	},
 	{

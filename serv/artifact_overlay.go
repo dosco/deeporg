@@ -362,6 +362,8 @@ func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) cor
 	opts := s.catalogBuildOptions()
 	if s.canReadPermissionHistory(ctx) {
 		opts.ReadViews = append(opts.ReadViews, accessHistoryView)
+	} else if isAgentCaller(ctx) && s.canDiscoverDecisionHistory(ctx) {
+		opts.ReadViews = append(opts.ReadViews, decisionHistoryView)
 	}
 	ctx = s.applyIdentityContext(ctx)
 	// Tables the caller's role may not read are left out of its catalog. The

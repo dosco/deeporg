@@ -579,6 +579,11 @@ func (s *discoveryState) pendingDatabaseComputation() string {
 		if execution["has_data"] != true || executionErrorCount(execution["error_count"]) != 0 {
 			continue
 		}
+		// Core already computed and ranked the saved measures inside the
+		// trial transaction. The update template contains no aggregate.
+		if execution["scenario_comparison"] == true {
+			return ""
+		}
 		query := stringFromMap(execution, "query")
 		if databaseAggregateFieldPattern.MatchString(query) &&
 			(!needsAggregateOrder || strings.Contains(strings.ToLower(query), "order_by")) {

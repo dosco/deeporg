@@ -39,7 +39,9 @@ Use the [saved metric workflow](METRIC-OUTCOMES.md) to obtain the active revisio
 
 An example instruction is “Compare the two supported credits on subscription 2. Keep overdue revenue under or equal to 300,000 cents and total revenue at or above 1,700,000. Show what happens if we leave it alone. Do not submit a change yet.”
 
-The internal worker sends the following arguments to `execute_graphql`. Substitute the two actual revision IDs. The public MCP entry remains `ask_graphjin_agent`. The worker can request `graphql_help` by ID `go:scenarios` and read `help:data_operations` for the argument format.
+The worker can fetch both ready-to-use argument examples with `graphql_help({id:"go:scenarios"})`. That guide covers single options and combinations. Saved metric revision IDs belong in `expect`. They are separate from catalog IDs. List each metric once, with only additional limits in `constraints`. Core already includes the no-change baseline.
+
+The internal worker sends the following arguments to `execute_graphql`. Substitute the two actual revision IDs. The public MCP entry remains `ask_graphjin_agent`. The longer reference is available through `query_catalog({id:"help:data_operations"})`.
 
 ```json
 {
@@ -124,6 +126,8 @@ comparison, err = engine.CompareScenarios(ctx, targets, plan)
 
 ## Read a decision
 
+In an authorized session the worker can inspect `query_catalog({id:"help:gj_approval"})` for the owner-only history query. The catalog describes the fields. The worker must query the current record to answer a question about a particular decision. A missing history proves nothing about the decision.
+
 The Inbox and chat approval cards present the original comparison and an optional owner note. In the REST API send `{"decision":"approve","hash":"REVIEW_HASH","decision_reason":"Verified against the credit memo"}` to `POST /api/v1/agent/approvals/ID`. The reason is optional, up to 512 UTF-8 bytes, and also supported on rejection. Read `GET /api/v1/agent/approvals/ID` to refresh the decision. A current owner can also query
 
 ```graphql
@@ -153,3 +157,16 @@ Core tries `first`, `second` and `first+second` in that order. Each combination 
 ## Verify
 
 Run `go test ./core ./core/gql ./core/internal/psql ./agent ./serv -run 'Scenario|DecisionEvidence|WorkerOptimizes|GuideExamples'` and `go test ./tests/revision -run '^TestOutcomeSQL$/Scenarios'`. The revision fixture defaults to SQLite. Use a disposable database with `GJ_REVISION_DB` and `GJ_REVISION_DSN` for other drivers. The tests cover account isolation, rollback, multiple constraints, deterministic search, stale evidence, interrupted settlement and actual observations. Console tests live in `serv/web/src/components/ApprovalCard.test.jsx`.
+
+### Live worker verification
+
+The optional live test uses synthetic subscriptions in an isolated SQLite fixture and sends prompts to the configured OpenAI model. It supplies the worker with rows verified by a preceding investigation. It checks the returned answer against the real Core comparison, the contents of any pending approval, the unchanged source rows and a separate owner-confirmed history. It does not evaluate how the lead chooses to delegate.
+
+With `OPENAI_API_KEY` available, run the following from the repository root.
+
+```sh
+GJ_SCENARIO_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna \
+  go test ./serv -count=1 -timeout=26m -v -run '^TestLiveDecisionWorker$'
+```
+
+Core tests and applications using `CompareScenarios` directly require no model or provider credentials.

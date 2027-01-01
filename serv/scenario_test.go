@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,6 +244,14 @@ func TestWorkerOptimizesWithEvidence(t *testing.T) {
 		t.Fatal("accepted uninvestigated second trial", out, ap, err)
 	}
 	read(`query {subscriptions(where:{id:{eq:2}}){id status}}`)
+	// A model may explicitly supply the pair as a third option. Reject it
+	// with a usable correction. The worker must resubmit the valid search.
+	individual := scenarios["options"].([]any)
+	scenarios["options"] = append(individual, map[string]any{"name": "both", "variables": map[string]any{"ids": []int{1, 2}}})
+	if _, ap, err := rt.ProposeWrite(delegate, args); ap != nil || !errors.Is(err, core.ErrScenario) || !strings.Contains(err.Error(), "single-key options") {
+		t.Fatalf("bad repair for redundant pair: %v, approval %v", err, ap)
+	}
+	scenarios["options"] = individual
 	out, ap, err := rt.ProposeWrite(delegate, args)
 	if err != nil || ap != nil || !strings.Contains(mustMarshalString(out), `"best":"first+second"`) {
 		t.Fatal(out, ap, err)
@@ -410,5 +419,35 @@ func TestScenarioDocumentationAndDecisionRace(t *testing.T) {
 	}
 	if a.action == "approve" && (row["status"] != "executed" || amount != 290000) || a.action == "reject" && (row["status"] != "rejected" || amount != 520000) {
 		t.Fatal(row["status"], amount, a)
+	}
+}
+
+func TestScenarioWorkerDiscovery(t *testing.T) {
+	s, _, ctx, rt, _ := metricOutcomeFixture(t, scenarioTable)
+	const id = "help:gj_approval"
+	worker := withAgentCaller(ctx)
+	for _, c := range []context.Context{worker, ctx, withAgentCaller(context.Background()), worker} {
+		snap, err := rt.agentCatalogSnapshot(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, visible := snap.Card(id)
+		if visible != (c == worker) {
+			t.Fatalf("unexpected decision history visibility %t", visible)
+		}
+	}
+	p := s.agentCapabilityProfile(ctx)
+	if p == nil || !slices.Contains(p.AvailableSystemRoots, approvalsRootTable) {
+		t.Fatal("owner cannot discover decision history")
+	}
+	out, err := rt.QueryCatalog(worker, map[string]any{"id": id})
+	if err != nil || !strings.Contains(mustMarshalString(out), "decision_history") {
+		t.Fatal("missing history example", err, out)
+	}
+	if _, err = rt.ExecuteGraphQL(worker, map[string]any{"query": decisionHistoryView.Example, "variables": map[string]any{"id": "no_such_decision"}}); err != nil {
+		t.Fatal(err)
+	}
+	if s.canDiscoverDecisionHistory(context.Background()) || s.canDiscoverDecisionHistory(context.WithValue(worker, accessHistoryWorkerKey{}, "other")) {
+		t.Fatal("advertised approvals outside an ordinary signed-in worker")
 	}
 }
