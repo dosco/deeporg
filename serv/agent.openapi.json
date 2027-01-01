@@ -5932,11 +5932,82 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentApprovalRecord"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentApprovalRecord"
+                    },
+                    {
+                      "properties": {
+                        "can_approve": {
+                          "description": "Whether current access allows approving the change.",
+                          "type": "boolean"
+                        },
+                        "can_check_commit": {
+                          "description": "Whether the current receipt supports checking a commit.",
+                          "type": "boolean"
+                        },
+                        "can_decide": {
+                          "description": "Whether the current authority allows a decision.",
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "description": "Why the decision could not apply the change.",
+                          "type": "string"
+                        },
+                        "origin": {
+                          "properties": {
+                            "message": {
+                              "description": "The stored assistant message ID.",
+                              "type": "string"
+                            },
+                            "seq": {
+                              "description": "Transcript sequence of the original approval card.",
+                              "type": "integer"
+                            },
+                            "thread": {
+                              "description": "The private thread ID.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "thread",
+                            "message",
+                            "seq"
+                          ],
+                          "type": "object"
+                        },
+                        "outcome": {
+                          "description": "Recorded outcome check.",
+                          "type": "object"
+                        },
+                        "status": {
+                          "description": "Current approval status.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "origin",
+                        "status"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "legacy": {
+                          "description": "The approval uses its existing specialized card.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "legacy"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "The approval."
+            "description": "The approval, or its current status and message location in chat view."
           },
           "404": {
             "content": {
@@ -5970,6 +6041,30 @@
           "name": "approval_id",
           "required": true,
           "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "view",
+          "schema": {
+            "description": "Use chat for a message-bound approval status or decision.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "thread",
+          "schema": {
+            "description": "Required in chat view. The owner's private thread ID.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "message",
+          "schema": {
+            "description": "Exact assistant message ID. Required for chat decisions. Omit on GET to resolve the original message.",
             "type": "string"
           }
         }

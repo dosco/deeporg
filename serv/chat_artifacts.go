@@ -38,15 +38,19 @@ func (s *graphjinService) canReadChatArtifactThread(ctx context.Context, thread 
 	return err == nil && matchesThreadOwner(row, owner, workAccountID(ctx)) && !threadHasSource(row) && stringMapValue(row, "channel") == "web"
 }
 
+func chatArtifactMessageScope(ctx context.Context, thread string) gql.Predicate {
+	owner, _ := artifactUserID(ctx)
+	return gql.And(workOwnerScope(ctx, owner), visibleLabelRows(ctx), gql.Eq("thread_id", thread), gql.Eq("role", "assistant"))
+}
+
 func (s *graphjinService) readChatArtifactMessage(ctx context.Context, thread, message string) (chatArtifactOrigin, gjagent.Response, error) {
 	var origin chatArtifactOrigin
 	var response gjagent.Response
 	if thread == "" || message == "" || !s.canReadChatArtifactThread(ctx, thread) {
 		return origin, response, errThreadNotFound
 	}
-	owner, _ := artifactUserID(ctx)
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).Where(
-		workOwnerScope(ctx, owner), visibleLabelRows(ctx), gql.Eq("id", message), gql.Eq("thread_id", thread), gql.Eq("role", "assistant"),
+		chatArtifactMessageScope(ctx, thread), gql.Eq("id", message),
 	))
 	if err != nil || len(rows) != 1 || json.Unmarshal([]byte(jsonMapString(rows[0], "response_json")), &response) != nil {
 		return origin, response, errThreadNotFound

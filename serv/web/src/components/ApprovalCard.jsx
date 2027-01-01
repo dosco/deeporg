@@ -9,7 +9,7 @@ import { decideApproval, fetchApproval } from "@/services/agent";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 
 // Load the current approval before resuming a goal or reviewing a repair.
-export function ApprovalCard({ approval, account, onDecided, onDecision, showReplacement = true }) {
+export function ApprovalCard({ approval, account, onDecided, onDecision, showReplacement = true, readOnly = false, disableApprove = false }) {
   const goal = approval.preview?.kind === "goal" || approval.id?.startsWith("apr_goal_");
   const permissions = approval.preview?.kind === "permissions";
   const scenario = approval.preview?.kind === "scenario";
@@ -171,15 +171,18 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
             {deciding === "check_commit" ? "Checking commit…" : "Check if the change committed"}
           </Button>
         </div>
+      ) : pending && readOnly ? (
+        <p role="status" className="text-sm text-muted-foreground">A decision is unavailable under your current access.</p>
       ) : pending ? (
         <div className="flex flex-wrap items-center gap-3">
+          {disableApprove && <p role="status" className="text-sm text-muted-foreground">Current access does not allow this write.</p>}
           {shared && !needsConfirmation && <p className="font-medium">Confirm that the change should apply to everyone on this profile.</p>}
           <div className={shared ? "flex flex-wrap gap-2" : "split-pill"}>
             {shared && <Button type="button" variant="outline" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
               <X aria-hidden="true" className="size-4" />
               {deciding === "reject" ? "Rejecting…" : "Reject request"}
             </Button>}
-            <Button type="button" variant={shared ? "outline" : "ghost"} className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length) || (scenario && !state.history)} onClick={() => needsConfirmation ? setConfirmed(confirmation) : decide("approve")}>
+            <Button type="button" variant={shared ? "outline" : "ghost"} className="font-semibold text-brand" disabled={disableApprove || Boolean(deciding) || (goal && !steps.length) || (scenario && !state.history)} onClick={() => needsConfirmation ? setConfirmed(confirmation) : decide("approve")}>
               {!needsConfirmation && <Check aria-hidden="true" className="size-4" />}
               {deciding === "approve" ? "Applying…" : needsConfirmation ? "Review profile change" : shared ? "Approve for whole profile" : external ? "Approve and send" : "Approve"}
             </Button>

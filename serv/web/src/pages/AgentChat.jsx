@@ -62,6 +62,8 @@ import { ChatBlueprintDraft } from "./BlueprintFiles";
 import { ChatRecurringBlueprint } from "./BlueprintRecurringDraft";
 import { ContextInspector } from "./ContextTools";
 import { ApprovalCard } from "@/components/ApprovalCard";
+import { ChatDataApproval } from "@/components/ChatDataApproval";
+import { isOrdinaryApprovalID } from "@/lib/chat-artifacts";
 
 const initialMessages = [];
 const transcriptDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
@@ -856,7 +858,7 @@ const OperatorChat = ({ identityKey }) => {
                   connectionCard={index === messages.length - 1 && request && canMention && ready && !pending &&
                     (!request.bot ? !botChoice : requestedBot) && threadID && message.threadID === threadID &&
                     <ConnectionCard request={request} name={requestedBot?.name} onOpen={connection.open}
-                      onContinue={!instruction && previous?.role === "user" && previous.threadID === threadID && previous.content ? continueQuestion : undefined} />} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+                      onContinue={!instruction && previous?.role === "user" && previous.threadID === threadID && previous.content ? continueQuestion : undefined} />} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread} olderPage={hasNewer}
                   onDocument={status?.documents_enabled ? setDocumentRef : undefined}
                   onSelection={canAttach && ready && !pending && status?.documents_enabled ? attachSelection : undefined}
                   onSaveDocument={!hasNewer && status?.documents_writable && ready && privateMetricThread && !pending && index === messages.length - 1
@@ -1237,6 +1239,7 @@ function messagesFromThread(thread) {
       seq: message.seq,
       runID: message.run_id,
       threadID: thread.id,
+      channel: thread.channel,
       role: message.role,
       speakerID: message.speaker_id,
       content: message.role === "assistant" && message.response ? displayAnswer(message.response) || message.content : message.content,
@@ -1755,7 +1758,7 @@ export function AgentUnavailableAlert({ status }) {
   );
 }
 
-function ChatMessage({ message, speaker, mention, connectionCard, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
+function ChatMessage({ message, speaker, mention, connectionCard, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, olderPage, rating, onRate, onMetric, onChooseTeam }) {
   const isUser = message.role === "user";
   const response = message.response;
   const hasRun = !isUser && message.runID && message.threadID;
@@ -1820,7 +1823,9 @@ function ChatMessage({ message, speaker, mention, connectionCard, onDocument, on
           <Button type="button" variant="ghost" size="sm" onClick={onSaveDocument}>Save as document</Button>
         )}
         {response?.status === "needs_approval" && response.approval && (
-          <ApprovalCard approval={response.approval} onDecided={onApprovalDecided} />
+          isOrdinaryApprovalID(response.approval.id) && !response.approval.preview?.kind && message.threadID && (!message.channel || message.channel === "web")
+            ? <ChatDataApproval approval={response.approval} thread={message.threadID} message={message.serverID} onDecided={olderPage ? undefined : onApprovalDecided} />
+            : <ApprovalCard approval={response.approval} onDecided={onApprovalDecided} />
         )}
         {response && <NoticeList notices={response.notices} onPinTask={onPinTask} />}
         {/* With no answer the errors already are the message, so they are not repeated. */}

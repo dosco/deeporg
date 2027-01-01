@@ -1,13 +1,15 @@
 import React from "react";
+import { RouterContext } from "@/app/router";
+import { ConsoleProvider } from "@/components/Layout/console-context";
 import { QueryClient, QueryClientProvider } from "@/lib/query";
 import { MemoryRouter } from "@/test/MemoryRouter";
 import { InboxRoutineReport } from "./RoutineTeamDelivery";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { visibleItems, workspaceDefinitions } from "../app/workspaces";
-import { NotificationItem, inboxSummary, relativeTime } from "./Inbox";
+import Inbox, { NotificationItem, inboxSummary, relativeTime } from "./Inbox";
 
 afterEach(cleanup);
 
@@ -66,5 +68,33 @@ it("opens only the read-only report behind a scheduled Inbox notice", async () =
     expect(await screen.findByText("Monday orders")).toBeVisible();
     expect(screen.getByText("745")).toBeVisible();
     expect(screen.queryByText(/Ask about|Schedule this report|Edit text/)).toBeNull();
+  } finally { cleanup(); client.clear(); vi.unstubAllGlobals(); }
+});
+
+it("resolves an older approval notice to the original message in its account", async () => {
+  const id = "apr_" + "1".repeat(32);
+  const client = new QueryClient();
+  const navigate = vi.fn();
+  const location = new URL("/user/inbox", window.location.origin);
+  const bootstrap = { account: { id: "22" }, directory: { accounts: [{ id: "22", inbox_notifications: true }] } };
+  vi.stubGlobal("fetch", vi.fn(async url => {
+    if (url === "/api/v1/inbox/notifications?limit=100") {
+      return Response.json({ notifications: [{
+        id: "notice", kind: "approval_pending", title: "A change is waiting for your approval", ref_kind: "approval", ref_id: id,
+        link: "/user/agent?thread=th_orders", seen: true, workspace_id: "22", created_at: new Date().toISOString(),
+      }] });
+    }
+    expect(url).toBe("/api/v1/accounts/22/agent/approvals/" + id + "?view=chat&thread=th_orders");
+    return Response.json({ origin: { thread: "th_orders", message: "m41", seq: 41 }, status: "executed" });
+  }));
+  try {
+    render(<QueryClientProvider client={client}>
+      <ConsoleProvider value={{ bootstrap }}>
+        <RouterContext.Provider value={{ location, navigate }}><Inbox /></RouterContext.Provider>
+      </ConsoleProvider>
+    </QueryClientProvider>);
+    await userEvent.click(await screen.findByRole("button", { name: "Open" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/user/agent?thread=th_orders&message_seq=41"));
+    expect(fetch).toHaveBeenCalledTimes(2);
   } finally { cleanup(); client.clear(); vi.unstubAllGlobals(); }
 });
