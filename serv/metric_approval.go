@@ -150,7 +150,7 @@ func (e *approvalExpectation) metricPreview(impact *core.OutcomeReport) (map[str
 		view["projected"], view["delta"], view["met"], view["gap"] = p.Projected, impact.Delta, impact.Check.Met, impact.Check.Gap
 	}
 	if p.Scenario != nil && p.Scenario.Request.Monitor != nil {
-		return view, strings.TrimSpace(prefix), nil
+		return view, strings.TrimSuffix(prefix, ". "), nil
 	}
 	return view, prefix + "Check " + e.metricDescription() + ".", nil
 }

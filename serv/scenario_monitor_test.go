@@ -90,7 +90,7 @@ func (f *monitorFixture) start() {
 		f.t.Fatal(err, out)
 	}
 	f.id = ap.ID
-	if h := f.history(ap.ID); h.Monitor == nil || h.Monitor.EveryHours != 2 || !strings.Contains(ap.Summary, "all limits") {
+	if h := f.history(ap.ID); h.Monitor == nil || h.Monitor.EveryHours != 2 || !strings.Contains(ap.Summary, "all limits") || strings.HasSuffix(ap.Summary, ".") {
 		f.t.Fatal(h, ap.Summary)
 	}
 	if _, err = f.s.decideApproval(f.ctx, ap.ID, "approve", ap.Hash); err != nil {

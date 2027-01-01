@@ -194,6 +194,11 @@ func TestLiveDecisionWorker(t *testing.T) {
 				if len(approvals) != 2 || resp.Status != gjagent.StatusAnswered || !strings.Contains(answer, "1650000") || !strings.Contains(answer, "290000") || !regexp.MustCompile(`\b50000\b`).MatchString(answer) || !strings.Contains(answer, "pending") || !strings.Contains(monitor.history, "recovery_approval") {
 					t.Fatal("incomplete monitoring evidence", answer)
 				}
+				// A correct shortfall and pending ID can still be followed by
+				// a false disclaimer if final only retained the second read.
+				if regexp.MustCompile(`(history (was |is )?(not (included|available|provided|returned)|unavailable|missing)|can[’']t summarize the history|entries were not included|can[’']t report the history)`).MatchString(answer) {
+					t.Fatal("disclaimed verified decision history", answer)
+				}
 				pending := ""
 				for _, a := range approvals {
 					if a["status"] == "pending" {
