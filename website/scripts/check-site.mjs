@@ -315,7 +315,9 @@ const requiredRenderedContent = [
   ['start/deploy/index.html', 'it stops and says which folder to mount'],
   ['start/deploy/index.html', 'before setup is finished too'],
   ['start/deploy/index.html', 'Back up the database and its key'],
-  ...['account', 'database', 'database-connected', 'model', 'agent-start', 'agent-answer', 'connect']
+  ['start/deploy/index.html', 'Choose initial access'],
+  ['start/deploy/index.html', 'Check my read access'],
+  ...['agent-start', 'agent-answer', 'connect']
     .map((shot) => ['start/deploy/index.html', `/assets/setup-${shot}.webp`]),
   // Moved off the homepage with its link grid.
   ['core/filters/index.html', 'geo filters'],

@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	routeWorkspaceInvites      = "/api/v1/account-invites"
-	routeWorkspaceInvite       = "/api/v1/account-invite"
-	consoleWorkspaceInvitePath = "/invite/account"
+	routeWorkspaceInvites       = "/api/v1/account-invites"
+	routeWorkspaceInvitePreview = routeWorkspaceInvites + "/preview"
+	routeWorkspaceInviteConfirm = routeWorkspaceInvites + "/confirm"
+	routeWorkspaceInvite        = "/api/v1/account-invite"
+	consoleWorkspaceInvitePath  = "/invite/account"
 )
 
 var (
@@ -32,12 +34,13 @@ var (
 )
 
 type workspaceInvite struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
-	Label     string `json:"label_id,omitempty"`
-	Team      string `json:"team_id,omitempty"`
-	ExpiresAt int64  `json:"expires_at"`
+	NeedsReview bool   `json:"needs_review,omitempty"`
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
+	Label       string `json:"label_id,omitempty"`
+	Team        string `json:"team_id,omitempty"`
+	ExpiresAt   int64  `json:"expires_at"`
 }
 
 type storedWorkspaceInvite struct {
@@ -240,7 +243,7 @@ func (s *graphjinService) checkWorkspaceInvite(ctx context.Context, db accessQue
 }
 
 func (i storedWorkspaceInvite) auditData() map[string]any {
-	return map[string]any{"email": i.Email, "role": i.Role, "label_id": i.Label, "team_id": i.Team}
+	return map[string]any{"email": i.Email, "role": i.Role, "label_id": i.Label, "team_id": i.Team, "expires_at": i.ExpiresAt}
 }
 
 func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin workspaceAdministration, invite workspaceInvite, comment string) (workspaceInvite, string, error) {
@@ -248,6 +251,10 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 }
 
 func (s *graphjinService) issueWorkspaceInviteAtVersion(ctx context.Context, admin workspaceAdministration, invite workspaceInvite, comment, version string) (workspaceInvite, string, error) {
+	return s.issueReviewedWorkspaceInvite(ctx, admin, invite, comment, version, "")
+}
+
+func (s *graphjinService) issueReviewedWorkspaceInvite(ctx context.Context, admin workspaceAdministration, invite workspaceInvite, comment, version, review string) (workspaceInvite, string, error) {
 	d := s.workspaceDirectory
 	token, err := randomURLToken(32)
 	if err != nil {
@@ -270,48 +277,18 @@ func (s *graphjinService) issueWorkspaceInviteAtVersion(ctx context.Context, adm
 					return errWorkspacePolicyConflict
 				}
 			}
-			record := storedWorkspaceInvite{workspaceInvite: invite, Account: admin.account, Issuer: admin.user, IssuerMember: admin.membership}
-			if admin.installation {
-				// Prefer persisted account authority where available, including for SSO admins.
-				err := d.statement(wsInviteAdmin).Row(ctx, tx,
-					admin.user, admin.account).Scan(&record.IssuerMember)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			record, replaced, err := s.workspaceInviteFacts(ctx, tx, admin, invite)
+			if err != nil {
+				return err
+			}
+			if review != "" {
+				expected, err := s.workspaceInviteReview(withAccessTx(ctx, d.db, tx), tx, admin, record, replaced, comment)
+				if err != nil {
 					return err
 				}
-			}
-			var err error
-			record.IssuerVersion, err = s.workspaceInviteIssuer(ctx, tx, record)
-			if err != nil {
-				return err
-			}
-			record.LabelPin, err = s.workspaceInviteChoices(ctx, tx, record)
-			if err != nil {
-				return err
-			}
-			target, _, err := s.workspaceInviteLogin(ctx, tx, accountID(invite.Email))
-			if err != nil {
-				return err
-			}
-			if target != nil {
-				record.TargetKey = s.localPrincipal(target).key
-				var member int
-				err := d.statement(wsInvitedMember).Row(ctx, tx, admin.account, record.TargetKey).Scan(&member)
-				if err == nil {
-					return errInviteMember
+				if expected.Version != version || expected.Review != review {
+					return errWorkspacePolicyConflict
 				}
-				if !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-			}
-			if err := d.statement(wsLatestMember).Row(ctx, tx,
-				admin.account).Scan(&record.MemberThrough); err != nil {
-				return err
-			}
-			var replaced string
-			err = d.statement(wsInviteByEmail).Row(ctx, tx,
-				admin.account, invite.Email, time.Now().Unix()).Scan(&replaced)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
 			}
 			if _, err := d.statement(wsPruneInvites).Exec(ctx, tx,
 				admin.account, invite.Email, time.Now().Unix()); err != nil {
@@ -440,6 +417,24 @@ func (s *graphjinService) admitWorkspaceLogin(ctx context.Context, key, email st
 	return errInviteRequired
 }
 
+// Recovery checks the committed audit event and the original active grant.
+// It does not consume a link, create an identity or issue a session.
+func (s *graphjinService) recoverWorkspaceInvite(ctx context.Context, p workspacePrincipal, account int64, inviteID string) (string, error) {
+	d := s.workspaceDirectory
+	var membership int64
+	if err := d.statement(wsInviteAcceptance).Row(ctx, d.db, account, inviteID).Scan(&membership); err != nil {
+		return "", err
+	}
+	grant, err := d.grant(ctx, strconv.FormatInt(membership, 10), strconv.FormatInt(account, 10))
+	if err != nil {
+		return "", err
+	}
+	if grant.principal.key != p.key {
+		return "", errWorkspaceInvite
+	}
+	return strconv.FormatInt(grant.principal.id, 10), nil
+}
+
 func (s *graphjinService) acceptWorkspaceInvite(ctx context.Context, token string, invite storedWorkspaceInvite, p workspacePrincipal, signup *localAccount) (string, error) {
 	d := s.workspaceDirectory
 	return storeWithBusyRetry(ctx, d.dbType, func() (string, error) {
@@ -534,4 +529,52 @@ func (s *graphjinService) acceptWorkspaceInvite(ctx context.Context, token strin
 		}
 		return userID, err
 	})
+}
+
+func (s *graphjinService) workspaceInviteFacts(ctx context.Context, db accessQueryer, admin workspaceAdministration, invite workspaceInvite) (storedWorkspaceInvite, string, error) {
+	d := s.workspaceDirectory
+	record := storedWorkspaceInvite{workspaceInvite: invite, Account: admin.account, Issuer: admin.user, IssuerMember: admin.membership}
+	if admin.installation {
+		// Prefer persisted account authority where available, including for SSO admins.
+		err := d.statement(wsInviteAdmin).Row(ctx, db,
+			admin.user, admin.account).Scan(&record.IssuerMember)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return record, "", err
+		}
+	}
+	var err error
+	record.IssuerVersion, err = s.workspaceInviteIssuer(ctx, db, record)
+	if err != nil {
+		return record, "", err
+	}
+	record.LabelPin, err = s.workspaceInviteChoices(ctx, db, record)
+	if err != nil {
+		return record, "", err
+	}
+	target, _, err := s.workspaceInviteLogin(ctx, db, accountID(invite.Email))
+	if err != nil {
+		return record, "", err
+	}
+	if target != nil {
+		record.TargetKey = s.localPrincipal(target).key
+		var member int
+		err := d.statement(wsInvitedMember).Row(ctx, db, admin.account, record.TargetKey).Scan(&member)
+		if err == nil {
+			return record, "", errInviteMember
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return record, "", err
+		}
+	}
+	if err := d.statement(wsLatestMember).Row(ctx, db,
+		admin.account).Scan(&record.MemberThrough); err != nil {
+		return record, "", err
+	}
+	var replaced string
+	err = d.statement(wsInviteByEmail).Row(ctx, db,
+		admin.account, invite.Email, time.Now().Unix()).Scan(&replaced)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return record, "", err
+	}
+	return record, replaced, nil
 }

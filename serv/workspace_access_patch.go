@@ -29,6 +29,7 @@ type workspaceMembershipEdit struct {
 }
 
 type workspaceAccessPatch struct {
+	FirstGrant   bool                      `json:"first_grant,omitempty"`
 	Memberships  []workspaceMembershipEdit `json:"memberships,omitempty"`
 	Version      string                    `json:"version"`
 	Review       string                    `json:"review,omitempty"`

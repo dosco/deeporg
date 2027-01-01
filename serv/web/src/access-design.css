@@ -1,0 +1,153 @@
+/* Shared surfaces for setup and account administration. Inputs retain the
+   console's standard borders and focus treatment. */
+@layer components {
+  .access-workspace {
+    --access-divider: color-mix(in srgb, var(--border) 74%, transparent);
+    --access-tint: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  }
+
+  .access-workspace-header {
+    display: grid;
+    gap: 1.25rem;
+    align-items: end;
+    padding-block: .5rem .25rem;
+  }
+
+  .access-workspace-title {
+    color: var(--foreground);
+    font-size: clamp(1.8rem, 3vw, 2.5rem);
+    font-weight: 550;
+    line-height: 1.08;
+    letter-spacing: -.045em;
+  }
+
+  .access-workspace-context {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    margin-block-start: .55rem;
+    font-size: .875rem;
+    color: var(--muted-foreground);
+  }
+
+  .access-account-control { min-width: 0; }
+
+  @media (min-width: 640px) {
+    .access-workspace-header { grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem); }
+    .access-account-control { grid-column: 2; }
+  }
+
+  .access-section-nav {
+    flex-wrap: wrap;
+    column-gap: 1.35rem;
+    border-block-end: 1px solid var(--access-divider);
+  }
+
+  .access-section-nav a {
+    margin-block-end: -1px;
+    border-block-end: 2px solid transparent;
+    padding-block: .55rem .7rem;
+    color: var(--muted-foreground);
+    text-decoration: none;
+  }
+
+  .access-section-nav a:hover,
+  .access-section-nav a[aria-current] { color: var(--foreground); }
+
+  .access-section-nav a[aria-current] { border-block-end-color: var(--foreground); }
+
+  .access-section-title {
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.24;
+    letter-spacing: -.025em;
+  }
+
+  .access-person { min-width: 0; }
+
+  :is(.access-person, .access-history-item) > summary {
+    display: grid;
+    gap: .75rem;
+    align-items: center;
+    padding: .65rem .35rem;
+    border-radius: .5rem;
+    min-height: 3.6rem;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .access-person > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .access-history-item > summary { grid-template-columns: minmax(0, 1fr) auto; }
+  :is(.access-person, .access-history-item) > summary::-webkit-details-marker { display: none; }
+  :is(.access-person, .access-history-item) > summary:is(:hover, :focus-visible),
+  :is(.access-person, .access-history-item)[open] > summary { background: var(--access-tint); }
+  :is(.access-person, .access-history-item)[open] > summary .access-person-chevron { rotate: 90deg; }
+  .access-person-body { padding: .85rem .35rem 1.1rem; }
+  .access-history-item[open] { padding-block-end: .85rem; }
+
+  .access-avatar {
+    display: grid;
+    place-items: center;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--primary) 13%, var(--background));
+    color: var(--foreground);
+    font-size: .72rem;
+    font-weight: 650;
+  }
+
+  .access-workspace .access-section {
+    padding: .5rem 0 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .access-workspace .access-section + .access-section {
+    border-block-start: 1px solid var(--access-divider);
+    padding-block-start: 1rem;
+  }
+
+  .access-list-row {
+    padding: .8rem .2rem;
+  }
+
+  .access-form {
+    display: grid;
+    min-width: 0;
+    max-width: 42rem;
+    gap: 1rem;
+  }
+
+  .access-form-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 1rem;
+  }
+
+  .access-workspace .access-soft-surface {
+    background: var(--access-tint);
+    border: 0;
+    border-radius: .85rem;
+    padding: clamp(1rem, 2vw, 1.4rem);
+  }
+
+  .access-workspace .access-confirmation {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    font-size: .875rem;
+    padding-block: .4rem;
+  }
+
+  .access-setup h1 { font-weight: 550; letter-spacing: -.04em; }
+  .access-setup form { max-width: 34rem; }
+  .access-setup .access-section h2 { font-size: 1.125rem; font-weight: 600; }
+
+  .access-form-title {
+    font-size: clamp(1.65rem, 4vw, 2.2rem);
+    line-height: 1.1;
+    letter-spacing: -.04em;
+    font-weight: 550;
+  }
+}

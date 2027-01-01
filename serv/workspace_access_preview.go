@@ -74,6 +74,14 @@ func (s *graphjinService) workspaceAccessConfigRevision(ctx context.Context) (st
 }
 
 func (s *graphjinService) verifyAccessReview(ctx context.Context, tx *sql.Tx, account int64, actor accessAuditActor, patch workspaceAccessPatch, before, after workspacePolicy, active []workspaceMember, members []workspaceMembershipChange) error {
+	if patch.FirstGrant {
+		if patch.Review == "" {
+			return errWorkspacePolicyConflict
+		}
+		if err := s.verifyFirstGrant(ctx, tx, account, actor, before, active, patch); err != nil {
+			return err
+		}
+	}
 	if patch.Review == "" {
 		return nil
 	}
@@ -120,6 +128,9 @@ func (s *graphjinService) previewWorkspaceAccess(ctx context.Context, account in
 			return m.ID == strconv.FormatInt(actor.membershipID, 10) && m.Role == "admin"
 		}) {
 			return out, errWorkspaceAdmin
+		}
+		if err := s.verifyFirstGrant(ctx, d.db, account, actor, current, active, patch); err != nil {
+			return out, err
 		}
 		next, changes, after, err := s.planWorkspaceAccess(ctx, d.db, current, active, actor, patch)
 		if err != nil {

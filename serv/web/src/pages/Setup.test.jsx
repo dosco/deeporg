@@ -27,14 +27,15 @@ describe("setup", () => {
   it("creates the first admin with the token from the setup link", async () => {
     const fetchMock = stubFetch(200, { email: "ada@example.com", role: "admin" });
     const onDone = vi.fn();
-    render(<Setup search="?token=link-token" onDone={onDone} />);
+    render(<Setup search="?token=link-token" accountDirectory onDone={onDone} />);
 
-    expect(screen.getByRole("heading", { name: "Create your admin account" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Create your admin login" })).toBeInTheDocument();
     // The link already carries the token, so the newcomer is not asked for it.
     expect(screen.queryByLabelText(/Setup token/)).not.toBeInTheDocument();
 
     const create = screen.getByRole("button", { name: "Create account" });
     expect(create).toBeDisabled();
+    fill("Organization name", "Northwind");
     fill("Email", "ada@example.com");
     fill(/^Password/, "too short");
     expect(create).toBeDisabled();
@@ -45,7 +46,7 @@ describe("setup", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/v1/setup/admin");
-    expect(JSON.parse(options.body)).toEqual({ token: "link-token", email: "ada@example.com", password: "a long enough password" });
+    expect(JSON.parse(options.body)).toEqual({ token: "link-token", email: "ada@example.com", password: "a long enough password", account_name: "Northwind" });
   });
 
   it("keeps the link's token when the address changes under it", () => {

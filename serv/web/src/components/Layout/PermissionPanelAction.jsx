@@ -1,8 +1,9 @@
+import { Link } from "@/app/router";
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { CopyLine } from "@/components/ui/copy-button";
 import { fetchJSON } from "@/services/graphql";
-import { issueAccountInvite } from "@/services/accountInvites";
+import { confirmAccountInvite, previewAccountInvite } from "@/services/accountInvites";
 import { PermissionEffects } from "../PermissionReview";
 import { usePrivateResult } from "./usePrivateResult";
 
@@ -39,17 +40,18 @@ const actions = { invite: "Create invitation link", open: "Open private report",
 export function PermissionPanelAction({ account, review, disabled, onSending, onSettled }) {
   const { panel_action: action, draft } = review;
   const [state, setState] = React.useState({});
-  const { result, begin, close } = usePrivateResult(JSON.stringify([account, action, draft?.id, draft?.authority, draft?.expires_at]));
+  const { result, begin, close } = usePrivateResult(JSON.stringify([account, action, draft?.id, draft?.review, draft?.authority, draft?.expires_at]));
 
   async function confirm() {
+    const invitation = state.invitation || draft;
     onSending();
-    setState({ busy: true });
+    setState({ busy: true, invitation: state.invitation });
     const post = (path, body) => fetchJSON("/api/v1/accounts/" + account + path, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     try {
       if (action === "invite") {
-        const { link } = await issueAccountInvite(account, draft);
+        const { link } = await confirmAccountInvite(account, invitation);
         setState({ link, message: "Invitation created. Send this private link to " + draft.email + "." });
       } else if (action === "open") {
         const reveal = begin(draft);
@@ -63,17 +65,48 @@ export function PermissionPanelAction({ account, review, disabled, onSending, on
         setState({ message: "Follow-up recorded. Access is unchanged." });
       }
     } catch (error) {
-      setState({ error: error.message + " Check the current state before trying again." });
+      setState({ error: error.message + " Check the current state before trying again.", stale: action === "invite" && error.status === 409 });
+    } finally {
+      onSettled();
+    }
+  }
+
+  async function refreshInvite() {
+    onSending();
+    setState({ busy: true });
+    try {
+      const { email, role, label_id, team_id, comment } = draft;
+      const invitation = await previewAccountInvite(account, { email, role, label_id, team_id, comment });
+      setState({ invitation });
+    } catch (error) {
+      setState({ error: error.message });
     } finally {
       onSettled();
     }
   }
 
   if (action === "inbox") return <AccessInbox account={account} onSettled={onSettled} />;
+  if ((action === "team_form" || action === "profile_form") && draft?.name) {
+    const section = action === "team_form" ? "teams" : "profiles";
+    return <section aria-label="Open access editor" className="grid gap-3 rounded-md border p-3">
+      <h3 className="font-semibold">{review.title}</h3>
+      <PermissionEffects effects={review.effects} />
+      <Link className="underline" to={"/access/" + section + "?" + new URLSearchParams({ manage: account, name: draft.name })}>
+        Open {section === "teams" ? "Teams" : "Access profiles"}
+      </Link>
+    </section>;
+  }
   if (!Object.hasOwn(actions, action) || !draft) return <p role="alert">This action is unavailable.</p>;
   return <section aria-label="Access review" className="grid min-w-0 gap-3 rounded-xl border bg-raised p-4">
     <h3 className="break-words font-semibold">{review.title}</h3>
-    <PermissionEffects effects={review.effects} />
+    {state.invitation ? <div className="grid gap-2 text-sm">
+      <p>Updated invitation for {state.invitation.email}</p>
+      <p>{state.invitation.profile?.name || "No data access"} · {state.invitation.team_id || "No team"}</p>
+      {state.invitation.profile && <ul>{Object.entries(state.invitation.profile.sources || {}).map(([source, write]) =>
+        <li key={source}>{source} · {write ? "Write eligible" : "Read eligible"}</li>)}</ul>}
+      <p>{state.invitation.replaces ? "Issuing this link replaces the pending invitation." : "This creates a new private link."}</p>
+    </div> : <PermissionEffects effects={review.effects} />}
+    {state.stale && <Button variant="outline" className="justify-self-start" disabled={disabled} onClick={refreshInvite}>Review invitation again</Button>}
     {state.message ? <p role="status">{state.message}</p> : state.error ? <p role="alert">{state.error}</p> :
       <Button className="justify-self-start" disabled={disabled || state.busy} onClick={confirm}>
         {state.busy ? "Working…" : actions[action]}

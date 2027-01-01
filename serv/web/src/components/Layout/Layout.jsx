@@ -1,7 +1,8 @@
 import React from "react";
 import { useQuery, useQueryClient } from "@/lib/query";
-import { useLocation, useNavigate } from "@/app/router";
+import { Link, useLocation, useNavigate } from "@/app/router";
 
+import { CopyButton } from "@/components/ui/copy-button";
 import Header from "./Header";
 import { openAccount, preferredAccount } from "@/services/accounts";
 import { ConsoleProvider } from "./console-context";
@@ -42,6 +43,18 @@ const Layout = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // Access invalidation can remount the editor before its PATCH returns.
+  // Keep only the result of the latest save outside that editor.
+  const [accessSave, setAccessSave] = React.useState(null);
+  const beginAccessSave = React.useCallback((scope, owner) => {
+    const operation = { scope, owner };
+    setAccessSave(operation);
+    return (revision) => {
+      setAccessSave(current => current === operation && revision ? { ...operation, revision } :
+        current === operation ? null : current);
+    };
+  }, []);
+
   const [skippedDatabase, setSkippedDatabase] = React.useState(() => stepSkipped(SKIP_DATABASE_KEY));
   const [skippedModel, setSkippedModel] = React.useState(() => stepSkipped(SKIP_MODEL_KEY));
   const bootstrapQuery = useQuery({
@@ -50,7 +63,8 @@ const Layout = ({ children }) => {
     staleTime: 30000,
     retry: 1,
   });
-  useConsoleEvents(bootstrapQuery.data);
+  const accountInvitation = location.pathname === "/invite/account";
+  useConsoleEvents(accountInvitation ? undefined : bootstrapQuery.data);
   const route = routeDefinition(location.pathname);
   // Keep the installation access draft in this tab while the console clears
   // and reauthorizes its data. The editor checks the verified owner on reuse.
@@ -60,6 +74,8 @@ const Layout = ({ children }) => {
     if (current) {
       setInstallationAccessDraft(draft => current.identity?.authenticated && current.manage &&
         draft?.owner === current.identity.user_ref ? draft : null);
+      setAccessSave(result => current.identity?.authenticated &&
+        result?.owner === current.identity.user_ref ? result : null);
     }
   }, [bootstrapQuery.data]);
   const consoleValue = React.useMemo(() => ({
@@ -68,18 +84,20 @@ const Layout = ({ children }) => {
     error: bootstrapQuery.error,
     installationAccessDraft,
     setInstallationAccessDraft,
-  }), [bootstrapQuery.data, bootstrapQuery.error, bootstrapQuery.isLoading, installationAccessDraft]);
+    accessSave,
+    beginAccessSave,
+  }), [bootstrapQuery.data, bootstrapQuery.error, bootstrapQuery.isLoading, installationAccessDraft, accessSave, beginAccessSave]);
 
   // An agent sends the browser to /connect to be allowed. That address has to
   // survive setup and sign-in, or the agent is left waiting for an answer.
   const connecting = location.pathname === "/connect";
 
-  if (location.pathname === "/invite/account") {
+  if (accountInvitation) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
-        <AccountInvite key={location.hash} hash={location.hash} onDone={(account) => {
+        <AccountInvite hash={location.hash} onDone={(account) => {
           queryClient.clear();
-          openAccount(account);
+          openAccount(account, "/welcome");
         }} />
       </div>
     );
@@ -111,12 +129,17 @@ const Layout = ({ children }) => {
       <div className="relative min-h-dvh bg-background text-foreground">
         <Setup
           search={location.search}
+          accountDirectory={bootstrapQuery.data?.account_directory}
           onDone={() => {
             // The account exists and this browser holds its session. Drop the
             // one-time token from the address and start again as that admin.
             queryClient.clear();
             if (!connecting) {
-              navigate("/user/agent", { replace: true });
+              navigate(bootstrapQuery.data?.account_directory ? "/setup/continue" : "/user/agent", { replace: true });
+            } else {
+              const target = new URL(window.location.href);
+              target.searchParams.delete("token");
+              navigate(target, { replace: true });
             }
             void bootstrapQuery.refetch();
           }}
@@ -144,13 +167,14 @@ const Layout = ({ children }) => {
   // take it, so anyone else, signed in or not, gets the ordinary console.
   const signedInAdmin = Boolean(bootstrapQuery.data?.identity?.authenticated) &&
     (Boolean(bootstrapQuery.data?.manage) || bootstrapQuery.data?.identity?.role === "admin");
-  if (setupState(bootstrapQuery.data).needsDatabase && signedInAdmin && !skippedDatabase) {
+  if (!bootstrapQuery.data?.account_directory && setupState(bootstrapQuery.data).needsDatabase && signedInAdmin && !skippedDatabase) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
         <SetupDatabase
           step="Step 2 of 3"
           revision={bootstrapQuery.data?.setup?.config_revision}
           sampleData={setupState(bootstrapQuery.data).sampleData}
+          firstConnection
           onDone={() => {
             queryClient.clear();
             navigate("/user/agent", { replace: true });
@@ -166,7 +190,7 @@ const Layout = ({ children }) => {
   }
 
   // Last, a model for the built-in agent.
-  if (setupState(bootstrapQuery.data).needsModel && signedInAdmin && !skippedModel) {
+  if (!bootstrapQuery.data?.account_directory && setupState(bootstrapQuery.data).needsModel && signedInAdmin && !skippedModel) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
         <SetupModel
@@ -205,10 +229,14 @@ const Layout = ({ children }) => {
             )}
           >
             {bootstrapQuery.data?.accountUnavailable && location.pathname !== "/user/inbox"
-              && !(location.pathname === "/admin/setup" && bootstrapQuery.data?.manage)
-              ? <p role="alert" className="p-3 text-sm">{bootstrapQuery.data.directory?.accounts?.length
+              && !location.pathname.startsWith("/access/")
+              && !(["/admin/setup", "/setup/continue"].includes(location.pathname) && bootstrapQuery.data?.manage)
+              ? <div className="grid gap-3 p-3 text-sm"><p role="status">{bootstrapQuery.data.directory?.accounts?.length
                   ? "This account is no longer available. Choose an account to continue."
-                  : "You’re signed in. Ask an account admin to add you using the user ID in Accounts."}</p>
+                  : "You’re signed in. Ask an account admin to send you an account invitation."}</p>
+                  {bootstrapQuery.data.directory?.user_id && <CopyButton label="Copy my user ID" text={bootstrapQuery.data.directory.user_id} />}
+                  {bootstrapQuery.data.manage && <Link to="/admin/setup" className="underline">Installation setup</Link>}
+                </div>
               : (bootstrapQuery.isLoading && !bootstrapQuery.data) || (bootstrapQuery.error && preferredAccount())
                 ? <p role="status" className="p-3 text-sm">{bootstrapQuery.error ? "Couldn’t check account access." : "Checking account access…"}</p>
                 : children}

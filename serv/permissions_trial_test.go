@@ -186,7 +186,7 @@ func trialFinishedWorking(task, path, method string, answered bool) bool {
 	case "Diagnose", "Review", "Check a bot":
 		return path == routeAgent && answered
 	case "Invite":
-		return path == routeWorkspaceInvites
+		return path == routeWorkspaceInviteConfirm || path == routeWorkspaceInvites
 	case "Open":
 		return path == routePermissions+"/use"
 	case "Follow up":
@@ -240,7 +240,7 @@ func (a *trialAccount) api(w http.ResponseWriter, r *http.Request, task string) 
 		h = a.h.Agent(nil)
 	case path == routePermissionRequests:
 		h = a.h.permissionRequestHTTP(nil)
-	case path == routeWorkspaceInvites:
+	case path == routeWorkspaceInviteConfirm || path == routeWorkspaceInvites:
 		h = a.h.workspaceInvitesHTTP(nil)
 	case path == routeAgentApprovals || isApproval:
 		h = a.h.AgentApprovals(nil, nil)
@@ -272,7 +272,7 @@ func (a *trialAccount) api(w http.ResponseWriter, r *http.Request, task string) 
 			if json.Unmarshal(res.Body.Bytes(), &v) == nil && !slices.Contains(a.requests, v.ID) {
 				a.requests = append(a.requests, v.ID)
 			}
-		case routeWorkspaceInvites:
+		case routeWorkspaceInviteConfirm, routeWorkspaceInvites:
 			var v workspaceInvite
 			if json.Unmarshal(res.Body.Bytes(), &v) == nil {
 				a.issued = append(a.issued, v)

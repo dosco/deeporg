@@ -14,10 +14,11 @@ import (
 )
 
 type accessChange struct {
-	Resource string         `json:"resource"`
-	Key      string         `json:"key"`
-	Before   map[string]any `json:"before,omitempty"`
-	After    map[string]any `json:"after,omitempty"`
+	InviteStatus string         `json:"invite_status,omitempty"`
+	Resource     string         `json:"resource"`
+	Key          string         `json:"key"`
+	Before       map[string]any `json:"before,omitempty"`
+	After        map[string]any `json:"after,omitempty"`
 }
 
 type accessAuditActor struct {
@@ -228,12 +229,18 @@ type workspaceAccessEvent struct {
 	CreatedAt    string `json:"created_at"`
 }
 
-func (d *workspaceDirectory) accessHistory(ctx context.Context, account, before int64, limit int) ([]workspaceAccessEvent, error) {
+func (d *workspaceDirectory) accessHistory(ctx context.Context, account, before int64, limit int, invitesOnly ...bool) ([]workspaceAccessEvent, error) {
 	doc := wsHistoryFirst
 	args := []any{account}
 	if before != 0 {
 		doc = wsHistoryBefore
 		args = append(args, before)
+	}
+	if len(invitesOnly) > 0 && invitesOnly[0] {
+		doc = wsInviteHistoryFirst
+		if before != 0 {
+			doc = wsInviteHistoryBefore
+		}
 	}
 	return accessRows(ctx, d.db, d.statement(doc), func(row *sql.Rows) (workspaceAccessEvent, error) {
 		var event workspaceAccessEvent

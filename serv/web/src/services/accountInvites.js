@@ -13,6 +13,20 @@ export function issueAccountInvite(account, invite) {
   });
 }
 
+export function previewAccountInvite(account, invite) {
+  return fetchJSON(accountInvitesURL(account) + "/preview", {
+    method: "POST", headers: json, body: JSON.stringify(invite),
+  });
+}
+
+export function confirmAccountInvite(account, invite) {
+  const { email, role, label_id, team_id, comment, version, review } = invite;
+  return fetchJSON(accountInvitesURL(account) + "/confirm", {
+    method: "POST", headers: json,
+    body: JSON.stringify({ email, role, label_id, team_id, comment, version, review }),
+  });
+}
+
 export function revokeAccountInvite(account, id, comment) {
   return fetchJSON(accountInvitesURL(account) + "?id=" + encodeURIComponent(id), {
     method: "DELETE", headers: json, body: JSON.stringify({ comment }),
@@ -22,5 +36,11 @@ export function revokeAccountInvite(account, id, comment) {
 export function visitAccountInvite(token, action, password) {
   return fetchJSON("/api/v1/account-invite", {
     method: "POST", headers: json, body: JSON.stringify({ action, token, password }),
+  });
+}
+
+export function recoverAccountInvite({ account_id, invite_id }, signal) {
+  return fetchJSON("/api/v1/account-invite", {
+    method: "POST", headers: json, body: JSON.stringify({ action: "recover", account_id, invite_id }), signal,
   });
 }

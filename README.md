@@ -66,8 +66,8 @@ export DEEPORG_SECRET_KEY="$(openssl rand -hex 32)"
 deeporg
 ```
 
-This starts DeepORG and opens a setup page in your browser. You create an admin
-account, connect a database or choose the sample data, and pick a model. Then
+This starts DeepORG and opens a setup page in your browser. You create an admin login, name your first
+account, connect a source and verify a read. Choose a model if you want to use the agent. Then
 you ask a question. DeepORG 4 requires a fresh SQLite, PostgreSQL, MySQL or MariaDB store and the same
 `DEEPORG_SECRET_KEY` on every restart. The default is `~/.deeporg/store.db`.
 For an existing v3 installation, choose a new `DEEPORG_STORE` before starting.

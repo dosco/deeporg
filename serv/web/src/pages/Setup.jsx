@@ -11,17 +11,18 @@ export const MIN_PASSWORD_LENGTH = 10;
 // The setup link carries a one-time token, which is what stops the first
 // stranger to reach a new server from claiming it. onDone runs once the
 // account exists and the browser holds its session.
-const Setup = ({ onDone, search = window.location.search }) => {
+const Setup = ({ onDone, accountDirectory, search = window.location.search }) => {
   // Read the link's token once. The address may change under this screen, and
   // a newcomer who arrived with a token must never be asked to type it.
   const [linkToken] = React.useState(() => new URLSearchParams(search).get("token") || "");
   const [token, setToken] = React.useState(linkToken);
+  const [accountName, setAccountName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState("");
 
-  const ready = token.trim() !== "" && email.trim() !== "" && password.length >= MIN_PASSWORD_LENGTH;
+  const ready = token.trim() !== "" && email.trim() !== "" && password.length >= MIN_PASSWORD_LENGTH && (!accountDirectory || accountName.trim() !== "");
 
   async function submit(event) {
     event.preventDefault();
@@ -31,7 +32,7 @@ const Setup = ({ onDone, search = window.location.search }) => {
     setPending(true);
     setError("");
     try {
-      await createFirstAdmin({ token: token.trim(), email: email.trim(), password });
+      await createFirstAdmin({ token: token.trim(), email: email.trim(), password, ...(accountDirectory && { account_name: accountName.trim() }) });
       onDone?.();
     } catch (err) {
       setError(errorText(err, "The account could not be created."));
@@ -40,13 +41,18 @@ const Setup = ({ onDone, search = window.location.search }) => {
   }
 
   return (
-    <main id="main-content" className="ui-standalone">
-      <p className="hud-label">Setup · Step 1 of 3</p>
-      <h1 className="mt-2 text-2xl font-bold tracking-tight">Create your admin account</h1>
+    <main id="main-content" className="access-workspace access-setup ui-standalone">
+      <p className="hud-label">Installation setup</p>
+      <h1 className="access-form-title mt-2">Create your admin login</h1>
       <p className="mt-3 text-sm text-muted-foreground">
-        This is the first account on this server. You use it to sign in and to change settings later.
+        Use this login to sign in and manage installation settings.
       </p>
-      <form className="mt-8 grid gap-5" onSubmit={submit}>
+      <form className="access-form mt-8" onSubmit={submit}>
+        {accountDirectory && <label className="grid gap-1.5 text-sm">
+          <span className="font-medium">Organization name</span>
+          <Input aria-label="Organization name" value={accountName} onChange={event => setAccountName(event.target.value)} maxLength={120} required />
+          <span className="text-xs text-muted-foreground">This names your first account.</span>
+        </label>}
         {!linkToken && (
           <label className="grid gap-1.5 text-sm">
             <span className="font-medium">Setup token</span>

@@ -67,9 +67,10 @@ const Header = () => {
   const wide = useMediaQuery("(min-width: 768px)");
   // Use the existing Chats sheet when there is no room below the destinations.
   const tall = useMediaQuery("(min-height: 54rem)");
-  const workspaceID = workspaceIDFromPath(location.pathname);
-  const workspace = workspaceDefinitions[workspaceID];
+  const requestedWorkspace = workspaceIDFromPath(location.pathname);
   const workspaces = availableWorkspaces(bootstrap);
+  const workspaceID = requestedWorkspace === "access" && !workspaces.some(item => item.id === "access") ? "user" : requestedWorkspace;
+  const workspace = workspaceDefinitions[workspaceID];
   // A workspace reached by URL still gets its tab, so the nav always shows where you are.
   const workspaceTabs = workspace && !workspaces.some((item) => item.id === workspace.id) ? [...workspaces, workspace] : workspaces;
   const scopeLabel = bootstrap?.scope?.environment || bootstrap?.scope?.source || "local";
@@ -77,6 +78,8 @@ const Header = () => {
   const promptedSignIn = React.useRef(false);
   const guideSignIn = bootstrap?.mrr_guide && ["/", "/user/demo"].includes(location.pathname);
   const navItems = visibleItems(workspace, bootstrap);
+  const managing = requestedWorkspace === "access" && new URLSearchParams(location.search).get("manage");
+  const destination = path => managing && path.startsWith("/access/") ? path + "?" + new URLSearchParams({ manage: managing }) : path;
   const notificationsOn = bootstrap?.directory
     ? bootstrap.directory.accounts?.some((account) => account.inbox_notifications)
     : navItems.some((item) => item.count === "notifications");
@@ -261,7 +264,7 @@ const Header = () => {
                 )}
                 <RailTip collapsed={collapsed && wide} label={showCount ? `${item.label} · ${unseenCount} unseen` : item.label}>
                   <Link
-                    to={item.path}
+                    to={destination(item.path)}
                     data-tone={item.tone}
                     aria-current={active ? "page" : undefined}
                     className={cn(
@@ -309,7 +312,7 @@ const Header = () => {
                     const Icon = item.icon;
                     const current = location.pathname.startsWith(item.path);
                     return (
-                      <Link key={item.path} to={item.path} data-tone={item.tone}
+                      <Link key={item.path} to={destination(item.path)} data-tone={item.tone}
                         aria-current={current ? "page" : undefined} onClick={() => setMoreOpen(false)}
                         className="flex min-h-(--target) items-center gap-3 rounded-xl px-3 hover:bg-accent aria-[current=page]:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)]">
                         <Icon aria-hidden="true" className="size-4 text-[var(--tone)]" />
@@ -399,7 +402,7 @@ const Header = () => {
       {commandOpen && <CommandDialog onDismiss={() => setCommandOpen(false)} items={[
         ...commandItems(bootstrap).map(item => ({
           group: item.workspace.label, label: item.label, icon: item.icon, tone: item.tone,
-          current: location.pathname.startsWith(item.path), run: () => navigate(item.path),
+          current: location.pathname.startsWith(item.path), run: () => navigate(destination(item.path)),
         })),
         {
           group: "Actions", label: session.required ? "Session" : "Identity", hint: "Settings",

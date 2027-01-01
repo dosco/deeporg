@@ -33,11 +33,10 @@ Finish setup in your browser:
 
 DeepORG keeps its own files in `~/.deeporg/`. Nothing is written to the folder you ran it in. If port 8080 is already in use, it uses the next free port and tells you which.
 
-### 2. Create your admin account
+### 2. Create your admin login
 
-Enter an email and a password of at least 10 characters. This is the account you sign in with, and the one that can change settings later.
+Enter your email, a password of at least 10 characters and your organization name. The login lets you change installation settings. The organization name appears on your first account.
 
-{{< shot src="setup-account.webp" alt="Setup step 1 of 3, Create your admin account, with an email field, a password field and a Create account button." />}}
 
 ### 3. Connect your data
 
@@ -45,23 +44,24 @@ Paste your database's connection URL, such as `postgres://user:password@host:543
 
 If you have no database to hand, choose **Use sample data**. It connects a small made-up company with accounts, subscriptions, invoices and support tickets. The pictures on this page use it.
 
-{{< shot src="setup-database.webp" alt="Setup step 2 of 3, Connect your data, with a connection URL field, a Connect button and a Use sample data button." />}}
 
 DeepORG tests the connection before it saves it, then tells you how many tables it found. If the connection fails, the page says why and what to change.
 
-{{< shot src="setup-database-connected.webp" alt="Setup step 2 of 3 after connecting: Your data is connected. We found 7 tables." />}}
 
-### 4. Choose a model
+### 4. Choose initial access
+
+Choose **Give me read access** and review the account, source and data role. If you confirm, DeepORG creates a read-only profile and assigns it to your membership. You can customize access in **People & access**.
+
+### 5. Choose a model
 
 The built-in agent uses a model from a provider you have an account with: OpenAI, Anthropic or Google Gemini. Pick the provider and paste an API key. DeepORG checks the key with one small request and keeps it encrypted.
 
 You can choose **Do this later**. Until you choose a model, the built-in agent is off and the rest of the console works.
 
-{{< shot src="setup-model.webp" height="960" alt="Setup step 3 of 3, Choose a model, with a provider menu, an API key field and a Check and save button." />}}
 
-### 5. Ask your first question
+### 6. Verify access
 
-Setup ends on the agent page. It suggests a few questions made from your own tables. Pick one, or type your own.
+Choose **Check my read access** to run a read under your membership. If you chose a model, open Agent and pick a suggested question or type your own.
 
 {{< shot src="setup-agent-start.webp" alt="The agent page after setup, titled Ask about your data, with three suggested questions and a box to type a question." />}}
 
@@ -69,7 +69,7 @@ The agent writes a query, your database runs it, and the answer comes back. **Da
 
 {{< shot src="setup-agent-answer.webp" alt="The agent page after asking How many accounts are there. The answer reads: There are 8 accounts in the connected data." />}}
 
-### 6. Connect Claude Code
+### 7. Connect Claude Code
 
 This step is optional. Open **Connect** in the left menu and copy the command it shows.
 
@@ -162,7 +162,7 @@ When you connect your production database, give DeepORG a database user that can
 
 ### 4. Invite your team
 
-Open **Accounts → Account access and teams → Invite to account**. Enter a teammate’s email and choose their account role, access label, and team. Send the link DeepORG creates. It works once, expires after one week, and can be revoked from the pending invitation list. Teammates use their existing login or choose a password on a password-based installation.
+Open **People & access → Invitations**. Enter a teammate’s email and choose their account role, access profile and team. Review the invitation, then create and share the link. It works once, expires after one week, and can be revoked from the pending invitation list. Teammates use their existing login or choose a password on a password-based installation.
 
 To set table restrictions, open **Admin → Setup** and choose **Change** next to a database. Each table can be for everyone allowed by its access rules, for admins only, or for nobody. The change takes effect as soon as you save it.
 
@@ -215,7 +215,7 @@ Choose **Ask about this report** to open a private chat with the approved calcul
 
 ### 5. Look after the accounts
 
-The same page lists everyone who has an account. Next to each person you can do three things.
+Open **Installation setup → Logins and installation admins** to manage sign-in, password links and installation roles. Use **People & access → People** for account membership.
 
 - **Change what they can do.** Choose "can use DeepORG", one of the roles you made, or "is an admin". It takes effect at once.
 - **Give them a new password link.** DeepORG makes a link for you to send, as it does for an invite. It works once, for 24 hours. When they choose the new password, the old one stops working and they are signed out everywhere else, including in any Claude Code they connected.

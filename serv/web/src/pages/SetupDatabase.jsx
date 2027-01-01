@@ -20,7 +20,7 @@ const KINDS = [
 // "Step 2 of 3", is shown while this is part of first-run setup. After
 // setup an admin connects another database with the same screen: askName
 // adds a name for it, and embedded lays it out as part of a console page.
-const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName = false, embedded = false, revision }) => {
+const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName = false, embedded = false, revision, firstConnection = false }) => {
   const [baseRevision] = React.useState(revision);
   const [name, setName] = React.useState("");
   const [byParts, setByParts] = React.useState(false);
@@ -51,27 +51,33 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
     if (askName) {
       connection.name = name.trim().toLowerCase();
     }
+    await connect(connection, "We could not connect to that database.");
+  }
+
+  async function connect(connection, fallback) {
     let reply;
+    let connectionError;
     try {
       reply = await connectDatabase({ ...connection, version: baseRevision });
     } catch (err) {
-      setError({ message: err?.message || "We could not connect to that database." });
-      setPhase("form");
-      return;
+      connectionError = err?.message || fallback;
+      // The first source still needs to appear in setup status. A later
+      // connection cannot be inferred from that same flag.
+      if (!firstConnection || !(err?.kind === "unavailable" || err?.kind === "invalid" || err?.status >= 500)) {
+        setError({ message: connectionError });
+        setPhase("form");
+        return;
+      }
     }
-    await started(reply);
-  }
-
-  // started waits for the server to come back connected, then says what it
-  // found before moving on, so the person knows the connection really works.
-  async function started(reply) {
     setPhase("starting");
     try {
-      const state = await waitForDatabase({ boot: reply?.boot, restarting: reply?.restarting !== false });
+      const state = await waitForDatabase(reply
+        ? { boot: reply.boot, restarting: reply.restarting !== false }
+        : { timeoutMs: 12000 });
       setTables(typeof state?.tables === "number" ? state.tables : null);
       setPhase("connected");
     } catch (err) {
-      setError({ message: err?.message || "The server has not come back yet." });
+      setError({ message: connectionError || err?.message || "The server has not come back yet." });
       setPhase("form");
     }
   }
@@ -82,15 +88,7 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
     }
     setError(null);
     setPhase("sample");
-    let reply;
-    try {
-      reply = await connectDatabase({ sample: true, version: baseRevision });
-    } catch (err) {
-      setError({ message: err?.message || "The sample data could not be prepared." });
-      setPhase("form");
-      return;
-    }
-    await started(reply);
+    await connect({ sample: true }, "The sample data could not be prepared.");
   }
 
   const label = step ? `Setup · ${step}` : "Setup";
@@ -126,7 +124,7 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
       <p className="mt-3 text-sm text-muted-foreground">
         The agent answers questions from your database. Give it a connection and we will check that it works.
       </p>
-      <form className="mt-8 grid gap-5" onSubmit={submit}>
+      <form className="access-form mt-8" onSubmit={submit}>
         {askName && (
           <label className="grid gap-1.5 text-sm">
             <span className="font-medium">Name</span>

@@ -136,6 +136,9 @@ func TestWorkspaceInviteAcceptanceAndRollback(t *testing.T) {
 	if _, err := d.user(ctx, s.localPrincipal(login).key); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("failed acceptance created a user: %v", err)
 	}
+	if _, err := s.recoverWorkspaceInvite(ctx, s.localPrincipal(login), admin.account, invite.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("rolled back acceptance left a receipt: %v", err)
+	}
 	if _, err := d.db.ExecContext(ctx, "DROP TRIGGER fail_audit"); err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +184,9 @@ func TestWorkspaceInviteAcceptanceAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := memberships[0].owner()
+	if user, err := s.recoverWorkspaceInvite(ctx, p, admin.account, invite.ID); err != nil || user != strconv.FormatInt(p.id, 10) {
+		t.Fatalf("committed acceptance recovery: %q, %v", user, err)
+	}
 	rights, ok := current.Teams[0].Members[member]
 	if current.Assignments[member] != "reader" || !ok || rights.Review || rights.Publish {
 		t.Fatalf("invite did not assign the label and ordinary team membership: %v, %v", current.Assignments, current.Teams)
@@ -189,6 +195,63 @@ func TestWorkspaceInviteAcceptanceAndRollback(t *testing.T) {
 	if err != nil || len(history) != 2 || history[0].Action != "account_invite_accepted" ||
 		history[0].MembershipID != member || history[1].Comment != "Add Finance teammate" {
 		t.Fatalf("invitation audit: %v, %v", history, err)
+	}
+}
+
+func TestWorkspaceInviteAcceptanceRacesWithdrawal(t *testing.T) {
+	for _, action := range []string{"replace", "revoke"} {
+		t.Run(action, func(t *testing.T) {
+			s, admin := workspaceInviteFixture(t)
+			ctx := t.Context()
+			d := s.workspaceDirectory
+			choices := workspaceInvite{Email: "race@example.test", Role: "member"}
+			issued, token, err := s.issueWorkspaceInvite(ctx, admin, choices, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := d.loadWorkspaceInvite(ctx, d.db, token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			login, err := newLocalAccount(choices.Email, inviteTestPassword, accountRoleUser)
+			if err != nil {
+				t.Fatal(err)
+			}
+			withdrawn := make(chan error, 1)
+			start := make(chan struct{})
+			go func() {
+				<-start
+				if action == "replace" {
+					_, _, err := s.issueWorkspaceInvite(ctx, admin, choices, "Replace link")
+					withdrawn <- err
+					return
+				}
+				withdrawn <- d.revokeWorkspaceInvite(ctx, admin, issued.ID, "Revoke link")
+			}()
+			close(start)
+			user, accepted := s.acceptWorkspaceInvite(ctx, token, record, workspacePrincipal{}, login)
+			withdrawal := <-withdrawn
+			recovered, recoveryErr := s.recoverWorkspaceInvite(ctx, s.localPrincipal(login), admin.account, issued.ID)
+			switch {
+			case accepted == nil:
+				expected := errWorkspaceInvite
+				if action == "replace" {
+					expected = errInviteMember
+				}
+				if !errors.Is(withdrawal, expected) || recoveryErr != nil || recovered != user {
+					t.Fatalf("accepted invitation: withdrawal %v, recovery %q (%v)", withdrawal, recovered, recoveryErr)
+				}
+			case withdrawal == nil:
+				if !errors.Is(accepted, errWorkspaceInvite) || !errors.Is(recoveryErr, sql.ErrNoRows) {
+					t.Fatalf("withdrawn invitation: acceptance %v, recovery %v", accepted, recoveryErr)
+				}
+				if person, err := s.accounts.current(ctx, login.ID); person != nil || err != nil {
+					t.Fatalf("withdrawn invitation created a login: %v, %v", person != nil, err)
+				}
+			default:
+				t.Fatalf("neither operation committed: acceptance %v, withdrawal %v", accepted, withdrawal)
+			}
+		})
 	}
 }
 

@@ -238,6 +238,23 @@ func (s1 *HttpService) workspaceEffectiveAccessHTTP(ah auth.HandlerFunc) http.Ha
 				return
 			}
 			view, err = s.myWorkspaceAccess(ctx, member)
+		case routeCheckRead:
+			if r.Method != http.MethodPost || !consoleSameOrigin(r) {
+				workspaceError(w, http.StatusMethodNotAllowed, "use POST to verify a read")
+				return
+			}
+			var in struct {
+				Source string
+				Table  string
+			}
+			if !decodeSetupJSONLimit(w, r, &in, 4096) {
+				return
+			}
+			if in.Source == "" || len(in.Source) > 128 || len(in.Table) > 256 {
+				workspaceError(w, http.StatusBadRequest, "select a database source and optional table")
+				return
+			}
+			view, err = s.checkWorkspaceRead(ctx, in.Source, in.Table)
 		case routeExplainAccess:
 			if r.Method != http.MethodPost {
 				w.Header().Set("Allow", http.MethodPost)

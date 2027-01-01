@@ -1,8 +1,10 @@
--- Compute the FTS metadata once. A correlated scan of sqlite_master for
--- every column makes discovery of wide schemas exceed the startup timeout.
+-- Keep FTS lookups independent of the current table so SQLite can build
+-- their result sets once during wide-schema discovery.
 WITH fts_tables AS (
   SELECT name, sql FROM sqlite_master
   WHERE type = 'table' AND sql LIKE '%using fts%'
+), fts_shadow_suffixes(suffix) AS (
+  VALUES ('_data'), ('_idx'), ('_content'), ('_docsize'), ('_config')
 )
 SELECT
   'main' as "schema",
@@ -43,14 +45,8 @@ WHERE (m.type = 'table' OR m.type = 'view')
 AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
 AND m.name NOT LIKE '\_gj\_%' ESCAPE '\'
 AND (m.sql IS NULL OR LOWER(m.sql) NOT LIKE '%using fts%')
-AND NOT EXISTS (
-  SELECT 1 FROM fts_tables fm
-  WHERE m.name IN (
-      fm.name || '_data',
-      fm.name || '_idx',
-      fm.name || '_content',
-      fm.name || '_docsize',
-      fm.name || '_config'
-    )
+AND m.name NOT IN (
+  SELECT fm.name || shadow.suffix
+  FROM fts_tables fm CROSS JOIN fts_shadow_suffixes shadow
 )
 ORDER BY m.name, p.cid;

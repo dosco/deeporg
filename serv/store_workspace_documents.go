@@ -244,6 +244,29 @@ var wsAuditExists = mustStoreRows(gql.Rows(colWSAccessEvents).
 	).
 	Select(rowExpression("value0", 1)))
 
+var wsInviteLastAuditChange = mustStoreRows(gql.Rows(colWSAccessEventChanges).As("c").
+	Join("inner", colWSAccessEvents, "e",
+		gql.At("e", gql.Match(colWSAccessEvents.ID, "eq", gql.Ref("c", colWSAccessEventChanges.EventID)))).
+	Where(
+		gql.At("e", gql.Match(colWSAccessEvents.AccountID, "eq", gql.Param("v1"))),
+		gql.At("c", gql.Match(colWSAccessEventChanges.Resource, "eq", "account_invite"),
+			gql.Match(colWSAccessEventChanges.ResourceKey, "eq", gql.Param("v2"))),
+	).
+	OrderBy(colWSAccessEventChanges.EventID.Desc()).Limit(1).
+	Select(rowExpression("value0", gql.Ref("e", colWSAccessEvents.Action)), colWSAccessEventChanges.AfterValue))
+
+// Read the immutable membership recorded when this invitation was consumed.
+var wsInviteAcceptance = mustStoreRows(gql.Rows(colWSAccessEventChanges).As("c").
+	Join("inner", colWSAccessEvents, "e",
+		gql.At("e", gql.Match(colWSAccessEvents.ID, "eq", gql.Ref("c", colWSAccessEventChanges.EventID)))).
+	Where(
+		gql.At("e", gql.Match(colWSAccessEvents.AccountID, "eq", gql.Param("v1")),
+			gql.Match(colWSAccessEvents.Action, "eq", "account_invite_accepted")),
+		gql.At("c", gql.Match(colWSAccessEventChanges.Resource, "eq", "account_invite"),
+			gql.Match(colWSAccessEventChanges.ResourceKey, "eq", gql.Param("v2"))),
+	).
+	Limit(1).Select(rowExpression("membership_id", gql.Ref("e", colWSAccessEvents.MembershipID))))
+
 var wsAuditChanges = mustStoreRows(gql.Rows(colWSAccessEventChanges).
 	Where(
 		gql.Match(colWSAccessEventChanges.EventID, "eq", gql.Param("v1")),
@@ -287,6 +310,15 @@ var wsAccountsForUser = mustStoreRows(gql.Rows(colWSAccounts).As("a").
 		rowField("a", colWSAccounts.ID), rowField("a", colWSAccounts.Name), rowField("m", colWSMembers.Role),
 		rowField("m", colWSMembers.ID),
 	))
+
+var wsFirstAccount = mustStoreRows(gql.Rows(colWSAccounts).
+	OrderBy(colWSAccounts.ID.Asc()).Limit(1).
+	Select(colWSAccounts.ID))
+
+var wsPendingAccountInvite = mustStoreRows(gql.Rows(colWSInvites).
+	Where(gql.Match(colWSInvites.AccountID, "eq", gql.Param("v1")),
+		gql.Match(colWSInvites.ExpiresAt, "gt", gql.Param("v2"))).
+	Limit(1).Select(rowExpression("value0", 1)))
 
 var wsAllAccounts = mustStoreRows(gql.Rows(colWSAccounts).
 	OrderBy(colWSAccounts.ID.Asc()).
@@ -606,6 +638,14 @@ var wsHistory = gql.Rows(colWSAccessEvents).
 	Where(gql.Match(colWSAccessEvents.AccountID, "eq", gql.Param("v1"))).
 	OrderBy(colWSAccessEvents.ID.Desc()).
 	Select(colWSAccessEvents.ID, colWSAccessEvents.Version, colWSAccessEvents.UserID, colWSAccessEvents.MembershipID, colWSAccessEvents.Action, colWSAccessEvents.Comment, colWSAccessEvents.ChangeCount, colWSAccessEvents.CreatedAt)
+var wsInviteHistory = wsHistory.Where(gql.AnyOf(
+	gql.Match(colWSAccessEvents.Action, "eq", "account_invite_issued"),
+	gql.Match(colWSAccessEvents.Action, "eq", "account_invite_revoked"),
+	gql.Match(colWSAccessEvents.Action, "eq", "account_invite_accepted"),
+))
+var wsInviteHistoryFirst = mustStoreRows(wsInviteHistory.Limit(gql.Param("v2")))
+var wsInviteHistoryBefore = mustStoreRows(wsInviteHistory.Where(gql.Match(colWSAccessEvents.ID, "lt", gql.Param("v2"))).Limit(gql.Param("v3")))
+
 var wsHistoryFirst = mustStoreRows(wsHistory.Limit(gql.Param("v2")))
 var wsHistoryBefore = mustStoreRows(wsHistory.Where(gql.Match(colWSAccessEvents.ID, "lt", gql.Param("v2"))).Limit(gql.Param("v3")))
 

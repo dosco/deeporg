@@ -118,6 +118,8 @@ func (p *permissionsAgent) previousReplies(ctx context.Context) (any, error) {
 // Only supported domain operations can become drafts. Scope fields bind a
 // fixed record or report. The account and current actor never come from JSON.
 type permissionIntent struct {
+	ProfileMode string   `json:"profile_mode,omitempty"`
+	Right       string   `json:"right,omitempty"`
 	Kind        string   `json:"kind"`
 	Nonce       string   `json:"nonce,omitempty"`
 	After       string   `json:"after,omitempty"`
@@ -174,7 +176,9 @@ var (
 const maxPermissionMemoryBots = 8
 
 var permissionIntentFields = map[string]permissionIntentSpec{
-	"invite":         {panelRoute, []string{"person", "profile", "team"}},
+	"team_form":      {panelRoute, []string{"title"}},
+	"profile_form":   {panelRoute, []string{"title"}},
+	"invite":         {panelRoute, []string{"person", "profile", "profile_mode", "team"}},
 	"open":           {panelLookupRoute, []string{"grant"}},
 	"follow_up":      {panelRoute, []string{"person", "grant", "purpose"}},
 	"inbox":          {panelLookupRoute, []string{}},
@@ -192,6 +196,7 @@ var permissionIntentFields = map[string]permissionIntentSpec{
 	"temporary":      {grantRoute, []string{"duration_minutes", "report", "person", "reviewer", "purpose", "limit", "expires_at", "nonce"}},
 	"revoke":         {changeRoute, []string{"grant", "purpose", "nonce"}},
 	"profile":        {changeRoute, []string{"person", "profile", "team", "remove_right", "purpose", "nonce"}},
+	"team_right":     {changeRoute, []string{"person", "team", "right", "action", "purpose", "nonce"}},
 	"remove_profile": {changeRoute, []string{"profile", "purpose", "nonce"}},
 	"profile_source": {changeRoute, []string{"profile", "source", "action", "purpose", "nonce"}},
 	"section":        {grantRoute, []string{"grant", "duration_minutes", "expires_at", "limit", "purpose", "nonce"}},
@@ -216,6 +221,24 @@ func decodePermissionIntent(raw json.RawMessage) (permissionIntent, error) {
 		if key != "kind" && !slices.Contains(spec.fields, key) || string(value) == "null" {
 			return in, errPermissionInput
 		}
+	}
+	if in.ProfileMode != "" {
+		switch in.ProfileMode {
+		case "named":
+			if in.Profile == nil || strings.TrimSpace(*in.Profile) == "" {
+				return in, errPermissionInput
+			}
+		case "none", "default":
+			if in.Profile != nil {
+				return in, errPermissionInput
+			}
+		default:
+			return in, errPermissionInput
+		}
+	}
+	if in.Kind == "team_right" && (in.Person == "" || in.Team == "" || strings.TrimSpace(in.Purpose) == "" ||
+		(in.Right != "review" && in.Right != "publish") || (in.Action != "grant" && in.Action != "remove")) {
+		return in, errPermissionInput
 	}
 	if in.Kind == "review" && in.After != "" && in.Person != "" ||
 		in.Kind != "review" && in.After != "" && !documentRequestID.MatchString(in.After) ||
@@ -337,7 +360,7 @@ func (p *permissionsAgent) runPermissionIntent(ctx context.Context, tool string,
 		request.Table = schema.Name
 	}
 	in := *request
-	if in.Kind == "temporary" || in.Kind == "profile" || in.Kind == "member" || in.Kind == "review" {
+	if in.Kind == "temporary" || in.Kind == "profile" || in.Kind == "team_right" || in.Kind == "member" || in.Kind == "review" {
 		in.Person, err = p.s.permissionContact(ctx, caller, in.Person)
 		if err != nil {
 			return nil, nil, err
@@ -791,8 +814,8 @@ func (s *graphjinService) planPermissions(ctx context.Context, caller workspaceG
 		}
 		p.approver, p.command = approver, &command
 		p.review = effects
-	case "profile", "remove_profile", "profile_source":
-		if member.Role != "admin" || in.Profile == nil || in.Kind != "profile" && *in.Profile == "" {
+	case "profile", "remove_profile", "profile_source", "team_right":
+		if member.Role != "admin" || in.Kind != "team_right" && (in.Profile == nil || in.Kind != "profile" && *in.Profile == "") {
 			return p, errPermissionInput
 		}
 		if err := s.planPermissionProfile(ctx, &p, caller, in, header.version); err != nil {
@@ -1009,7 +1032,10 @@ func (s *graphjinService) planPermissionProfile(ctx context.Context, p *permissi
 		return errWorkspacePolicyConflict
 	}
 	patch := workspaceAccessPatch{Version: version, Comment: in.Purpose}
-	name := strings.TrimSpace(*in.Profile)
+	var name string
+	if in.Profile != nil {
+		name = strings.TrimSpace(*in.Profile)
+	}
 	labelID := ""
 	var selected workspaceAccessLabel
 	if name != "" {
@@ -1089,32 +1115,56 @@ func (s *graphjinService) planPermissionProfile(ctx context.Context, p *permissi
 				return errPermissionInput
 			}
 			rights, ok := team.Members[id]
-			if !ok || in.RemoveRight == "review" && !rights.Review || in.RemoveRight == "publish" && !rights.Publish {
+			if in.Kind == "team_right" {
+				if !ok {
+					return errors.New("add this member to the team in People & access before changing their responsibilities")
+				}
+				before := rights
+				switch in.Right {
+				case "review":
+					rights.Review = in.Action == "grant"
+				case "publish":
+					rights.Publish = in.Action == "grant"
+				}
+				p.review.Title = "Review team responsibility"
+				if before == rights {
+					p.add("Current responsibility", "The requested right is already set.")
+					return nil
+				}
+				patch.TeamMembers = []workspaceTeamMemberEdit{{Team: team.ID, Membership: id, Rights: &rights}}
+				p.add("Team responsibility", fmt.Sprintf("%s the right to %s for %s on %s.", map[string]string{"grant": "Grant", "remove": "Remove"}[in.Action], in.Right, in.Person, team.Name))
+				p.add("Current team rights", fmt.Sprintf("Review: %t. Publish: %t.", before.Review, before.Publish))
+				p.add("Proposed team rights", fmt.Sprintf("Review: %t. Publish: %t.", rights.Review, rights.Publish))
+			} else if !ok || in.RemoveRight == "review" && !rights.Review || in.RemoveRight == "publish" && !rights.Publish {
 				return errPermissionInput
 			}
-			switch in.RemoveRight {
-			case "review":
-				rights.Review = false
-			case "publish":
-				rights.Publish = false
-			default:
-				return errPermissionInput
+			if in.Kind != "team_right" {
+				switch in.RemoveRight {
+				case "review":
+					rights.Review = false
+				case "publish":
+					rights.Publish = false
+				default:
+					return errPermissionInput
+				}
+				patch.TeamMembers = []workspaceTeamMemberEdit{{Team: team.ID, Membership: id, Rights: &rights}}
+				p.add("Team right removed", fmt.Sprintf("%s stays on %s and loses the right to %s.", in.Person, team.Name, in.RemoveRight))
 			}
-			patch.TeamMembers = []workspaceTeamMemberEdit{{Team: team.ID, Membership: id, Rights: &rights}}
-			p.add("Team right removed", fmt.Sprintf("%s stays on %s and loses the right to %s.", in.Person, team.Name, in.RemoveRight))
 		}
-		if labelID == policy.Assignments[id] && len(patch.TeamMembers) == 0 {
-			p.add("Current access", "The requested profile assignment already applies.")
-			return nil
+		if in.Kind != "team_right" {
+			if labelID == policy.Assignments[id] && len(patch.TeamMembers) == 0 {
+				p.add("Current access", "The requested profile assignment already applies.")
+				return nil
+			}
+			var next *string
+			if labelID != "" {
+				next = &labelID
+			} else {
+				name = "no access profile"
+			}
+			patch.Assignments = map[string]*string{subject.member.owner(): next}
+			p.add("Profile assignment", fmt.Sprintf("Assign %s to %s.", name, in.Person))
 		}
-		var next *string
-		if labelID != "" {
-			next = &labelID
-		} else {
-			name = "no access profile"
-		}
-		patch.Assignments = map[string]*string{subject.member.owner(): next}
-		p.add("Profile assignment", fmt.Sprintf("Assign %s to %s.", name, in.Person))
 	}
 	a := accessAuditActor{userID: caller.principal.id, membershipID: m.MembershipID, comment: in.Purpose}
 	preview, err := s.previewWorkspaceAccess(ctx, m.ID, a, patch)

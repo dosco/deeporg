@@ -52,6 +52,15 @@ export const workspaceDefinitions = {
       { path: "/user/connect", label: "Connect", layout: "collection", icon: Plug, tone: "teal", requiresConnect: true },
     ],
   },
+  access: {
+    id: "access", label: "People & access", description: "Account administration",
+    icon: Users, tone: "teal", defaultPath: "/access/overview",
+    items: [
+      ["overview", "Overview", Gauge], ["people", "People", UserRound], ["teams", "Teams", Users],
+      ["profiles", "Access profiles", ShieldCheck], ["sources", "Data sources", ServerCog],
+      ["invitations", "Invitations", Inbox], ["temporary", "Temporary access", FileCheck2], ["history", "History", BookOpenText],
+    ].map(([id, label, icon]) => ({ path: "/access/" + id, label, icon, tone: "teal", layout: "collection" })),
+  },
   admin: {
     id: "admin",
     label: "Admin",
@@ -131,11 +140,18 @@ export function visibleItems(workspace, bootstrap) {
   );
 }
 
+export function managementAccounts(bootstrap) {
+  const directory = bootstrap?.directory;
+  if (!directory) return [];
+  return directory.can_create ? directory.managed_accounts || [] :
+    (directory.accounts || []).filter(item => item.role === "admin");
+}
+
 export function availableWorkspaces(bootstrap) {
   const ids = Array.isArray(bootstrap?.workspaces)
     ? bootstrap.workspaces.map((workspace) => workspace?.id).filter(Boolean)
     : defaultWorkspaceAvailability;
-  return ids.map((id) => workspaceDefinitions[id]).filter(Boolean);
+  return [...new Set([...ids, ...(managementAccounts(bootstrap).length ? ["access"] : [])])].map((id) => workspaceDefinitions[id]).filter(Boolean);
 }
 
 export function commandItems(bootstrap) {

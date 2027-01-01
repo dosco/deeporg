@@ -1712,7 +1712,7 @@ export function AgentUnavailableAlert({ status }) {
   const { bootstrap } = useConsole();
   const missingKey = status?.api_key_configured === false;
   if (missingKey && setupState(bootstrap).needsModel) {
-    const isAdmin = bootstrap?.identity?.role === "admin";
+    const isAdmin = Boolean(bootstrap?.manage) || (!bootstrap?.account_directory && bootstrap?.identity?.role === "admin");
     return (
       <Alert variant="warning">
         <AlertTitle>The agent has no model yet</AlertTitle>

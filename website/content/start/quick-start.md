@@ -25,9 +25,9 @@ DeepORG starts and opens a setup page in your browser. If it cannot open a brows
 
 DeepORG keeps settings, accounts and work in `~/.deeporg/store.db` by default. Nothing is written to the directory you ran it in. If port 8080 is already in use on your computer, DeepORG uses the next free port and tells you which.
 
-## 2. Create your admin account
+## 2. Create your admin login
 
-The first screen asks for an email and a password. This is the account you sign in with, and the one that can change settings later.
+Enter your email, password and organization name. Your login lets you manage the installation. The organization name appears on your first account.
 
 ## 3. Connect your data
 
@@ -37,15 +37,19 @@ If you have no database to hand, choose **Use sample data**. It connects a small
 
 Account access controls which sources a teammate can use. In **Admin → Setup**, you can make a table readable by admins only or by nobody, and configure data roles that show only some rows.
 
-## 4. Choose a model
+## 4. Choose initial access
+
+Choose **Give me read access** and review the account, source and data role. If you confirm, DeepORG creates a read-only profile and assigns it to your membership. You can customize access in **People & access**.
+
+## 5. Choose a model
 
 The built-in agent uses a model from a provider you have an account with: OpenAI, Anthropic or Google Gemini. Paste an API key. DeepORG checks it with one small request and keeps it encrypted.
 
 You can leave this for later. Until you choose a model, the built-in agent is off.
 
-## 5. Ask your first question
+## 6. Verify access
 
-Setup ends on the agent page, with a few questions suggested from your own tables, such as "How many accounts are there?". Pick one, or type your own.
+Choose **Check my read access** to run a read under your membership. Once it passes, you can invite a teammate or ask a question if you configured a model.
 
 ## Connect Claude Code
 
@@ -61,7 +65,7 @@ Claude Code gets its answers by asking DeepORG's built-in agent, so choose a mod
 
 ## Invite your team
 
-Open **Accounts → Account access and teams → Invite to account**. Enter your teammate’s email, choose their access label and team, and send the link. They can sign in with an existing login or create a password if your installation uses passwords. You can revoke the link before they accept it.
+Open **People & access → Invitations**. Enter your teammate’s email, choose their access profile and team, then review and create the link. They can sign in with an existing login or create a password if your installation uses passwords. You can revoke the link before they accept it.
 
 Installation admins can manage password resets in **Admin → Setup**. If you are the only admin and you lose your password, run `deeporg reset-password you@example.com` on the machine DeepORG runs on.
 

@@ -16,7 +16,8 @@ it("issues a labeled invite and revokes it in the selected account", async () =>
   const link = "https://deeporg.example.test/invite/account#token=secret";
   let pending = [];
   const response = (value) => new Response(JSON.stringify(value));
-  const fetchMock = vi.fn((_, { method } = {}) => {
+  const fetchMock = vi.fn((path, { method, body } = {}) => {
+    if (path === url + "/preview") return response({ ...JSON.parse(body), review: "review", version: "revision" });
     if (method === "POST") {
       pending = [invite];
       return response({ ...invite, link });
@@ -40,10 +41,13 @@ it("issues a labeled invite and revokes it in the selected account", async () =>
   fireEvent.change(screen.getByLabelText("Teammate email"), { target: { value: invite.email } });
   fireEvent.change(screen.getByLabelText("Access profile"), { target: { value: "reader" } });
   fireEvent.change(screen.getByLabelText("Team"), { target: { value: "finance" } });
-  fireEvent.click(screen.getByRole("button", { name: "Create invite link" }));
-  expect(await screen.findByLabelText("Account invite link")).toHaveValue(link);
-  const [postURL, post] = fetchMock.mock.calls.find(([, options]) => options.method === "POST");
-  expect(postURL).toBe(url);
+  fireEvent.click(screen.getByRole("button", { name: "Review invitation" }));
+  const issue = await screen.findByRole("button", { name: "Create invite link" });
+  expect(pending).toEqual([]);
+  fireEvent.click(issue);
+  expect(await screen.findByLabelText("Account invite link")).toHaveTextContent(link);
+  const [postURL, post] = fetchMock.mock.calls.find(([path]) => path === url + "/confirm");
+  expect(postURL).toBe(url + "/confirm");
   expect(JSON.parse(post.body)).toMatchObject({ email: invite.email, role: "member", label_id: "reader", team_id: "finance" });
 
   fireEvent.click(await screen.findByRole("button", { name: "Revoke invitation" }));

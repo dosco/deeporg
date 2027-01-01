@@ -3,7 +3,6 @@ import { useMutation } from "@/lib/query";
 import { Building2 } from "@/components/icons";
 import { Link } from "@/app/router";
 
-import AccountAccess from "./AccountAccess";
 import AccessPlanner from "./AccessPlanner";
 import MyAccess from "./MyAccess";
 import { useConsole } from "./console-context";
@@ -18,7 +17,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 export default function AccountSwitcher() {
   const { bootstrap } = useConsole();
   const [open, setOpen] = React.useState(false);
-  const [managed, setManaged] = React.useState("");
   const directory = bootstrap?.directory;
   const account = bootstrap?.account;
   if (!directory) return null;
@@ -26,7 +24,7 @@ export default function AccountSwitcher() {
   const managedAccounts = directory.managed_accounts || [];
   const canPlan = bootstrap.scope?.environment === "agentic" && !bootstrap.setup?.needs_model;
   const membershipAccount = directory.can_create
-    ? (managed || account?.id || managedAccounts[0]?.id)
+    ? managedAccounts.find(item => item.id === account?.id)?.id || (managedAccounts.length === 1 ? managedAccounts[0].id : "")
     : (account?.role === "admin" ? account.id : undefined);
   return <Sheet open={open} onOpenChange={setOpen}>
     <Tooltip label={account?.name ? `Accounts and access · ${account.name}` : "Choose account"}>
@@ -56,16 +54,8 @@ export default function AccountSwitcher() {
         {account && open && <MyAccess
           key={JSON.stringify([account.id, account.membership_id, bootstrap.scope?.access_revision])}
           account={account} revision={bootstrap.scope?.access_revision} onAsk={() => setOpen(false)} />}
-        {directory.can_create && managedAccounts.length > 0 && (
-          <label className="grid gap-2 text-sm font-medium">Manage access in
-            <Select value={membershipAccount || ""} onChange={(event) => setManaged(event.target.value)}>
-              {managedAccounts.map((item) => <option key={item.id} value={item.id}>{item.name} · #{item.id}</option>)}
-            </Select>
-          </label>
-        )}
-        {membershipAccount && open && <React.Fragment key={membershipAccount}>
-          <AccountAccess account={membershipAccount} canAsk={canPlan && accounts.some((item) => item.id === membershipAccount && item.role === "admin")} />
-        </React.Fragment>}
+        {(membershipAccount || managedAccounts.length > 0) && <Link className="text-sm underline"
+          to={"/access/overview" + (membershipAccount ? "?manage=" + membershipAccount : "")} onClick={() => setOpen(false)}>People &amp; access</Link>}
         {directory.can_create && open && <CreateAccount />}
         {bootstrap.manage && <Link className="text-sm underline" to="/admin/setup" onClick={() => setOpen(false)}>Installation setup</Link>}
       </div>

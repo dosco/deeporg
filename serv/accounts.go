@@ -85,6 +85,7 @@ type cachedAccount struct {
 type accountService struct {
 	store      *sqlAuthStore
 	setupToken string
+	setupMu    sync.Mutex
 
 	// adminExists is sticky: once an admin account has been seen there is no
 	// way back to "needs setup" through this service.
@@ -525,15 +526,18 @@ func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req struct {
-		Token    string `json:"token"`
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		AccountName *string `json:"account_name"`
+		Token       string  `json:"token"`
+		Email       string  `json:"email"`
+		Password    string  `json:"password"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 		return
 	}
 	accounts := s.accounts
+	accounts.setupMu.Lock()
+	defer accounts.setupMu.Unlock()
 	if has, err := accounts.hasAdmin(r.Context()); err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not read the account store"})
 		return
@@ -553,6 +557,14 @@ func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Reques
 		writeJSONStatus(w, http.StatusForbidden, map[string]any{"error": "the setup link is not valid; use the one this server printed when it started"})
 		return
 	}
+	name := "Default account"
+	if req.AccountName != nil && s.workspaceDirectory != nil {
+		name = strings.TrimSpace(*req.AccountName)
+		if name == "" || len([]rune(name)) > 120 {
+			workspaceError(w, http.StatusBadRequest, "account name must be between 1 and 120 characters")
+			return
+		}
+	}
 	account, err := accounts.create(r.Context(), req.Email, req.Password, accountRoleAdmin)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -569,7 +581,7 @@ func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Reques
 	if s.workspaceDirectory != nil {
 		p, err := s.workspaceDirectory.register(r.Context(), s.localPrincipal(account))
 		if err == nil {
-			_, err = s.workspaceDirectory.create(r.Context(), p, "Default account")
+			_, err = s.workspaceDirectory.create(r.Context(), p, name)
 		}
 		if err != nil {
 			workspaceError(w, http.StatusServiceUnavailable, "login created; sign in and create an account from the switcher")

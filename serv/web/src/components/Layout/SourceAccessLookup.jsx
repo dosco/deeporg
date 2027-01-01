@@ -14,7 +14,7 @@ export default function SourceAccessLookup({ url, sources }) {
     },
   });
   if (!sources.length) return null;
-  return <details className="rounded-md border p-3 text-sm">
+  return <details className="access-section text-sm">
     <summary className="cursor-pointer font-semibold">Who has source access?</summary>
     <div className="mt-3 grid gap-2">
       <label className="grid gap-1">Source
@@ -34,7 +34,7 @@ export default function SourceAccessLookup({ url, sources }) {
         <Button size="sm" variant="outline" onClick={() => { setRows([]); lookup.mutate({ source }); }}>Refresh results</Button>
       </>}
       {!lookup.error && <ul>
-        {rows.map((member) => <li key={member.membership_id} className="border-t py-1">
+        {rows.map((member) => <li key={member.membership_id} className="access-list-row">
           User {member.user_id} · {member.profile} · {member.write_eligible ? "Write eligible" : "Read eligible"}
           {member.verified_identity_role && " · Depends on verified identity role"}
         </li>)}

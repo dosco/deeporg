@@ -25,14 +25,14 @@ const states = { active: "Active", expired: "Expired", revoked: "Revoked", exhau
   changed: "Stopped after a policy change", withdrawn: "Report withdrawn", scheduled: "Starts later" };
 
 export default function AccessGrants(props) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(Boolean(props.expanded));
   const panel = React.useRef(null);
   React.useEffect(() => {
     if (!props.record) return;
     panel.current.open = true;
     panel.current.scrollIntoView?.({ block: "start" });
   }, [props.record]);
-  return <details ref={panel} className="min-w-0 rounded-md border p-3 text-sm" onToggle={(e) => setOpen(e.currentTarget.open)}>
+  return <details ref={panel} open={props.expanded || undefined} className="access-section min-w-0 text-sm" onToggle={(e) => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{props.manage ? "Temporary access and usage" : "Delegated tasks and temporary access"}</summary>
     {open && <Permissions key={props.url} {...props} />}
   </details>;
@@ -110,7 +110,7 @@ function Permissions({ url, manage, record, onStart, members = [], teams = [], r
     {manage && !first.can_issue && <p>An active account admin issues temporary access.</p>}
     {!rows.length && !manage && <p>You have no delegated tasks or temporary reports here.</p>}
     <ul className="grid min-w-0 gap-2">
-      {rows.map((p) => <li key={p.id} className="grid min-w-0 gap-2 break-words border-t pt-3">
+      {rows.map((p) => <li key={p.id} className="access-list-row grid min-w-0 gap-2 break-words">
         <div className="flex flex-wrap justify-between gap-1">
           <strong>{p.name}</strong><span className="text-muted-foreground">{states[p.state] || p.state}</span>
         </div>
@@ -300,7 +300,7 @@ function GrantEditor({ url, action, initial, grant: p, members, roles, sources, 
   const preview = review.data;
   return <fieldset disabled={commit.isPending || review.isPending} className="mt-3 grid min-w-0 gap-3 @container">
     <h3 className="text-base font-semibold text-heading">{policy ? (preview ? "Review action policy" : "Create an action policy") : actions[action]}{p && " · " + p.name}</h3>
-    {!preview && <form className={policy ? "grid min-w-0 gap-4 text-sm [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:text-[0.8125rem] [&_label]:font-medium" : "grid min-w-0 gap-2"} onSubmit={submit}>
+    {!preview && <form className={policy ? "access-form text-sm [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:text-[0.8125rem] [&_label]:font-medium" : "access-form"} onSubmit={submit}>
       {p && <Scope grant={p} person={person} clocks={clocks} />}
       {action === "issue" && <>
         <label>Report<Select {...field("report")}>{reports.map((r) => <option value={r.id} key={r.id}>{r.name}</option>)}</Select></label>

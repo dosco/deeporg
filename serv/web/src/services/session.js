@@ -21,11 +21,11 @@ export function signInWithPassword(email, password) {
 
 // createFirstAdmin makes the first account on a new server and signs it in.
 // The token comes from the setup link the server printed when it started.
-export function createFirstAdmin({ token, email, password }) {
+export function createFirstAdmin({ token, email, password, account_name }) {
   return fetchJSON("/api/v1/setup/admin", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, email, password }),
+    body: JSON.stringify({ token, email, password, account_name }),
   });
 }
 
@@ -248,7 +248,7 @@ export function returnToModelStep(location = window.location) {
   } catch {
     // Without storage the step was never remembered as skipped.
   }
-  location.assign("/user/agent");
+  location.assign("/setup/continue?step=model");
 }
 
 // connectState reads how a signed-in person connects their own agent. The
@@ -260,7 +260,7 @@ export function connectState(bootstrap) {
   return {
     mcpURL: bootstrap?.connect?.mcp_url || "",
     answers: bootstrap?.connect?.answers || "",
-    isAdmin: bootstrap?.identity?.role === "admin",
+    isAdmin: Boolean(bootstrap?.manage) || (!bootstrap?.account_directory && bootstrap?.identity?.role === "admin"),
   };
 }
 

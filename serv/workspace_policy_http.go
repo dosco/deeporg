@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
@@ -37,6 +38,43 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 			return
 		}
 
+		if r.URL.Path == routeWorkspaceFirstGrant {
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			var in struct {
+				Source string
+				Role   string
+			}
+			if !decodeSetupJSONLimit(w, r, &in, 4096) {
+				return
+			}
+			policy, err := dir.currentPolicy(ctx, account)
+			if err != nil {
+				writeWorkspaceAccessError(w, err, "could not load account access")
+				return
+			}
+			active, err := dir.members(ctx, account)
+			if err != nil {
+				writeWorkspaceAccessError(w, err, "could not verify members")
+				return
+			}
+			actor := accessAuditActor{userID: admin.user, membershipID: admin.membership}
+			patch, err := s.firstGrantPatch(ctx, dir.db, account, actor, policy, active, in.Source, in.Role, "Set up initial read access")
+			if err != nil {
+				writeWorkspaceAccessError(w, err, "could not prepare initial access")
+				return
+			}
+			review, err := s.previewWorkspaceAccess(ctx, account, actor, patch)
+			if err != nil {
+				writeWorkspaceAccessError(w, err, "could not review initial access")
+				return
+			}
+			patch.Review = review.Review
+			writeJSONStatus(w, http.StatusOK, map[string]any{"draft": patch, "preview": review})
+			return
+		}
 		preview := r.URL.Path == routeWorkspacePreview
 		switch {
 		case r.Method == http.MethodGet && !preview:
@@ -67,10 +105,21 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 					changes = changes[:page]
 					next = strconv.FormatInt(start+page, 10)
 				}
+				now := time.Now()
+				for i := range changes {
+					if err := dir.describeInviteAudit(ctx, account, &changes[i], now); err != nil {
+						workspaceError(w, http.StatusServiceUnavailable, "invitation status could not be verified")
+						return
+					}
+				}
+				if scoped && !core.SourceAccessStillCurrent(ctx) {
+					workspaceError(w, http.StatusConflict, errWorkspacePolicyConflict.Error())
+					return
+				}
 				writeJSONStatus(w, http.StatusOK, map[string]any{"changes": changes, "next_after_change": next})
 				return
 			}
-			if r.URL.Query().Get("history") == "1" {
+			if history := r.URL.Query().Get("history"); history == "1" || history == "invitations" {
 				raw := r.URL.Query().Get("before")
 				before, ok := positiveWorkspaceID(raw)
 				if raw != "" && !ok {
@@ -78,7 +127,7 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 					return
 				}
 				const page = 25
-				events, err := dir.accessHistory(ctx, account, before, page+1)
+				events, err := dir.accessHistory(ctx, account, before, page+1, history == "invitations")
 				if err != nil {
 					workspaceError(w, http.StatusServiceUnavailable, "access history could not be loaded")
 					return
@@ -103,20 +152,57 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "choose source access or standing access review")
 				return
 			}
-			var readRevision accessHeader
-			if source != "" || standingReview {
-				var err error
-				readRevision, err = dir.accessHeader(ctx, dir.db, account)
-				if err != nil {
-					workspaceError(w, http.StatusServiceUnavailable, "account access could not be verified")
-					return
-				}
+			readRevision, err := dir.accessHeader(ctx, dir.db, account)
+			if err != nil {
+				workspaceError(w, http.StatusServiceUnavailable, "account access could not be verified")
+				return
+			}
+			if revision := r.URL.Query().Get("version"); revision != "" && revision != readRevision.version {
+				workspaceError(w, http.StatusConflict, errWorkspacePolicyConflict.Error())
+				return
 			}
 			const membersPerPage = 50
-			active, err := dir.membersPage(ctx, dir.db, account, after, membersPerPage+1)
+			limit := membersPerPage + 1
+			search := strings.TrimSpace(r.URL.Query().Get("person"))
+			var found int64
+			if search != "" {
+				if raw != "" || source != "" || standingReview || len(search) > 254 {
+					workspaceError(w, http.StatusBadRequest, "search by exact email address or user ID")
+					return
+				}
+				var exact bool
+				found, exact = positiveWorkspaceID(search)
+				if !exact {
+					if !validAccountEmail(search) {
+						workspaceError(w, http.StatusBadRequest, "search by exact email address or user ID")
+						return
+					}
+					login, _, err := s.workspaceInviteLogin(ctx, dir.db, accountID(normalizeEmail(search)))
+					if err != nil {
+						workspaceError(w, http.StatusServiceUnavailable, "could not verify the person")
+						return
+					}
+					if login != nil && !login.Disabled {
+						p := s.localPrincipal(login)
+						found, err = dir.user(ctx, p.key)
+						if err != nil && !errors.Is(err, sql.ErrNoRows) {
+							workspaceError(w, http.StatusServiceUnavailable, "could not verify the person")
+							return
+						}
+					}
+				}
+				limit = 1
+				if found > 0 {
+					after = found - 1
+				}
+			}
+			active, err := dir.membersPage(ctx, dir.db, account, after, limit)
 			if err != nil {
 				workspaceError(w, http.StatusServiceUnavailable, "members could not be verified")
 				return
+			}
+			if search != "" && len(active) != 0 && active[0].UserID != found {
+				active = active[:0]
 			}
 			var nextAfter string
 			if len(active) > membersPerPage {
@@ -128,17 +214,14 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 				window.through = active[len(active)-1].UserID
 			}
 			policy, err := dir.loadPolicyView(ctx, dir.db, account, &window)
-
 			if err != nil {
 				workspaceError(w, http.StatusServiceUnavailable, "account access could not be loaded")
 				return
 			}
 			policy.prune(active)
-			if source != "" || standingReview {
-				if readRevision.version != policy.Version {
-					workspaceError(w, http.StatusConflict, errWorkspacePolicyConflict.Error())
-					return
-				}
+			if readRevision.version != policy.Version || scoped && !core.SourceAccessStillCurrent(ctx) {
+				workspaceError(w, http.StatusConflict, errWorkspacePolicyConflict.Error())
+				return
 			}
 			if standingReview {
 				s.workspaceStandingReviewPage(w, r, admin, policy, active, nextAfter)

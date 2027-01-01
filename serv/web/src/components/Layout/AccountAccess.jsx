@@ -1,8 +1,12 @@
+import { Check, ChevronRight, Plus } from "@/components/icons";
+import { Link } from "@/app/router";
+import { navigate } from "@/app/history";
 import React from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 
 import { accessPatch } from "@/app/accessPolicy";
+import { listAccountInvites } from "@/services/accountInvites";
 import { fetchJSON } from "@/services/graphql";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +51,7 @@ function mergeRosterPolicy(policy, page) {
   };
 }
 
-function AuditEvent({ url, event }) {
+function AuditEvent({ url, event, workspace }) {
   const [open, setOpen] = React.useState(false);
   const [cursor, setCursor] = React.useState("");
   const detail = useQuery({
@@ -56,15 +60,28 @@ function AuditEvent({ url, event }) {
       + (cursor ? "&after_change=" + encodeURIComponent(cursor) : "")),
     enabled: open && event.change_count > 0,
   });
-  return <details className="rounded-md border p-2 text-sm" onToggle={(change) => setOpen(change.currentTarget.open)}>
-    <summary>{event.action.replaceAll("_", " ")} · {new Date(event.created_at).toLocaleString()}</summary>
+  const action = event.action.replaceAll("_", " ");
+  const stamp = new Date(event.created_at).toLocaleString();
+  return <details className={workspace ? "access-history-item text-sm" : "rounded-md border p-2 text-sm"}
+    onToggle={(change) => setOpen(change.currentTarget.open)}>
+    {workspace ? <summary>
+      <span className="grid min-w-0 gap-0.5">
+        <span className="font-medium first-letter:uppercase">{action}</span>
+        <time className="text-xs text-muted-foreground" dateTime={event.created_at}>{stamp}</time>
+      </span>
+      <ChevronRight size={16} className="access-person-chevron text-muted-foreground" aria-hidden="true" />
+    </summary> : <summary>{action} · {stamp}</summary>}
     <p>{event.user_id ? "User " + event.user_id : "DeepORG"}</p>
     {event.comment && <p className="whitespace-pre-wrap break-words">{event.comment}</p>}
     {detail.isLoading && <p role="status">Loading changes…</p>}
     {detail.error && <p role="alert">{detail.error.message}</p>}
     <ul className="mt-1 space-y-2">
       {(detail.data?.changes || []).map((change, index) => <li key={index}>
-        <strong>{change.resource.replaceAll("_", " ")} {change.key}</strong>
+        <strong>{change.resource === "account_invite" ?
+          (event.action === "account_invite_accepted" ? "Accepted" : event.action === "account_invite_revoked" ? "Revoked" :
+            change.after ? "Issued" : "Replaced") + " · " + (change.after?.email || change.before?.email || change.key) :
+          change.resource.replaceAll("_", " ") + " " + change.key}</strong>
+        {change.invite_status && <p>Current status · {change.invite_status}</p>}
         {change.before && <pre className="overflow-auto whitespace-pre-wrap text-xs">Before {JSON.stringify(change.before, null, 2)}</pre>}
         {change.after && <pre className="overflow-auto whitespace-pre-wrap text-xs">After {JSON.stringify(change.after, null, 2)}</pre>}
       </li>)}
@@ -75,27 +92,45 @@ function AuditEvent({ url, event }) {
   </details>;
 }
 
-export default function AccountAccess({ account, canAsk }) {
+export default function AccountAccess({ account, accountName, canAsk, section, onDirty, inspectedMember, suggestedName, inviteTeam, inviteProfile, savedRevision, onBeginSave }) {
   const client = useQueryClient();
   const url = "/api/v1/accounts/" + account + "/account-access";
   const queryKey = ["account-access", account];
+  const show = (...sections) => !section || sections.includes(section);
+  const [ask, setAsk] = React.useState(false);
+  const [search, setSearch] = React.useState("");
+  const [filter, setFilter] = React.useState("");
   const personPanels = React.useRef(new Map());
-  const { data, error, isLoading } = useQuery({ queryKey, queryFn: () => fetchJSON(url), retry: false });
+  const { data, error, isLoading } = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchJSON(url, { signal }),
+    retry: (count, issue) => count < 2 && [409, 503].includes(issue.status),
+  });
   const people = React.useRef(null);
   const [draft, setDraft] = React.useState();
   const [baseline, setBaseline] = React.useState();
   const [comment, setComment] = React.useState("");
   const [membershipEdits, setMembershipEdits] = React.useState({});
+  const [undo, setUndo] = React.useState(null);
   const [newUser, setNewUser] = React.useState("");
   const [history, setHistory] = React.useState();
   const historyQuery = useQuery({
-    queryKey: ["account-access-history", account, history],
-    queryFn: () => fetchJSON(url + "?history=1" + (history ? "&before=" + encodeURIComponent(history) : "")),
-    enabled: history != null,
+    queryKey: ["account-access-history", account, section === "invitations" ? "invitations" : "all", history],
+    queryFn: () => fetchJSON(url + "?history=" + (section === "invitations" ? "invitations" : "1") + (history ? "&before=" + encodeURIComponent(history) : "")),
+    enabled: history != null || ["history", "invitations", "overview"].includes(section),
+  });
+  const pending = useQuery({
+    queryKey: ["account-invites", account],
+    queryFn: () => listAccountInvites(account),
+    enabled: section === "overview",
+    retry: false,
   });
   const [label, setLabel] = React.useState("");
   const [team, setTeam] = React.useState("");
-  const [name, setName] = React.useState("");
+  const [name, setName] = React.useState(() => suggestedName?.slice(0, 120) || "");
+  React.useEffect(() => {
+    if (suggestedName && !draft) setName(suggestedName.slice(0, 120));
+  }, [suggestedName]);
   const [saved, setSaved] = React.useState(false);
   const policy = draft || data?.policy;
   const review = useMutation({
@@ -104,14 +139,25 @@ export default function AccountAccess({ account, canAsk }) {
     }),
   });
   const save = useMutation({
-    mutationFn: (next) => fetchJSON(url, {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next),
-    }),
+    mutationFn: async (next) => {
+      const complete = onBeginSave?.();
+      try {
+        const result = await fetchJSON(url, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next),
+        });
+        complete?.(result.version);
+        return result;
+      } catch (error) {
+        complete?.();
+        throw error;
+      }
+    },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey });
       void client.invalidateQueries({ queryKey: ["account-access-history", account] });
       setBaseline(undefined);
       setMembershipEdits({});
+      setUndo(null);
       setComment("");
       client.invalidateQueries({ queryKey: ["console-bootstrap"] });
       setDraft(undefined);
@@ -123,23 +169,90 @@ export default function AccountAccess({ account, canAsk }) {
     },
   });
 
+  function mergeMembers(page, next) {
+    const loaded = new Set((data.members || []).map(member => member.membership_id));
+    const newEntries = entries => Object.fromEntries(Object.entries(entries || {}).filter(([id]) => !loaded.has(id)));
+    const additions = {
+      ...page.policy,
+      assignments: newEntries(page.policy.assignments),
+      teams: (page.policy.teams || []).map(team => ({ ...team, members: newEntries(team.members) })),
+    };
+    client.setQueryData(queryKey, current => ({
+      ...current,
+      ...(next && { next_after_user: page.next_after_user }),
+      members: [...new Map([...current.members, ...page.members].map(item => [item.membership_id, item])).values()],
+      policy: mergeRosterPolicy(current.policy, page.policy),
+    }));
+    setBaseline(current => current && mergeRosterPolicy(current, page.policy));
+    setDraft(current => current && mergeRosterPolicy(current, additions));
+    setUndo(current => current && {
+      ...current,
+      baseline: current.baseline && mergeRosterPolicy(current.baseline, page.policy),
+      draft: current.draft && mergeRosterPolicy(current.draft, additions),
+    });
+  }
+
+  async function rosterPage(param, value) {
+    const query = new URLSearchParams({ [param]: value, version: data.policy.version });
+    const page = await fetchJSON(url + "?" + query);
+    if (page.policy.version !== data.policy.version) {
+      throw new Error("Account access changed. Refresh before editing more people.");
+    }
+    return page;
+  }
+
   const loadMore = useMutation({
-    mutationFn: async () => {
-      const page = await fetchJSON(url + "?after_user=" + encodeURIComponent(data.next_after_user));
-      if (page.policy.version !== data.policy.version) {
-        throw new Error("Account access changed while loading members. Refresh before editing the next page.");
-      }
-      return page;
-    },
-    onSuccess: (page) => {
-      client.setQueryData(queryKey, (current) => ({
-        ...current, members: [...current.members, ...page.members], next_after_user: page.next_after_user,
-        policy: mergeRosterPolicy(current.policy, page.policy),
-      }));
-      setBaseline((current) => current && mergeRosterPolicy(current, page.policy));
-      setDraft((current) => current && mergeRosterPolicy(current, page.policy));
-    },
+    mutationFn: () => rosterPage("after_user", data.next_after_user),
+    onSuccess: page => mergeMembers(page, true),
   });
+  const find = useMutation({
+    mutationFn: value => rosterPage("person", value),
+    onSuccess: page => mergeMembers(page, false),
+  });
+
+  const dirty = Boolean(draft || Object.keys(membershipEdits).length);
+  React.useEffect(() => {
+    onDirty?.(dirty);
+    if (!dirty) return;
+    const original = window.location.href;
+    const warning = "Discard your unsaved account access changes?";
+    const unload = event => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const click = event => {
+      const link = event.target.closest?.("a[href]");
+      if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || link.target === "_blank") return;
+      const next = new URL(link.href);
+      const current = new URL(window.location.href);
+      if (next.pathname.startsWith("/access/") && next.searchParams.get("manage") === current.searchParams.get("manage")) return;
+      if (!window.confirm(warning)) { event.preventDefault(); event.stopPropagation(); }
+    };
+    const back = () => {
+      const next = new URL(window.location.href);
+      const previous = new URL(original);
+      if (next.pathname.startsWith("/access/") && next.searchParams.get("manage") === previous.searchParams.get("manage")) return;
+      if (!window.confirm(warning)) window.history.pushState(null, "", original);
+    };
+    window.addEventListener("beforeunload", unload);
+    window.addEventListener("popstate", back, true);
+    document.addEventListener("click", click, true);
+    return () => {
+      onDirty?.(false);
+      window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("popstate", back, true);
+      document.removeEventListener("click", click, true);
+    };
+  }, [dirty, onDirty]);
+
+  React.useEffect(() => {
+    if (section !== "people" || !inspectedMember || !data) return;
+    const panel = personPanels.current.get(inspectedMember);
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector("summary")?.focus();
+    panel.scrollIntoView?.({ block: "nearest" });
+  }, [data, inspectedMember, section]);
 
   if (isLoading) return <p role="status" className="text-sm">Loading account access…</p>;
   if (error || !policy) return <p role="alert" className="text-sm">{error?.message || "Account access is unavailable."}</p>;
@@ -148,15 +261,21 @@ export default function AccountAccess({ account, canAsk }) {
   const teams = (policy.teams || []).filter((item) => !item.archived);
   const selectedLabel = labels.find((item) => item.id === label);
   const selectedTeam = teams.find((item) => item.id === team);
-  const newID = makeID(name);
+  const newID = makeID(name).slice(0, 48) || (name.trim()
+    ? "item_" + [...name.trim()].slice(0, 8).map(letter => letter.codePointAt(0).toString(36)).join("_")
+    : "");
   const ceiling = policy.source_ceiling || {};
   const labelRoles = (data.roles || []).filter((role) => policy.label_roles?.includes(role));
   const labelSources = (data.sources || []).filter((source) => Object.hasOwn(ceiling, source.name));
 
-  function edit(value) {
+  function rememberEdit() {
+    setUndo({ draft, baseline, membershipEdits });
     if (!baseline) setBaseline(data.policy);
-    setDraft({ ...policy, ...value });
     setSaved(false);
+  }
+  function edit(value) {
+    rememberEdit();
+    setDraft({ ...policy, ...value });
   }
   function changeLabel(value) {
     edit({ labels: labels.map((item) => item.id === label ? { ...item, ...value } : item) });
@@ -193,12 +312,11 @@ export default function AccountAccess({ account, canAsk }) {
   }
 
   function stageMember(user, choice) {
-    if (!baseline) setBaseline(data.policy);
+    rememberEdit();
     setMembershipEdits((previous) => ({ ...previous, [user]: choice }));
-    setSaved(false);
   }
 
-  const hasEdits = Boolean(draft || Object.keys(membershipEdits).length);
+  const hasEdits = dirty;
   const batch = hasEdits && accessPatch(baseline, {
     ...policy, teams: (policy.teams || []).map((item) => item.subjects ? {
       ...item, subjects: item.subjects.map((topic) => topic.trim()).filter(Boolean),
@@ -207,34 +325,81 @@ export default function AccountAccess({ account, canAsk }) {
   const payload = hasEdits ? JSON.stringify(batch) : "";
   const reviewed = payload && payload === review.variables ? review.data : null;
   const roster = data.members || [];
+  const invitePath = (value, id) => "/access/invitations?manage=" + account + "&" + value + "=" + encodeURIComponent(id);
+  const changes = batch && [
+    ...(batch.teams || []).map(item => (item.archived ? "Archive " : baseline.teams?.some(team => team.id === item.id) ? "Edit " : "Create ") + item.name),
+    ...(batch.labels || []).map(item => "Save profile " + item.name),
+    ...(batch.remove_labels || []).map(id => "Retire profile " + (baseline.labels?.find(item => item.id === id)?.name || id)),
+    ...(batch.team_members || []).map(item => "Change responsibilities in " + (teams.find(team => team.id === item.team_id)?.name || item.team_id)),
+    ...(batch.memberships || []).map(item => (item.role ? "Set account role for user " : "Remove user ") + item.user_id),
+    ...Object.keys(batch.assignments || {}).map(id => "Change profile for " + (roster.find(item => item.membership_id === id)?.email || "membership " + id)),
+    ...(batch.ceiling ? ["Change source and data role delegation"] : []),
+    ...(batch.default_label !== undefined ? ["Change default profile"] : []),
+    ...(batch.description !== undefined ? ["Edit account description"] : []),
+  ];
   const existingUsers = new Set(roster.map((member) => member.user_id));
 
-  return <fieldset disabled={save.isPending || review.isPending} className="grid gap-4 border-t pt-4">
-    <legend className="text-sm font-semibold">Account access and teams</legend>
-    {canAsk && !hasEdits && <AccessPlanner key={account} account={account} admin />}
-    <AccountInvites account={account} labels={data.policy.labels || []} teams={data.policy.teams || []} />
-    <AccessGrants manage key={"grants-" + data.policy.version} url={url + "/grants"} members={roster} teams={data.policy.teams || []}
+  const EditorContainer = section ? "div" : "details";
+  return <fieldset disabled={save.isPending || review.isPending} className="grid gap-4">
+    <legend className={section ? "sr-only" : "text-sm font-semibold"}>{accountName || "Account access and teams"}</legend>
+    {section === "overview" && <section aria-label="Account status" className="access-section grid gap-2 text-sm">
+      <p>{Object.keys(data.policy.source_ceiling || {}).length ?
+        Object.keys(data.policy.source_ceiling).length + " sources available for profiles" : "No sources delegated to this account"}</p>
+      <p>{data.policy.default_label ? "Default profile · " + (labels.find(item => item.id === data.policy.default_label)?.name || data.policy.default_label) : "No default profile"}</p>
+      {pending.data && <Link className="underline" to={invitePath("origin", "overview")}>{pending.data.invites?.length || 0} pending invitations</Link>}
+      {historyQuery.data?.events?.length > 0 && <Link className="underline" to={"/access/history?manage=" + account}>See recent access changes</Link>}
+    </section>}
+    {section && canAsk && <Button variant="outline" size="sm" className="justify-self-start" aria-expanded={ask}
+      onClick={() => setAsk(!ask)}>Ask about access</Button>}
+    {canAsk && !hasEdits && (!section || ask) && <AccessPlanner key={account} account={account} admin />}
+    {show("invitations") && <AccountInvites key={JSON.stringify([inviteTeam, inviteProfile])} account={account} accountName={accountName}
+      labels={data.policy.labels || []} teams={data.policy.teams || []} defaultLabel={data.policy.default_label} version={data.policy.version} expanded={!!section}
+      team={data.policy.teams?.some(item => !item.archived && item.id === inviteTeam) ? inviteTeam : undefined}
+      profile={data.policy.labels?.some(item => item.id === inviteProfile) ? inviteProfile : undefined} />}
+    {show("temporary") && <AccessGrants manage expanded={section === "temporary"} key={"grants-" + data.policy.version} url={url + "/grants"} members={roster} teams={data.policy.teams || []}
       sources={(data.sources || []).filter((s) => !s.retired && Object.hasOwn(data.policy.source_ceiling || {}, s.name))}
-      roles={(data.policy.label_roles || []).filter((id) => id !== "@identity")} />
-    <StandingAccessReview key={"review-" + data.policy.version} url={url} members={roster}
+      roles={(data.policy.label_roles || []).filter((id) => id !== "@identity")} />}
+    {show("sources", "overview") && <StandingAccessReview key={"review-" + data.policy.version} url={url} members={roster}
       inspect={(id) => {
+        if (section) {
+          navigate("/access/people?" + new URLSearchParams({ manage: account, member: id }));
+          return;
+        }
         const panel = personPanels.current.get(id);
         if (!panel) return;
         people.current.open = true;
         panel.open = true;
         panel.querySelector("summary").focus();
         panel.scrollIntoView?.({ block: "start" });
-      }} />
-    <details ref={people} open={!canAsk} className="min-w-0 rounded-md border p-3 text-sm">
-      <summary className="cursor-pointer font-semibold">People, profiles and teams</summary>
+      }} />}
+    <EditorContainer ref={people} open={section ? undefined : !canAsk} className="min-w-0 text-sm">
+      {!section && <summary className="cursor-pointer font-semibold">People, profiles and teams</summary>}
       <div className="mt-3 grid min-w-0 gap-4">
         {canAsk && <AccountLink account={account} to="/user/agent?permissions=account" className="justify-self-start text-sm underline">Ask about account access</AccountLink>}
-        <SourceAccessLookup key={data.policy.version} url={url} sources={
+        {show("sources") && <SourceAccessLookup key={data.policy.version} url={url} sources={
           (data.sources || []).filter((source) => !source.retired && Object.hasOwn(data.policy.source_ceiling || {}, source.name))
-        } />
-        <div className="grid gap-2 border-t pt-3">
-          <h3 className="text-sm font-semibold">People</h3>
-          {roster.map((member) => <PersonAccess key={member.membership_id} member={member}
+        } />}
+        {show("people") && <div className="grid min-w-0 gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="access-section-title">People</h2>
+            {section && <Link className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              to={invitePath("origin", "people")}><Plus size={15} aria-hidden="true" />Invite a teammate</Link>}
+          </div>
+          {section && <form className="flex min-w-0 items-end gap-2" role="search" aria-label="Find a person" onSubmit={event => {
+            event.preventDefault();
+            const value = search.trim().toLowerCase();
+            setFilter(value);
+            if (value) find.mutate(value);
+          }}>
+            <label className="grid min-w-0 flex-1 gap-1.5 text-xs text-muted-foreground">Exact email or user ID
+              <Input value={search} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setFilter(""); find.reset(); } }} />
+            </label>
+            <Button variant="secondary" disabled={find.isPending}>Find person</Button>
+          </form>}
+          {find.error && <p role="alert">{find.error.message}</p>}
+          {filter && find.data && !find.data.members.length && <p role="status">No matching member.</p>}
+          <div aria-label="Account members">
+          {roster.filter(member => !filter || find.data?.members.some(item => item.membership_id === member.membership_id)).map((member) => <PersonAccess key={member.membership_id} member={member}
             panelRef={(element) => {
               if (element) personPanels.current.set(member.membership_id, element);
               else personPanels.current.delete(member.membership_id);
@@ -244,11 +409,12 @@ export default function AccountAccess({ account, canAsk }) {
             labels={labels} sources={labelSources} ceiling={ceiling} teams={teams}
             onRole={(role) => stageMember(member.user_id, { role })} onProfile={(profile) => assignProfile(member, profile)}
             onTeam={(teamID, rights) => changeTeamRights(teamID, member.membership_id, rights)} />)}
+          </div>
           {data.next_after_user && <Button className="justify-self-start" variant="outline" size="sm" disabled={loadMore.isPending}
             onClick={() => loadMore.mutate()}>Load more members</Button>}
           {loadMore.error && <p className="text-sm" role="alert">{loadMore.error.message}</p>}
           {Object.entries(membershipEdits).filter(([user]) => !existingUsers.has(user)).map(([user, staged]) =>
-            <div key={user} className="grid gap-2 rounded-md border p-2 text-sm">
+            <div key={user} className="access-soft-surface access-form text-sm">
               <span>User {user} · Pending</span>
               <label className="grid gap-1">Account role
                 <Select value={staged.role} onChange={(event) => stageMember(user, { ...staged, role: event.target.value })}>
@@ -265,26 +431,31 @@ export default function AccountAccess({ account, canAsk }) {
                   {labels.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </Select>
               </label>
-              <Button variant="ghost" size="sm" onClick={() => setMembershipEdits((current) => {
-                const next = { ...current };
+              <Button variant="ghost" size="sm" onClick={() => {
+                rememberEdit();
+                const next = { ...membershipEdits };
                 delete next[user];
-                return next;
-              })}>Discard new member</Button>
+                setMembershipEdits(next);
+              }}>Discard new member</Button>
             </div>)}
-          <label className="grid gap-1 text-sm">Add by DeepORG user ID
-            <Input value={newUser} onChange={(event) => setNewUser(event.target.value)} inputMode="numeric" />
-          </label>
-          <Button variant="outline" size="sm" className="justify-self-start"
-            disabled={!/^[1-9][0-9]*$/.test(newUser) || existingUsers.has(newUser) || Object.hasOwn(membershipEdits, newUser)}
-            onClick={() => { stageMember(newUser, { role: "member" }); setNewUser(""); }}>Add to draft</Button>
-        </div>
-        <label className="grid gap-1 text-sm">Account description
+          <details className="access-section">
+            <summary className="cursor-pointer font-medium">Add by DeepORG user ID</summary>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Input aria-label="Add by DeepORG user ID" value={newUser} onChange={(event) => setNewUser(event.target.value)}
+                inputMode="numeric" className="w-full max-w-60" />
+              <Button variant="outline" size="sm"
+                disabled={!/^[1-9][0-9]*$/.test(newUser) || existingUsers.has(newUser) || Object.hasOwn(membershipEdits, newUser)}
+                onClick={() => { stageMember(newUser, { role: "member" }); setNewUser(""); }}>Add to draft</Button>
+            </div>
+          </details>
+        </div>}
+        {show("overview") && <label className="grid gap-1 text-sm">Account description
           <Textarea rows={2} maxLength={2000}
             value={policy.description || ""} onChange={(event) => edit({ description: event.target.value })} />
-        </label>
-        {data.can_manage_ceiling && <details className="rounded-md border p-3 text-sm">
+        </label>}
+        {show("sources") && data.can_manage_ceiling && <details open={!!section || undefined} className="access-section text-sm">
           <summary className="cursor-pointer font-semibold">Account limits</summary>
-          <div className="mt-3 grid gap-2">
+          <div className="access-form mt-3">
             {(data.sources || []).map((source) => <SourceMode key={source.name} source={source} sources={ceiling}
               scope="Account source ceiling" onChange={(source_ceiling) => edit({ source_ceiling })} />)}
             <fieldset className="grid gap-1 text-sm">
@@ -300,15 +471,17 @@ export default function AccountAccess({ account, canAsk }) {
             <p className="text-sm text-muted-foreground">Lowering source access reduces access in existing profiles. Removing a data role retires its profiles and clears their assignments.</p>
           </div>
         </details>}
-        <details className="rounded-md border p-3 text-sm">
+        {show("profiles") && <details open={!!section || undefined} className="access-section text-sm">
           <summary className="cursor-pointer font-semibold">Access profiles</summary>
-          <div className="mt-3 grid gap-2">
+          <div className="access-form mt-3">
             <label className="grid gap-1 text-sm">Access profile
               <Select value={label} onChange={(event) => setLabel(event.target.value)}>
                 <option value="">Choose a profile</option>
                 {labels.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
               </Select>
             </label>
+            {section && selectedLabel && data.policy.labels?.some(item => item.id === selectedLabel.id) &&
+              <Link className="text-sm underline" to={invitePath("profile", selectedLabel.id)}>Invite with this profile</Link>}
             {selectedLabel && data.can_define_labels && <>
               <label className="grid gap-1 text-sm">Profile name
                 <Input maxLength={120} value={selectedLabel.name} onChange={(event) => changeLabel({ name: event.target.value })} />
@@ -344,10 +517,10 @@ export default function AccountAccess({ account, canAsk }) {
               </Select>
             </label>
           </div>
-        </details>
-        <details className="rounded-md border p-3 text-sm">
+        </details>}
+        {show("teams") && <details open={!!section || undefined} className="access-section text-sm">
           <summary className="cursor-pointer font-semibold">Teams</summary>
-          <div className="mt-3 grid gap-2">
+          <div className="access-form mt-3">
             <label className="grid gap-1 text-sm">Team
               <Select value={team} onChange={(event) => setTeam(event.target.value)}>
                 <option value="">Choose a team</option>
@@ -355,6 +528,8 @@ export default function AccountAccess({ account, canAsk }) {
               </Select>
             </label>
             {selectedTeam && <>
+              {data.policy.teams?.some(item => !item.archived && item.id === selectedTeam.id) && section &&
+                <Link className="text-sm underline" to={invitePath("team", selectedTeam.id)}>Invite into this team</Link>}
               <label className="grid gap-1 text-sm">Team name
                 <Input maxLength={120} value={selectedTeam.name} onChange={(event) => changeTeam({ name: event.target.value })} />
               </label>
@@ -376,55 +551,73 @@ export default function AccountAccess({ account, canAsk }) {
               }}>Archive team</Button>
             </>}
           </div>
-        </details>
-        <details className="rounded-md border p-3 text-sm">
-          <summary className="cursor-pointer font-semibold">Add a profile or team</summary>
-          <div className="mt-3 grid gap-2">
-            <label className="grid gap-1 text-sm">{data.can_define_labels ? "New profile or team name" : "New team name"}
-              <Input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} />
+        </details>}
+        {show("profiles", "teams") && <details open={!!section || undefined} className="access-section text-sm">
+          <summary className="cursor-pointer font-semibold">{section === "teams" ? "Create a team" : section === "profiles" ? "Create an access profile" : "Add a profile or team"}</summary>
+          <div className="access-form mt-3">
+            <label className="grid gap-1 text-sm">{section === "profiles" ? "New profile name" : section === "teams" ? "New team name" : data.can_define_labels ? "New profile or team name" : "New team name"}
+              <Input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
             </label>
             <div className="flex flex-wrap gap-2">
-              {data.can_define_labels && <Button size="sm" variant="outline" onClick={() => add("label")}
+              {show("profiles") && data.can_define_labels && <Button size="sm" variant="outline" onClick={() => add("label")}
                 disabled={!labelRoles.length || !validID.test(newID) || labels.some((item) => item.id === newID)}>Add profile</Button>}
-              <Button size="sm" variant="outline" onClick={() => add("team")}
-                disabled={!validID.test(newID) || policy.teams?.some((item) => item.id === newID)}>Add team</Button>
+              {show("teams") && <Button size="sm" variant="outline" onClick={() => add("team")}
+                disabled={!validID.test(newID) || policy.teams?.some((item) => item.id === newID)}>Add team</Button>}
             </div>
           </div>
-        </details>
-        <label className="grid gap-1 border-t pt-3 text-sm">Change comment
+          {section === "profiles" && !labelRoles.length && <p className="mt-2">Ask an installation admin to delegate a source and a data role first.</p>}
+        </details>}
+        {(!section || hasEdits) && <><label className="grid gap-1 border-t pt-3 text-sm">Change comment
           <Textarea rows={2} maxLength={1000} value={comment}
             onChange={(event) => setComment(event.target.value)} />
         </label>
-        {reviewed && <AccessChangePreview preview={reviewed} />}
+        {!reviewed && !!changes?.length && <section aria-label="Staged changes">
+          <h3 className="text-sm font-semibold">{changes.length} staged {changes.length === 1 ? "change" : "changes"}</h3>
+          <ul className="list-disc pl-5 text-sm">{changes.map((change, i) => <li key={i}>{change}</li>)}</ul>
+        </section>}
+        {reviewed && <AccessChangePreview preview={reviewed} changes={changes} workspace={!!section} />}
         {payload === review.variables && review.error && <p className="text-sm" role="alert">{review.error.message}</p>}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {reviewed
             ? <Button size="sm" onClick={() => save.mutate({ ...batch, review: reviewed.review })}>Apply changes</Button>
             : <Button size="sm" disabled={!hasEdits} onClick={() => review.mutate(payload)}>Review changes</Button>}
+          {hasEdits && undo && <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => {
+            setDraft(undo.draft);
+            setBaseline(undo.baseline);
+            setMembershipEdits(undo.membershipEdits);
+            setUndo(null);
+            review.reset();
+          }}>Undo last change</Button>}
           {hasEdits && <Button size="sm" variant="ghost" onClick={() => {
             setDraft(undefined);
             setBaseline(undefined);
             setMembershipEdits({});
+            setUndo(null);
             setComment("");
             review.reset();
             void client.invalidateQueries({ queryKey });
           }}>Discard changes</Button>}
-        </div>
-        <div className="grid gap-2 border-t pt-3">
-          <Button className="justify-self-start" variant="outline" size="sm"
-            onClick={() => setHistory((current) => current == null ? "" : undefined)}>Access history</Button>
-          {history != null && <>
+        </div></>}
+        {show("history", "invitations") && <div className={section ? "grid gap-2" : "grid gap-2 border-t pt-3"}>
+          {section && <h2 className="access-section-title">{section === "invitations" ? "Invitation history" : "History"}</h2>}
+          {!section && <Button className="justify-self-start" variant="outline" size="sm"
+            onClick={() => setHistory((current) => current == null ? "" : undefined)}>Access history</Button>}
+          {(history != null || section === "history" || section === "invitations") && <>
             {historyQuery.isLoading && <p role="status" className="text-sm">Loading history…</p>}
             {historyQuery.error && <p role="alert" className="text-sm">{historyQuery.error.message}</p>}
-            {(historyQuery.data?.events || []).map((event) => <AuditEvent key={event.id} event={event} url={url} />)}
+            <div>{(historyQuery.data?.events || []).map((event) => <AuditEvent key={event.id} event={event} url={url} workspace={!!section} />)}</div>
             {historyQuery.data?.next_before && <Button size="sm" variant="ghost" onClick={() => setHistory(historyQuery.data.next_before)}>Older changes</Button>}
             {history && <Button size="sm" variant="ghost" onClick={() => setHistory("")}>Latest changes</Button>}
           </>}
-        </div>
-        {saved && <p className="text-sm" role="status">Account access saved.</p>}
-        {save.error && <p className="text-sm" role="alert">{save.error.message}</p>}
+        </div>}
+        {!dirty && (saved || savedRevision && data?.policy?.version === savedRevision) &&
+          <p className="access-confirmation" role="status"><Check size={16} aria-hidden="true" />Account access saved.</p>}
+        {save.error && <div className="grid gap-2 text-sm">
+          <p role="alert">{save.error.message}</p>
+          {save.error.status === 409 && <p>Keep a note of your staged changes. Discard and reload to review them against the current policy.</p>}
+        </div>}
       </div>
-    </details>
+    </EditorContainer>
   </fieldset>;
 }
 
@@ -433,7 +626,7 @@ function teamRightsLabel(rights) {
 }
 
 function TeamMemberRights({ name, rights, onChange }) {
-  return <div className="grid gap-2 rounded-md border p-2 text-sm">
+  return <div className="access-list-row grid gap-2 text-sm">
     <label className="flex items-center gap-2">
       <Input type="checkbox" checked={Boolean(rights)} onChange={(event) => onChange(event.target.checked ? {} : null)} />
       {name}
@@ -453,12 +646,18 @@ function PersonAccess({ panelRef, member, draftRole, profileID, labels, sources,
   const profile = labels.find((label) => label.id === profileID);
   const eligible = sources.filter((source) => Object.hasOwn(profile?.sources || {}, source.name));
   const assignedTeams = teams.filter((team) => team.members?.[member.membership_id]);
-  return <details ref={panelRef} className="rounded-md border p-3 text-sm">
-    <summary className="cursor-pointer">
-      <strong className="break-words">{name}</strong>
-      <span className="text-muted-foreground"> · {role === "" ? "Removal staged" : profile?.name || "No access profile"}</span>
+  const initials = member.email?.split("@")[0].split(/[._-]/).filter(Boolean).slice(0, 2)
+    .map(part => Array.from(part)[0]?.toLocaleUpperCase()).join("") || "U";
+  return <details ref={panelRef} className="access-person text-sm">
+    <summary>
+      <span className="access-avatar" aria-hidden="true">{initials}</span>
+      <span className="grid min-w-0 gap-0.5">
+        <strong className="break-all font-medium">{name}</strong>
+        <span className="break-words text-xs text-muted-foreground">{role === "" ? "Removal staged" : profile?.name || "No access profile"}</span>
+      </span>
+      <ChevronRight size={16} className="access-person-chevron text-muted-foreground" aria-hidden="true" />
     </summary>
-    <div className="mt-3 grid gap-3">
+    <div className="access-person-body grid gap-3">
       <label className="grid gap-1">Account role
         <Select aria-label={"Account role for " + name} value={role} onChange={(event) => onRole(event.target.value)}>
           <option value="member">Member</option>
@@ -504,9 +703,12 @@ function GrantImpact({ counts }) {
   return <p><strong>Access ending with this change · {ending.join(" · ")}</strong> Restoring the policy later won’t restart this access.</p>;
 }
 
-function AccessChangePreview({ preview }) {
-  return <section className="grid gap-2 rounded-md border p-3 text-sm" aria-label="Access change preview">
-    <h3 className="font-semibold">{preview.affected_members} {preview.affected_members === 1 ? "member affected" : "members affected"}</h3>
+function AccessChangePreview({ preview, changes, workspace }) {
+  return <section className={workspace ? "access-soft-surface grid gap-2 text-sm" : "grid gap-2 rounded-md border p-3 text-sm"}
+    aria-label="Access change preview">
+    <h3 className="font-semibold">Review account access changes</h3>
+    {!!changes?.length && <ul className="list-disc pl-5">{changes.map((change, i) => <li key={i}>{change}</li>)}</ul>}
+    <p>{preview.affected_members} {preview.affected_members === 1 ? "member affected" : "members affected"}</p>
     {preview.permissions_stopped && <GrantImpact counts={preview.permissions_stopped} />}
     {!!preview.changed_profiles.length && <p>New or updated profiles · {preview.changed_profiles.join(", ")}</p>}
     {!!preview.retired_profiles.length && <p>Retired profiles · {preview.retired_profiles.join(", ")}</p>}

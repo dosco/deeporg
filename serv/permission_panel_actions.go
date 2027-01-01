@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,18 +31,37 @@ func (p *permissionPanelTools) prepare(ctx context.Context, in permissionIntent)
 	var plan permissionPlan
 	var draft any
 	switch in.Kind {
+	case "team_form", "profile_form":
+		title := strings.TrimSpace(in.Title)
+		if caller.member.Role != "admin" || title == "" {
+			return nil, nil, errPermissionInput
+		}
+		plan.review.Title = "Continue in People & access"
+		plan.add("Suggested name", title)
+		plan.add("Next step", "Open the editor, check the settings and review the proposed changes.")
+		draft = map[string]string{"name": title}
 	case "invite":
-		if caller.member.Role != "admin" || !validAccountEmail(in.Person) || in.Profile == nil {
+		if caller.member.Role != "admin" || !validAccountEmail(in.Person) {
 			return nil, nil, errPermissionInput
 		}
 		policy, err := s.workspaceDirectory.currentPolicy(ctx, caller.member.ID)
 		if err != nil {
 			return nil, nil, errWorkspacePolicyConflict
 		}
-		labelID, profile, teamID, team := "", "No explicit profile", "", "No team"
-		if *in.Profile != "" {
+		labelID, profile, teamID, team := "", "No data access", "", "No team"
+		mode := in.ProfileMode
+		if mode == "" && in.Profile != nil && *in.Profile != "" {
+			mode = "named"
+		}
+		if mode == "" && in.Profile != nil &&
+			(mentionsAccessSource(p.instruction, "no data access") || mentionsAccessSource(p.instruction, "no profile")) {
+			mode = "none"
+		}
+		switch mode {
+		case "named", "default":
 			for _, l := range policy.Labels {
-				if strings.EqualFold(l.Name, *in.Profile) || l.ID == *in.Profile {
+				if mode == "default" && l.ID == policy.DefaultLabel ||
+					mode == "named" && in.Profile != nil && (strings.EqualFold(l.Name, *in.Profile) || l.ID == *in.Profile) {
 					if labelID != "" {
 						return nil, nil, errInviteChoices
 					}
@@ -50,12 +71,9 @@ func (p *permissionPanelTools) prepare(ctx context.Context, in permissionIntent)
 			if labelID == "" {
 				return nil, nil, errInviteChoices
 			}
-		} else if policy.DefaultLabel != "" {
-			for _, l := range policy.Labels {
-				if l.ID == policy.DefaultLabel {
-					profile = "Account default (" + l.Name + ")"
-				}
-			}
+		case "none":
+		default:
+			return nil, nil, errors.New("ask whether to use a named profile, the account default or no data access")
 		}
 		// Peer research can mention a team even when the invitation
 		// explicitly excludes one. Never copy a peer's team into that draft.
@@ -81,12 +99,31 @@ func (p *permissionPanelTools) prepare(ctx context.Context, in permissionIntent)
 			}
 		}
 		email := normalizeEmail(in.Person)
+		admin := workspaceAdministration{account: caller.member.ID, user: caller.principal.id, membership: caller.member.MembershipID}
+		preview, err := s.prepareWorkspaceInvite(ctx, admin, workspaceInvite{Email: email, Role: "member", Label: labelID, Team: teamID}, "", policy.Version)
+		if err != nil {
+			return nil, nil, err
+		}
 		plan.review.Title = "Invite " + email
 		plan.add("Account role", "Member")
 		plan.add("Access profile", profile)
+		if preview.Profile != nil {
+			plan.add("Data role", preview.Profile.Role)
+			for _, source := range slices.Sorted(maps.Keys(preview.Profile.Sources)) {
+				mode := "Read eligible"
+				if preview.Profile.Sources[source] {
+					mode = "Write eligible"
+				}
+				plan.add(source, mode)
+			}
+			plan.add("Data rules", "Table, row and column rules also apply.")
+		}
 		plan.add("Team", team)
-		plan.add("Next step", "Share the private link with this person. Access starts when they accept.")
-		draft = map[string]string{"email": email, "role": "member", "label_id": labelID, "team_id": teamID, "version": policy.Version}
+		if preview.Replaces != "" {
+			plan.add("Previous link", "Issuing this link replaces the pending invitation.")
+		}
+		plan.add("Next step", "Share the private link with this person. They have seven days to accept.")
+		draft = map[string]string{"email": email, "role": "member", "label_id": labelID, "team_id": teamID, "version": preview.Version, "review": preview.Review}
 	case "open":
 		a := permissionMemberActor(caller.member)
 		g, err := s.panelGrant(ctx, a, in.Grant, "temporary", a.membership, config)

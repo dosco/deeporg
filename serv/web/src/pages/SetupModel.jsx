@@ -65,7 +65,7 @@ const SetupModel = ({ onDone, onSkip, step = "", embedded = false, revision }) =
       <p className="mt-3 text-sm text-muted-foreground">
         The built-in agent uses a model from a provider you have an account with. Paste an API key and we will check that it works.
       </p>
-      <form className="mt-8 grid gap-5" onSubmit={submit}>
+      <form className="access-form mt-8" onSubmit={submit}>
         <label className="grid gap-1.5 text-sm">
           <span className="font-medium">Provider</span>
           <Select value={provider} onChange={(event) => setProvider(event.target.value)} disabled={busy}>

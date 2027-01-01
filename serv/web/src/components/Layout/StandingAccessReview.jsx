@@ -55,7 +55,7 @@ export default function StandingAccessReview({ url, members = [], inspect }) {
         : { usage: result.usage || [], coverage: result.usage_coverage, days: result.usage_days, similar: result.similar_profiles || [], team_rights: result.team_rights || [] });
     },
   });
-  return <details className="rounded-md border p-3 text-sm">
+  return <details className="access-section text-sm">
     <summary className="cursor-pointer font-semibold">Review standing access</summary>
     <div className="mt-3 grid gap-2">
       <p className="text-muted-foreground">Compare configured profiles and review who can approve or publish for each team. These rights are assigned separately from data access.</p>

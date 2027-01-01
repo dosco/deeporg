@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../../../website/assets/css/foundations.css";
 @import "./controls.css";
+@import "./access-design.css";
 /* The built console is committed, so keep Tailwind from reading class names
    out of the last build: they would carry into every build after it. */
 @source not "../build";

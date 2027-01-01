@@ -59,8 +59,8 @@ func workspaceRoute(mux Mux) http.Handler {
 func workspaceAPI(path string) bool {
 	switch path {
 	case "graphql", "graphql/complete", "mcp", "console/bootstrap", "agent", "agent/status", "agent/context", "agent/feedback", "agent/metrics", "agent/documents", "agent/skills",
-		"agent/experience", "agent/shares", "agent/threads", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites",
-		"access/me", "access/explain", "access/requests", "access/requests/preview", "account-access/preview",
+		"agent/experience", "agent/shares", "agent/threads", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites", "account-invites/preview", "account-invites/confirm",
+		"access/me", "access/explain", "access/check-read", "account-access/first-grant", "access/requests", "access/requests/preview", "account-access/preview",
 		"access/grants", "access/grants/preview", "access/grants/use", "account-access/grants", "account-access/grants/preview",
 		"account-access/grants/batch", "account-access/grants/batch/preview":
 		return true
@@ -158,7 +158,7 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
 	}
-	management := r.URL.Path == routeAccountMembers || r.URL.Path == routeWorkspacePolicy || r.URL.Path == routeWorkspacePreview || r.URL.Path == routeManagePermissions || r.URL.Path == routeManagePermissions+"/preview" || r.URL.Path == routePermissionBatch || r.URL.Path == routePermissionBatch+"/preview" || r.URL.Path == routeWorkspaceInvites
+	management := r.URL.Path == routeAccountMembers || r.URL.Path == routeWorkspacePolicy || r.URL.Path == routeWorkspacePreview || r.URL.Path == routeWorkspaceFirstGrant || r.URL.Path == routeManagePermissions || r.URL.Path == routeManagePermissions+"/preview" || r.URL.Path == routePermissionBatch || r.URL.Path == routePermissionBatch+"/preview" || r.URL.Path == routeWorkspaceInvites || r.URL.Path == routeWorkspaceInvitePreview || r.URL.Path == routeWorkspaceInviteConfirm
 	if requested != 0 && management && s.workspaceInstallationAdmin(ctx, p) {
 		admin := workspaceAdministration{account: requested, user: p.id, installation: true}
 		return r.WithContext(context.WithValue(ctx, workspaceAdminKey{}, admin)), true

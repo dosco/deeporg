@@ -29,6 +29,9 @@ const Bots = lazy(() => import("./pages/Bots"));
 const Skills = lazy(() => import("./pages/Skills"));
 const Connect = lazy(() => import("./pages/Connect"));
 const AdminSetup = lazy(() => import("./pages/AdminSetup"));
+const PeopleAccess = lazy(() => import("./pages/PeopleAccess"));
+const PersonalAccess = lazy(() => import("./pages/PeopleAccess").then(module => ({ default: module.PersonalAccess })));
+const Onboarding = lazy(() => import("./pages/Onboarding"));
 const EvalReports = lazy(() => import("./pages/EvalReports"));
 
 const queryClient = new QueryClient({
@@ -78,6 +81,9 @@ const pages = {
   "/user/skills": <Skills />,
   "/user/bots": <Bots />,
   "/user/connect": <Connect />,
+  "/setup/continue": <Onboarding />,
+  "/user/access": <PersonalAccess />,
+  "/welcome": <PersonalAccess welcome />,
   "/admin/setup": <AdminSetup />,
   "/admin/runtime": <Dashboard />,
   "/admin/workbench": <QueryEditor />,
@@ -114,6 +120,7 @@ function ConsolePage() {
   const { pathname, search } = useLocation();
   const { bootstrap, isLoading } = useConsole();
   // Catalog and Workflows share a component, but each owns its filters.
+  if (/^\/access\/(overview|people|teams|profiles|sources|invitations|temporary|history)$/.test(pathname)) return <PeopleAccess />;
   if (pages[pathname]) return <React.Fragment key={pathname}>{pages[pathname]}</React.Fragment>;
   if (legacyPaths[pathname]) return <Redirect to={legacyPaths[pathname] + search} />;
   if (pathname === "/mission") return <Redirect to={missionPath(search)} />;

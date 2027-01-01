@@ -43,6 +43,12 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 		}
 		d, ctx := s.workspaceDirectory, r.Context()
 
+		preview := r.URL.Path == routeWorkspaceInvitePreview
+		confirm := r.URL.Path == routeWorkspaceInviteConfirm
+		if (preview || confirm) && r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			var account int64
@@ -50,10 +56,10 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceInviteError(w, err)
 				return
 			}
-			invites, err := accessRows(ctx, d.db, d.statement(wsListInvites),
-				func(row *sql.Rows) (workspaceInvite, error) {
+			records, err := accessRows(ctx, d.db, d.statement(wsListInvites),
+				func(row *sql.Rows) (storedWorkspaceInvite, error) {
 					var raw string
-					var invite workspaceInvite
+					var invite storedWorkspaceInvite
 					if err := row.Scan(&raw); err != nil {
 						return invite, err
 					}
@@ -64,6 +70,29 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceInviteError(w, err)
 				return
 			}
+			invites := make([]workspaceInvite, 0, len(records))
+			if len(records) != 0 {
+				policy, err := d.loadPolicyView(ctx, d.db, account, &memberWindow{})
+				if err != nil {
+					workspaceInviteError(w, err)
+					return
+				}
+				pins := make(map[string]string, len(policy.Labels))
+				teams := make(map[string]bool, len(policy.Teams))
+				for _, profile := range policy.Labels {
+					if policy.allowsLabel(profile) && s.validAccessRole(profile.Role) {
+						pins[profile.ID] = workspaceInviteLabelPin(profile)
+					}
+				}
+				for _, team := range policy.Teams {
+					teams[team.ID] = !team.Archived
+				}
+				for _, record := range records {
+					item := record.workspaceInvite
+					item.NeedsReview = item.Label != "" && pins[item.Label] != record.LabelPin || item.Team != "" && !teams[item.Team]
+					invites = append(invites, item)
+				}
+			}
 			if !admin.installation && !core.SourceAccessStillCurrent(ctx) {
 				workspaceInviteError(w, errWorkspaceAdmin)
 				return
@@ -72,6 +101,7 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 		case http.MethodPost:
 			var input struct {
 				Version string `json:"version"`
+				Review  string `json:"review"`
 				Email   string `json:"email"`
 				Role    string `json:"role"`
 				Label   string `json:"label_id"`
@@ -87,9 +117,22 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "provide a valid email, account role, access label, team and comment")
 				return
 			}
-			invite, token, err := s.issueWorkspaceInviteAtVersion(ctx, admin, workspaceInvite{
-				Email: normalizeEmail(input.Email), Role: input.Role, Label: input.Label, Team: input.Team,
-			}, strings.TrimSpace(input.Comment), input.Version)
+			in := workspaceInvite{Email: normalizeEmail(input.Email), Role: input.Role, Label: input.Label, Team: input.Team}
+			comment := strings.TrimSpace(input.Comment)
+			if preview {
+				review, err := s.prepareWorkspaceInvite(ctx, admin, in, comment, input.Version)
+				if err != nil {
+					workspaceInviteError(w, err)
+					return
+				}
+				writeJSONStatus(w, http.StatusOK, review)
+				return
+			}
+			if confirm && (input.Review == "" || input.Version == "") || len(input.Review) > 128 {
+				workspaceError(w, http.StatusBadRequest, "review this invitation before creating a link")
+				return
+			}
+			invite, token, err := s.issueReviewedWorkspaceInvite(ctx, admin, in, comment, input.Version, input.Review)
 			if err != nil {
 				workspaceInviteError(w, err)
 				return
@@ -152,8 +195,33 @@ func (s1 *HttpService) workspaceInviteHTTP(ah auth.HandlerFunc) http.Handler {
 			Action   string `json:"action"`
 			Token    string `json:"token"`
 			Password string `json:"password"`
+			Account  string `json:"account_id"`
+			Invite   string `json:"invite_id"`
 		}
 		if !decodeSetupJSONLimit(w, r, &input, 4096) {
+			return
+		}
+		if input.Action == "recover" {
+			account, valid := positiveWorkspaceID(input.Account)
+			if !valid || !workspaceInviteID.MatchString(input.Invite) || input.Password != "" || input.Token != "" {
+				workspaceInviteError(w, errWorkspaceInvite)
+				return
+			}
+			p, ok, err := s.workspacePrincipal(ctx)
+			if err != nil {
+				workspaceInviteError(w, err)
+				return
+			}
+			if !ok {
+				workspaceError(w, http.StatusUnauthorized, "sign in to check your invitation")
+				return
+			}
+			user, err := s.recoverWorkspaceInvite(ctx, p, account, input.Invite)
+			if err != nil {
+				workspaceInviteError(w, err)
+				return
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]string{"account_id": input.Account, "user_id": user})
 			return
 		}
 		if input.Action != "preview" && input.Action != "accept" {
@@ -204,6 +272,7 @@ func (s1 *HttpService) workspaceInviteHTTP(ah auth.HandlerFunc) http.Handler {
 			}
 			writeJSONStatus(w, http.StatusOK, map[string]any{
 				"email": invite.Email, "account_name": name, "role": invite.Role,
+				"account_id": strconv.FormatInt(invite.Account, 10), "invite_id": invite.ID,
 				"can_create_login": canCreate, "can_accept": email == invite.Email && (invite.TargetKey == "" || invite.TargetKey == p.key),
 			})
 			return

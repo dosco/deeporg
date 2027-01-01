@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -118,6 +119,23 @@ func workspaceAccessFixtureClaims() jwt.MapClaims {
 
 func (f workspaceAccessFixture) scope(ctx context.Context, member workspaceMembership) context.Context {
 	return f.service.workspaceContext(ctx, f.principal, member)
+}
+
+func TestWorkspaceReadVerificationCurrentScope(t *testing.T) {
+	f := newWorkspaceAccessFixture(t)
+	t.Run("scope_changed_during_read", func(t *testing.T) {
+		// Use a controlled scope check so the counter measures the business
+		// read independently of the authorization store.
+		scope, calls := core.WithDatabaseCallCounter(f.scope(t.Context(), f.ops))
+		scope = core.WithRequestAccess(scope, core.RequestAccess{
+			Role: "user", Sources: map[string]bool{"ops": false},
+			Current: func(context.Context, string) bool { return calls() == 0 },
+		})
+		view, err := f.service.checkWorkspaceRead(scope, "ops", "tickets")
+		if !errors.Is(err, errWorkspacePolicyConflict) || view != nil || calls() != 1 {
+			t.Fatalf("a read released a result after the scope changed: %v, dispatches %d, %v", view, calls(), err)
+		}
+	})
 }
 
 func TestWorkspaceEffectiveAccessHTTP(t *testing.T) {

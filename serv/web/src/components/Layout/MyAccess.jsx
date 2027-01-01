@@ -1,3 +1,4 @@
+import AccessReadCheck from "./AccessReadCheck";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Button } from "@/components/ui/button";
@@ -17,8 +18,8 @@ const explanations = {
   row_check_unsupported: "Access checks for this table need a different record selector.",
 };
 
-export default function MyAccess({ account, revision, onAsk }) {
-  const [expanded, setExpanded] = React.useState(false);
+export default function MyAccess({ account, revision, onAsk, expanded: initiallyExpanded = false }) {
+  const [expanded, setExpanded] = React.useState(initiallyExpanded);
   return <section className="grid gap-2 text-sm">
     <Button size="sm" variant="outline" className="justify-self-start"
       aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>My access</Button>
@@ -51,7 +52,7 @@ function AccessDetails({ account, revision, onAsk }) {
   if (query.error) return <p role="alert">{query.error.message}</p>;
   const info = query.data;
   if (!info) return null;
-  return <div className="grid gap-3 rounded-md border p-3">
+  return <div className="access-soft-surface grid gap-3">
     <p>{info.account_role === "admin" ? "Account admin" : "Account member"} · {info.profile || "No access profile"}{info.membership_id && " · Membership " + info.membership_id}</p>
     <div className="flex flex-wrap gap-3">
       <Link to="/user/agent?permissions=mine" onClick={onAsk} className="underline">Ask about my access</Link>
@@ -86,6 +87,7 @@ function AccessDetails({ account, revision, onAsk }) {
     </div>}
     <AccessGrants record={record} onStart={setRecord} url={url + "/grants"} sources={info.sources}
       clocks={info.can_pause_work ? info.temporary_work?.filter((work) => work.clock && work.active) : []} />
+    {!!info.sources.length && <AccessReadCheck key={revision} account={account.id} sources={info.sources} />}
     {!!info.sources.length && <RecordAccess onDelegate={setRecord} url={url} sources={info.sources} />}
   </div>;
 }

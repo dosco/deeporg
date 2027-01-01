@@ -66,6 +66,21 @@ describe("setup: connect your data", () => {
     expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
   });
 
+  it("reconciles the first connection after losing the save response", async () => {
+    const fetchMock = stubFetch([
+      "down",
+      { status: 200, body: { needs_database: true } },
+      { status: 200, body: { needs_database: false, tables: 7 } },
+    ]);
+    const onDone = vi.fn();
+    render(<SetupDatabase onDone={onDone} firstConnection sampleData />);
+    fireEvent.click(screen.getByRole("button", { name: "Use sample data" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }, { timeout: 5000 }));
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/v1/setup/database")).toHaveLength(1);
+  });
+
   it("takes the details one by one for someone without a URL", async () => {
     const fetchMock = stubFetch([
       { status: 200, body: { restarting: true } },

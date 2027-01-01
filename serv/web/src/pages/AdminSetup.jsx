@@ -10,7 +10,7 @@ import { DataErrorState, LoadingState, PageHeader, Panel } from "@/components/ui
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, previewRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
-import { useLocation } from "@/app/router";
+import { Link, useLocation } from "@/app/router";
 import LeadExtensions, { useExtensions } from "./LeadExtensions";
 import OperatingContext from "./OperatingContext";
 import SetupDatabase from "./SetupDatabase";
@@ -145,7 +145,12 @@ const AdminSetup = () => {
         <Roles roles={roles} databases={databases} revision={access_revision} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
       )}
 
-      <People people={people} invites={invites} roles={roleNames} onChange={() => details.refetch()} />
+      {bootstrap?.directory && <div className="flex flex-wrap gap-4 text-sm">
+        <Link to="/access/invitations" className="underline">Invite a teammate</Link>
+        <Link to="/access/overview" className="underline">People &amp; access</Link>
+        <Link to="/setup/continue" className="underline">Finish setup</Link>
+      </div>}
+      <People loginOnly={!!bootstrap?.directory} people={people} invites={invites} roles={roleNames} onChange={() => details.refetch()} />
     </div>
   );
 };
@@ -647,7 +652,7 @@ function roleHolders(role) {
   return role.people === 0 ? `nobody yet, ${waiting}` : `${people}, ${waiting}`;
 }
 
-function People({ people, invites, roles = [], onChange }) {
+function People({ loginOnly, people, invites, roles = [], onChange }) {
   const [email, setEmail] = React.useState("");
   const [role, setRole] = React.useState("user");
   const [pending, setPending] = React.useState(false);
@@ -722,7 +727,7 @@ function People({ people, invites, roles = [], onChange }) {
   }
 
   return (
-    <Panel title="People" titleId="setup-people">
+    <Panel title={loginOnly ? "Logins and installation admins" : "People"} titleId="setup-people">
       <ul className="mt-3 grid gap-2.5 text-sm">
         {people.map((person) => (
           <li key={person.email} className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
@@ -774,9 +779,10 @@ function People({ people, invites, roles = [], onChange }) {
         ))}
       </ul>
 
-      <form className="mt-6 grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end" onSubmit={invite}>
+      {loginOnly && <p className="mt-6 text-sm">A login-only link lets the person sign in. They still need to join an account.</p>}
+      <form className="access-form mt-6 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end" onSubmit={invite}>
         <label className="grid gap-1.5 text-sm">
-          <span className="font-medium">Invite a teammate</span>
+          <span className="font-medium">{loginOnly ? "Create login only" : "Invite a teammate"}</span>
           <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" autoComplete="off" />
         </label>
         <label className="grid gap-1.5 text-sm">

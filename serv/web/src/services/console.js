@@ -22,7 +22,7 @@ export async function fetchConsoleBootstrap({ signal } = {}) {
       const scoped = await fetchJSON("/api/v1/console/bootstrap", { account: selected.id, signal });
       signal?.throwIfAborted();
       setActiveAccount(selected.id);
-      return { ...scoped, manage: initial.manage, directory, account: selected };
+      return { ...scoped, setup: initial.setup || scoped.setup, manage: initial.manage, directory, account: selected };
     } catch (error) {
       signal?.throwIfAborted();
       if (error.status === 403 || error.status === 404) {

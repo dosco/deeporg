@@ -91,3 +91,15 @@ GJ_PERMISSIONS_SURFACE=chat scripts/agent-permissions-eval.sh '^(read|unverified
 ```
 
 The two Casey cases always exercise the panel. The other seven can also run through a private chat. The suite checks the draft, permitted scope and unchanged state before submission, then verifies the two Casey decisions against saved state. Checks on free-form explanations use selected phrases and need human interpretation. Report model variation separately from human results.
+
+## Fresh-install onboarding and access
+
+Build the embedded console first. The browser runner creates a disposable installation, keeps the setup and invitation links inside the test, and signs in with separate browser sessions. It verifies a real sample invoice read before and after changes to access. It also holds a successful team save through an access refresh and drops invitation responses to verify recovery. The viewport checks cover all eight People & access sections.
+
+~~~
+npm --prefix serv/web run build
+go build -o /tmp/deeporg-onboarding ./cmd
+node serv/web/usability/check-onboarding.mjs /tmp/deeporg-onboarding /absolute/path/to/playwright/index.mjs /tmp/deeporg-onboarding-screenshots
+~~~
+
+Set ONBOARDING_CHROME to a local Chrome executable to use it instead of Playwright's Chromium. The restricted-row fixture uses the `sqlite3` command. Set ONBOARDING_SQLITE if that executable is outside your path. The screenshot directory is optional. Pass a previous DeepORG binary as the fourth argument to exercise an upgrade in a separate store. The runner verifies that an invitation issued before upgrade still works and that the old server cannot issue a link through the new preview route. The runner prints the checks it observed. Some checks cover one variant of an acceptance scenario. The [case register](../../../docs/proposals/onboarding-and-access-cases.md) lists the remaining variants and the human trial.
