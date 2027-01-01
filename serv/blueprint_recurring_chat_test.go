@@ -15,6 +15,11 @@ import (
 )
 
 func TestRecurringBlueprintDraftFromLeadChat(t *testing.T) {
+	testRecurringBlueprintDraftFromLeadChat(t, nil)
+}
+
+func testRecurringBlueprintDraftFromLeadChat(t *testing.T, live *gjagent.Config) {
+	t.Helper()
 	for _, mode := range []struct {
 		name   string
 		policy bool
@@ -35,6 +40,12 @@ func TestRecurringBlueprintDraftFromLeadChat(t *testing.T) {
 				instruction = request.Instruction
 			}
 			model.responses = []ax.Value{leadCode(call), output, leadCode(`final("Drafted")`), leadAnswers("Your monitor is ready to review.")}
+			if live != nil {
+				s.conf().Agent.Provider, s.conf().Agent.Model, s.conf().Agent.APIKeyEnv = live.Provider, live.Model, live.APIKeyEnv
+				s.conf().Agent.TimeoutSeconds = live.TimeoutSeconds
+				s.agentClientFactory = nil
+				instruction = "Prepare a recurring Blueprint draft. " + instruction
+			}
 			worker := &statelessWorker{}
 			lead, err := newGraphJinLeadRunner(s, agentConfigFromService(s.conf()), worker)
 			if err != nil {

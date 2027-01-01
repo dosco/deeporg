@@ -21,6 +21,7 @@ import {
   notificationsKey,
 } from "../services/notifications";
 import { ApprovalCard } from "@/components/ApprovalCard";
+import { isOrdinaryApprovalID, resolveApprovalChatLink } from "@/lib/chat-artifacts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -66,14 +67,15 @@ const Inbox = () => {
     openLink(item);
   }
 
-  function openLink(item) {
+  async function openLink(item) {
     if (!item.link) return;
     if ((item.kind === "team_routine_report" || item.kind === "scheduled_document_report") && item.workspace_id) {
       setParams({ report: item.id, "report-account": item.workspace_id });
-    } else if (item.workspace_id && item.workspace_id !== bootstrap?.account?.id) {
-      openAccount(item.workspace_id, item.link);
     } else {
-      navigate(item.link);
+      const link = item.ref_kind === "approval" && isOrdinaryApprovalID(item.ref_id)
+        ? await resolveApprovalChatLink(item.ref_id, item.link, item.workspace_id) : item.link;
+      if (item.workspace_id && item.workspace_id !== bootstrap?.account?.id) openAccount(item.workspace_id, link);
+      else navigate(link);
     }
   }
 

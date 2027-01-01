@@ -1226,6 +1226,60 @@ it.each([true, false])("resumes an access review in chat (can decide %s)", async
   }
 });
 
+it.each([true, false])("reopens the exact data approval and refreshes its receipt (lost response %s)", async lostResponse => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = userEvent.setup();
+  const thread = { id: "th_orders", channel: "web", owner_ref: "alice", title: "Orders" };
+  const approval = { id: "apr_" + "a".repeat(32), hash: "reviewed-order", summary: "Close order 41",
+    query: 'mutation { orders(id: 41, update: {status: "closed"}) { id } }', preview: { available: true, rows: 1 } };
+  const message = { id: "m_approval", seq: 89, role: "assistant", content: "Review the order change.", response: { status: "needs_approval", approval } };
+  let phase = "pending";
+  const decisions = [];
+  const reads = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+    if (url.startsWith("/api/v1/agent/status")) return Response.json({ ready: true, threads_enabled: true });
+    if (url.includes("/agent/approvals/")) {
+      expect(url).toContain("/api/v1/accounts/22/agent/approvals/" + approval.id);
+      expect(url).toContain("view=chat&thread=th_orders&message=m_approval");
+      if (options.method === "POST") {
+        decisions.push(JSON.parse(options.body));
+        phase = "executed";
+        if (lostResponse) throw new Error("Connection closed");
+      }
+      return Response.json({ status: phase, can_decide: phase === "pending", can_approve: phase === "pending" });
+    }
+    const { variables } = JSON.parse(options.body || "{}");
+    if (variables?.after != null) reads.push(variables.after);
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: variables?.before ? [] : [message] } });
+  }));
+  const open = () => render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" }, account: { id: "22" } } }}>
+    <MemoryRouter initialEntries={["/user/agent?thread=th_orders&message_seq=89"]}><AgentChat /></MemoryRouter>
+  </ConsoleProvider></QueryClientProvider>);
+  try {
+    const first = open();
+    const approve = await screen.findByRole("button", { name: "Approve", exact: true });
+    expect(reads).toContain(88);
+    expect(decisions).toEqual([]);
+    if (lostResponse) {
+      await user.click(approve);
+      expect(await screen.findByText(/Approved and applied/)).toBeVisible();
+      expect(decisions).toEqual([{ decision: "approve", hash: "reviewed-order" }]);
+    } else {
+      phase = "executed"; // A decision recorded in Inbox while the chat was closed.
+    }
+    first.unmount();
+    open();
+    expect(await screen.findByText(/Approved and applied/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve", exact: true })).toBeNull();
+    expect(decisions).toHaveLength(lostResponse ? 1 : 0);
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("pages a long thread in both directions, restores its position, and jumps to latest", async () => {
   const client = new QueryClient();
   const user = userEvent.setup();

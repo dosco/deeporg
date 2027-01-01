@@ -1797,11 +1797,21 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 			return
 		}
 		id := strings.Trim(strings.TrimPrefix(r.URL.Path, routeAgentApprovals), "/")
+		chat := r.URL.Query().Get("view") == "chat"
+		if chat && !consoleSameOrigin(r) {
+			writeApprovalResult(w, nil, errApprovalNotFound)
+			return
+		}
 		switch {
 		case id == "" && r.Method == http.MethodGet:
 			rows, err := s.listApprovals(ctx)
 			writeApprovalResult(w, map[string]any{"approvals": rows}, err)
 		case id != "" && r.Method == http.MethodGet:
+			if chat {
+				view, err := s.loadChatApproval(ctx, id, r.URL.Query().Get("thread"), r.URL.Query().Get("message"))
+				writeApprovalResult(w, view, err)
+				return
+			}
 			rows, err := s.listApprovals(ctx)
 			for _, row := range rows {
 				if stringMapValue(row, "id") == id {
@@ -1819,6 +1829,21 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
 				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\"|\"repair\"|\"check_commit\", \"hash\": \"...\"}"})
 				return
+			}
+			if chat {
+				q := r.URL.Query()
+				if q.Get("message") == "" || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate) {
+					writeApprovalResult(w, nil, errApprovalNotFound)
+					return
+				}
+				view, err := s.loadChatApproval(ctx, id, q.Get("thread"), q.Get("message"))
+				if err != nil || view.Legacy || strings.EqualFold(strings.TrimSpace(body.Decision), "approve") && !view.CanApprove {
+					if err == nil {
+						err = errApprovalStale
+					}
+					writeApprovalResult(w, nil, err)
+					return
+				}
 			}
 			row, err := s.decideApproval(context.WithValue(ctx, scenarioReasonKey{}, body.Reason), id, body.Decision, body.Hash)
 			writeApprovalResult(w, row, err)

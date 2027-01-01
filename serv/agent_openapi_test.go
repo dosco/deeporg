@@ -625,13 +625,31 @@ func agentOpenAPIPaths() map[string]any {
 		},
 		routeAgentApprovals + "/{approval_id}": map[string]any{
 			"x-graphjin-feature": "approvals",
-			"parameters":         []any{pathParam("approval_id", "The approval id from a needs_approval reply.")},
+			"parameters": []any{
+				pathParam("approval_id", "The approval id from a needs_approval reply."),
+				map[string]any{"name": "view", "in": "query", "schema": text("Use chat for a message-bound approval status or decision.")},
+				map[string]any{"name": "thread", "in": "query", "schema": text("Required in chat view. The owner's private thread ID.")},
+				map[string]any{"name": "message", "in": "query", "schema": text("Exact assistant message ID. Required for chat decisions. Omit on GET to resolve the original message.")},
+			},
 			"get": map[string]any{
 				"operationId": "getAgentApproval",
 				"tags":        agentTag,
 				"summary":     "One write approval",
 				"responses": map[string]any{
-					"200": jsonResponse("The approval.", ref("AgentApprovalRecord")),
+					"200": jsonResponse("The approval, or its current status and message location in chat view.", map[string]any{"oneOf": []any{
+						ref("AgentApprovalRecord"), objectOf(map[string]any{
+							"origin": objectOf(map[string]any{
+								"thread": text("The private thread ID."), "message": text("The stored assistant message ID."),
+								"seq": prop("integer", "Transcript sequence of the original approval card."),
+							}, "thread", "message", "seq"),
+							"status":           text("Current approval status."),
+							"error":            text("Why the decision could not apply the change."),
+							"can_decide":       prop("boolean", "Whether the current authority allows a decision."),
+							"can_approve":      prop("boolean", "Whether current access allows approving the change."),
+							"can_check_commit": prop("boolean", "Whether the current receipt supports checking a commit."),
+							"outcome":          prop("object", "Recorded outcome check."),
+						}, "origin", "status"), objectOf(map[string]any{"legacy": prop("boolean", "The approval uses its existing specialized card.")}, "legacy"),
+					}}),
 					"404": jsonResponse("No such approval for this caller.", errorBody()),
 				},
 			},
