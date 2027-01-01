@@ -32,6 +32,31 @@ const insertSkillQuery = `mutation add_skill($name: String!, $description: Strin
 	gj_artifacts(insert: { kind: "skill", name: $name, description: $description, content: $content }) { id name tier description }
 }`
 
+func TestPublicationArtifactCatalogRevisionRollback(t *testing.T) {
+	for _, test := range []struct{ kind, mutation string }{
+		{"skill", insertSkillQuery},
+		{"agent_profile", `mutation { gj_artifacts(insert: {kind:"agent_profile",name:"Ops",content:"Focus on late shipments."}) {id} }`},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			svc := newSQLiteThreadService(t)
+			ctx := profileUserCtx("alice", "acct_1")
+			db, _, _, _ := svc.artifactDB()
+			if _, err := db.Exec(`CREATE TRIGGER reject_artifact_revision BEFORE UPDATE ON _graphjin_revisions
+				WHEN NEW.domain='artifacts' BEGIN SELECT RAISE(ABORT,'catalog revision unavailable'); END`); err != nil {
+				t.Fatal(err)
+			}
+			vars := map[string]any{"name": "churn review", "description": "Review churn", "content": "Use the last 30 days."}
+			if _, reason := skillGraphQL(t, svc, ctx, test.mutation, vars); !strings.Contains(reason, "catalog revision unavailable") {
+				t.Fatalf("save did not fail at the catalog revision: %q", reason)
+			}
+			var rows int
+			if err := db.QueryRow(`SELECT count(*) FROM _graphjin_artifacts WHERE kind=?`, test.kind).Scan(&rows); err != nil || rows != 0 {
+				t.Fatalf("artifact survived rollback: %d %v", rows, err)
+			}
+		})
+	}
+}
+
 // Skills are plain gj_artifacts rows: created, listed, edited, shared and
 // deleted through GraphQL, scoped like memories.
 func TestSkillsAreGraphQLArtifacts(t *testing.T) {

@@ -382,7 +382,7 @@ This reads the current state without the data cache and considers visible transi
 
 The roots run in document order. All roots must write to the same source. Use distinct response aliases. A later root observes earlier writes. A mutation error or failed match or revision rolls back the batch. Cache invalidation follows commit. Audits and durable events retain per-root entries in the same transaction.
 
-Add @receipt(key: $key) or .Receipt(key) for one batch receipt. A replay acknowledges the commit and omits the original payload. The batch owns its transaction and uses bound variables. Database role queries require an already fixed role. Cross-source and remote selections cannot take part in the transaction. Allocate IDs in the application when multiple roots need to share one. Root arguments cannot reference previous response fields.
+Add @receipt(key: $key) or .Receipt(key) for one batch receipt. A replay acknowledges the commit and omits the original payload. The batch normally owns its transaction and uses bound variables. To commit other store changes alongside a batch, a verified reserved role can pass a source transaction managed by `RunCacheTransaction` or `RunSQLiteTransaction`. The host supplies the required isolation and rolls back on errors. Database role queries require an already fixed role. Cross-source and remote selections cannot take part in the transaction. Allocate IDs in the application when multiple roots need to share one. Root arguments cannot reference previous response fields.
 
 ## Actions, invariants and state transitions
 

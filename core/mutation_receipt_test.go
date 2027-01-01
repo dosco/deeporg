@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func prepareReceiptFixture(t *testing.T, db *sql.DB) {
@@ -117,6 +118,68 @@ func TestMutationReceiptCrossDatabase(t *testing.T) {
 			t.Fatalf("source isolation: %+v %v", receipt, err)
 		}
 		id = receipt.ID
+	}
+}
+
+func TestReviewedMutationReceipt(t *testing.T) {
+	e := newCrossDatabaseEngine(t, nil, OptionSetDBSchemaWatcherDisabled(true))
+	prepareReceiptFixture(t, e.app)
+	if err := e.gj.ReloadDatabase("app"); err != nil {
+		t.Fatal(err)
+	}
+	e.app.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(mutationContext(t), 5*time.Second)
+	defer cancel()
+	ctx = WithRequestAccess(ctx, RequestAccess{Sources: map[string]bool{"app": true}, Current: func(ctx context.Context, _ string) bool {
+		var version int
+		var err error
+		if tx := SourceAccessTransaction(ctx, e.app); tx != nil {
+			err = tx.QueryRowContext(ctx, "SELECT 1").Scan(&version)
+		} else {
+			err = e.app.QueryRowContext(ctx, "SELECT 1").Scan(&version)
+		}
+		return err == nil && version == 1
+	}})
+	doc := func(query string) Document {
+		t.Helper()
+		document, err := ParseDocument(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return document
+	}
+	review := RowReview{Source: "app", Root: "tickets", Keys: []string{"id"},
+		Count: doc(`query {tickets(where:{id:{eq:1},status:{eq:"open"}}){count_id}}`),
+		Rows:  doc(`query {tickets(where:{id:{eq:1},status:{eq:"open"}}){id status}}`)}
+	tx, err := e.app.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := e.gj.PreviewRowsTx(withSourceAccessTransaction(ctx, e.app, tx), tx, review, func(context.Context, []map[string]any) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const query = `mutation {tickets(where:{id:{eq:1},status:{eq:"open"}},update:{status:"resolved"}){id}}`
+	const key = "reviewed-ticket"
+	if _, receipt, err := e.gj.GraphQLWithReviewedReceipt(ctx, key, query, nil, nil, review, "stale"); !errors.Is(err, ErrReviewedDataChanged) || receipt.ID != "" {
+		t.Fatalf("stale review: %+v %v", receipt, err)
+	}
+	if proof, err := e.gj.InspectReviewedMutationReceipt(ctx, key, query, nil, nil, "app", "stale"); err != nil || proof.ID != "" || e.ticketStatus(t, 1) != "open" {
+		t.Fatalf("stale review committed: %+v %v", proof, err)
+	}
+	_, receipt, err := e.gj.GraphQLWithReviewedReceipt(ctx, key, query, nil, nil, review, digest)
+	if err != nil || receipt.ID == "" || receipt.Replay || e.ticketStatus(t, 1) != "resolved" {
+		t.Fatalf("apply: %+v %v", receipt, err)
+	}
+	if _, err := e.gj.InspectReviewedMutationReceipt(ctx, key, query, nil, nil, "app", "stale"); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("review digest was not bound: %v", err)
+	}
+	if _, err := e.gj.InspectReviewedMutationReceipt(ctx, key, query, nil, nil, "ledger", digest); !errors.Is(err, ErrReviewedDataChanged) {
+		t.Fatalf("review source was not bound: %v", err)
+	}
+	result, replay, err := e.gj.GraphQLWithReviewedReceipt(ctx, key, query, nil, nil, review, digest)
+	if err != nil || !replay.Replay || replay.ID != receipt.ID || len(result.Data) != 0 {
+		t.Fatalf("replay after target left filter: %+v %+v %v", result, replay, err)
 	}
 }
 

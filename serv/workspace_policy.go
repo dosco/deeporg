@@ -62,6 +62,9 @@ func accessConnection(ctx context.Context, db *sql.DB) accessQueryer {
 	if tx, ok := ctx.Value(accessTxKey{db}).(*sql.Tx); ok {
 		return tx
 	}
+	if tx := core.SourceAccessTransaction(ctx, db); tx != nil {
+		return tx
+	}
 	return db
 }
 

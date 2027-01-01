@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +15,19 @@ import (
 var errUnavailableSourceTable = errors.New("table not found in the selected account")
 
 type sourceAccessKey struct{}
+
+type sourceAccessTransactionKey struct{ db *sql.DB }
+
+func withSourceAccessTransaction(ctx context.Context, db *sql.DB, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, sourceAccessTransactionKey{db}, tx)
+}
+
+// SourceAccessTransaction lets a RequestAccess.Current callback reuse the
+// active transaction when its policy tables use the same connection pool.
+func SourceAccessTransaction(ctx context.Context, db *sql.DB) *sql.Tx {
+	tx, _ := ctx.Value(sourceAccessTransactionKey{db}).(*sql.Tx)
+	return tx
+}
 
 type sourceAccessScope struct {
 	sources        map[string]bool

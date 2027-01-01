@@ -1,6 +1,8 @@
 package gql_test
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -29,6 +31,13 @@ func TestAtomicChangeSet(t *testing.T) {
 	}
 	if _, err := gql.ChangeSet(update, missing).Run(ctx, engine); !errors.Is(err, core.ErrMatchCount) {
 		t.Fatalf("expected rollback on stale second root: %v", err)
+	}
+	readStatus(1, "new")
+	if err := core.RunSQLiteTransaction(ctx, db, nil, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := gql.ChangeSet(update, insert).RunWith(ctx, engine, nil, &core.RequestConfig{Tx: tx})
+		return err
+	}); !errors.Is(err, core.ErrAtomicChangeSetUnavailable) {
+		t.Fatalf("ordinary caller joined a managed change set transaction: %v", err)
 	}
 	readStatus(1, "new")
 	result, err := gql.ChangeSet(update, insert).Run(ctx, engine)

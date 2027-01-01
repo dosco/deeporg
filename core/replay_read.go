@@ -120,9 +120,9 @@ func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
 		}
 		rc.Tx = tx
 		s.r.requestconfig = rc
-		execCtx := ctx
+		execCtx := withSourceAccessTransaction(ctx, pool, tx)
 		if s.journal.guardedMatch {
-			execCtx = context.WithValue(ctx, matchTransactionKey{}, tx)
+			execCtx = context.WithValue(execCtx, matchTransactionKey{}, tx)
 		}
 		if _, registered := cacheTransactions.Load(tx); !registered {
 			pending.tx = tx

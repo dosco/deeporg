@@ -330,6 +330,55 @@ func TestCoreDataFeaturesSQL(t *testing.T) {
 	if out, err := withEvents.ReadMutationEvents(ctx, "app", 5); err != nil || len(out) != 1 {
 		t.Fatalf("duplicate events %+v %v", out, err)
 	}
+	switch kind {
+	case "sqlite", "postgres", "mysql", "mariadb":
+		t.Run("reviewed_receipt", func(t *testing.T) {
+			testReviewedReceiptWithEvents(t, ctx, db, withEvents)
+		})
+	}
+}
+
+func testReviewedReceiptWithEvents(t *testing.T, ctx context.Context, db *sql.DB, engine *core.GraphJin) {
+	t.Helper()
+	write := gql.From("feature_jobs").Where(gql.Eq("id", 1), gql.Eq("phase", "open")).
+		Update(gql.Values{"phase": "closed"}).Returning("id")
+	doc, vars, err := write.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := gql.MutationTargets(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, _, err := selection.Select("count_id").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := selection.Select("id", "phase", "note").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := core.RowReview{Source: "app", Root: "feature_jobs", Keys: []string{"id"}, Count: count, Rows: rows, Variables: vars}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := engine.PreviewRowsTx(ctx, tx, review, func(context.Context, []map[string]any) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := doc.String()
+	_, receipt, err := engine.GraphQLWithReviewedReceipt(ctx, "close-reviewed-job", query, vars, nil, review, digest)
+	if err != nil || receipt.ID == "" || receipt.Replay {
+		t.Fatalf("reviewed commit %+v: %v", receipt, err)
+	}
+	proof, err := engine.InspectReviewedMutationReceipt(ctx, "close-reviewed-job", query, vars, nil, "app", digest)
+	if err != nil || proof.ID != receipt.ID || !proof.Replay {
+		t.Fatalf("receipt lookup %+v: %v", proof, err)
+	}
+	if events, err := engine.ReadMutationEvents(ctx, "app", 6); err != nil || len(events) != 1 || events[0].Kind != "update" {
+		t.Fatalf("reviewed commit events %+v: %v", events, err)
+	}
 }
 
 func TestCoreFeaturesMixedSources(t *testing.T) {

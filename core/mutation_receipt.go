@@ -54,18 +54,41 @@ func MutationReceiptDDL(kind string) (string, error) {
 // source and key. The caller must reuse the same operation and variables on
 // retry. The source commits the receipt and the write in one transaction.
 func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig) (*Result, MutationReceipt, error) {
-	return g.graphQLMutationReceipt(ctx, key, query, vars, rc, false)
+	return g.graphQLMutationReceipt(ctx, key, query, vars, rc, false, nil)
 }
 
 // InspectMutationReceipt checks the existing proof for this authorized
 // operation without running it or reserving a key. A zero receipt means the
 // destination has no committed proof for the request.
 func (g *GraphJin) InspectMutationReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig) (MutationReceipt, error) {
-	_, receipt, err := g.graphQLMutationReceipt(ctx, key, query, vars, rc, true)
+	_, receipt, err := g.graphQLMutationReceipt(ctx, key, query, vars, rc, true, nil)
 	return receipt, err
 }
 
-func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig, inspect bool) (*Result, MutationReceipt, error) {
+// GraphQLWithReviewedReceipt rechecks a durable row preview and commits the
+// authorized mutation and its receipt in one serializable SQL transaction.
+// The host must derive review from the approved mutation and bind the review
+// and its digest to the approval. A committed replay skips the row recheck.
+func (g *GraphJin) GraphQLWithReviewedReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig, review RowReview, digest string) (*Result, MutationReceipt, error) {
+	guard := &receiptRowReview{source: review.Source, digest: digest, rows: &review}
+	return g.graphQLMutationReceipt(ctx, key, query, vars, rc, false, guard)
+}
+
+// InspectReviewedMutationReceipt checks proof under the caller's current
+// permissions. It never reads the reviewed rows or runs the mutation.
+func (g *GraphJin) InspectReviewedMutationReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig, source, digest string) (MutationReceipt, error) {
+	guard := &receiptRowReview{source: source, digest: digest}
+	_, receipt, err := g.graphQLMutationReceipt(ctx, key, query, vars, rc, true, guard)
+	return receipt, err
+}
+
+type receiptRowReview struct {
+	source, digest string
+	rows           *RowReview
+	apply          func(context.Context, *sql.Tx, func(context.Context) error) error
+}
+
+func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig, inspect bool, review *receiptRowReview) (*Result, MutationReceipt, error) {
 	header, err := graph.FastParseBytes([]byte(query))
 	if err != nil {
 		return nil, MutationReceipt{}, err
@@ -79,7 +102,20 @@ func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string
 		return nil, MutationReceipt{}, err
 	}
 	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(query), vars)
-	ctx, receipt, err := engine.mutationReceiptContext(ctx, req, key, inspect)
+	if review != nil && review.rows != nil {
+		rows := *review.rows
+		namespace := rows.Namespace
+		if namespace == "" {
+			namespace = engine.namespace
+		}
+		if namespace != req.namespace {
+			return nil, MutationReceipt{}, ErrReviewedDataChanged
+		}
+		review.apply = func(ctx context.Context, tx *sql.Tx, apply func(context.Context) error) error {
+			return g.ApplyReviewedRowsTx(ctx, tx, rows, review.digest, apply)
+		}
+	}
+	ctx, receipt, err := engine.mutationReceiptContext(ctx, req, key, inspect, review)
 	if err != nil {
 		return nil, MutationReceipt{}, err
 	}
@@ -90,10 +126,10 @@ func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string
 }
 
 func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq, key string) (context.Context, *MutationReceipt, error) {
-	return engine.mutationReceiptContext(ctx, req, key, false)
+	return engine.mutationReceiptContext(ctx, req, key, false, nil)
 }
 
-func (engine *graphjinEngine) mutationReceiptContext(ctx context.Context, req GraphqlReq, key string, inspect bool) (context.Context, *MutationReceipt, error) {
+func (engine *graphjinEngine) mutationReceiptContext(ctx context.Context, req GraphqlReq, key string, inspect bool, review *receiptRowReview) (context.Context, *MutationReceipt, error) {
 	if len(key) > 256 || strings.TrimSpace(key) == "" {
 		return ctx, nil, errors.New("provide an idempotency key of at most 256 bytes")
 	}
@@ -118,11 +154,27 @@ func (engine *graphjinEngine) mutationReceiptContext(ctx context.Context, req Gr
 	if err != nil {
 		return ctx, nil, err
 	}
+	if review != nil {
+		if review.source == "" || review.digest == "" {
+			return ctx, nil, ErrReviewedDataChanged
+		}
+		request = receiptHash([]byte("reviewed\x00" + request + "\x00" + review.digest))
+	}
 	var receipt MutationReceipt
 	journal := func(ctx context.Context, source, _ string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
 		db, ok := engine.GetDatabase(source)
 		if !ok || db.db == nil {
 			return true, ErrIdempotencyUnavailable
+		}
+		if review != nil {
+			if review.source != source {
+				return true, ErrReviewedDataChanged
+			}
+			switch db.dbtype {
+			case "sqlite", "sqlite3", "postgres", "mysql", "mariadb":
+			default:
+				return true, ErrIdempotencyUnavailable
+			}
 		}
 		commands, err := db.mutationReceiptCommands(ctx)
 		if err != nil {
@@ -146,7 +198,22 @@ func (engine *graphjinEngine) mutationReceiptContext(ctx context.Context, req Gr
 			receipt = MutationReceipt{ID: id, Replay: true}
 			return true, nil
 		}
-		replayed, err := commands.execute(ctx, db, id, request, run)
+		var options *sql.TxOptions
+		if review != nil {
+			options = &sql.TxOptions{Isolation: sql.LevelSerializable}
+			write := run
+			run = func(pool *sql.DB, tx *sql.Tx) (*Result, error) {
+				var res *Result
+				check := withSourceAccessTransaction(ctx, pool, tx)
+				err := review.apply(check, tx, func(context.Context) error {
+					var err error
+					res, err = write(pool, tx)
+					return err
+				})
+				return res, err
+			}
+		}
+		replayed, err := commands.execute(ctx, db, id, request, run, options)
 		if err == nil {
 			receipt = MutationReceipt{ID: id, Replay: replayed}
 		}
@@ -281,10 +348,9 @@ func (db *dbContext) mutationReceiptCommands(ctx context.Context) (mutationRecei
 	return commands, errors.Join(insert.Err(), lookup.Err())
 }
 
-func (c mutationReceiptCommands) execute(ctx context.Context, db *dbContext, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+func (c mutationReceiptCommands) execute(ctx context.Context, db *dbContext, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error), options *sql.TxOptions) (bool, error) {
 	kind := db.dbtype
-	var options *sql.TxOptions
-	if required, _ := ctx.Value(matchTransactionRequiredKey{}).(bool); required {
+	if required, _ := ctx.Value(matchTransactionRequiredKey{}).(bool); required && options == nil {
 		options = matchTransactionOptions(kind)
 	}
 	if ctx.Value(strictActionIsolationKey{}) != nil && kind != "oracle" {
@@ -312,6 +378,7 @@ func (c mutationReceiptCommands) execute(ctx context.Context, db *dbContext, id,
 func (c mutationReceiptCommands) try(ctx context.Context, db *dbContext, options *sql.TxOptions, id, request string, run func(*sql.DB, *sql.Tx) (*Result, error)) (bool, bool, error) {
 	var claimFailed bool
 	_, err := db.runWriteTransaction(ctx, options, func(ctx context.Context, tx *sql.Tx) error {
+		ctx = withSourceAccessTransaction(ctx, db.db, tx)
 		if !SourceAccessStillCurrent(ctx) {
 			return errors.New("account source access changed before mutation")
 		}

@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,17 +147,8 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		"task_id": "", "approved_by": approvedBy, "approved_at": approvedAt,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	var rows []map[string]any
-	var err error
-	if existing == nil {
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
-	} else {
-		err = s.updatePublicationRevision(ctx, input, revision-1)
-	}
+	rows, err := s.writePublicationArtifact(ctx, existing, input, revision-1)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 		return nil, err
 	}
 	s.markArtifactChanged("skill mutation")
@@ -167,18 +159,21 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	return artifactProjectionRow(input, admin), nil
 }
 
-func (s *graphjinService) updatePublicationRevision(ctx context.Context, row map[string]any, expected int64) error {
-	db, dbType, _, ok := s.artifactDB()
-	if !ok {
-		return errSkillNotFound
-	}
-	updatedAt := row["updated_at"]
-	if dbType == "postgres" || dbType == "" {
-		updatedAt, _ = time.Parse(time.RFC3339Nano, stringMapValue(row, "updated_at"))
-	}
-	err := s.internalStoreRevision(ctx, db, dbType, skillUpdate, row["name"], row["content"], row["metadata_json"],
-		row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], row["kind"], expected)
-	return storeRevisionError(err, errSkillChanged)
+func (s *graphjinService) writePublicationArtifact(ctx context.Context, existing, row map[string]any, expected int64) ([]map[string]any, error) {
+	return s.writeVersionedArtifact(ctx, func(ctx context.Context, tx *sql.Tx) ([]map[string]any, error) {
+		if existing == nil {
+			return s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(row))
+		}
+		_, kind, _, _ := s.artifactDB()
+		updatedAt := row["updated_at"]
+		if kind == "postgres" || kind == "" {
+			updatedAt, _ = time.Parse(time.RFC3339Nano, stringMapValue(row, "updated_at"))
+		}
+		schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+		err := storeStatement(kind, schema, skillUpdate).ExecRevision(ctx, tx, row["name"], row["content"], row["metadata_json"],
+			row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], row["kind"], expected)
+		return nil, storeRevisionError(err, errSkillChanged)
+	})
 }
 
 func validateSkillText(name, description, content string) error {

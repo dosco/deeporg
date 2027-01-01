@@ -399,22 +399,35 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 // Commit the catalog's invalidation revision with the artifact. Wake local
 // readers only after the store transaction succeeds.
 func (s *graphjinService) writeVersionedArtifact(ctx context.Context, write func(context.Context, *sql.Tx) ([]map[string]any, error)) ([]map[string]any, error) {
+	var rows []map[string]any
+	owner, _ := artifactUserID(ctx)
+	err := s.writeWithWorkRevision(ctx, "artifacts", workAccountID(ctx), owner, nil, func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		rows, err = write(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (s *graphjinService) writeWithWorkRevision(ctx context.Context, domain, account, owner string, opts *sql.TxOptions, write func(context.Context, *sql.Tx) error) error {
 	db, kind, _, ok := s.artifactDB()
 	if !ok {
-		return nil, fmt.Errorf("artifact store database is not configured")
+		return fmt.Errorf("artifact store database is not configured")
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	rows, err := storeWithBusyRetry(ctx, kind, func() (rows []map[string]any, err error) {
-		err = storeTransactionWithOptions(ctx, db, kind, nil, func(ctx context.Context, tx *sql.Tx) error {
-			rows, err = write(withStoreTx(ctx, tx), tx)
-			if err != nil {
+	_, err := storeWithBusyRetry(ctx, kind, func() (struct{}, error) {
+		err := storeTransactionWithOptions(ctx, db, kind, opts, func(ctx context.Context, tx *sql.Tx) error {
+			if err := write(withStoreTx(ctx, tx), tx); err != nil {
 				return err
 			}
 			now := storeRevisionTime(kind)
-			if _, err := storeStatement(kind, schema, privateInsertRevision).Exec(ctx, tx, now); err != nil {
+			if _, err := storeStatement(kind, schema, revisionInitialize).Exec(ctx, tx, now, domain); err != nil {
 				return err
 			}
-			updated, err := storeStatement(kind, schema, privateBumpRevision).Exec(ctx, tx, now)
+			updated, err := storeStatement(kind, schema, revisionIncrement).Exec(ctx, tx, now, domain)
 			if err != nil {
 				return err
 			}
@@ -427,13 +440,12 @@ func (s *graphjinService) writeVersionedArtifact(ctx context.Context, write func
 			}
 			return nil
 		})
-		return rows, err
+		return struct{}{}, err
 	})
 	if err == nil {
-		owner, _ := artifactUserID(ctx)
-		s.publishWorkRevision(ctx, "artifacts", workAccountID(ctx), owner)
+		s.publishWorkRevision(context.WithoutCancel(ctx), domain, account, owner)
 	}
-	return rows, err
+	return err
 }
 
 func (s *graphjinService) artifactAtRevision(row map[string]any, fields string) gql.Query {
