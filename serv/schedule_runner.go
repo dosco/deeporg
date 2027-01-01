@@ -297,18 +297,7 @@ func (s *graphjinService) sweepWatchSchedules(ctx context.Context, now time.Time
 	return out, firstErr
 }
 
-// fireWatchSchedule records the due tick and then moves the schedule on.
-//
-// The event goes in first. Its id is deterministic in (watch, fire time) and
-// is the event row's primary key, so of all the replicas that reach this tick
-// exactly one insert succeeds and the rest find the row and write nothing.
-// Only then does next_fire_at move. A replica that dies between the two steps
-// leaves the tick due with its event already written; the next sweep, on any
-// replica, finds the event and only moves the clock on. A tick is neither lost
-// nor doubled, and no step holds a lock or needs Redis.
-//
-// The returned bool reports whether this call wrote the tick's event, also
-// when a later step failed.
+// fireWatchSchedule commits the event with the clock and metric reading.
 func (s *graphjinService) fireWatchSchedule(
 	ctx context.Context,
 	row map[string]any,
@@ -336,29 +325,16 @@ func (s *graphjinService) fireWatchSchedule(
 	def.ActionApproved = watchActionApproval(evidence, proposal) == watchReviewApproved
 	def.WorkflowSourceHash = proposal.WorkflowSourceHash
 
-	// The ordering already makes an interrupted fire safe; this only keeps a
-	// shutdown from cutting the follow-up bookkeeping (enrichment, wake-ups)
-	// short once the event exists.
-	ctx = context.WithoutCancel(ctx)
 	next := sched.next(now)
 	var metricEvent map[string]any
 	var reading *watchMetricReading
 	var reportAccess *routineReportAccess
 	if metric, metered := parseWatchMetricJSON(jsonMapString(row, "metric_json")); metered {
-		// A metric watch fires only when its number crosses. The event still
-		// goes in before the state and the clock move, so a replica that dies
-		// part-way re-reads the tick and the event id stops a second fire.
-		//
-		// The reading is stored by the statement that moves the clock, so one
-		// replica's reading is kept per tick. Stored on its own, ahead of the
-		// clock, it was visible to a replica that read the row in between
-		// with the tick still due, and that replica folded the same tick into
-		// the state a second time.
 		state, crossings, evalErr := s.evaluateWatchMetricTick(ownerCtx, row, def, metric, sched, due)
 		reading = &watchMetricReading{State: state, Err: evalErr}
 		reportAccess = state.reportAccess
 		if evalErr != nil || len(crossings) == 0 {
-			claimed, err := s.claimWatchScheduleTick(ctx, def.ID, raw, due, next, reading)
+			claimed, err := s.commitWatchCheckpoint(ctx, s.scheduleTickWrite(row, next, reading, time.Time{}))
 			if err != nil {
 				return false, time.Time{}, err
 			}
@@ -370,95 +346,89 @@ func (s *graphjinService) fireWatchSchedule(
 		}
 		metricEvent = watchMetricEventPayload(metric, state, crossings)
 	}
-	inserted, err := s.insertWatchScheduleEvent(ctx, &def, proposal, sched, due, now, metricEvent, reportAccess)
+	input, err := s.watchScheduleEventInput(&def, proposal, sched, due, now, metricEvent, reportAccess)
 	if err != nil {
-		// The clock has not moved: the tick stays due and the next sweep
-		// retries it. inserted is true when the event went in and only its
-		// follow-up failed; the retry then finds the event and finishes.
-		return inserted, time.Time{}, err
+		return false, time.Time{}, err
 	}
-	// For a metric watch the breach is stored as the clock moves: a later
-	// tick must see it, or a value that stays over the threshold would fire
-	// again.
-	advanced, err := s.claimWatchScheduleTick(ctx, def.ID, raw, due, next, reading)
+	if !s.watchLeaseCurrent(ctx, &def) {
+		return false, time.Time{}, nil
+	}
+	claimed, inserted, err := s.commitWatchEvent(ctx, s.scheduleTickWrite(row, next, reading, now), input)
 	if err != nil {
-		return inserted, time.Time{}, err
+		return false, time.Time{}, err
 	}
-	if inserted && !advanced && reading != nil {
-		// Another replica moved the clock first and stored its own reading,
-		// which need not show a breach when the number changed between the
-		// two reads. This replica reported the breach, so its reading stands.
-		if err := s.saveWatchMetricState(ctx, def.ID, reading.State, nil); err != nil {
-			return inserted, next, err
+	if !claimed && reading != nil {
+		// A replica may already have advanced this tick after seeing no breach.
+		// Keep a late crossing only while that exact checkpoint is current.
+		latest, err := s.internalWatchStoreRow(ctx, def.ID)
+		if err != nil {
+			return false, time.Time{}, err
+		}
+		nextDue, _ := parseWatchTime(stringMapValue(latest, "next_fire_at"))
+		lastEvent, _ := parseWatchTime(stringMapValue(latest, "last_fired_at"))
+		var current watchMetricState
+		_ = json.Unmarshal([]byte(jsonMapString(latest, "metric_state_json")), &current)
+		if latest != nil && watchRowRunnable(latest) && watchSnapshot(row) == watchSnapshot(latest) &&
+			stringMapValue(latest, "account_id") == def.AccountID && stringMapValue(latest, "owner_id") == def.OwnerID &&
+			nextDue.Equal(next) && lastEvent.Before(due) && current.LastCheckedAt == reading.State.LastCheckedAt &&
+			s.watchLeaseCurrent(ctx, &def) {
+			claimed, inserted, err = s.commitWatchEvent(ctx, s.scheduleTickWrite(latest, next, reading, now), input)
+			if err != nil {
+				return false, time.Time{}, err
+			}
 		}
 	}
-	if !inserted && !advanced {
-		// Another replica recorded this tick and moved the clock.
+	if !claimed {
 		return false, next, nil
 	}
-	if !inserted {
-		// The event was written by a replica that stopped (or has not yet
-		// got) past the insert, so its delivery wake-up may never have been
-		// sent. A spare wake-up is harmless.
-		if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
-			return false, next, err
-		}
-	}
-	nowText := now.Format(time.RFC3339Nano)
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
-		Where(gql.Eq("id", def.ID)).
-		Update(map[string]any{"last_fired_at": nowText, "last_error": "", "failure_count": 0, "updated_at": nowText})); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := s.publishScheduledWatchEvent(ctx, &def, input, inserted); err != nil {
 		return inserted, next, err
 	}
-	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
+	if err := s.bumpWorkRevision(ctx, "watches", def.AccountID, def.OwnerID); err != nil {
 		return inserted, next, err
 	}
 	s.markWatchChanged("watch schedule fired")
 	return inserted, next, nil
 }
 
-// advanceWatchSchedule moves next_fire_at from prev (as read, raw) to next and
-// reports whether this call made the move; of several replicas advancing the
-// same tick, exactly one does.
-func (s *graphjinService) advanceWatchSchedule(ctx context.Context, id, raw string, prev, next time.Time) (bool, error) {
-	return s.claimWatchScheduleTick(ctx, id, raw, prev, next, nil)
+func (s *graphjinService) scheduleTickWrite(row map[string]any, next time.Time, reading *watchMetricReading, fired time.Time) gql.Query {
+	update := map[string]any{"next_fire_at": nil, "updated_at": storeNow()}
+	if !next.IsZero() {
+		update["next_fire_at"] = formatWatchFireTime(next)
+	}
+	if reading != nil {
+		update["metric_state_json"] = mustMarshalString(reading.State)
+		update["last_error"] = ""
+		if reading.Err != nil {
+			update["last_error"] = "metric: " + reading.Err.Error()
+		}
+	}
+	if !fired.IsZero() {
+		update["last_fired_at"] = fired.UTC().Format(time.RFC3339Nano)
+		update["last_error"] = ""
+		update["failure_count"] = 0
+	}
+	return s.watchRuntimeWriteTarget(row).Require(gql.Eq("next_fire_at", row["next_fire_at"])).
+		Update(update)
 }
 
-// watchMetricReading is what one replica read for a metric watch's tick: the
-// state to store, and the query or path error when the read failed.
+// watchMetricReading is one replica's reading for the due tick.
 type watchMetricReading struct {
 	State watchMetricState
 	Err   error
 }
 
-// claimWatchScheduleTick is advanceWatchSchedule that also stores a metric
-// watch's reading, in the same statement. The reading and the clock move
-// together or not at all, so the replica that claims a tick is the only one
-// whose reading is kept, and no replica can read the new state with the tick
-// still due.
-func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw string, prev, next time.Time, reading *watchMetricReading) (bool, error) {
+// advanceWatchSchedule initializes a missing clock and can advance an exact
+// observed clock. Firing a tick instead goes through scheduleTickWrite.
+func (s *graphjinService) advanceWatchSchedule(ctx context.Context, id, raw string, prev, next time.Time) (bool, error) {
 	db, dbType, _, _, ok := s.watchDB()
 	if !ok {
 		return false, nil
 	}
-	// The old clock value fences a concurrent claim, even for identical readings.
-	claims := scheduleClaims
 	args := []any{watchScheduleSQLTime(dbType, next)}
-	if reading != nil {
-		lastError := ""
-		if reading.Err != nil {
-			lastError = "metric: " + reading.Err.Error()
-		}
-		now := time.Now().UTC()
-		var updatedAt any = now.Format(time.RFC3339Nano)
-		if dbType == "postgres" || dbType == "" {
-			updatedAt = now
-		}
-		claims = metricScheduleClaims
-		args = append(args, mustMarshalString(reading.State), lastError, updatedAt)
-	}
 	args = append(args, id)
-	query := claims.first
+	query := scheduleClaims.first
 	if !prev.IsZero() || raw != "" {
 		// Text dialects compare against the stored text exactly as read;
 		// Postgres compares instants.
@@ -466,7 +436,7 @@ func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw st
 		if dbType == "postgres" || dbType == "" {
 			prevArg = prev.UTC()
 		}
-		query = claims.next
+		query = scheduleClaims.next
 		args = append(args, prevArg)
 	}
 	res, err := s.internalStoreExec(ctx, db, dbType, query, args...)
@@ -507,26 +477,15 @@ func watchScheduleDefinition(s *graphjinService, row map[string]any) watchRuntim
 	}
 }
 
-// insertWatchScheduleEvent writes the event for one tick. It returns false
-// without error when the event already exists, which is how every replica but
-// one learns it lost the tick.
-func (s *graphjinService) insertWatchScheduleEvent(
-	ctx context.Context,
+func (s *graphjinService) watchScheduleEventInput(
 	def *watchRuntimeDefinition,
 	proposal watchActionProposal,
 	sched watchSchedule,
 	due, now time.Time,
 	metricEvent map[string]any,
 	reportAccess *routineReportAccess,
-) (bool, error) {
+) (map[string]any, error) {
 	eventID, dataHash := watchScheduleEventID(def.ID, due)
-	existing, err := s.internalWatchEventStoreRow(ctx, eventID)
-	if err != nil {
-		return false, err
-	}
-	if existing != nil {
-		return false, nil
-	}
 	dueText := formatWatchFireTime(due)
 	nowText := now.Format(time.RFC3339Nano)
 	payload := map[string]any{
@@ -544,7 +503,7 @@ func (s *graphjinService) insertWatchScheduleEvent(
 	}
 	dataBytes, err := json.Marshal(payload)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	dataJSON, dataTruncated := s.watchSnapshotJSON(string(dataBytes))
 	eventEvidence := map[string]any{
@@ -568,7 +527,7 @@ func (s *graphjinService) insertWatchScheduleEvent(
 		}
 	}
 	evidenceJSON := mustMarshalString(eventEvidence)
-	enrichCfg, enrichEnabled := parseWatchEnrichmentConfig(def.EnrichJSON)
+	_, enrichEnabled := parseWatchEnrichmentConfig(def.EnrichJSON)
 	deliveryStatus := "pending"
 	if def.ActionRequired && !def.ActionApproved {
 		deliveryStatus = "approval_required"
@@ -576,7 +535,7 @@ func (s *graphjinService) insertWatchScheduleEvent(
 	if enrichEnabled {
 		deliveryStatus = "enriching"
 	}
-	input := map[string]any{
+	return map[string]any{
 		"id": eventID, "watch_id": def.ID, "data_hash": dataHash,
 		"data_json": nullableJSONString(dataJSON), "data_truncated": dataTruncated,
 		"evidence_json":   nullableJSONString(evidenceJSON),
@@ -585,17 +544,18 @@ func (s *graphjinService) insertWatchScheduleEvent(
 		"enrichment_json": nil, "seen": false, "snoozed_until": nil,
 		"account_id": def.AccountID, "owner_id": def.OwnerID,
 		"created_at": nowText, "updated_at": nowText,
+	}, nil
+}
+
+func (s *graphjinService) publishScheduledWatchEvent(ctx context.Context, def *watchRuntimeDefinition, input map[string]any, inserted bool) error {
+	if !inserted {
+		// An older replica may have written the event without moving the clock
+		// or advancing the delivery revision.
+		return s.bumpArtifactRevision(ctx, "watch_events")
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Insert(input)); err != nil {
-		existing, loadErr := s.internalWatchEventStoreRow(ctx, eventID)
-		if loadErr != nil {
-			return false, loadErr
-		}
-		if existing == nil {
-			return false, err
-		}
-		return false, nil
-	}
+	eventID := stringMapValue(input, "id")
+	dataJSON, evidenceJSON := jsonMapString(input, "data_json"), jsonMapString(input, "evidence_json")
+	enrichCfg, enrichEnabled := parseWatchEnrichmentConfig(def.EnrichJSON)
 	notify := true
 	if enrichEnabled {
 		var enrichErr error
@@ -605,16 +565,16 @@ func (s *graphjinService) insertWatchScheduleEvent(
 		}
 	}
 	if err := s.pruneWatchEvents(ctx, def); err != nil {
-		return true, err
+		return err
 	}
 	// The watch_events revision is what wakes the delivery loop on every
 	// replica; delivery itself is the same claim-and-deliver path data events
 	// take.
 	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
-		return true, err
+		return err
 	}
 	if notify {
 		s.notifyWatchEventsResourceScope(watchEventScope{OwnerID: def.OwnerID, AccountID: def.AccountID, WatchID: def.ID}, true)
 	}
-	return true, nil
+	return nil
 }

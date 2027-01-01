@@ -235,6 +235,20 @@ func TestWatchAbsenceFiresOnceRearmsAndHonorsDowntimeGrace(t *testing.T) {
 		AbsenceJSON: watchTestJSONString(row["absence_json"]), OwnerID: "user_1", OwnerRole: "analyst",
 	}
 	now := time.Now().UTC()
+	if _, err := db.Exec(`CREATE TRIGGER fail_absence_checkpoint BEFORE UPDATE ON _graphjin_watches
+		WHEN NEW.evidence_json LIKE '%"anchor_at"%' BEGIN SELECT RAISE(ABORT,'checkpoint interrupted'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if fired, err := svc.sweepWatchAbsence(ctx, &def, now.Add(-2*time.Minute), now); err == nil || fired {
+		t.Fatalf("failed checkpoint fired=%v err=%v", fired, err)
+	}
+	var rolledBack int
+	if err := db.QueryRow(`SELECT count(*) FROM _graphjin_watch_events WHERE watch_id=?`, def.ID).Scan(&rolledBack); err != nil || rolledBack != 0 {
+		t.Fatalf("failed checkpoint published %d events: %v", rolledBack, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_absence_checkpoint"); err != nil {
+		t.Fatal(err)
+	}
 	if fired, err := svc.sweepWatchAbsence(ctx, &def, now.Add(-2*time.Minute), now); err != nil || !fired {
 		t.Fatalf("first absence sweep fired=%v err=%v", fired, err)
 	}

@@ -930,8 +930,11 @@ func (s *graphjinService) storeWatchEnrichment(ctx context.Context, eventID, del
 		"updated_at":      now,
 	}
 	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).
-		Where(gql.Eq("id", eventID)).
+		Where(gql.Eq("id", eventID)).Require(gql.Eq("delivery_status", "enriching")).
 		Update(input)); err != nil {
+		if errors.Is(err, core.ErrMatchCount) {
+			return nil
+		}
 		return err
 	}
 	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
@@ -1331,19 +1334,32 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // A late claimant cannot cross the send boundary after its claim is reset.
 // An interrupted webhook, workflow or routine needs destination verification.
 func (s *graphjinService) recoverWatchClaims(ctx context.Context, now time.Time) error {
-	for _, phase := range []string{"claimed:", "sending:"} {
+	for _, phase := range []string{"claimed:", "sending:", "enriching"} {
 		stale := now.Add(-time.Minute)
 		if phase == "sending:" {
 			stale = now.Add(-max(15*time.Minute, time.Duration(agentConfigFromService(s.conf()).TurnSeconds())*time.Second+time.Minute))
 		}
-		rows, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Where(gql.Like("delivery_status", phase+"%"), gql.Lt("updated_at", stale.Format(time.RFC3339))).Limit(watchDeliveryBatchSize))
+		status := gql.Like("delivery_status", phase+"%")
+		if phase == "enriching" {
+			timeout := time.Duration(gjagent.EffectiveTimeoutSeconds(agentConfigFromService(s.conf()).TimeoutSeconds)) * time.Second
+			stale = now.Add(-max(15*time.Minute, timeout+time.Minute))
+			status = gql.Eq("delivery_status", phase)
+		}
+		rows, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).
+			Where(status, gql.Lt("updated_at", stale.Format(time.RFC3339))).Limit(watchDeliveryBatchSize))
 		if err != nil {
 			return err
 		}
 		for _, row := range rows {
 			event := watchDeliveryEventFromRow(row)
 			event.claim = stringMapValue(row, "delivery_status")
-			if phase == "sending:" {
+			if phase == "enriching" {
+				if err := s.completeWatchDelivery(ctx, event, "flow_failed", 0, map[string]any{
+					"status": "failed", "error": "Enrichment was interrupted before delivery.",
+				}); err != nil {
+					return err
+				}
+			} else if phase == "sending:" {
 				if delivery, ok, e := parseWatchDeliveryConfig(event.DeliveryJSON); e == nil && ok && delivery.threadDelivery() && s.threadsEnabled() {
 					runID := watchRoutineRunID(event.ID)
 					run, e := s.runStoreRow(ctx, runID)
