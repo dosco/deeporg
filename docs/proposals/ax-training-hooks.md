@@ -1,7 +1,7 @@
-# DeepORG environments on Ax 25.6.13
+# DeepORG environments on Ax 25.6.19
 
-The Go modules use `github.com/ax-llm/ax/packages/go@v0.0.0-20261216195456-9425165766ef`.
-The Python client and all three extras use `axllm==25.6.13`.
+The Go modules use `github.com/ax-llm/ax/packages/go@v0.0.0-20270101221234-b84348d86765`.
+The Python client and all three extras use `axllm==25.6.19`.
 The [training guide](../../training/README.md) includes the runnable example,
 curriculum loop and final comparison procedure.
 

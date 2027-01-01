@@ -25,7 +25,7 @@ const lunaModel = "gpt-6-luna"
 const lunaExecutor = "task.root::instruction"
 const lunaWorkers = 4
 
-// Ax 25.6.13 also exposes the legacy root::instruction alias. Proposing
+// Ax 25.6.19 also exposes the legacy root::instruction alias. Proposing
 // changes to the alias alongside an unchanged canonical value is a no-op.
 func lunaComponent(program *ax.AxAgent) map[string]any {
 	for _, raw := range program.GetOptimizableComponents().(*ax.AxArray).Items {
@@ -436,7 +436,7 @@ func lunaPairs(t *testing.T, dir string, set *scenarioSet, wiring *evalServeWiri
 	}
 	report := map[string]any{"model": lunaModel, "proposal_selected": selected, "fixture": fixture, "pairs": len(cases), "improvements": improvements, "regressions": regressions,
 		"change_percentage_points": 100 * float64(improvements-regressions) / float64(len(cases)), "arms": totals,
-		"pricing": "Estimated USD at Ax 25.6.13 standard rates, excluding optimization and cache discounts"}
+		"pricing": "Estimated USD at Ax 25.6.19 standard rates, excluding optimization and cache discounts"}
 	lunaSave(t, filepath.Join(dir, "comparison.json"), report)
 	data, _ := json.Marshal(report)
 	t.Log(string(data))

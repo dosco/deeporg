@@ -121,7 +121,7 @@ class ScenarioTests(unittest.TestCase):
 
     @patch("graphjin_env.scenarios.RemoteAgent", Host)
     def test_policy_retries_and_support_are_accounted_separately(self):
-        def play(host, ex, policy):
+        def play(host, ex, policy, *, forward_options):
             result = run(.75, True, split="test", task_id=f"task-{ex['seed']}")
             policy(Observation({"stage": "executor"}, []))  # refused attempt
             result.turns[0].completion = policy(Observation({"stage": "executor"}, []))
@@ -150,7 +150,7 @@ class ScenarioTests(unittest.TestCase):
     @patch("graphjin_env.scenarios.RemoteAgent", Host)
     def test_paired_candidates_on_one_host(self):
         # Ax owns pairing, intervals and scoring. Only the transport is replaced.
-        def play(host, ex, policy):
+        def play(host, ex, policy, *, forward_options):
             observation = Observation({"stage": "executor"}, [], metadata={"candidate": host._candidate})
             reply = policy(observation)
             score = {"base": .25, "revised": .75, "low": .1, "best": 1}[reply.text]

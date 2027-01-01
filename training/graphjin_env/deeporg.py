@@ -2,7 +2,7 @@
 
 Everything else — driving a step server, GRPO groups, the one-sequence layout,
 retries, capacity, the TRL, verl and Tinker adapters — is ``axllm.train``
-(25.6.13) speaking ax-step/1 to ``deeporg env serve --step``. What is left here is DeepORG-specific:
+(25.6.19) speaking ax-step/1 to ``deeporg env serve --step``. What is left here is DeepORG-specific:
 
 * :func:`step_agent` — the server as an ``axllm.train.remote.RemoteAgent``.
 * :func:`task_examples` — the served tasks as Ax examples, with an optional
