@@ -73,6 +73,7 @@ type discoveryState struct {
 	pendingApproval       *Approval
 	scenarioIntentChecked bool
 	approvalReadChecked   bool
+	recoveryReadChecked   bool
 	linkedDecisionEvents  []string
 	// lastColumns describes lastExecution's fields, for display hints.
 	lastColumns            []core.ResultColumn
@@ -1692,7 +1693,8 @@ func (s *discoveryState) recordExecution(tool string, args map[string]any, out a
 			"args":   redactArgs(args),
 			"result": normalizeValue(out),
 		}
-		if strings.Contains(stringArg(args, "query"), systemRootApproval) && !executionFailed(out) {
+		if n := len(s.executions); n >= 2 && s.executions[n-2]["has_data"] == true &&
+			strings.Contains(stringArg(args, "query"), systemRootApproval) && !executionFailed(out) {
 			s.linkedDecisionEvents = linkedApprovalEvents(prev, s.lastExecution)
 		}
 	}
@@ -1845,6 +1847,7 @@ func (s *discoveryState) selectCachedExecution(tool string, args map[string]any,
 	}
 	s.emptySearchStreak = 0
 	s.emptyDetailStreak = 0
+	s.linkedDecisionEvents = nil
 	s.lastColumns = executionColumns(out)
 	s.lastExecution = map[string]any{
 		"tool":   tool,
@@ -2015,26 +2018,28 @@ func (s *discoveryState) scenarioForReply() any {
 	return mapValue(result["data"])["scenarios"]
 }
 
+// Only a single approval from the managed read can establish a link.
+func singleApprovalRead(execution any) map[string]any {
+	step := mapValue(execution)
+	roots := QueryRootFields(stringArg(mapValue(step["args"]), "query"))
+	if len(roots) != 1 || roots[0] != systemRootApproval {
+		return nil
+	}
+	data := mapValue(mapValue(step["result"])["data"])
+	rows := anySlice(data[systemRootApproval])
+	if len(rows) != 1 {
+		return nil
+	}
+	return mapValue(rows[0])
+}
+
 // linkedApprovalEvents carries only the event kinds from a parent read to
 // the immediately following read of its recovery. Never carry owner notes,
 // amounts, bindings, receipts or data from another approval into that reply.
 func linkedApprovalEvents(parent, child any) []string {
-	approval := func(execution any) map[string]any {
-		step := mapValue(execution)
-		roots := QueryRootFields(stringArg(mapValue(step["args"]), "query"))
-		if len(roots) != 1 || roots[0] != systemRootApproval {
-			return nil
-		}
-		data := mapValue(mapValue(step["result"])["data"])
-		rows := anySlice(data[systemRootApproval])
-		if len(rows) != 1 {
-			return nil
-		}
-		return mapValue(rows[0])
-	}
-	history := mapValue(approval(parent)["decision_history"])
+	history := mapValue(singleApprovalRead(parent)["decision_history"])
 	id := stringFromMap(history, "recovery_approval")
-	if id == "" || id != stringFromMap(approval(child), "id") {
+	if id == "" || id != stringFromMap(singleApprovalRead(child), "id") {
 		return nil
 	}
 	var kinds []string
@@ -2049,12 +2054,35 @@ func linkedApprovalEvents(parent, child any) []string {
 	return kinds
 }
 
+// The parent's recovery_status records creation. It never tells us
+// whether an owner has since approved or rejected the separate request.
+func (s *discoveryState) unverifiedRecoveryLink() bool {
+	n := len(s.executions)
+	if n == 0 || s.executions[n-1]["has_data"] != true || s.pendingApproval != nil || s.mutationAttempted || s.pendingFailedQueryKey != "" || s.hasBlockingViolation() {
+		return false
+	}
+	if !strings.Contains(stringFromMap(s.executions[n-1], "query"), systemRootApproval) {
+		return false
+	}
+	history := mapValue(singleApprovalRead(s.lastExecution)["decision_history"])
+	return stringFromMap(history, "recovery_approval") != "" && history["recovery_status"] == "proposed"
+}
+
 func (s *discoveryState) decisionReplyEvidence() map[string]any {
 	if comparison := s.scenarioForReply(); comparison != nil {
 		return map[string]any{"scenario_comparison": comparison}
 	}
+	if s.unverifiedRecoveryLink() {
+		return map[string]any{"current_recovery_approval_status": "unknown", "recovery_status_note": "The original proposal is historical. Current approval status was not verified."}
+	}
 	if len(s.linkedDecisionEvents) != 0 && !s.hasBlockingViolation() && !s.mutationAttempted && s.pendingFailedQueryKey == "" && s.pendingApproval == nil {
-		return map[string]any{"original_decision_history_event_kinds": s.linkedDecisionEvents}
+		status := stringFromMap(singleApprovalRead(s.lastExecution), "status")
+		switch status {
+		case "pending", "approved", "rejected", "expired", "executed", "failed":
+		default:
+			status = "unknown"
+		}
+		return map[string]any{"original_decision_history_event_kinds": s.linkedDecisionEvents, "current_recovery_approval_status": status}
 	}
 	return nil
 }
@@ -2091,6 +2119,10 @@ func (s *discoveryState) gateFinalization() string {
 		s.pendingApproval == nil && !s.hasBlockingViolation() && containsStringFold(s.catalogDetails, systemRootHelpIDs[systemRootApproval]) {
 		s.approvalReadChecked = true
 		return "decision_read_check: You have the approval guide only. If the user requested a lookup and supplied an approval ID, use execute_graphql with query { gj_approval(where:{id:{eq:$id}}) { id status decision_history } } and variables {id: the supplied ID} before final. For a requested linked status read only id and status for recovery_approval next. Keep the first read's events and measures in final evidence. For help alone finish now. Never guess an ID or change anything."
+	}
+	if message == "" && !s.recoveryReadChecked && s.unverifiedRecoveryLink() {
+		s.recoveryReadChecked = true
+		return "decision_read_check: The original decision records only that a recovery was proposed. This is not its current status. If the user asks for the linked status, retain the original history and measures, then use execute_graphql to read id and status from gj_approval for exactly decision_history.recovery_approval before final. Never infer pending from proposed. If the status cannot be read, report it as unknown. For the original decision alone, finish now."
 	}
 	// An executor can call final in the very step that runs the comparison,
 	// before seeing its result. Give it one chance to finish a requested

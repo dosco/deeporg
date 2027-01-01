@@ -251,7 +251,7 @@ func TestWorkerLinkedDecisionEvidence(t *testing.T) {
 			got := s.decisionReplyEvidence()
 			if mode == "linked" {
 				b, _ := json.Marshal(got)
-				if string(b) != `{"original_decision_history_event_kinds":["approved","committed","miss"]}` {
+				if string(b) != `{"current_recovery_approval_status":"pending","original_decision_history_event_kinds":["approved","committed","miss"]}` {
 					t.Fatal(string(b))
 				}
 			} else if got != nil {
