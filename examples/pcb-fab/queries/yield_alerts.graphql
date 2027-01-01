@@ -1,0 +1,14 @@
+query yield_alerts {
+  weak_count: yield_by_layer_count(where: { yield_pct: { lt: 88 } }) { count_id }
+  weak: yield_by_layer_count(where: { yield_pct: { lt: 88 } }, order_by: { id: asc }, limit: 100) {
+    week_start
+    layer_count
+    yield_pct
+  }
+  top_defect: defect_pareto(order_by: { defect_count: desc, id: asc }, limit: 1) {
+    week_start
+    defect_code
+    station
+    defect_count
+  }
+}

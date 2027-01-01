@@ -51,7 +51,7 @@ The [Contoso schema](../../examples/contoso/schema-ddl/app.ddl) has stores and
 states. It has no definition of “Southwest”. For this fixture, say **Texas
 stores** and explicitly select Austin (303) and Dallas (306). For a customer,
 ask for or discover their territory definition before labeling a chart.
-The [seed](../../examples/contoso/seed/app.js) stores the extended line amount in
+The [seed](../../examples/contoso/seed/app.json) stores the extended line amount in
 `net_price`. Multiplying by quantity again would double-count some sales.
 
 Use a daily definition named `daily` for both the chart and the table. The

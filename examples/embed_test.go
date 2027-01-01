@@ -38,7 +38,7 @@ func TestEmbeddedDemoExcludesLocalRuntimeState(t *testing.T) {
 // path here is one extraction or the eval boot actually needs.
 func TestEmbeddedDemoCarriesEverythingTheDemoNeeds(t *testing.T) {
 	required := []string{
-		"saas-ops/seed/app.js",
+		"saas-ops/seed/app.json",
 		"saas-ops/seed/watches.yml",
 	}
 	for _, path := range required {

@@ -71,7 +71,7 @@ The HTTP service accepts subscriptions over Server-Sent Events (SSE) and rejects
 
 ## Demo projects
 
-Only run `--demo` with trusted fixtures in an isolated environment. Shipped demo sign-in credentials are public. A demo provisions databases from `schema-ddl/<source>.ddl` and runs JavaScript from `seed/<source>.js`. It ignores raw SQL files. The optional `--db source=type` override must name an existing demo source. A file named `seed/app.js` receives access to the demo database named `app`. Scripts can call `graphql` and `seed.insert`. The normal installation does not load these files.
+Only run `--demo` with trusted fixtures in an isolated environment. Shipped demo sign-in credentials are public. Startup applies `schema-ddl/<source>.ddl` and reads ordered batches from `seed/<source>.json`. A fixture may specify the seed user and role. Its filename restricts it to one source. Core handles relational inserts. The demo runner writes directly to the local warehouse simulators and MongoDB during provisioning. The optional `--db source=type` override must name an existing demo source. Raw SQL files are ignored. JavaScript seed files cause a migration error on fresh provisioning. A normal installation does not load demo fixtures.
 
 ## Credential storage
 

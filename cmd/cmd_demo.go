@@ -130,6 +130,16 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 		return nil, err
 	}
 	currentDemo = state
+	// A newly created directory belongs exclusively to this attempt. Never
+	// replay inserts over a partial database or discard a reused installation.
+	ready := false
+	defer func() {
+		if !ready && state.FirstRun {
+			if err := os.RemoveAll(state.Dir); err != nil {
+				status.Emit("state", "failed", fmt.Sprintf("remove incomplete %s: %v", state.Dir, err))
+			}
+		}
+	}()
 
 	runtime := &DemoRuntime{
 		Status:   status,
@@ -142,13 +152,20 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 	}
 	runtime.Cleanups = cleanups
 	runtime.Databases = dbs
+	defer func() {
+		if !ready {
+			for _, db := range dbs {
+				_ = db.Close()
+			}
+			cleanupAll(context.WithoutCancel(ctx), runtime.Cleanups)
+		}
+	}()
 
 	// The account-health API is a backing service like the databases above: a
 	// demo that lists it has to serve it, or the catalog advertises a table
 	// that only ever returns a transport error.
 	stopAccountHealth, err := startDemoAccountHealthAPI(conf, status)
 	if err != nil {
-		cleanupAll(ctx, runtime.Cleanups)
 		return nil, err
 	}
 	if stopAccountHealth != nil {
@@ -156,10 +173,16 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 	}
 
 	status.Emit("schema", "syncing", "syncing demo schema")
-	runDemoMigrations()
+	if err := runDemoMigrations(); err != nil {
+		status.Emit("schema", "failed", err.Error())
+		return nil, fmt.Errorf("demo schema: %w", err)
+	}
 
 	status.Emit("seed", "seeding", "loading first-run data")
-	runDemoSeed()
+	if err := runDemoSeed(ctx); err != nil {
+		status.Emit("seed", "failed", err.Error())
+		return nil, fmt.Errorf("demo seed: %w", err)
+	}
 
 	if state.shiftPending() {
 		message := "moving lagging sources' demo dates"
@@ -185,16 +208,16 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 	status.Emit("schema-cache", "writing", "writing discovered DDL cache")
 	writeDemoSchemaCache(runtime.Databases, state, status)
 
-	if err := state.writeManifest(runtime.Databases); err != nil {
-		return nil, err
-	}
-
 	status.Emit("workflows", "loading", "loading workflow scripts")
 	if err := verifyDemoWorkflows(status); err != nil {
 		return nil, err
 	}
+	if err := state.writeManifest(runtime.Databases); err != nil {
+		return nil, err
+	}
 	status.Emit("GraphJin", "starting", "initializing service and managed indexes")
 
+	ready = true
 	return runtime, nil
 }
 
@@ -221,7 +244,7 @@ func initDemoState(status demoStatus) (*demoState, error) {
 	st, err := os.Stat(stateDir)
 	if os.IsNotExist(err) {
 		status.Emit("state", "created", "creating local demo state")
-		if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		if err := os.Mkdir(stateDir, 0o755); err != nil {
 			status.Emit("state", "failed", err.Error())
 			return nil, err
 		}
@@ -246,31 +269,15 @@ func initDemoState(status demoStatus) (*demoState, error) {
 			},
 			Status: status,
 		}
-		// A fresh provision seeds against the wall clock, so a caller that pinned
-		// an anchor gets its data on the wrong day unless it is moved.
-		//
-		// This is what lets a published environment measure the same thing on any
-		// date. A pooled evaluation worker always takes this branch — the skeleton
-		// copy deliberately excludes demo/ so every worker provisions fresh — so
-		// without this the rows follow the calendar while the frozen clock does
-		// not, and every relative-window question is asked about the wrong window.
+		// Render the fixture at the pinned day before the first insert. This
+		// covers schemaless documents, warehouse weeks and date-coded text
+		// that cannot be corrected by a later SQL date shift.
 		if pinned := strings.TrimSpace(demoPinnedDataAnchor); pinned != "" {
-			today := time.Now().UTC().Format(demoDataAnchorLayout)
-			delta, err := demoAnchorDelta(today, pinned)
-			switch {
-			case err != nil:
-				// Fail open on a malformed operator string; the boot-time anchor
-				// check refuses the consequence, which is the better place to stop.
+			if _, err := time.Parse(demoDataAnchorLayout, pinned); err != nil {
 				status.Emit("state", "unpinned", fmt.Sprintf("cannot read anchor %q; seeding against today", pinned))
-			case delta == 0:
-				// Already the pinned day; record it so the manifest says so rather
-				// than restamping today over it.
+			} else {
 				fresh.PinnedAnchor = pinned
-			default:
-				fresh.PinnedAnchor = pinned
-				fresh.ShiftDays = delta
-				status.Emit("state", "anchored", fmt.Sprintf(
-					"seeding against today, then moving demo dates %+d day(s) onto the pinned anchor %s", delta, pinned))
+				status.Emit("state", "anchored", "seeding for "+pinned)
 			}
 		}
 		return fresh, nil
@@ -405,7 +412,20 @@ func (s *demoState) writeManifest(dbs map[string]*sql.DB) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(s.Dir, "manifest.json"), append(data, '\n'), 0o644)
+	tmp, err := os.CreateTemp(s.Dir, ".manifest-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(append(data, '\n'))
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), filepath.Join(s.Dir, "manifest.json"))
 }
 
 func verifyDemoWorkflows(status demoStatus) error {
@@ -1167,6 +1187,9 @@ func startMultiDBDemo(ctx context.Context, overrides map[string]string, state *d
 		cleanup, connInfo, err := startDemoContainer(ctx, name, dbConf, state)
 		if err != nil {
 			// Cleanup already started containers
+			for _, db := range dbs {
+				_ = db.Close()
+			}
 			cleanupAll(ctx, cleanups)
 			return nil, nil, fmt.Errorf("failed to start %s: %w", name, err)
 		}
@@ -1180,6 +1203,9 @@ func startMultiDBDemo(ctx context.Context, overrides map[string]string, state *d
 		if err != nil {
 			if strings.EqualFold(connInfo.Type, "codesql") {
 				continue
+			}
+			for _, db := range dbs {
+				_ = db.Close()
 			}
 			cleanupAll(ctx, cleanups)
 			return nil, nil, fmt.Errorf("failed to open connection for %s: %w", name, err)
@@ -1287,89 +1313,46 @@ func demoDBWritable(dbName string) bool {
 	return !dbConf.ReadOnly && dbType != "codesql" && dbType != "mongodb"
 }
 
-func runDemoSourceSeedJS() bool {
+func runDemoSeed(ctx context.Context) error {
+	if !currentDemo.FirstRun {
+		currentDemo.Status.Emit("seed", "skipped", "existing demo state verified")
+		return nil
+	}
 	files, err := sourceSeedFiles()
 	if err != nil {
-		log.Warnf("Error reading seed directory: %s", err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit("seed", "failed", err.Error())
-		}
-		return false
+		return err
 	}
-	var ran bool
+	if len(files) == 0 {
+		currentDemo.Status.Emit("seed", "skipped", "no named seed files for demo sources")
+	}
+	today := time.Now().UTC()
+	if currentDemo.PinnedAnchor != "" {
+		today, err = time.Parse(demoDataAnchorLayout, currentDemo.PinnedAnchor)
+		if err != nil {
+			return fmt.Errorf("seed anchor: %w", err)
+		}
+	}
 	for _, file := range files {
-		source := file.Source
-		directSeed := demoDBDirectSeed(source)
-		conn := multiDBConns[source]
-		if conn == nil || (!demoDBWritable(source) && !directSeed) {
-			if currentDemo != nil {
-				currentDemo.Status.Emit(source, "skipped", "seed JS has no writable database")
-			}
-			continue
+		if err := file.load(ctx, multiDBConns[file.Source], today); err != nil {
+			return fmt.Errorf("%s: %w", file.Path, err)
 		}
-		path := file.Path
-		seedCtx := seedJSContext{
-			DB:         conn,
-			ConfigPath: cpath, Source: source,
-		}
-		if err := compileAndRunJSWithContext(path, seedCtx); err != nil {
-			log.Warnf("Failed to execute seed file %s: %s", path, err)
-			if currentDemo != nil {
-				currentDemo.Status.Emit(source, "failed", err.Error())
-			}
-			continue
-		}
-		ran = true
-		if currentDemo != nil {
-			if directSeed {
-				currentDemo.Status.Emit(source, "verified", fmt.Sprintf("%s seeded directly", filepath.Base(path)))
-			} else {
-				currentDemo.Status.Emit(source, "verified", "seed JS completed")
-			}
-		}
+		currentDemo.Status.Emit(file.Source, "verified", filepath.Base(file.Path)+" loaded")
 	}
-	return ran
-}
-
-func demoDBDirectSeed(source string) bool {
-	dbConf, ok := conf.Resolved.Databases[source]
-	if !ok || multiDBConns[source] == nil {
-		return false
-	}
-	dbType := strings.ToLower(dbConf.Type)
-	if dbType == "mongodb" {
-		return true
-	}
-	return dbConf.ReadOnly && demoWarehouseSimType(dbConf.Type)
+	return nil
 }
 
 // runDemoMigrations syncs the database schema from GraphJin DDL.
-func runDemoMigrations() {
+func runDemoMigrations() error {
 	if currentDemo != nil && !currentDemo.FirstRun {
 		currentDemo.Status.Emit("schema", "skipped", "existing demo state verified")
-		return
+		return nil
 	}
-	if !runDemoMigrationsMultiDB() && currentDemo != nil {
-		currentDemo.Status.Emit("schema", "skipped", "no schema found for demo sources")
-	}
-}
-
-// runDemoMigrationsMultiDB syncs schemas for all databases in multi-DB mode
-func runDemoMigrationsMultiDB() bool {
 	files, err := sourceSchemaDDLFiles()
 	if err != nil {
-		log.Warnf("Error reading source DDL files: %s", err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit("schema", "failed", err.Error())
-		}
-		return true
+		return err
 	}
 	if err := ensureNoSchemaDDLAmbiguity(files); err != nil {
-		log.Warnf("Error resolving schema DDL: %s", err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit("schema", "failed", err.Error())
-		}
-		return true
+		return err
 	}
 
 	// Build dbTypes map from config
@@ -1385,12 +1368,7 @@ func runDemoMigrationsMultiDB() bool {
 		for _, file := range files {
 			conn, ok := multiDBConns[file.Source]
 			if !ok {
-				err := fmt.Errorf("%s has no writable database source %q", file.Path, file.Source)
-				log.Warn(err)
-				if currentDemo != nil {
-					currentDemo.Status.Emit(file.Source, "failed", err.Error())
-				}
-				return true
+				return fmt.Errorf("%s has no writable database source %q", file.Path, file.Source)
 			}
 			dbType := dbTypes[file.Source]
 			if demoDBSimulatorDDL(file.Source, dbType) {
@@ -1407,11 +1385,7 @@ func runDemoMigrationsMultiDB() bool {
 			}
 			ops, err := core.SchemaDiff(conn, dbType, file.Data, conf.Blocklist, opts)
 			if err != nil {
-				log.Warnf("Error computing schema diff for %s: %s", file.Source, err)
-				if currentDemo != nil {
-					currentDemo.Status.Emit(file.Source, "failed", err.Error())
-				}
-				return true
+				return fmt.Errorf("compute diff for %s: %w", file.Source, err)
 			}
 			if len(ops) == 0 && currentDemo != nil {
 				currentDemo.Status.Emit(file.Source, "verified", "DDL already in sync")
@@ -1420,17 +1394,19 @@ func runDemoMigrationsMultiDB() bool {
 		}
 	} else {
 		schemaBytes, schemaPath, err := readProjectSchemaDDL()
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		if err != nil {
-			return false
+			if currentDemo != nil {
+				currentDemo.Status.Emit("schema", "skipped", "no schema found for demo sources")
+			}
+			return nil
 		}
 		log.Infof("Syncing schemas from %s (multi-database mode)", schemaPath)
 		results, err = core.SchemaDiffMultiDB(multiDBConns, dbTypes, schemaBytes, conf.Blocklist, opts)
 		if err != nil {
-			log.Warnf("Error computing schema diff: %s", err)
-			if currentDemo != nil {
-				currentDemo.Status.Emit("schema", "failed", err.Error())
-			}
-			return true
+			return err
 		}
 	}
 
@@ -1445,8 +1421,7 @@ func runDemoMigrationsMultiDB() bool {
 		conn := multiDBConns[dbName]
 
 		if err := applySQLChanges(context.Background(), conn, dbTypes[dbName], dbName, sqls); err != nil {
-			log.Warnf("Error applying schema to %s: %s", dbName, err)
-			continue
+			return fmt.Errorf("apply schema to %s: %w", dbName, err)
 		}
 		log.Infof("[%s] Schema sync completed (%d changes)", dbName, len(ops))
 		if currentDemo != nil {
@@ -1466,7 +1441,7 @@ func runDemoMigrationsMultiDB() bool {
 			currentDemo.Status.Emit("schema", "verified", fmt.Sprintf("%d total DDL changes applied", totalChanges))
 		}
 	}
-	return true
+	return nil
 }
 
 func demoDBSimulatorDDL(source, dbType string) bool {
@@ -1475,15 +1450,4 @@ func demoDBSimulatorDDL(source, dbType string) bool {
 	}
 	dbConf, ok := conf.Resolved.Databases[source]
 	return ok && dbConf.ReadOnly && multiDBConns[source] != nil
-}
-
-// runDemoSeed runs the seed script if available
-func runDemoSeed() {
-	if currentDemo != nil && !currentDemo.FirstRun {
-		currentDemo.Status.Emit("seed", "skipped", "existing demo state verified")
-		return
-	}
-	if !runDemoSourceSeedJS() && currentDemo != nil {
-		currentDemo.Status.Emit("seed", "skipped", "no named seed files for demo sources")
-	}
 }

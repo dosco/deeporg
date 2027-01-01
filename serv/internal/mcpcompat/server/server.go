@@ -76,6 +76,21 @@ type MCPServer struct {
 
 type sessionContextKey struct{}
 
+// NewLocalRegistry holds handlers and input metadata for in-process calls.
+// Unlike a transport server it never registers tools with the SDK.
+func NewLocalRegistry() *MCPServer {
+	return &MCPServer{tools: make(map[string]*ServerTool)}
+}
+
+// OutputSchema reflects a transport response only when an SDK client can
+// consume it. Local callers receive the handler's structured result directly.
+func OutputSchema[T any](s *MCPServer) compat.ToolOption {
+	if s.sdk == nil {
+		return func(*compat.Tool) {}
+	}
+	return compat.WithOutputSchema[T]()
+}
+
 func NewMCPServer(name, version string, opts ...ServerOption) *MCPServer {
 	var cfg serverOptions
 	for _, opt := range opts {
@@ -164,6 +179,9 @@ func (s *MCPServer) AddTool(tool compat.Tool, handler ToolHandler) {
 	s.tools[tool.Name] = &ServerTool{Tool: tool, Handler: handler}
 	s.mu.Unlock()
 
+	if s.sdk == nil {
+		return
+	}
 	official := toolToSDK(tool)
 	sdk.AddTool[map[string]any, any](s.sdk, official,
 		func(ctx context.Context, req *sdk.CallToolRequest, args map[string]any) (*sdk.CallToolResult, any, error) {

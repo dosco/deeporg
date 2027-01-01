@@ -15,6 +15,7 @@ import (
 	"github.com/dosco/graphjin/core/v4/gql"
 	gjopenapi "github.com/dosco/graphjin/core/v4/openapi"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 )
 
 type CatalogItem struct {
@@ -113,7 +114,7 @@ func (ms *mcpServer) registerCatalogTools() {
 		),
 		mcp.WithString("search", mcp.Description("Find Core guides by task or syntax.")),
 		mcp.WithString("id", mcp.Description("Open a guide returned by search.")),
-		mcp.WithOutputSchema[GraphQLHelpResult](),
+		server.OutputSchema[GraphQLHelpResult](ms.srv),
 	), ms.handleGraphQLHelp)
 	// Register the tool whenever the catalog exists for somebody. The server
 	// is built once, before any caller has signed in, so asking whether the
@@ -173,7 +174,7 @@ func (ms *mcpServer) registerCatalogTools() {
 				"Use offset = previous offset + limit while the result stays `truncated`."),
 			mcp.Min(0),
 		),
-		mcp.WithOutputSchema[CatalogQueryResult](),
+		server.OutputSchema[CatalogQueryResult](ms.srv),
 	), ms.handleQueryCatalog)
 }
 

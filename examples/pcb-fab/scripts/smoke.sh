@@ -164,6 +164,14 @@ dfm_out="$(rest_saved_query dfm_review_context)"
 assert_jq "$dfm_out" '[.data.bom_items[] | select(.sku == "IC-AFE-8CH-MED" and .supplier_part.lifecycle == "allocation")] | length == 1' "dfm_review_context includes supplier API risk"
 
 log "checking workflow execution"
+live_check="$(graphql workflow-live 'mutation {
+  gj_workflow_execution(insert: {workflow_name: "yield_alert_triage"}) { status result_json error }
+}')"
+assert_jq "$live_check" '
+  .data.gj_workflow_execution | .status == "ok" and
+    (.result_json | fromjson | .scope == "database" and (.weak_yield | length) == 2 and .top_defect.defect_code == "PLATING-VOID")
+' "warehouse identifies weak yields and the top defect"
+
 dfm_workflow_out="$(graphql workflow-dfm 'mutation {
   gj_workflow_execution(insert: {
     workflow_name: "dfm_gate_check"

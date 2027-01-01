@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // renderWorldConfig writes the project config for a generated world.
@@ -71,81 +73,55 @@ sources:
 	return out.String()
 }
 
-// renderWorldSeed writes a seed script of literal rows.
-//
-// Rows are written out rather than generated in JavaScript so the data is a
-// property of the seed and not of whatever the seeding runtime does with
-// randomness. Dates are relative to the seed run, as the shipped demos are, so
-// a world stays answerable as it ages; pinning the environment's clock is what
-// makes a run reproducible.
-func renderWorldSeed(world worldSpec) string {
+// Using a fixed Monday keeps generated files byte-identical for a given
+// seed. The loader moves the DDL date columns to the demo day on first boot.
+var worldAnchor = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func worldSeed(world worldSpec) seedFixture {
 	rng := rand.New(rand.NewSource(world.Seed))
-	var out strings.Builder
-	out.WriteString(`const seedOptions = { source: "app", user_id: "world-seed", role: "user" };
-
-function insert(query, variables) {
-  return graphql(query, variables, seedOptions);
-}
-
-const DAY_MS = 86400000;
-const seedNowMs = Date.now();
-
-function day(offset) {
-  return new Date(seedNowMs + offset * DAY_MS).toISOString().slice(0, 10);
-}
-
-function stamp(offset, hhmm) {
-  return day(offset) + "T" + hhmm + ":00Z";
-}
-
-`)
+	f := seedFixture{UserID: "world-seed", Role: "user", Anchor: worldAnchor.Format(time.DateOnly)}
 	for _, table := range world.Tables {
-		rows := renderWorldRows(rng, world, table)
-		fmt.Fprintf(&out, "insert(\n  `mutation { %s(insert: $rows) { id } }`,\n  { rows: [\n", table.Name)
-		out.WriteString(strings.Join(rows, ",\n"))
-		out.WriteString("\n  ] }\n);\n\n")
+		f.Batches = append(f.Batches, seedBatch{Table: table.Name, Rows: renderWorldRows(rng, world, table)})
 	}
-	return out.String()
+	return f
 }
 
-func renderWorldRows(rng *rand.Rand, world worldSpec, table worldTable) []string {
+func renderWorldRows(rng *rand.Rand, world worldSpec, table worldTable) []map[string]any {
 	parentRows := 0
 	for _, candidate := range world.Tables {
 		if candidate.Name == table.Parent {
 			parentRows = candidate.RowCount
 		}
 	}
-	rows := make([]string, 0, table.RowCount)
+	rows := make([]map[string]any, 0, table.RowCount)
 	for index := 1; index <= table.RowCount; index++ {
-		fields := make([]string, 0, len(table.Columns))
+		fields := make(map[string]any, len(table.Columns))
 		for _, column := range table.Columns {
-			value := worldValue(rng, table, column, index, parentRows)
-			if value == "" {
-				continue
-			}
-			fields = append(fields, fmt.Sprintf("%s: %s", column.Name, value))
+			// Core determines batch columns from row one. Keep intentional
+			// nullable gaps explicit even when the first row has one.
+			fields[column.Name] = worldValue(rng, table, column, index, parentRows)
 		}
-		rows = append(rows, "    { "+strings.Join(fields, ", ")+" }")
+		rows = append(rows, fields)
 	}
 	return rows
 }
 
-func worldValue(rng *rand.Rand, table worldTable, column worldColumn, index, parentRows int) string {
+func worldValue(rng *rand.Rand, table worldTable, column worldColumn, index, parentRows int) any {
 	switch {
 	case column.Name == "id":
-		return fmt.Sprintf("%d", index)
+		return index
 	case column.Ref != nil:
 		// An imported schema can point at several parents from one table, so the
 		// target is carried per column rather than per table.
 		if column.Ref.Rows <= 0 {
-			return "1"
+			return 1
 		}
-		return fmt.Sprintf("%d", 1+rng.Intn(column.Ref.Rows))
+		return 1 + rng.Intn(column.Ref.Rows)
 	case strings.HasSuffix(column.Name, "_id") && table.Parent != "":
 		if parentRows <= 0 {
-			return "1"
+			return 1
 		}
-		return fmt.Sprintf("%d", 1+rng.Intn(parentRows))
+		return 1 + rng.Intn(parentRows)
 	case column.Name == table.Label:
 		label := worldLabel(rng, table.Name, index)
 		if column.Unique {
@@ -153,47 +129,47 @@ func worldValue(rng *rand.Rand, table worldTable, column worldColumn, index, par
 			// row number makes it certain rather than probable.
 			label = fmt.Sprintf("%s %d", label, index)
 		}
-		return fmt.Sprintf("%q", label)
+		return label
 	case len(column.Values) != 0:
 		// A nullable column with a closed set is left unset on some rows, which
 		// is what makes counting rows and counting values different questions.
 		if column.Nullable && rng.Intn(3) == 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("%q", column.Values[rng.Intn(len(column.Values))])
+		return column.Values[rng.Intn(len(column.Values))]
 	case strings.HasPrefix(column.Type, "Bigint"):
 		if column.Nullable && rng.Intn(2) == 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("%d", 100+rng.Intn(90000))
+		return 100 + rng.Intn(90000)
 	case strings.HasPrefix(column.Type, "TimestampWithTimeZone"), strings.HasPrefix(column.Type, "Timestamp"):
-		return fmt.Sprintf("stamp(%d, %q)", -rng.Intn(180), fmt.Sprintf("%02d:%02d", rng.Intn(24), rng.Intn(60)))
+		return fmt.Sprintf("%sT%02d:%02d:00Z", worldAnchor.AddDate(0, 0, -rng.Intn(180)).Format(time.DateOnly), rng.Intn(24), rng.Intn(60))
 	case strings.HasPrefix(column.Type, "Date"):
-		return fmt.Sprintf("day(%d)", -rng.Intn(180))
+		return worldAnchor.AddDate(0, 0, -rng.Intn(180)).Format(time.DateOnly)
 	case strings.HasPrefix(column.Type, "Boolean"):
 		if rng.Intn(2) == 0 {
-			return "false"
+			return false
 		}
-		return "true"
+		return true
 	case strings.HasPrefix(column.Type, "Numeric"), strings.HasPrefix(column.Type, "Decimal"),
 		strings.HasPrefix(column.Type, "Real"), strings.HasPrefix(column.Type, "Float"),
 		strings.HasPrefix(column.Type, "Double"):
 		if column.Nullable && rng.Intn(2) == 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("%d.%02d", rng.Intn(9000), rng.Intn(100))
+		return float64(rng.Intn(9000)*100+rng.Intn(100)) / 100
 	case strings.HasPrefix(column.Type, "Int"):
 		if column.Nullable && rng.Intn(2) == 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("%d", 1+rng.Intn(9000))
+		return 1 + rng.Intn(9000)
 	case column.Nullable:
 		if rng.Intn(3) != 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("%q", "recorded by operations")
+		return "recorded by operations"
 	default:
-		return fmt.Sprintf("%q", "value-"+fmt.Sprint(index))
+		return fmt.Sprintf("value-%d", index)
 	}
 }
 
@@ -227,9 +203,13 @@ func writeWorld(world worldSpec, directory string) error {
 	if entries, err := os.ReadDir(directory); err == nil && len(entries) != 0 {
 		return fmt.Errorf("%s is not empty; generated worlds are written to a fresh directory", directory)
 	}
+	data, err := json.MarshalIndent(worldSeed(world), "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode world seed: %w", err)
+	}
 	files := map[string]string{
 		"schema-ddl/app.ddl": renderWorldDDL(world),
-		"seed/app.js":        renderWorldSeed(world),
+		"seed/app.json":      string(data) + "\n",
 		"README.md":          renderWorldReadme(world),
 	}
 	for _, source := range world.FileSources {

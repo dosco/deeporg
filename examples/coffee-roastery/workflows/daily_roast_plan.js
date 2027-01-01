@@ -1,7 +1,8 @@
+// @graphjin-workflow {"description":"Compare one supplied plan with its complete orders, schedule and subscriptions.","variables":[{"name":"orders","type":"array","required":true},{"name":"schedule","type":"array","required":true},{"name":"subscriptions","type":"array","required":true}]}
 function main(input) {
-  const orders = input.orders || [];
-  const schedule = input.schedule || [];
-  const subscriptions = input.subscriptions || [];
+  const orders = input.orders;
+  const schedule = input.schedule;
+  const subscriptions = input.subscriptions;
 
   const committedKg = orders.reduce((sum, order) => {
     return sum + (order.quantity_bags * order.bag_size_g) / 1000;

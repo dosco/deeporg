@@ -146,6 +146,48 @@ sla_out="$(rest_saved_query ticket_sla_context)"
 assert_jq "$sla_out" '[.data.support_tickets[] | select(.severity == "urgent")] | length > 0' "ticket_sla_context includes the urgent breached ticket"
 
 log "checking workflow execution"
+# Check the database path separately from the explicit input examples below.
+db_dunning="$(graphql workflow-billing-live 'mutation {
+  gj_workflow_execution(insert: {workflow_name: "dunning_retry_check"}) { status result_json error }
+}')"
+assert_jq "$db_dunning" '
+  .data.gj_workflow_execution | .status == "ok" and
+    (.result_json | fromjson | .scope == "database" and .failed_invoices == 3 and .retry_ids == [9] and .escalate_ids == [8,10])
+' "dunning uses the seeded invoices without requiring a caller-supplied page"
+
+# Noon UTC is after ticket 1's deadline yesterday and before ticket 2's at 17:00.
+db_sla="$(graphql workflow-sla-live 'mutation {
+  gj_workflow_execution(insert: {
+    workflow_name: "sla_breach_check"
+    variables: { reference_time: "'"$(date -u +%F)"'T12:00:00Z" }
+  }) { status result_json error }
+}')"
+assert_jq "$db_sla" '
+  .data.gj_workflow_execution | .status == "ok" and
+    (.result_json | fromjson | .scope == "database" and .open_tickets == 4 and .breached_ids == [1])
+' "SLA triage uses real open tickets and the requested deadline"
+
+missing_clock="$(graphql workflow-sla-missing-clock 'mutation {
+  gj_workflow_execution(insert: {
+    workflow_name: "sla_breach_check"
+    variables: { tickets: [{ id: 1, status: "open", sla_due_at: "2020-01-01T00:00:00Z" }] }
+  }) { status error }
+}')"
+assert_jq "$missing_clock" '
+  .data.gj_workflow_execution | .status == "error" and (.error | contains("reference_time"))
+' "a supplied SLA batch requires a reference time"
+
+empty_dunning="$(graphql workflow-dunning-empty 'mutation {
+  gj_workflow_execution(insert: {
+    workflow_name: "dunning_retry_check"
+    variables: { invoices: [] }
+  }) { status result_json error }
+}')"
+assert_jq "$empty_dunning" '
+  .data.gj_workflow_execution | .status == "ok" and
+    (.result_json | fromjson | .scope == "supplied" and .invoices_checked == 0 and .failed_invoices == 0)
+' "an explicitly empty invoice batch stays empty"
+
 sla_wf_out="$(graphql workflow-sla 'mutation {
   gj_workflow_execution(insert: {
     workflow_name: "sla_breach_check"

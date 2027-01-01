@@ -1,0 +1,7 @@
+query failed_payment_actions {
+  checked: invoices { count_id }
+  retry_count: invoices(where: { status: { eq: "failed" }, attempts: { lt: 3 } }) { count_id }
+  escalation_count: invoices(where: { status: { eq: "failed" }, attempts: { gte: 3 } }) { count_id }
+  retry: invoices(where: { status: { eq: "failed" }, attempts: { lt: 3 } }, order_by: { id: asc }, limit: 100) { id }
+  escalate: invoices(where: { status: { eq: "failed" }, attempts: { gte: 3 } }, order_by: { id: asc }, limit: 100) { id }
+}

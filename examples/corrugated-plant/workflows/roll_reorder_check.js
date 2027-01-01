@@ -1,5 +1,6 @@
+// @graphjin-workflow {"description":"Compare supplied rolls with their individual reorder points.","variables":[{"name":"rolls","type":"array","required":true}]}
 function main(input) {
-  const rolls = input.rolls || [];
+  const rolls = input.rolls;
   const low = rolls.filter((roll) => Number(roll.remaining_kg || 0) <= Number(roll.reorder_point_kg || 0));
 
   return {

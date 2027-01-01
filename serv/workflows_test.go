@@ -3,9 +3,13 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestNormalizeWorkflowName(t *testing.T) {
@@ -334,5 +338,81 @@ func TestRunNamedWorkflow_UnknownNameListsTheRealOnes(t *testing.T) {
 	want := "workflow not found: sla_breaches; the workflows you can run are: dunning_retry_check, sla_breach_check"
 	if err.Error() != want {
 		t.Fatalf("error = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestWorkflowUsage(t *testing.T) {
+	log, observed := observer.New(zap.InfoLevel)
+	s := seedRuntime(&graphjinService{fs: &fixtureAssets{}, log: zap.New(log).Sugar()}, runtimeSnapshot{conf: &Config{}})
+	for _, tc := range []struct {
+		entry, script        string
+		checkpoint, tool, ok bool
+	}{
+		{"graphql", "function main(){globalThis.local=1}", false, false, true},
+		{"graphql", "function main(){throw Error('private error')}", false, false, false},
+		{"watch", `function main(){if (globalThis.local) throw Error("state escaped"); return gj.tools.queryCatalog({where:{kind:{eq:"help"}},limit:1});}`, false, true, true},
+		{"watch", `function main(){if (gj.tools) throw Error("unexpected tools");return 1}`, true, false, true},
+		{"resume", resumeMarker + "\nfunction main(){if (gj.tools) throw Error('unexpected tools');return 2}", true, false, true},
+	} {
+		ctx := t.Context()
+		if tc.entry == "watch" {
+			ctx = context.WithValue(ctx, workflowStartKey{}, workflowStart{watch: "private watch"})
+		}
+		if tc.checkpoint {
+			ctx = context.WithValue(ctx, workflowStepKey{}, true)
+		}
+		_, err := s.runWorkflowScript(ctx, "private workflow", tc.script, map[string]any{"payload": "private input"}, nil)
+		if (err == nil) != tc.ok {
+			t.Fatalf("script %q: %v", tc.script, err)
+		}
+		entries := observed.TakeAll()
+		if len(entries) != 1 || entries[0].Message != "GraphJin workflow usage" {
+			t.Fatalf("unexpected telemetry: %v", entries)
+		}
+		fields := entries[0].ContextMap()
+		if len(fields) != 5 || fields["entry"] != tc.entry || fields["tool_used"] != tc.tool || fields["checkpoint"] != tc.checkpoint || fields["success"] != tc.ok || fields["duration_ms"] == nil {
+			t.Fatalf("unexpected usage fields: %v", fields)
+		}
+	}
+}
+
+func TestWorkflowLocalToolMetadata(t *testing.T) {
+	for _, raw := range []bool{false, true} {
+		s := seedRuntime(&graphjinService{fs: &fixtureAssets{}}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowRawQueries: raw}}}})
+		transport := s.newEvaluationMCPServer(t.Context())
+		want := transport.buildJSRuntimeAPI().Functions
+		const src = `function main(){return gj.meta.listFunctions()}`
+		result, err := s.runWorkflowScript(t.Context(), "metadata", src, nil, nil)
+		if err != nil || !reflect.DeepEqual(result, want) {
+			t.Fatalf("raw=%t: workflow function metadata changed (%T): %v", raw, result, err)
+		}
+		s.conf().MCP.Disable = true
+		result, err = s.runWorkflowScript(t.Context(), "disabled", src, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fn := range result.([]JSRuntimeFunction) {
+			if fn.Tool != "" {
+				t.Fatalf("disabled MCP exposed tool %s", fn.Name)
+			}
+		}
+	}
+}
+
+func BenchmarkWorkflowScript(b *testing.B) {
+	s := seedRuntime(&graphjinService{fs: &fixtureAssets{}}, runtimeSnapshot{conf: &Config{}})
+	for name, src := range map[string]string{
+		"input": `function main(input){return input.value+1;}`,
+		"tool":  `function main(){return gj.tools.queryCatalog({where:{kind:{eq:"help"}},limit:1}).cards.length;}`,
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			input := map[string]any{"value": 0}
+			for b.Loop() {
+				if got, err := s.runWorkflowScript(b.Context(), name, src, input, nil); err != nil || got != int64(1) {
+					b.Fatalf("result: %v, %v", got, err)
+				}
+			}
+		})
 	}
 }

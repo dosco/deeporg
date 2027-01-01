@@ -1,8 +1,9 @@
+// @graphjin-workflow {"description":"Review a supplied design, order, parts and measurements.","variables":[{"name":"order","type":"object","required":true},{"name":"design","type":"object","required":true},{"name":"bom","type":"array","required":true},{"name":"measurements","type":"array","required":true}]}
 function main(input) {
-  const order = input.order || {};
-  const design = input.design || {};
-  const bom = input.bom || [];
-  const measurements = input.measurements || [];
+  const order = input.order;
+  const design = input.design;
+  const bom = input.bom;
+  const measurements = input.measurements;
 
   const highRiskParts = bom.filter((item) => item.criticality === "critical" && Number(item.lead_time_days || 0) > 14);
   const failingMeasurements = measurements.filter((m) => m.status === "fail");

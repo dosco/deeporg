@@ -1,0 +1,10 @@
+query overdue_tickets {
+  checked: support_tickets { count_id }
+  open_count: support_tickets(where: { status: { eq: "open" } }) { count_id }
+  breach_count: support_tickets(where: { status: { eq: "open" }, sla_due_at: { lt: $reference_time } }) { count_id }
+  breached: support_tickets(
+    where: { status: { eq: "open" }, sla_due_at: { lt: $reference_time } }
+    order_by: { id: asc }
+    limit: 100
+  ) { id }
+}

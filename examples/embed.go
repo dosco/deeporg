@@ -11,7 +11,7 @@ import "embed"
 const DefaultDemoRoot = "saas-ops"
 
 // DefaultDemoFS holds the zero-container saas-ops demo: SQLite source,
-// schema DDL, seed script and sample documents.
+// schema DDL, JSON seed data and sample documents.
 //
 // The paths are listed rather than globbed with all:saas-ops, which also swept
 // in demo/ and .graphjin/ — gitignored local runtime state that exists only if

@@ -1000,12 +1000,11 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
 // visitor who runs `deeporg serve --demo` can ask it and get the same figures.
 // Check the chart description against the demo seed.
 {
-  const seed = await readFile(path.join(repoRoot, 'examples', 'saas-ops', 'seed', 'app.js'), 'utf8');
-  const accounts = [];
-  for (const match of seed.matchAll(/name:\s*"([^"]+)"/g)) {
-    const mrr = /mrr_cents:\s*(\d+)/.exec(seed.slice(match.index, match.index + 220));
-    if (mrr) accounts.push({ name: match[1], dollars: Number(mrr[1]) / 100 });
-  }
+  const seed = JSON.parse(await readFile(path.join(repoRoot, 'examples', 'saas-ops', 'seed', 'app.json'), 'utf8'));
+  const accounts = seed.batches
+    .filter(batch => batch.table === 'accounts')
+    .flatMap(batch => batch.rows)
+    .map(row => ({ name: row.name, dollars: row.mrr_cents / 100 }));
   accounts.sort((a, b) => b.dollars - a.dollars);
   const homeHTML = await readFile(path.join(publicRoot, 'index.html'), 'utf8');
   const tour = homeHTML.match(/<section id=["']?agent\b[\s\S]*?<\/section>/)?.[0] ?? '';
@@ -1021,7 +1020,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     }
   }
   if (accounts.length < 3) {
-    failures.push('Could not read the accounts in examples/saas-ops/seed/app.js');
+    failures.push('Could not read the accounts in examples/saas-ops/seed/app.json');
   } else {
     const top = accounts.slice(0, 3);
     const ranked = top.map(row => `${row.name} pays $${row.dollars.toLocaleString('en-US')}`);

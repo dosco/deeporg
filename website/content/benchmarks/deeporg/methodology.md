@@ -26,6 +26,9 @@ invalidation status even when it is not selected for the public board.
 
 ## Frozen suite, live verification
 
+Version `2028.14` keeps all 113 questions. The SaaS Ops catalog adds saved
+queries for failed payment actions and overdue support tickets.
+
 Version `2028.13` keeps all 113 questions from `2028.12`. The SaaS Ops
 demo now records a currency code alongside each monetary amount.
 

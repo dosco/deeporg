@@ -67,7 +67,13 @@ with one Inbox item after Sales changes its calculation.
   local port and prints the address at startup. For your own API, add an API source with an inline OpenAPI document in the stored settings.
 - **Saved queries**: `churn_risk_context`, `mrr_summary_context`,
   `ticket_sla_context` (also served as REST at `/api/v1/rest/<name>`).
-- **Workflows**: `sla_breach_check`, `dunning_retry_check`.
+- Run `dunning_retry_check` or `sla_breach_check` without row arrays to check
+  all visible records. Core runs `failed_payment_actions` or `overdue_tickets`
+  under the caller's permissions. It counts matching rows and returns up to
+  100 IDs per group. The workflow reports an error if those IDs are incomplete.
+  Pass `reference_time` to check a particular instant. With explicit
+  `invoices` or `tickets`, results cover only those rows. Supplied tickets
+  require an ISO timestamp with a time zone in `reference_time`.
   In agentic mode, [try a Finance checkpoint](../../AGENTIC.md#workflow-checkpoints)
   with `dunning_review` and `dunning_resolution`. The first sorts supplied
   invoices and prepares a private question. The second uses the decision

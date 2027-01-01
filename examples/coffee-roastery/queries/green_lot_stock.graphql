@@ -1,0 +1,6 @@
+query green_lot_stock {
+  checked: green_lots { count_id }
+  urgent: green_lots(where: { remaining_kg: { lt: 500 } }, order_by: { id: asc }, limit: 100) { id lot_code remaining_kg }
+  soon: green_lots(where: { remaining_kg: { gte: 500, lt: 800 } }, order_by: { id: asc }, limit: 100) { id lot_code remaining_kg }
+  stocked: green_lots(where: { remaining_kg: { gte: 800 } }, order_by: { id: asc }, limit: 100) { id lot_code remaining_kg }
+}

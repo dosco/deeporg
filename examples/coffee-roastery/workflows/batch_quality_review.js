@@ -1,6 +1,7 @@
+// @graphjin-workflow {"description":"Review a supplied roast batch and its cupping score.","variables":[{"name":"batch","type":"object","required":true},{"name":"score","type":"object","required":true}]}
 function main(input) {
-  const batch = input.batch || {};
-  const score = input.score || {};
+  const batch = input.batch;
+  const score = input.score;
   const finalTemp = Number(batch.final_temp_c || 0);
   const targetTemp = Number(batch.target_temp_c || 0);
   const tempDelta = Number((finalTemp - targetTemp).toFixed(2));

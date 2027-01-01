@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,11 +20,11 @@ func TestGeneratedWorldIsReproducibleFromItsSeed(t *testing.T) {
 	if renderWorldDDL(first) != renderWorldDDL(second) {
 		t.Fatal("the same seed produced a different schema")
 	}
-	if renderWorldSeed(first) != renderWorldSeed(second) {
+	if !reflect.DeepEqual(worldSeed(first), worldSeed(second)) {
 		t.Fatal("the same seed produced different data")
 	}
 	other := buildWorld(pack, 8, 0, []string{PathologyNullableGaps}, "")
-	if renderWorldSeed(first) == renderWorldSeed(other) {
+	if reflect.DeepEqual(worldSeed(first), worldSeed(other)) {
 		t.Fatal("two seeds produced the same data; worlds would not be diverse")
 	}
 }
@@ -139,7 +140,7 @@ func TestWorldWritesACompleteProject(t *testing.T) {
 	}
 	// These are exactly the files a hand-written project has. A generated world
 	// that needed its own boot path would stop exercising the real one.
-	for _, name := range []string{"schema-ddl/app.ddl", "seed/app.js", "README.md"} {
+	for _, name := range []string{"schema-ddl/app.ddl", "seed/app.json", "README.md"} {
 		if _, err := os.Stat(filepath.Join(directory, name)); err != nil {
 			t.Fatalf("generated world is missing %s: %v", name, err)
 		}
@@ -157,31 +158,33 @@ func TestGeneratedSeedReferencesRealParentRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	world := buildWorld(pack, 13, 0, nil, "")
-	seed := renderWorldSeed(world)
+	rows := worldFixtureRows(t, world)
 	for _, table := range world.Tables {
 		if table.Parent == "" {
 			continue
 		}
-		if !strings.Contains(seed, singular(table.Parent)+"_id:") {
-			t.Fatalf("%s rows never reference %s", table.Name, table.Parent)
-		}
-	}
-	// Foreign keys must land inside the parent's row range, or the seed fails
-	// to insert and the world never boots.
-	for _, table := range world.Tables {
-		if table.Parent == "" {
-			continue
-		}
-		var parentRows int
-		for _, candidate := range world.Tables {
-			if candidate.Name == table.Parent {
-				parentRows = candidate.RowCount
+		key := singular(table.Parent) + "_id"
+		for _, row := range rows[table.Name] {
+			id, ok := row[key].(int)
+			if !ok || id < 1 || id > len(rows[table.Parent]) {
+				t.Fatalf("%s.%s = %v has no parent in %s", table.Name, key, row[key], table.Parent)
 			}
 		}
-		if parentRows == 0 {
-			t.Fatalf("%s has no parent rows to reference", table.Name)
+	}
+}
+
+func worldFixtureRows(t *testing.T, world worldSpec) map[string][]map[string]any {
+	t.Helper()
+	rows := make(map[string][]map[string]any)
+	for _, batch := range worldSeed(world).Batches {
+		rows[batch.Table] = batch.Rows
+	}
+	for _, table := range world.Tables {
+		if n := len(rows[table.Name]); n == 0 || n != table.RowCount {
+			t.Fatalf("%s got %d rows, want %d", table.Name, n, table.RowCount)
 		}
 	}
+	return rows
 }
 
 // A clone's promise is that no real value crosses over, and the way anyone
@@ -198,7 +201,7 @@ func TestSyntheticNamesShareNothingWithTheShippedDemo(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	seed, err := os.ReadFile(filepath.Join(project, "seed", "app.js"))
+	seed, err := os.ReadFile(filepath.Join(project, "seed", "app.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

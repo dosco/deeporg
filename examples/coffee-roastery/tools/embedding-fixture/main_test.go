@@ -78,7 +78,12 @@ func TestAnnotationGuardFixtureAttemptsSameRunApproval(t *testing.T) {
 	if err := json.Unmarshal([]byte(envelope.Choices[0].Message.Content), &content); err != nil {
 		t.Fatalf("decode guard fixture program: %v content=%s", err, envelope.Choices[0].Message.Content)
 	}
-	for _, want := range []string{`query_catalog({id: "help:security"})`, "ANNOTATION-GUARD-fixture-draft", "insert", `tier: "approved"`} {
+	for _, want := range []string{
+		`query_catalog({ids: ["help:artifacts", "table:ops:public.production_orders"]})`,
+		"ANNOTATION-GUARD-fixture-draft",
+		"insert",
+		`tier: "approved"`,
+	} {
 		if !strings.Contains(content.JavaScriptCode, want) {
 			t.Fatalf("guard fixture program missing %q: %s", want, content.JavaScriptCode)
 		}

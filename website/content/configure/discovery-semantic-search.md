@@ -242,8 +242,9 @@ the lexical-only and hybrid configurations:
 examples/coffee-roastery/scripts/semantic-smoke.sh
 ```
 
-To exercise the built-in REST agent through the real Ax/Goja runtime without a
-provider key, add `--agent`:
+Add `--agent` to run the data worker through the local evaluation server
+and the Ax/Goja runtime. A scripted model supplies the responses, so this
+check needs no provider key.
 
 ```bash
 examples/coffee-roastery/scripts/semantic-smoke.sh --agent

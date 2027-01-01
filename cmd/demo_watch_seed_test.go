@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,11 +58,15 @@ func TestSaaSOpsAbsenceWatchMatchesNoSeededRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load watch seeds: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(saasOpsDir, "seed", "app.js"))
+	data, err := os.ReadFile(filepath.Join(saasOpsDir, "seed", "app.json"))
 	if err != nil {
 		t.Fatalf("read seed data: %v", err)
 	}
 
+	f, err := readSeedFixture(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var absence int
 	for _, watch := range seed.Watches {
 		if watch.AbsenceJSON == "" {
@@ -71,8 +76,12 @@ func TestSaaSOpsAbsenceWatchMatchesNoSeededRows(t *testing.T) {
 		if !strings.Contains(watch.Query, `severity: {eq: "critical"}`) {
 			t.Fatalf("watch %q: absence filter changed; re-derive the zero-match invariant", watch.Name)
 		}
-		if strings.Contains(string(data), `severity: "critical"`) {
-			t.Fatalf("watch %q can no longer demonstrate absence: the seed data now contains a critical ticket", watch.Name)
+		for _, b := range f.Batches {
+			for _, row := range b.Rows {
+				if row["severity"] == "critical" {
+					t.Fatalf("watch %q can no longer demonstrate absence: the seed data now contains a critical ticket", watch.Name)
+				}
+			}
 		}
 	}
 	if absence != 1 {
