@@ -207,21 +207,17 @@ func (h artifactControlPlane) upsertAnnotation(ctx context.Context, root core.Ma
 		"catalog_revision": catalogRevision, "task_id": taskID, "approved_by": approvedBy, "approved_at": approvedAt,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	var rows []map[string]any
-	var err error
-	if existing == nil {
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
-	} else {
+	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context) ([]map[string]any, error) {
+		if existing == nil {
+			return s.internalStoreRows(txCtx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
+		}
 		update := cloneMap(input)
 		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
 			delete(update, field)
 		}
-		rows, err = s.updateArtifactAtRevision(ctx, existing, update)
-	}
+		return s.updateArtifactAtRevision(txCtx, existing, update)
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 		return nil, err
 	}
 	s.markArtifactChanged("annotation mutation")

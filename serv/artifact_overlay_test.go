@@ -758,3 +758,19 @@ func TestCatalogSnapshotForContextReusesSnapshotUntilInputsChange(t *testing.T) 
 		t.Fatalf("another caller must not get the cached snapshot of user_1")
 	}
 }
+
+func TestArtifactAndCatalogRevisionRollBackTogether(t *testing.T) {
+	svc := newArtifactOverlayTestService(t, nil)
+	ctx := artifactUserCtx("user_1")
+	db, _, _, _ := svc.artifactDB()
+	if _, err := db.Exec(`CREATE TRIGGER reject_artifact_revision BEFORE UPDATE ON _graphjin_revisions
+		WHEN NEW.domain='artifacts' BEGIN SELECT RAISE(ABORT,'could not save revision'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "no_partial_save", `query no_partial_save { users { id } }`, nil); err == nil {
+		t.Fatal("save succeeded despite its failed revision")
+	}
+	if _, ok, err := svc.userArtifactRow(ctx, artifactKindSavedQuery, "no_partial_save"); err != nil || ok {
+		t.Fatalf("artifact partially committed: %t %v", ok, err)
+	}
+}

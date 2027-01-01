@@ -106,21 +106,18 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 		"tier": annotationTierObserved, "task_id": "", "approved_by": "", "approved_at": "",
 		"revision": int64(1), "created_at": now, "updated_at": now,
 	}
-	var rows []map[string]any
-	if existing == nil {
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
-	} else {
+	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context) ([]map[string]any, error) {
+		if existing == nil {
+			return s.internalStoreRows(txCtx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
+		}
 		update := cloneMap(input)
 		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
 			delete(update, field)
 		}
 		update["revision"] = int64MapValue(existing, "revision") + 1
-		rows, err = s.updateArtifactAtRevision(ctx, existing, update)
-	}
+		return s.updateArtifactAtRevision(txCtx, existing, update)
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 		return nil, err
 	}
 	s.markArtifactChanged("feedback mutation")
