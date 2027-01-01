@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,11 +296,19 @@ func TestGoalCompetingApprovalDecisions(t *testing.T) {
 }
 
 func TestGoalApprovalFailedPrefix(t *testing.T) {
-	svc, rt := goalApprovalService(t)
-	db := svc.dbs()["main"]
-	if _, err := db.Exec(`CREATE TRIGGER fail_second BEFORE UPDATE ON users WHEN NEW.name='Grace' BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
+	// Install the failure before any background store readers start.
+	// Keep the normal pool and service running for the entire decision.
+	path := createSQLiteDBFile(t, "goals.sqlite3", true)
+	fixture, err := sql.Open("sqlite", path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = fixture.Exec(`CREATE TRIGGER fail_second BEFORE UPDATE ON users WHEN NEW.name='Grace' BEGIN SELECT RAISE(ABORT,'blocked'); END`)
+	if err := errors.Join(err, fixture.Close()); err != nil {
+		t.Fatal(err)
+	}
+	svc, rt := goalApprovalServiceAt(t, path, filepath.Join(t.TempDir(), "config"))
+	db := svc.dbs()["main"]
 	ctx := approvalUserCtx("user_1")
 	args := map[string]any{"query": userGoal, "variables": map[string]any{"id": 1}, "propose_goal": true}
 	_, approval, err := rt.ProposeWrite(withAgentCaller(ctx), args)
