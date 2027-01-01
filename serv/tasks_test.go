@@ -453,3 +453,32 @@ func TestTaskRejectsServerManagedInputs(t *testing.T) {
 		t.Fatalf("task-entry provenance spoof error = %v", err)
 	}
 }
+
+func TestTaskEntryPageScopesBeforePaging(t *testing.T) {
+	svc, h := newSQLiteTaskService(t, 20, 20)
+	ctx := artifactUserCtx("user_1")
+	for _, input := range []map[string]any{
+		{"id": "newest", "task_id": "task:one", "body": "latest", "owner_id": "user_1", "account_id": "acct_1", "created_at": "2026-01-01T13:00:00Z"},
+		{"id": "older", "task_id": "task:one", "body": "earlier", "owner_id": "user_1", "account_id": "acct_1", "created_at": "2026-01-01T12:00:00Z"},
+		{"id": "foreign", "task_id": "task:one", "body": "other member", "owner_id": "user_2", "account_id": "acct_1", "created_at": "2026-01-01T14:00:00Z"},
+		{"id": "unrelated", "task_id": "task:two", "body": "other task", "owner_id": "user_1", "account_id": "acct_1", "created_at": "2026-01-01T14:00:00Z"},
+	} {
+		input["updated_at"] = input["created_at"]
+		if err := svc.insertStoreRow(ctx, "task_entries", input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := core.ManagedQueryRoot{
+		Table: taskEntriesRootTable, Limit: 1, Offset: 1,
+		Where:   map[string]any{"task_id": map[string]any{"eq": "task:one"}},
+		OrderBy: []core.ManagedOrderBy{{Column: "created_at", Order: "desc"}},
+	}
+	rows, pushed, err := h.taskEntryPage(ctx, root)
+	if err != nil || !pushed || len(rows) != 1 || rows[0]["id"] != "older" {
+		t.Fatalf("page %+v, pushed %t: %v", rows, pushed, err)
+	}
+	rows, err = h.queryRows(ctx, root)
+	if err != nil || len(rows) != 1 || rows[0]["id"] != "older" {
+		t.Fatalf("managed page %+v: %v", rows, err)
+	}
+}

@@ -131,6 +131,9 @@ func (h taskControlPlane) queryRows(ctx context.Context, root core.ManagedQueryR
 	case tasksRootTable:
 		rows, err = h.taskRowsWithScope(ctx, false)
 	case taskEntriesRootTable:
+		if rows, ok, err := h.taskEntryPage(ctx, root); ok {
+			return rows, err
+		}
 		rows, err = h.taskEntryRowsWithScope(ctx, false)
 	default:
 		return nil, fmt.Errorf("unsupported GraphJin task root: %s", root.Table)
@@ -200,6 +203,45 @@ func (h taskControlPlane) taskRowsWithScope(ctx context.Context, allOwners bool)
 		out = append(out, taskStoreRow(row, admin || allOwners))
 	}
 	return out, nil
+}
+
+// Push the console's exact task-history read into the store. Aggregate,
+// cursor and general managed queries keep the existing result shaping.
+func (h taskControlPlane) taskEntryPage(ctx context.Context, root core.ManagedQueryRoot) ([]map[string]any, bool, error) {
+	if root.Limit <= 0 || root.Offset < 0 || len(root.Where) != 1 || len(root.OrderBy) != 1 ||
+		root.OrderBy[0].Column != "created_at" || !strings.EqualFold(root.OrderBy[0].Order, "desc") {
+		return nil, false, nil
+	}
+	predicate, ok := root.Where["task_id"].(map[string]any)
+	if !ok || len(predicate) != 1 {
+		return nil, false, nil
+	}
+	id, ok := predicate["eq"].(string)
+	if !ok || !strings.HasPrefix(id, "task:") || strings.ToLower(id) != id {
+		return nil, false, nil
+	}
+	s := h.service
+	owner, signedIn := artifactUserID(ctx)
+	if _, _, _, _, enabled := s.taskDB(); !enabled || !signedIn {
+		return nil, true, nil
+	}
+	admin := s.identityRoleIsAdmin(ctx)
+	query := s.storeQuery("task_entries", taskEntryStoreFields).Where(gql.Eq("task_id", id)).
+		OrderBy(gql.Desc("created_at"), gql.Asc("id")).Offset(root.Offset).Limit(root.Limit)
+	if !admin || s.workspaceDirectory != nil {
+		query = query.Where(workOwnerScope(ctx, owner))
+	}
+	rows, err := s.internalStoreRows(ctx, query)
+	if err != nil {
+		return nil, true, err
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		if stringMapValue(row, "task_id") == id && s.workOwnerAllowed(ctx, row, owner) {
+			out = append(out, taskEntryStoreRow(row, admin))
+		}
+	}
+	return out, true, nil
 }
 
 func (h taskControlPlane) taskEntryRowsWithScope(ctx context.Context, allOwners bool) ([]map[string]any, error) {
