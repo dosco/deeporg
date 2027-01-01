@@ -33,7 +33,7 @@ type blueprintRevision struct {
 }
 
 func (d blueprintDraft) catalogEntry() map[string]any {
-	return map[string]any{"origin": d.Origin, "team_origin": d.TeamOrigin, "blueprint": d.File.Blueprint, "maximum": d.File.Maximum, "digest": d.File.Digest, "imported": d.Imported, "parent": d.Parent, "forked_from": d.ForkedFrom, "history": d.History, "retired": d.Retired, "epoch": d.Epoch}
+	return map[string]any{"private_skill": d.PrivateSkill, "origin": d.Origin, "team_origin": d.TeamOrigin, "blueprint": d.File.Blueprint, "maximum": d.File.Maximum, "digest": d.File.Digest, "imported": d.Imported, "parent": d.Parent, "forked_from": d.ForkedFrom, "history": d.History, "retired": d.Retired, "epoch": d.Epoch}
 }
 
 func (d blueprintDraft) historical(v blueprintRevision) (blueprintFile, error) {

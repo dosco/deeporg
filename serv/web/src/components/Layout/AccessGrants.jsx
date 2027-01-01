@@ -38,6 +38,12 @@ export default function AccessGrants(props) {
   </details>;
 }
 
+function refreshPermissions(client, manage) {
+  void client.invalidateQueries({ queryKey: ["access-grants"] });
+  void client.invalidateQueries({ queryKey: ["account-access-history"] });
+  if (!manage) void client.invalidateQueries({ queryKey: ["standing-blueprint"] });
+}
+
 function Permissions({ url, manage, record, onStart, members = [], teams = [], roles = [], sources = [], clocks = [] }) {
   const client = useQueryClient();
   const [editor, setEditor] = React.useState();
@@ -56,11 +62,7 @@ function Permissions({ url, manage, record, onStart, members = [], teams = [], r
     getNextPageParam: (page) => page.next_after || undefined,
     gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always", retry: false,
   });
-  function refresh() {
-    void client.invalidateQueries({ queryKey: ["access-grants"] });
-    void client.invalidateQueries({ queryKey: ["account-access-history"] });
-    if (!manage) void client.invalidateQueries({ queryKey: ["standing-blueprint"] });
-  }
+  const refresh = () => refreshPermissions(client, manage);
   const first = grants.data?.pages[0];
   const rows = grants.data?.pages.flatMap((page) => page.grants || []) || [];
   const reports = rows.filter((p) => p.kind === "report" && p.state === "active");
@@ -244,16 +246,47 @@ function Evidence({ grant: p }) {
   return <p className="text-muted-foreground">No use recorded since {time(p.starts_at)}. A full {days} days of current access is needed to assess inactivity.</p>;
 }
 
-function GrantEditor({ url, action, initial, grant: p, members, roles, sources, clocks, reports, person, cancel, saved, refresh }) {
+const grantsURL = account => "/api/v1/accounts/" + account + "/access/grants";
+
+export async function saveSuggestedPolicy(client, account, proposal) {
+  const result = await post(grantsURL(account), { ...proposal.policy, review: proposal.review });
+  refreshPermissions(client, false);
+  return result.grant;
+}
+
+// Natural-language drafts join the same owner review as a hand-written
+// policy. The first save submits the exact server-reviewed command.
+export function SuggestedPolicy({ account, proposal, cancel, saved }) {
+  const client = useQueryClient();
+  const c = proposal.policy;
+  const rule = c.action_policy;
+  const initial = {
+    mode: "policy", name: c.name, source: c.scope.source, table: c.scope.table,
+    fields: c.scope.fields[0], from: c.scope.from, to: c.scope.to,
+    matchField: rule.field, equals: rule.equals, and: rule.and || [], then: rule.then || [],
+    daily: String(rule.daily), limit: String(c.limit), hours: String(proposal.hours),
+  };
+  const refresh = () => refreshPermissions(client, false);
+  return <GrantEditor action="delegate" url={grantsURL(account)}
+    initial={initial} suggestion={proposal} sources={[{ name: c.scope.source }]} cancel={cancel}
+    refresh={refresh} saved={(_, name) => { refresh(); saved(name); }} />;
+}
+
+function GrantEditor({ url, action, initial, suggestion, grant: p, members, roles = [], sources, clocks = [], reports = [], person, cancel, saved, refresh }) {
+  const [proposed, setProposed] = React.useState(suggestion);
   const [draft, setDraft] = React.useState({ source: sources[0]?.name || "", role: roles[0] || "", table: "", record: "", fields: "",
     trigger: "", name: "", recipient: "", report: reports[0]?.id || "", limit: "5", hours: "24", mode: "read", from: "", to: "", choice: action === "respond" ? "" : "keep", reason: "",
     and: [], then: [], matchField: "", equals: "", daily: "1", approval: "ask", ...initial });
   const policy = action === "delegate" && draft.mode === "policy";
   const review = useMutation({ mutationFn: (body) => post(url + "/preview", body) });
+  function resetReview() {
+    setProposed(null);
+    review.reset();
+  }
   const commit = useMutation({ mutationFn: (body) => post(url, body),
-    onSuccess: () => saved(({ respond: "Response recorded. Access is unchanged.", revoke: "Access revoked.", review: "Review saved. Access is unchanged.", define: "Report published.",
-      renew: "End time updated.", issue: "Temporary access granted.", delegate: policy ? "Action policy saved." : "Task delegated." })[action]),
-    onError: (err) => { if (err.status === 409) { review.reset(); refresh(); } },
+    onSuccess: (_, command) => saved(({ respond: "Response recorded. Access is unchanged.", revoke: "Access revoked.", review: "Review saved. Access is unchanged.", define: "Report published.",
+      renew: "End time updated.", issue: "Temporary access granted.", delegate: policy ? "Action policy saved." : "Task delegated." })[action], command.name),
+    onError: (err) => { if (err.status === 409) { resetReview(); refresh(); } },
   });
   const selected = reports.find((report) => report.id === draft.report);
   const clock = !policy && clocks.find((c) => c.id === (p?.trigger || draft.trigger));
@@ -297,9 +330,9 @@ function GrantEditor({ url, action, initial, grant: p, members, roles, sources, 
       ...(draft.choice === "keep" ? { until: Math.min(p.expires_at, now() + 3600 * hours) } : {}) };
     review.mutate(cmd);
   }
-  const preview = review.data;
+  const preview = proposed ? { grant: proposed.policy, review: proposed.review } : review.data;
   return <fieldset disabled={commit.isPending || review.isPending} className="mt-3 grid min-w-0 gap-3 @container">
-    <h3 className="text-base font-semibold text-heading">{policy ? (preview ? "Review action policy" : "Create an action policy") : actions[action]}{p && " · " + p.name}</h3>
+    <h3 className="text-base font-semibold text-heading">{policy ? (preview ? "Review action policy" : suggestion ? "Edit action policy" : "Create an action policy") : actions[action]}{p && " · " + p.name}</h3>
     {!preview && <form className={policy ? "access-form text-sm [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:text-[0.8125rem] [&_label]:font-medium" : "access-form"} onSubmit={submit}>
       {p && <Scope grant={p} person={person} clocks={clocks} />}
       {action === "issue" && <>
@@ -310,7 +343,7 @@ function GrantEditor({ url, action, initial, grant: p, members, roles, sources, 
       {(action === "delegate" || action === "define") && <>
         <div className={policy ? "grid min-w-0 gap-3 @md:grid-cols-2" : "contents"}>
         <label>{policy ? "Policy name" : action === "delegate" ? "Task name" : "Report name"}<Input required maxLength={120} {...field("name")} /></label>
-        {action === "delegate" && <label>What can this task do?<Select {...field("mode")}><option value="read">Read selected fields</option><option value="ask">Read one field and ask before changing it</option><option value="policy">Blueprint action policy</option></Select></label>}
+        {action === "delegate" && !suggestion && <label>What can this task do?<Select {...field("mode")}><option value="read">Read selected fields</option><option value="ask">Read one field and ask before changing it</option><option value="policy">Blueprint action policy</option></Select></label>}
         {policy ? null : action === "delegate" ? <>
           {!!clocks.length && <label>Run this task<Select {...field("trigger")}>
             <option value="">On demand</option>
@@ -320,8 +353,9 @@ function GrantEditor({ url, action, initial, grant: p, members, roles, sources, 
             : <label>Teammate email or membership ID<Input placeholder="Leave blank for my own task" {...field("recipient")} /></label>}
         </>
           : <label>Report role<Select required {...field("role")}>{roles.map((role) => <option key={role}>{role}</option>)}</Select></label>}
-        <label>Data source<Select required {...field("source")}>{sources.map((s) => <option key={s.name}>{s.name}</option>)}</Select></label>
+        {!suggestion && <label>Data source<Select required {...field("source")}>{sources.map((s) => <option key={s.name}>{s.name}</option>)}</Select></label>}
         <label>Table name<Input required {...field("table")} /></label>
+        {suggestion && <p className="text-sm text-muted-foreground @md:col-span-2">Default database · <strong className="text-heading [overflow-wrap:anywhere]">{draft.source}</strong></p>}
         </div>
         {policy ? <PolicyFields draft={draft} field={field} update={update} hours={hours} maxHours={maxHours} /> : <>
           <label>Record key<Input required {...field("record")} /></label>
@@ -353,7 +387,7 @@ function GrantEditor({ url, action, initial, grant: p, members, roles, sources, 
       {!policy && ["issue","delegate"].includes(action) && <label>Maximum uses<Input type="number" min="1" max="1000" required {...field("limit")} /></label>}
       <div className={policy ? "flex flex-wrap items-center gap-2 border-t pt-3" : "contents"}>
         <Button size={policy ? "default" : "sm"} type="submit" className="justify-self-start">{policy ? "Review policy" : action === "review" ? "Review decision" : "Preview access"}</Button>
-        {policy && <Button type="button" variant="ghost" onClick={cancel}>Cancel</Button>}
+        {policy && <Button type="button" variant="ghost" onClick={cancel}>{suggestion ? "Revise request" : "Cancel"}</Button>}
       </div>
     </form>}
     {preview && <section aria-label="Permission preview" className={policy ? "grid min-w-0 gap-4" : "grid gap-2 rounded-md bg-muted p-3"}>
@@ -373,9 +407,9 @@ function GrantEditor({ url, action, initial, grant: p, members, roles, sources, 
       {action === "revoke" && <p>{p.kind === "report" ? "All permissions for this report will stop." : "Future uses and pending approvals will stop."} Previous results and independent access remain.</p>}
       {!policy && <p>This access ends if a required permission is withdrawn or the underlying data rules change.</p>}
       <div className="flex flex-wrap gap-2">
-        <Button size={policy ? "default" : "sm"} onClick={() => commit.mutate({ ...review.variables, review: preview.review })}>{policy ? "Save policy" : actions[action]}</Button>
-        <Button size={policy ? "default" : "sm"} variant="outline" onClick={() => { review.reset(); commit.reset(); }}>{policy ? "Edit policy" : "Back"}</Button>
-        {policy && <Button variant="ghost" onClick={cancel}>Cancel</Button>}
+        <Button size={policy ? "default" : "sm"} onClick={() => commit.mutate({ ...(proposed?.policy || review.variables), review: preview.review })}>{policy ? "Save policy" : actions[action]}</Button>
+        <Button size={policy ? "default" : "sm"} variant="outline" onClick={() => { resetReview(); commit.reset(); }}>{policy ? "Edit policy" : "Back"}</Button>
+        {policy && <Button variant="ghost" onClick={cancel}>{suggestion ? "Revise request" : "Cancel"}</Button>}
       </div>
     </section>}
     {(review.error || commit.error) && <p role="alert">{(review.error || commit.error).message}</p>}

@@ -458,6 +458,10 @@ func (s *graphjinService) revenueCommand(ctx context.Context, cmd blueprintComma
 	return s.standingCommand(ctx, w, cmd, now, event)
 }
 
+func standingSetupClockName(ctx context.Context, w standingWorkflow, cron, zone, review string) string {
+	return w.Title + " · Setup " + documentHash(workAccountID(ctx), w.ReportTask, cron, zone, review)[:24]
+}
+
 func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflow, cmd blueprintCommand, now time.Time, event time.Time) (standingView, error) {
 	var empty standingView
 	if !w.allowed(s, ctx) {
@@ -493,8 +497,18 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 			}
 			cron = schedule.Cron
 		}
+		name := w.Title + " · " + now.UTC().Format("2006-01-02 15:04:05")
+		if w.ReportTask != "" && cmd.Review != "" {
+			if len(cmd.Review) > 128 {
+				return empty, errRevenue
+			}
+			// A chat draft can be reopened after losing a response. Bind
+			// retries to the same owner, task and exact clock settings.
+			name = standingSetupClockName(ctx, w, cron, cmd.Name, cmd.Review)
+			ctx = context.WithValue(ctx, standingSetupClockKey{}, true)
+		}
 		w, e := newWatchControlPlane(s).mutateRow(ctx, core.ManagedMutationRoot{Table: watchesRootTable, Operation: "insert", Input: map[string]any{
-			"name": w.Title + " · " + now.UTC().Format("2006-01-02 15:04:05"), "schedule": map[string]any{"cron": cron, "timezone": cmd.Name},
+			"name": name, "schedule": map[string]any{"cron": cron, "timezone": cmd.Name},
 			"enabled": true, "lifecycle": "ephemeral", "lease_expires_at": now.Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339)}})
 		if e != nil {
 			return empty, errRevenue

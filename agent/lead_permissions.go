@@ -70,6 +70,8 @@ type PermissionCheck struct {
 type PermissionReview struct {
 	PanelAction string             `json:"panel_action,omitempty"`
 	CanDecide   bool               `json:"can_decide,omitempty"`
+	Resume      bool               `json:"resume,omitempty"`
+	ApprovalRef string             `json:"approval_ref,omitempty"`
 	Title       string             `json:"title"`
 	Effects     []PermissionEffect `json:"effects"`
 	Draft       json.RawMessage    `json:"draft,omitempty"`

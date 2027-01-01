@@ -366,8 +366,8 @@ func exerciseBotCheck(t *testing.T, scenario string) {
 			t.Fatal("bot self-submitted", err)
 		}
 		id, err := s.requestPermissionApproval(owner, card.Draft, card.Review)
-		if err != nil {
-			t.Fatal("human submission", err)
+		if err != nil || card.ApprovalRef != id {
+			t.Fatal("human submission did not match the reviewed receipt", err)
 		}
 		row, err := s.approvalRow(owner, id)
 		if err != nil || stringMapValue(row, "owner_id") != m.owner() {
@@ -436,11 +436,15 @@ func exerciseBotCheck(t *testing.T, scenario string) {
 					t.Fatal(err)
 				}
 			case "task":
+				response := gjagent.Response{PermissionContext: true, PermissionBinding: s.permissionChatBinding(owner)}
 				if _, err := newTaskControlPlane(s).saveTask(owner, core.ManagedMutationRoot{
 					Operation: "update", Where: map[string]any{"id": target.Task},
 					Input: map[string]any{"goal": "Check if ticket 43 is overdue"},
 				}, ""); err != nil {
 					t.Fatal(err)
+				}
+				if status, err := s.permissionChatStatus(owner, response, *card); err != nil || status.Status != approvalStatusExecuted || status.Approval != nil {
+					t.Fatal("task edit hid the original approval receipt", status.Status, err)
 				}
 			case "owner":
 				principal, _, err := s.workspaceMemberships(owner)

@@ -125,6 +125,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 				mux.Handle(routeExplainAccess, access)
 				mux.Handle(routePermissionRequests, s1.permissionRequestHTTP(ah))
 				mux.Handle(routePermissionRequests+"/preview", s1.permissionRequestHTTP(ah))
+				mux.Handle(routePermissionRequests+"/chat", s1.permissionRequestHTTP(ah))
 				permissions := s1.permissionHTTP(ah)
 				for _, path := range []string{routePermissions, routeManagePermissions} {
 					mux.Handle(path, permissions)

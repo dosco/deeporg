@@ -63,7 +63,7 @@ export function PermissionEffects({ effects, showRemaining = false }) {
   );
 }
 
-export function PermissionReview({ review, account, disabled, onSending, onSettled, onApprove }) {
+export function PermissionReview({ review, account, disabled, onSending, onSettled, onApprove, onRequest, requestLabel, readOnly, children }) {
   const [state, setState] = React.useState({ status: "ready" });
   const draft = review.draft;
   const shared = ["profile_source", "remove_profile"].includes(draft?.kind);
@@ -74,7 +74,7 @@ export function PermissionReview({ review, account, disabled, onSending, onSettl
     : draft?.kind === "record" && !draft.to ? "Approve read access"
       : singleView ? "Approve one view" : "Approve access change";
   const request = draft?.kind === "temporary" && draft.reviewer && !draft.person ? "Request report access" : "Request approval";
-  const action = direct ? approve : shared && review.can_decide ? "Send to Inbox for review" : request;
+  const action = requestLabel || (direct ? approve : shared && review.can_decide ? "Send to Inbox for review" : request);
   const technical = ["Report ID", "Preview ID", "Data role"];
   const effects = review.effects?.filter(effect => !technical.includes(effect.label));
   const details = review.effects?.filter(effect => technical.includes(effect.label));
@@ -84,6 +84,11 @@ export function PermissionReview({ review, account, disabled, onSending, onSettl
     onSending?.();
     let submitted = false;
     try {
+      if (onRequest) {
+        await onRequest();
+        setState({ status: "sent" });
+        return;
+      }
       const receipt = await fetchJSON("/api/v1/access/requests", {
         account,
         method: "POST",
@@ -118,7 +123,7 @@ export function PermissionReview({ review, account, disabled, onSending, onSettl
         <summary className="cursor-pointer text-muted-foreground">Technical details</summary>
         <PermissionEffects effects={details} />
       </details>}
-      {review.draft && review.review && ["ready", "sending", "error"].includes(state.status) && (
+      {!readOnly && review.draft && review.review && ["ready", "sending", "error"].includes(state.status) && (
         <Button className="justify-self-start" type="button" disabled={disabled || sending} onClick={requestApproval}>
           {sending ? (direct ? "Approving…" : "Sending…") : action}
         </Button>
@@ -128,6 +133,7 @@ export function PermissionReview({ review, account, disabled, onSending, onSettl
         {singleView ? "Approved. The recipient can open this report once before the deadline. Their profile is unchanged." : "Approved and applied."}
       </p>}
       {state.message && <p className="text-sm text-destructive" role="alert">{state.message}</p>}
+      {children}
     </section>
   );
 }

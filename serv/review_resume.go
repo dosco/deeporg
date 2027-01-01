@@ -273,7 +273,7 @@ func (s *graphjinService) sweepReviews(ctx context.Context, now time.Time) error
 	for i := range rows {
 		q := &rows[i]
 		switch {
-		case q.expired(now) || q.Blueprint != nil && q.Status == reviewReady && !now.Before(q.Expires):
+		case q.expired(now) || (q.Blueprint != nil || q.BotSkill != nil) && q.Status == reviewReady && !now.Before(q.Expires):
 			_, err = s.finishReview(ctx, q, reviewExpired)
 		case q.RoutineSetup != nil && q.Status == reviewRunning && !now.Before(q.RetryAt):
 			err = s.reconcileFirstRoutineSchedule(ctx, q)

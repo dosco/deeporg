@@ -75,7 +75,8 @@ func leadResultPolicy(function string) string {
 	// Looking up a document is a prerequisite for a refresh or edit. Let
 	// the lead see the authorized references before it can end the turn.
 	if function == toolAskGraphJin || function == toolResolvePeriod || function == toolOrganization ||
-		function == "find_documents" || function == "open_document" || function == "report_schedules" || strings.HasPrefix(function, "mcp_") {
+		function == "find_documents" || function == "open_document" || function == "report_schedules" ||
+		function == toolDraftBlueprint || function == toolDraftRecurringBlueprint || strings.HasPrefix(function, "mcp_") {
 		return "inspect"
 	}
 	return "data"

@@ -103,8 +103,7 @@ func (s *graphjinService) standingInput(ctx context.Context, w standingWorkflow,
 		}
 		grant = m.Report
 	}
-	binding, pub, err := s.resolveBlueprintMetric(ctx, "", a.Mapping, b, grant)
-	binding.Origin = a.Origin
+	binding, pub, err := s.resolveBlueprintMetric(ctx, "", a.Mapping, b, grant, w.ReportTask, a.Origin)
 	if err != nil || binding != a || !core.SourceAccessStillCurrent(ctx) {
 		return standingInput{}, errBlueprintStale
 	}
@@ -129,13 +128,16 @@ func (s *graphjinService) readStanding(ctx context.Context, w standingWorkflow, 
 	}
 	rule := m.Mapping.Count
 	r := standingReading{Day: now.In(loc).Format(time.DateOnly), Count: value, Calculation: in.publication.Rule.Name + " · " + description}
-	if rule.Direction == "above" {
-		r.Breach, r.MeetsRecovery = n > int64(rule.Threshold), n <= int64(rule.Recovery)
-	} else {
-		r.Breach, r.MeetsRecovery = n < int64(rule.Threshold), n >= int64(rule.Recovery)
-	}
+	r.Breach, r.MeetsRecovery = rule.evaluate(n)
 	r.Evidence = documentHash(in.pin, r.Day, value)
 	return r, nil
+}
+
+func (rule standingCountRule) evaluate(n int64) (bool, bool) {
+	if rule.Direction == "above" {
+		return n > int64(rule.Threshold), n <= int64(rule.Recovery)
+	}
+	return n < int64(rule.Threshold), n >= int64(rule.Recovery)
 }
 
 func reportMonitorOwner(ctx context.Context) string {

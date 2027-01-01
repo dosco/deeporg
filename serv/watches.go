@@ -34,6 +34,8 @@ type watchControlPlane struct {
 	service *graphjinService
 }
 
+type standingSetupClockKey struct{}
+
 func newWatchControlPlane(s *graphjinService) watchControlPlane {
 	return watchControlPlane{service: s}
 }
@@ -428,6 +430,12 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	if existing != nil && !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, fmt.Errorf("gj_watch write denied")
+	}
+	if existing != nil && ctx.Value(standingSetupClockKey{}) == true {
+		if !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) || !matchesStandingSetupClock(existing, schedule.Cron, schedule.Timezone) || !core.SourceAccessStillCurrent(ctx) {
+			return nil, errBlueprintStale
+		}
+		return h.projectWatchRow(ctx, existing, admin), nil
 	}
 	if first != nil && existing != nil {
 		evidence := mapFromAny(parseJSONValue(jsonMapString(existing, "evidence_json")))
@@ -1538,6 +1546,12 @@ func watchScheduleProjection(row map[string]any) any {
 func watchID(ownerID, name string) string {
 	sum := sha256.Sum256([]byte(ownerID + ":watch:" + name))
 	return "watch:" + hex.EncodeToString(sum[:16])
+}
+
+func matchesStandingSetupClock(row map[string]any, cron, zone string) bool {
+	_, delivers, err := parseWatchDeliveryConfig(jsonMapString(row, "delivery_json"))
+	return err == nil && !delivers && permissionClock(row) && stringMapValue(row, "schedule_cron") == cron &&
+		stringMapValue(row, "schedule_tz") == zone && stringMapValue(row, "task_id") == "" && jsonMapString(row, "metric_json") == ""
 }
 
 func watchEventID(watchID, dataHash string) string {

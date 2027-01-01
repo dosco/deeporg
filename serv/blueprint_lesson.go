@@ -12,13 +12,20 @@ import (
 // The source key identifies one exact publication, optionally through a
 // particular job binding. Only the generic count contract enters a release.
 type blueprintCountSource struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
-	publication workPublication
+	DefaultDatabase bool   `json:"default_database,omitempty"`
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	publication     workPublication
 }
 
 func (s *graphjinService) blueprintCountSources(ctx context.Context, ns, wanted string) ([]blueprintCountSource, error) {
+	return s.blueprintSources(ctx, ns, wanted, true)
+}
+
+// Recurring proposals bind directly to a publication. Only lessons may
+// originate from a task or routine and need to inspect the owner's jobs.
+func (s *graphjinService) blueprintSources(ctx context.Context, ns, wanted string, includeJobs bool) ([]blueprintCountSource, error) {
 	if !s.blueprintsAllowed(ctx) || !s.canSaveBlueprint(ctx) || s.blueprintStore() == nil {
 		return nil, errBlueprintStale
 	}
@@ -33,10 +40,10 @@ func (s *graphjinService) blueprintCountSources(ctx context.Context, ns, wanted 
 		byName[publicationKey{p.team, metricKey(p.Rule.Name)}] = p
 		id := s.blueprintProof(ctx, ns, "count-source", blueprintPublicationID(p))
 		if wanted == "" || id == wanted {
-			sources = append(sources, blueprintCountSource{ID: id, Kind: "metric", Name: p.blueprintLabel(), publication: p})
+			sources = append(sources, blueprintCountSource{ID: id, Kind: "metric", Name: p.blueprintLabel(), DefaultDatabase: p.Rule.Database == s.gj().DefaultDatabase(), publication: p})
 		}
 	}
-	if len(pubs) == 0 || (wanted != "" && len(sources) != 0) || !s.reviewAllowed(ctx, systemActionUpdate) {
+	if !includeJobs || len(pubs) == 0 || (wanted != "" && len(sources) != 0) || !s.reviewAllowed(ctx, systemActionUpdate) {
 		return sources, nil
 	}
 	owner, _ := artifactUserID(ctx)

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
+import { chatArtifactLink } from "@/lib/chat-artifacts";
 import AccountLink from "@/components/Layout/AccountLink";
 import { inboxMemberships, inboxRows } from "@/services/accounts";
 import BusinessDefinitions from "./BusinessDefinitions";
@@ -16,6 +17,7 @@ import { MarkdownContent } from "../components/ui/markdown-content";
 import { agentStatus, changeReview, listReviews } from "../services/agent";
 import { weekDays } from "../services/mission";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+import SkillTrial from "./BlueprintSkillTrial";
 import { ProtocolReview } from "./BlueprintProtocol";
 import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
@@ -46,6 +48,11 @@ export function useDecision(row) {
     onSettled: async (result, error, { action }) => {
       if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule", "assist_organization", "validate_organization"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
+      if (row.kind === "blueprint_skill") {
+        for (const key of ["bot-directory", "agent-skills", "skill-management", "bot-management", "notifications", "notifications-count"]) {
+          client.invalidateQueries({ queryKey: [key] });
+        }
+      }
       if (row.task_id || row.detail?.task_id) await client.invalidateQueries({ queryKey: ["mission"] });
       if (row.kind === "work_metric" && error) await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "metric" || row.kind === "rule" || row.kind === "consensus") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
@@ -442,6 +449,49 @@ function ExistingReview({ row }) {
   </Card>;
 }
 
+function SharedSkillReview({ row }) {
+  const decision = useDecision(row);
+  const [consent, setConsent] = React.useState(false);
+  const { skill, bot, audience, owner_approved, unavailable, revision, private: personal } = row.detail;
+  const { chat_thread: chatThread, chat_seq: chatSeq } = row.detail;
+  const resumeURL = chatThread && chatSeq
+    ? chatArtifactLink(chatThread, chatSeq)
+    : "/user/blueprints?skill_request=" + encodeURIComponent(row.id);
+  const can = action => row.actions?.includes(action);
+  const publish = can("publish_skill") || can("approve_publish_skill");
+  const approve = ["approve_private_skill", "publish_skill", "approve_publish_skill", "approve_skill"].find(can);
+  const act = action => decision.mutate({ action });
+  const busy = decision.isPending || decision.isSuccess;
+  return <article aria-label={"Skill request for " + bot} className="grid min-w-0 gap-3 rounded-xl border p-4 text-sm [overflow-wrap:anywhere]">
+    <header className="grid gap-1">
+      <h3 className="text-base font-semibold text-heading">{revision ? skill ? "Review skill revision" : bot + " · Version " + (revision + 1) : bot + " · Shared skill"}</h3>
+      <p className={note}>{row.status === "expired" ? "Expired" : row.status === "ready" ? personal ? "Saved privately · Finish setup by" : "Published · Finish setup by" : owner_approved ? "Owner approved · Publish by" : "Awaiting owner approval · Review by"} {date(row.expires_at)}</p>
+    </header>
+    {skill && <>
+      <SkillTrial shared={!personal} skill={skill} />
+      {revision ? <p>{personal ? "The skill stays private." : audience + " can use the revised skill."} Running count assignments keep their current version. This change grants no permissions.</p> :
+      <p>{audience} will be able to use the skill. Publishing adds it to this bot and can pause tasks pinned to the previous bot version. It grants no data access and starts no monitoring.</p>}
+      <label className="flex items-start gap-2 font-medium">
+        <Input type="checkbox" disabled={busy} checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5" />
+        {revision ? personal ? "I approve updating my private skill." : publish ? "I approve publishing this revision for the existing audience." : "I approve this revision for publication."
+          : publish ? "I approve publishing this skill and attaching it to this bot." : "I approve this skill for the bot and want to send it to a publisher."}
+      </label>
+    </>}
+    {unavailable && <p role="status">{revision ? "The skill, bot or your access changed." : "This bot or your access changed."} Start a new request from Blueprints.</p>}
+    <div className="flex flex-wrap items-center gap-2">
+      {skill && approve && <Button disabled={busy || !consent} onClick={() => act(approve)}>
+        {personal ? "Save private revision" : publish ? revision ? "Publish version " + (revision + 1) : "Publish and attach" : "Approve and send for publication"}
+      </Button>}
+      {can("decline_skill") && <Button variant="outline" disabled={busy} onClick={() => act("decline_skill")}>Decline</Button>}
+      {can("withdraw_skill") && <Button variant="outline" disabled={busy} onClick={() => act("withdraw_skill")}>Withdraw request</Button>}
+      {can("resume_skill") && <AccountLink className="font-medium underline" account={row.workspace_id}
+        to={resumeURL}>Finish Blueprint setup</AccountLink>}
+      {can("dismiss_skill") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("dismiss_skill")}>Dismiss</Button>}
+    </div>
+    <Failure error={decision.error} />
+  </article>;
+}
+
 export function ReviewInbox({ query }) {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const status = useQuery({
@@ -462,6 +512,8 @@ export function ReviewInbox({ query }) {
           {row.status === "draft" && row.detail.draft && row.detail.message_id
             ? <ChatReview inbox query={query} account={row.workspace_id} proposal={row.detail.draft} messageID={row.detail.message_id}
                 rankings={status.data?.review_rankings || []} routes={row.detail?.routes || status.data?.review_routes || []} routeNames={row.detail?.route_names} />
+            : row.kind === "blueprint_skill"
+            ? <SharedSkillReview row={row} />
             : row.kind === "blueprint"
             ? <ProtocolReview row={row} />
             : row.kind === "knowledge"

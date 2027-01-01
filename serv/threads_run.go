@@ -409,7 +409,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	resp.PermissionContext = resp.PermissionContext || r.inputs.PermissionHistory
 	if recorder != nil {
 		evidence, _ := resp.Evidence.(map[string]any)
-		if resp.PermissionContext || resp.ConnectorContext || resp.DocumentContext || resp.Document != nil || evidence["catalog_metric"] != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
+		if resp.PermissionContext || resp.ConnectorContext || resp.DocumentContext || resp.Document != nil || resp.BlueprintDraft != nil || evidence["catalog_metric"] != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
 			recorder.mu.Lock()
 			recorder.audit.Inputs.Supplied = true
 			recorder.mu.Unlock()
@@ -485,6 +485,9 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 			resp = gjagent.Response{Status: gjagent.StatusError, Answer: "Your access changed during the review. Ask again to check the current permissions."}
 		}
 	}
+	if resp.BlueprintDraft != nil && !s.currentBlueprintChatDraft(base, req.Namespace, r.threadID, resp.BlueprintDraft) {
+		resp = gjagent.Response{Status: gjagent.StatusBlocked, Answer: "Your access changed during the Blueprint review. Ask again to check current access.", Usage: resp.Usage}
+	}
 
 	if r.document != nil {
 		if _, check := s.chatDocument(base, req.Namespace, r.document); check != nil || !core.SourceAccessStillCurrent(base) {
@@ -525,10 +528,10 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}); merr != nil && s.log != nil {
 		s.log.Warnf("run %s: persist answer: %v", r.runID, merr)
 	}
-	if resp.DocumentSelection != nil || resp.PermissionContext {
+	if resp.DocumentSelection != nil || resp.PermissionContext || resp.BlueprintDraft != nil {
 		r.record(base, nil, "result", documentEventResponse(resp))
 		if emit != nil {
-			emit(r.seq, "result", resp)
+			emit(r.seq, "result", publicBlueprintChatResponse(resp))
 		}
 	} else {
 		r.record(base, emit, "result", resp)
@@ -540,7 +543,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	if rerr := s.releaseThreadRun(base, r.threadID, r.runID); rerr != nil && s.log != nil {
 		s.log.Warnf("run %s: release thread: %v", r.runID, rerr)
 	}
-	return resp, err
+	return publicBlueprintChatResponse(resp), err
 }
 
 // monitor renews the run lease and watches for a cancel requested on any

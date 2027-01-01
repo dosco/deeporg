@@ -282,6 +282,9 @@ func documentMessageContent(resp gjagent.Response) string {
 }
 
 func documentEventResponse(resp gjagent.Response) gjagent.Response {
+	// The private message projection verifies a Blueprint draft's binding.
+	// Generic run history and event replay carry only the answer text.
+	resp.BlueprintDraft = nil
 	if resp.PermissionContext && resp.DocumentSelection == nil {
 		return gjagent.Response{Status: resp.Status, Answer: permissionChatPlaceholder, PermissionContext: true, Usage: resp.Usage}
 	}
@@ -293,13 +296,34 @@ func documentEventResponse(resp gjagent.Response) gjagent.Response {
 
 func (s *graphjinService) documentMessageRow(ctx context.Context, row map[string]any) map[string]any {
 	out := messageAPIRow(row)
+	s.projectBlueprintChatDraft(ctx, row, out)
 	if out["content"] == permissionChatPlaceholder && out["role"] == "assistant" {
 		delete(out, "response")
 		var resp gjagent.Response
-		if json.Unmarshal([]byte(jsonMapString(row, "response_json")), &resp) == nil &&
-			resp.PermissionContext && resp.PermissionBinding != "" && resp.PermissionBinding == s.permissionChatBinding(ctx) && !isAgentCaller(ctx) {
+		owner, _ := artifactUserID(ctx)
+		if json.Unmarshal([]byte(jsonMapString(row, "response_json")), &resp) != nil || !resp.PermissionContext || resp.PermissionBinding == "" ||
+			!matchesThreadOwner(row, owner, workAccountID(ctx)) || isAgentCaller(ctx) {
+			return out
+		}
+		binding := s.permissionChatBinding(ctx)
+		if binding == resp.PermissionBinding {
 			resp.PermissionBinding = ""
 			out["content"], out["response"] = resp.Answer, resp
+		} else if binding != "" {
+			// Keep only the card positions after a policy revision, including
+			// when the change from this very card advanced that revision.
+			var resumable []gjagent.PermissionReview
+			for i, review := range resp.PermissionReviews {
+				if permissionChatDraft(review) {
+					if resumable == nil {
+						resumable = make([]gjagent.PermissionReview, len(resp.PermissionReviews))
+					}
+					resumable[i].Resume = true
+				}
+			}
+			if resumable != nil {
+				out["response"] = gjagent.Response{Status: resp.Status, Answer: permissionChatPlaceholder, PermissionContext: true, PermissionReviews: resumable}
+			}
 		}
 		return out
 	}

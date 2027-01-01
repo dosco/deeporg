@@ -260,6 +260,16 @@ const agentSSEDescription = "With `Accept: text/event-stream` the turn streams a
 // switch a path needs; the served spec keeps only the paths that are on.
 func agentOpenAPIPaths() map[string]any {
 	agentTag := []string{"agent"}
+	permissionChatResponses := map[string]any{
+		"200": jsonResponse("Access review or durable Inbox status.", objectOf(map[string]any{
+			"status":   prop("string", "Draft, stale or Inbox approval status."),
+			"review":   prop("object", "Original access preview, subject to current access."),
+			"approval": prop("object", "Pending approval and decision hash for an eligible approver."),
+		}, "status")),
+		"400": jsonResponse("Invalid card position or request body.", errorBody()),
+		"404": jsonResponse("Chat review or account unavailable.", errorBody()),
+		"409": jsonResponse("The request could not be verified.", errorBody()),
+	}
 	history := objectOf(map[string]any{
 		"head": prop("integer", "Latest revision"), "captures": arrayOf(prop("object", "Frozen report reference")),
 		"has_older": prop("boolean", "More captures before this page"), "has_newer": prop("boolean", "More captures after this page"),
@@ -741,6 +751,37 @@ func agentOpenAPIPaths() map[string]any {
 					"403": jsonResponse("The caller is not an admin.", errorBody()),
 				},
 			},
+		},
+		routeAccounts + "/{account_id}/access/requests": map[string]any{
+			"x-graphjin-feature": "approvals",
+			"post": map[string]any{
+				"operationId": "requestAccessApproval", "tags": agentTag, "summary": "Send a reviewed permission draft to the eligible approver's Inbox",
+				"parameters": []any{map[string]any{"name": "account_id", "in": "path", "required": true, "schema": text("Selected account ID as a decimal string.")}},
+				"requestBody": body(objectOf(map[string]any{
+					"draft":  prop("object", "Exact draft from a Permissions Agent review card."),
+					"review": text("Review value returned alongside the draft."),
+				}, "draft", "review")),
+				"responses": map[string]any{
+					"200": jsonResponse("Permission approval receipt.", objectOf(map[string]any{"id": text("Approval ID.")}, "id")),
+					"400": jsonResponse("Invalid or incomplete draft.", errorBody()),
+					"404": jsonResponse("Request or account unavailable.", errorBody()),
+					"409": jsonResponse("Access or reviewed effects changed.", errorBody()),
+					"503": jsonResponse("Approval request could not be verified.", errorBody()),
+				},
+			},
+		},
+		routeAccounts + "/{account_id}/access/requests/chat": map[string]any{
+			"x-graphjin-feature": "approvals",
+			"parameters": []any{
+				map[string]any{"name": "account_id", "in": "path", "required": true, "schema": text("Selected account ID as a decimal string.")},
+				map[string]any{"name": "thread", "in": "query", "required": true, "schema": text("Private web thread ID.")},
+				map[string]any{"name": "message", "in": "query", "required": true, "schema": text("Stored assistant message ID.")},
+				map[string]any{"name": "slot", "in": "query", "required": true, "schema": prop("integer", "Zero-based permission review position in the message.")},
+			},
+			"get": map[string]any{"operationId": "readChatAccessReview", "tags": agentTag,
+				"summary": "Read a private chat access review and its current Inbox status", "responses": permissionChatResponses},
+			"post": map[string]any{"operationId": "submitChatAccessReview", "tags": agentTag,
+				"summary": "Save the stored access preview for approval", "requestBody": body(objectOf(map[string]any{})), "responses": permissionChatResponses},
 		},
 		routeAgentDocuments: map[string]any{
 			"x-graphjin-feature": "documents",

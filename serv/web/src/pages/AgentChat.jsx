@@ -3,6 +3,7 @@ import { Select } from "@/components/ui/select";
 import { ChatCapabilities, ConnectionCard, CapabilitySummary, connectorLabel, useChatConnection } from "./ChatCapabilities";
 import { ShareThread, SharedThread } from "./SharedThread";
 import { PermissionReview } from "@/components/PermissionReview";
+import { ChatPermissionReview } from "@/components/ChatPermissionReview";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
@@ -57,6 +58,8 @@ import { ChatTeamChoices } from "./TeamMetrics";
 import { ThreadDocument } from "./ThreadDocument";
 import { DocumentSheet } from "./DocumentSheet";
 import { AnswerDisplays } from "./AnswerDisplay";
+import { ChatBlueprintDraft } from "./BlueprintFiles";
+import { ChatRecurringBlueprint } from "./BlueprintRecurringDraft";
 import { ContextInspector } from "./ContextTools";
 import { ApprovalCard } from "@/components/ApprovalCard";
 
@@ -103,6 +106,8 @@ const OperatorChat = ({ identityKey }) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedTaskID = searchParams.get("task_id") || "";
   const linkedThreadID = searchParams.get("thread") || "";
+  const messageSeq = Number(searchParams.get("message_seq") ?? searchParams.get("blueprint_seq"));
+  const messageFocus = linkedThreadID && Number.isSafeInteger(messageSeq) && messageSeq > 0 ? messageSeq : 0;
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     queryKey: ["agent-status", identityKey],
@@ -356,7 +361,7 @@ const OperatorChat = ({ identityKey }) => {
     let cancelled = false;
     setLoadFailed(false);
     async function load() {
-      const saved = readThreadPosition(positionKey);
+      const saved = messageFocus ? { seq: messageFocus, offset: 0 } : readThreadPosition(positionKey);
       let thread;
       if (saved) {
         const [older, newer] = await Promise.all([
@@ -399,7 +404,8 @@ const OperatorChat = ({ identityKey }) => {
         setPendingActions([]);
         const finished = await fetchThread(threadID);
         if (!cancelled && finished) {
-          showThread(finished);
+          const focus = messageFocus && position.seq ? position : undefined;
+          if (!focus || finished.messages.some(row => row.seq === focus.seq)) showThread(finished, focus);
         }
         if (!position.seq) await markSeen(threadID);
       }
@@ -408,7 +414,7 @@ const OperatorChat = ({ identityKey }) => {
     return () => {
       cancelled = true;
     };
-  }, [threadID, threadsEnabled, queryClient, markSeen, showThread, hideInboxThread, loadAttempt, positionKey]);
+  }, [threadID, threadsEnabled, queryClient, markSeen, showThread, hideInboxThread, loadAttempt, positionKey, messageFocus]);
 
   const mutation = useMutation({
     mutationFn: (vars) =>
@@ -545,6 +551,10 @@ const OperatorChat = ({ identityKey }) => {
     next.delete("bot");
     next.delete("permissions");
     next.delete("for");
+    if (nextID !== threadID) {
+      next.delete("message_seq");
+      next.delete("blueprint_seq");
+    }
     if (home) next.delete("task_id");
     if (nextID) {
       next.set("thread", nextID);
@@ -1649,6 +1659,8 @@ function actionLabel(action) {
   }
   if (action.tool === "remember") return "Save memory";
   if (action.tool === "follow_up") return "Schedule follow-up";
+  if (action.tool === "draft_blueprint_from_check") return "Draft Blueprint from verified count";
+  if (action.tool === "draft_recurring_blueprint") return "Draft recurring Blueprint";
   let arg = "";
   for (const key of ["id", "ids", "search", "name", "table", "kind", "for"]) {
     const value = action?.args?.[key];
@@ -1775,9 +1787,17 @@ function ChatMessage({ message, speaker, mention, connectionCard, onDocument, on
           </div>
         )}
         {!isUser && response && <CapabilitySummary response={response} />}
+        {!isUser && message.serverID && response?.blueprint_check && (
+          <Button as={Link} variant="outline" size="sm" to={"/user/blueprints?check=" + encodeURIComponent(response.blueprint_check)}>Draft with Blueprint Agent</Button>
+        )}
+        {!isUser && response?.blueprint_draft && (response.blueprint_draft.recurring
+          ? <ChatRecurringBlueprint key={message.serverID || message.id} thread={message.threadID} message={message.serverID} />
+          : <ChatBlueprintDraft key={response.blueprint_draft.review} draft={response.blueprint_draft} />)}
         {!isUser && connectionCard}
         {!isUser && response?.permission_reviews?.map((review, index) => (
-          <PermissionReview key={review.review || index} review={review} />
+          review.resume || (review.draft && review.review && !review.panel_action)
+            ? <ChatPermissionReview key={index} slot={index} thread={message.threadID} message={message.serverID} />
+            : review.title && <PermissionReview key={index} review={review} />
         ))}
         {!isUser && response?.display?.length > 0 && <AnswerDisplays hints={response.display} />}
         {!isUser && onDocument && response?.report_schedule && (

@@ -26,6 +26,7 @@ const MissionControl = lazy(() => import("./pages/MissionControl"));
 const OperatingContext = lazy(() => import("./pages/OperatingContext"));
 const Memory = lazy(() => import("./pages/Memory"));
 const Bots = lazy(() => import("./pages/Bots"));
+const Blueprints = lazy(() => import("./pages/Blueprints"));
 const Skills = lazy(() => import("./pages/Skills"));
 const Connect = lazy(() => import("./pages/Connect"));
 const AdminSetup = lazy(() => import("./pages/AdminSetup"));
@@ -80,6 +81,7 @@ const pages = {
   "/user/memory": <Memory />,
   "/user/skills": <Skills />,
   "/user/bots": <Bots />,
+  "/user/blueprints": <Blueprints />,
   "/user/connect": <Connect />,
   "/setup/continue": <Onboarding />,
   "/user/access": <PersonalAccess />,

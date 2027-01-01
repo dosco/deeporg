@@ -285,6 +285,9 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 }
 
 func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now time.Time) map[string]any {
+	if q.BotSkill != nil {
+		return s.blueprintSkillReviewView(ctx, q, now)
+	}
 	if q.Blueprint != nil {
 		return s.blueprintReviewView(ctx, q, now)
 	}
@@ -418,6 +421,9 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		return s.sendReview(ctx, ns, cmd)
 	}
 	q, err := s.loadReview(ctx, cmd.ID)
+	if err == nil && q != nil && q.BotSkill != nil {
+		return s.decideBlueprintSkill(ctx, ns, *q, cmd)
+	}
 	user, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
 	if err != nil || q == nil || q.Blueprint != nil || q.Account != account || q.Namespace != ns || (!q.owned(ctx) && !s.reviewer(ctx, *q)) {
@@ -548,6 +554,22 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 
 func (s *graphjinService) reviewNotice(ctx context.Context, q humanReview) {
 	title := map[string]string{reviewReady: "A team answered your question", reviewContext: "A team needs more context", reviewDone: "DeepORG continued your work", reviewFailed: "A review needs your attention", reviewExpired: "A review expired"}[q.Status]
+	if q.BotSkill != nil {
+		s.markNotificationSeenByKey(ctx, q.BotSkill.Owner, q.Account, "review:"+q.ID)
+		switch q.Status {
+		case reviewCancelled:
+			title = "A bot skill request was declined or withdrawn"
+		case reviewReady:
+			title = "Your shared bot skill is ready to use"
+			if q.BotSkill.Proposal.Previous != nil {
+				title = "Your revised skill is ready to use"
+			}
+		case reviewExpired:
+			title = "A skill review expired"
+		default:
+			return
+		}
+	}
 	if q.Blueprint != nil && q.Status == reviewCancelled {
 		title = "A team check was withdrawn"
 	}
@@ -566,15 +588,15 @@ func (s *graphjinService) reviewNotice(ctx context.Context, q humanReview) {
 		Title: title, RefKind: "review", RefID: q.ID, Link: link, DedupeKey: "review:" + q.ID + ":" + q.Version})
 }
 
-func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread string) ([]map[string]any, error) {
-	if !s.threadsEnabled() {
-		return nil, nil
-	}
+func (s *graphjinService) questionReviewFilter(ctx context.Context, ns string, states []string) gql.Predicate {
 	user, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
 	requester := gql.Eq("requester", reviewKey(account, ns, user))
-	filter := gql.And(requester, gql.In("state", []string{"draft", "needs_review", "needs_context", "queued", "ready", "running", "failed"}))
-	var routes []string
+	filter := gql.And(requester, gql.In("state", states))
+	routes := []string{reviewKey("skill-owner", account, ns, user)}
+	if s.blueprintSkillPublisher(ctx) {
+		routes = append(routes, reviewKey("skill-publisher", account, ns))
+	}
 	for _, r := range s.reviewRoutesFor(ctx) {
 		if reviewGroup(ctx, r.Group) {
 			routes = append(routes, reviewKey(account, ns, r.Name, r.Group))
@@ -587,8 +609,18 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		filter = gql.Or(filter, gql.And(gql.In("audience", routes), gql.Eq("state", "needs_review")))
 	}
 	filter = gql.Or(filter, gql.And(gql.Eq("audience", reviewKey("blueprint", account, ns, user)), gql.Eq("state", reviewReady)))
+	return filter
+}
+
+func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread string) ([]map[string]any, error) {
+	if !s.threadsEnabled() {
+		return nil, nil
+	}
+	user, _ := artifactUserID(ctx)
+	account := workAccountID(ctx)
+	filter := s.questionReviewFilter(ctx, ns, []string{reviewDraft, reviewWaiting, reviewContext, reviewQueued, reviewReady, reviewRunning, reviewFailed})
 	if thread != "" {
-		filter = gql.And(requester, gql.Eq("thread_id", thread))
+		filter = gql.And(gql.Eq("requester", reviewKey(account, ns, user)), gql.Eq("thread_id", thread))
 	}
 	if id != "" {
 		filter = gql.Eq("id", id)

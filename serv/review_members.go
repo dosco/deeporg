@@ -26,6 +26,15 @@ func (q humanReview) namedReviewer() reviewRecipient {
 }
 
 func (q humanReview) audienceKey() string {
+	if q.BotSkill != nil {
+		if !q.BotSkill.ChangedAt.IsZero() && q.BotSkill.Proposal.Previous != nil {
+			return skillHistoryKey(q.Account, q.BotSkill.Proposal.ID)
+		}
+		if q.Decider != "" {
+			return reviewKey("skill-publisher", q.Account, q.Namespace)
+		}
+		return reviewKey("skill-owner", q.Account, q.Namespace, q.BotSkill.Owner)
+	}
 	if q.Blueprint != nil && q.Decider != "" {
 		return reviewKey("blueprint", q.Account, q.Namespace, q.Decider)
 	}
@@ -66,6 +75,10 @@ func (s *graphjinService) namedReviewerCurrent(ctx context.Context, q humanRevie
 }
 
 func (s *graphjinService) notifyNamedReviewer(ctx context.Context, q humanReview, title string) {
-	s.notify(ctx, notification{OwnerID: q.namedReviewer().ID, AccountID: q.Account, Kind: "review", Severity: notificationSeverityAction,
+	s.notifyReviewMember(ctx, q, q.namedReviewer().ID, title)
+}
+
+func (s *graphjinService) notifyReviewMember(ctx context.Context, q humanReview, recipient, title string) {
+	s.notify(ctx, notification{OwnerID: recipient, AccountID: q.Account, Kind: "review", Severity: notificationSeverityAction,
 		Title: title, RefKind: "review", RefID: q.ID, Link: "/user/inbox", DedupeKey: "review:" + q.ID})
 }
