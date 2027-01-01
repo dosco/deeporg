@@ -405,31 +405,42 @@ func messageAPIRow(row map[string]any) map[string]any {
 	return out
 }
 
+type threadHistoryOptions struct {
+	before      int
+	recurring   bool
+	document    *documentChatRequest
+	permissions bool
+	// privateReplies is only set for an explicit, authorized follow-up.
+	// Keep the contents out of the lead's ordinary history and journal inputs.
+	privateReplies *[]string
+}
+
 // threadHistoryBefore loads the most recent messages preceding a turn.
 // A zero boundary includes the entire conversation up to the current turn.
-func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *auditInputs, threadID string, turns, before int, recurring bool, document *documentChatRequest) ([]gjagent.Turn, error) {
+func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *auditInputs, threadID string, turns int, opts threadHistoryOptions) ([]gjagent.Turn, error) {
 	if turns <= 0 {
 		return nil, nil
 	}
 	fields := "role content status run_id"
-	if document != nil {
+	if opts.document != nil || opts.permissions {
 		fields += " response_json"
 	}
 	query := s.storeQuery("messages", fields).Where(gql.Eq("thread_id", threadID), visibleLabelRows(ctx))
-	if before > 0 {
-		query = query.Where(gql.Lt("seq", before))
+	if opts.before > 0 {
+		query = query.Where(gql.Lt("seq", opts.before))
 	}
 	rows, err := s.internalStoreRows(ctx, query.OrderBy(gql.Desc("seq")).Limit(turns))
 	if err != nil {
 		return nil, err
 	}
 	history := make([]gjagent.Turn, 0, len(rows))
+	var binding string
 	auditHistory := !s.conf().Core.Threads.DisableExecutionAudit
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := rows[i]
 		// Decisions resolve one case. Preserve ordinary history, but never
 		// provide a prior review continuation as guidance to another firing.
-		if recurring && strings.HasPrefix(stringMapValue(row, "run_id"), reviewRunPrefix) {
+		if opts.recurring && strings.HasPrefix(stringMapValue(row, "run_id"), reviewRunPrefix) {
 			continue
 		}
 		content := stringMapValue(row, "content")
@@ -440,7 +451,24 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *audit
 		turn := gjagent.Turn{Role: role, Content: content}
 		if role == "assistant" {
 			turn.Status = stringMapValue(row, "status")
-			if content == documentChatPlaceholder && document != nil {
+			if content == permissionChatPlaceholder {
+				if !opts.permissions || opts.recurring || opts.document != nil {
+					continue
+				}
+				if binding == "" {
+					binding = s.permissionChatBinding(ctx)
+				}
+				var prev gjagent.Response
+				if binding == "" || json.Unmarshal([]byte(jsonMapString(row, "response_json")), &prev) != nil ||
+					!prev.PermissionContext || prev.PermissionBinding != binding {
+					continue
+				}
+				turn.Content = permissionFollowUpHint
+				if opts.privateReplies != nil {
+					*opts.privateReplies = append(*opts.privateReplies, prev.Answer)
+				}
+			}
+			if document := opts.document; content == documentChatPlaceholder && document != nil {
 				var prev gjagent.Response
 				if json.Unmarshal([]byte(jsonMapString(row, "response_json")), &prev) == nil && prev.DocumentSelection != nil && prev.DocumentSelection.Binding != "" && prev.DocumentSelection.Binding == document.Binding {
 					turn.Content = prev.Answer

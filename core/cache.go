@@ -28,9 +28,10 @@ type cacheTransactionKey struct{}
 var cacheTransactions sync.Map // *sql.Tx -> *cacheTransaction, held until its owner finishes
 
 type cacheTransaction struct {
-	tx     *sql.Tx
-	mu     sync.Mutex
-	writes []func(context.Context)
+	tx       *sql.Tx
+	mu       sync.Mutex
+	writes   []func(context.Context)
+	onCommit []func()
 }
 
 // RunCacheTransaction runs work with an existing transaction and owns its
@@ -78,9 +79,15 @@ func (t *ownedTransaction) runCached(ctx context.Context, run func(context.Conte
 	}
 	unconfirmed, err := t.commit(ctx)
 	pending.mu.Lock()
-	defer pending.mu.Unlock()
-	for _, invalidate := range pending.writes {
+	writes, onCommit := pending.writes, pending.onCommit
+	pending.mu.Unlock()
+	for _, invalidate := range writes {
 		invalidate(context.WithoutCancel(ctx))
+	}
+	if err == nil && !unconfirmed {
+		for _, publish := range onCommit {
+			publish()
+		}
 	}
 	return unconfirmed, err
 }

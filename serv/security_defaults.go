@@ -63,7 +63,7 @@ func controlPlaneSourceReadOnly(conf *Config, table string) bool {
 		return configNotificationsEnabled(conf) && conf.Core.Artifacts.Source != "" && conf.artifactSourceReadOnly()
 	case "gj_artifacts":
 		return conf.Core.Artifacts.Enabled && conf.Core.Artifacts.Source != "" && conf.artifactSourceReadOnly()
-	case "gj_catalog", "gj_security", "gj_runtime":
+	case "gj_catalog", "gj_security", "gj_runtime", accessHistoryRootTable:
 		return true
 	default:
 		return false
@@ -88,7 +88,7 @@ func defaultControlPlaneTableReadOnly(conf *Config, table string) bool {
 		return !conf.effectiveFeatureCapability(featurecap.KindWorkflows, featurecap.KeyWorkflowWrite)
 	case "gj_workflow_execution":
 		return !conf.effectiveFeatureCapability(featurecap.KindWorkflows, featurecap.KeyWorkflowExecute)
-	case "gj_catalog", "gj_security", "gj_runtime":
+	case "gj_catalog", "gj_security", "gj_runtime", accessHistoryRootTable:
 		return true
 	default:
 		return false
@@ -525,7 +525,7 @@ func sourceModeSystemRoleNames(conf *Config) []string {
 func ownerScopedSystemRoot(table string) bool {
 	switch strings.ToLower(strings.TrimSpace(table)) {
 	case "gj_artifacts", "gj_watch", "gj_watch_event", "gj_task", "gj_task_entry",
-		threadsRootTable, threadMessagesRootTable, threadRunsRootTable, approvalsRootTable, notificationsRootTable, reviewsRootTable:
+		threadsRootTable, threadMessagesRootTable, threadRunsRootTable, approvalsRootTable, notificationsRootTable, reviewsRootTable, accessHistoryRootTable:
 		return true
 	default:
 		return false

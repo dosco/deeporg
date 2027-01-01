@@ -158,6 +158,14 @@ export function saveRole(name, rules, version, comment) {
   });
 }
 
+export function previewRole(body) {
+  return fetchJSON("/api/v1/setup/roles?preview=1", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+
 // removeRole removes a role nobody has.
 export function removeRole(name, version) {
   const query = new URLSearchParams({ name });

@@ -35,11 +35,11 @@ func labelScope(scope string) bool { return scope == "label" || scope == "label_
 func (d *workspaceDirectory) operatingLabel(ctx context.Context, m workspaceMembership, id string) (labelTarget, error) {
 	var t labelTarget
 	var role string
-	if err := d.statement(wsLabelDetails).Row(ctx, d.db, m.ID, id).Scan(&t.label.Name, &t.label.Description, &role); err != nil {
+	if err := d.statement(wsLabelDetails).Row(ctx, accessConnection(ctx, d.db), m.ID, id).Scan(&t.label.Name, &t.label.Description, &role); err != nil {
 		return t, err
 	}
 	var event int64
-	err := d.statement(operatingLabelCreation).Row(ctx, d.db, m.ID, "label", id, "null").Scan(&event)
+	err := d.statement(operatingLabelCreation).Row(ctx, accessConnection(ctx, d.db), m.ID, "label", id, "null").Scan(&event)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return t, err
 	}
@@ -123,7 +123,7 @@ func activeLabel(ctx context.Context) (labelTarget, error) {
 	if !ok || scope.membership != m.owner() || scope.operatingLabel == nil || !core.SourceAccessStillCurrent(ctx) {
 		return labelTarget{}, errChatAccess
 	}
-	t, err := scope.operatingLabel()
+	t, err := scope.operatingLabel(ctx)
 	if err != nil {
 		return labelTarget{}, fmt.Errorf("resolve access label: %w", err)
 	}

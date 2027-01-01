@@ -295,16 +295,24 @@ func (d metricDefinition) aggregateSelection() gql.Query {
 	return query
 }
 
-func (d metricDefinition) calculationQuery(opt calculationOptions, from, to string) (string, json.RawMessage, error) {
+func (d metricDefinition) filteredAggregate() (gql.Query, gql.Vars, error) {
 	query := d.aggregateSelection()
 	vars := make(gql.Vars, len(d.Filters)+2)
 	for i, filter := range d.Filters {
 		if !json.Valid(filter.Value) {
-			return "", nil, fmt.Errorf("invalid metric value for %s", filter.Column)
+			return gql.Query{}, nil, fmt.Errorf("invalid metric value for %s", filter.Column)
 		}
 		key := "v" + strconv.Itoa(i)
 		query = query.Where(gql.Eq(filter.Column, gql.Param(key)))
 		vars[key] = filter.Value
+	}
+	return query, vars, nil
+}
+
+func (d metricDefinition) calculationQuery(opt calculationOptions, from, to string) (string, json.RawMessage, error) {
+	query, vars, err := d.filteredAggregate()
+	if err != nil {
+		return "", nil, err
 	}
 	if opt.Days > 0 {
 		query = query.Where(gql.Gte(opt.DateColumn, gql.Param("periodStart")), gql.Lt(opt.DateColumn, gql.Param("periodEnd")))

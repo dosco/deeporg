@@ -24,7 +24,8 @@ type connectorIntent struct {
 	Server, Tool, Spec, Owner                  string
 	// An explicit @mention selects a different bot for this turn only.
 	// A pointer distinguishes a saved primary bot from older approvals.
-	ThreadProfile *string `json:"thread_profile,omitempty"`
+	Revenue       *standingDelivery `json:"revenue,omitempty"`
+	ThreadProfile *string           `json:"thread_profile,omitempty"`
 }
 
 func (s *graphjinService) connectorWritesEnabled(ctx context.Context) bool {
@@ -45,7 +46,7 @@ func connectorAccessVersion(ctx context.Context) string {
 func (st extensionStore) proposeConnector(ctx context.Context, v extensionView, g connectorGrant, t connectorTool, args map[string]any) (*gjagent.Approval, error) {
 	s := st.service
 	ref := runThreadFrom(ctx)
-	owner, ok := artifactUserID(ctx)
+	_, ok := artifactUserID(ctx)
 	origin := runOriginFrom(ctx)
 	if !ok || !s.connectorWritesEnabled(ctx) || !t.Write || v.WriteMode != "approval" || v.Scope == "personal" || !v.permitsTool(t.Name) || !slices.Contains(v.Tools, t.Name) ||
 		ctx.Value(connectorAccessKey{}) != connectorWebChat || ref.threadID == "" || ref.runID == "" || origin.Origin != approvalOriginChat || origin.RunAsID != "" || origin.DelegatedBy != "" || !st.current(ctx, v) {
@@ -58,25 +59,36 @@ func (st extensionStore) proposeConnector(ctx context.Context, v extensionView, 
 	if err != nil || len(raw) > 16<<10 || g.Token != nil && ((g.Token.AccessToken != "" && strings.Contains(string(raw), g.Token.AccessToken)) || (g.Token.RefreshToken != "" && strings.Contains(string(raw), g.Token.RefreshToken))) {
 		return nil, errConnector
 	}
+	intent := st.connectorBinding(ctx, v, t)
+	intent.Thread, intent.Run, intent.ThreadProfile = ref.threadID, ref.runID, st.threadProfile
+	return s.storeConnectorProposal(ctx, intent, v.Name, raw, connectorApprovalPrefix+hashString(st.owner + "/" + ref.threadID + "/" + ref.runID)[:40], approvalOriginChat)
+}
+
+func (st extensionStore) connectorBinding(ctx context.Context, v extensionView, t connectorTool) connectorIntent {
 	who := v.CredentialScope
 	if who == "" {
 		who = "personal"
 	}
-	intent := connectorIntent{Account: workAccountID(ctx), Thread: ref.threadID, Run: ref.runID, Bot: st.botID, ThreadProfile: st.threadProfile, Capability: v.ID, Version: v.Version, Policy: v.policyVersion, Access: connectorAccessVersion(ctx), Grant: connectionKey(v.ID, v.grantOwner(ctx, st), v.Revision), Server: v.URL, Tool: t.Name, Spec: connectorSpec(t), Owner: who}
+	return connectorIntent{Account: workAccountID(ctx), Bot: st.botID, Capability: v.ID, Version: v.Version, Policy: v.policyVersion, Access: connectorAccessVersion(ctx), Grant: connectionKey(v.ID, v.grantOwner(ctx, st), v.Revision), Server: v.URL, Tool: t.Name, Spec: connectorSpec(t), Owner: who}
+}
+
+func (s *graphjinService) storeConnectorProposal(ctx context.Context, intent connectorIntent, name string, raw []byte, id, origin string) (*gjagent.Approval, error) {
+	owner, ok := artifactUserID(ctx)
+	if !ok || !s.connectorWritesEnabled(ctx) {
+		return nil, errConnector
+	}
 	query, _ := json.Marshal(intent)
 	role, ns := runtimeRoleClass(ctx), s.reviewNamespace(ctx)
 	hash := approvalHash(string(query), string(raw), ns, owner, role)
 	return gjagent.Checkpoint(ctx, "mcp_propose", hash, true, func() (*gjagent.Approval, error) {
-		// Also pin a unique proposal to the run for retries outside the journal.
-		id := connectorApprovalPrefix + hashString(st.owner + "/" + ref.threadID + "/" + ref.runID)[:40]
 		now := time.Now().UTC()
 		expires := now.Add(s.approvalTTL()).Format(time.RFC3339Nano)
-		summary := "Run " + t.Name + " on " + v.Name
-		preview := map[string]any{"kind": "mcp", "available": false, "server": v.URL, "tool": t.Name, "connection": who, "arguments": string(raw)}
+		summary := "Run " + intent.Tool + " on " + name
+		preview := map[string]any{"kind": "mcp", "available": false, "server": intent.Server, "tool": intent.Tool, "connection": intent.Owner, "arguments": string(raw)}
 		details, _ := json.Marshal(map[string]string{"text": summary})
 		encoded, _ := json.Marshal(preview)
 		row := map[string]any{
-			"id": id, "thread_id": ref.threadID, "run_id": ref.runID, "profile": st.botID, "origin": approvalOriginChat,
+			"id": id, "thread_id": intent.Thread, "run_id": intent.Run, "profile": intent.Bot, "origin": origin,
 			"account_id": intent.Account, "owner_id": owner, "owner_role": role, "namespace": ns, "hash": hash,
 			"query": string(query), "variables_json": string(raw), "actions": `["connector.write"]`,
 			"summary_json": string(details), "preview_json": string(encoded), "status": approvalStatusPending,
@@ -93,6 +105,9 @@ func (st extensionStore) proposeConnector(ctx context.Context, v extensionView, 
 func (s *graphjinService) connectorTargetCurrent(ctx context.Context, in connectorIntent, v extensionView) bool {
 	if !s.connectorWritesEnabled(ctx) || in.Access != connectorAccessVersion(ctx) || !core.SourceAccessStillCurrent(ctx) {
 		return false
+	}
+	if in.Revenue != nil {
+		return s.standingDeliveryCurrent(ctx, in)
 	}
 	thread, err := s.ownedThreadStoreRow(ctx, in.Thread)
 	owner, _ := artifactUserID(ctx)
@@ -211,6 +226,9 @@ func (s *graphjinService) decideConnector(ctx context.Context, row map[string]an
 	settled, err := s.transitionApproval(done, row, approvalChange{from: approvalStatusApproved, status: status, message: message, activity: activity})
 	if err != nil {
 		return nil, fmt.Errorf("could not record connector outcome, check the provider before trying again: %w", err)
+	}
+	if runErr == nil {
+		s.observeConnector(done, v, st.botID, true)
 	}
 	if runErr != nil && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, errSkillChanged) {
 		st.notifyConnectionOwner(done, v, event)

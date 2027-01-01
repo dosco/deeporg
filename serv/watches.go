@@ -516,6 +516,17 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	lifecycle := watchLifecycle(stringInput(root.Input, "lifecycle", "durable"))
 	leaseExpiresAt := strings.TrimSpace(stringInput(root.Input, "lease_expires_at", ""))
+	priorReport := watchDocumentReport(existing)
+	if priorReport != nil && watchLifecycle(stringMapValue(existing, "lifecycle")) == "ephemeral" && delivery.Agent.Report == nil {
+		return nil, errScheduleChanged
+	}
+	if delivery.Agent.Report != nil && existing != nil && watchLifecycle(stringMapValue(existing, "lifecycle")) == "ephemeral" {
+		// A schedule edit or a pause from an older client keeps the lease.
+		lifecycle = "ephemeral"
+		if leaseExpiresAt == "" {
+			leaseExpiresAt = stringMapValue(existing, "lease_expires_at")
+		}
+	}
 	leaseOwnerID := ""
 	if lifecycle == "ephemeral" {
 		if leaseExpiresAt == "" {
@@ -525,11 +536,25 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		if !ok {
 			return nil, fmt.Errorf("gj_watch lease_expires_at must be an RFC3339 timestamp")
 		}
-		if !expiresAt.After(time.Now().UTC()) {
+		pausing := existing != nil && !boolInput(root.Input, "enabled", true) && leaseExpiresAt == stringMapValue(existing, "lease_expires_at")
+		if !expiresAt.After(time.Now().UTC()) && !pausing {
 			return nil, fmt.Errorf("gj_watch lease_expires_at must be in the future")
 		}
 		leaseExpiresAt = expiresAt.UTC().Format(time.RFC3339)
 		leaseOwnerID = ownerID
+		if report := delivery.Agent.Report; report != nil {
+			if existing != nil && leaseExpiresAt != stringMapValue(existing, "lease_expires_at") && !guardedReport {
+				return nil, errScheduleChanged
+			}
+			if report.Rolling != "" || report.Rule != nil || len(report.Recipients) != 0 {
+				// Existing API-created schedules may retain their original
+				// definition and deadline, including when their owner pauses.
+				if priorReport == nil || leaseExpiresAt != stringMapValue(existing, "lease_expires_at") ||
+					deliveryJSON != jsonMapString(existing, "delivery_json") {
+					return nil, errors.New("a report deadline requires a private report with saved dates and no conditions")
+				}
+			}
+		}
 	}
 	if maxBytes := s.conf().Core.EffectiveWatchesConfig().SnapshotMaxBytes; maxBytes > 0 {
 		for _, f := range []struct{ name, value string }{
@@ -566,6 +591,11 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	for key, value := range evidence {
 		evidenceMap[key] = value
+	}
+	if lifecycle == "ephemeral" {
+		evidenceMap["permission_revision"] = taskRandomHex()
+	} else {
+		delete(evidenceMap, "permission_revision")
 	}
 	statusDefault, enabledDefault := "active", true
 	if existing != nil {
@@ -727,7 +757,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			// The schedule runner owns the state between definition changes.
 			delete(update, "metric_state_json")
 		}
-		if scheduledView != nil || guardedReport {
+		if scheduledView != nil || guardedReport || priorReport != nil && lifecycle == "ephemeral" {
 			if existing["metric_json"] != nil {
 				return nil, errScheduleChanged
 			}
@@ -1596,6 +1626,11 @@ func watchStoreRow(row map[string]any, rawIDs bool) map[string]any {
 		"failure_count":       int64MapValue(row, "failure_count"),
 		"created_at":          stringMapValue(row, "created_at"),
 		"updated_at":          stringMapValue(row, "updated_at"),
+	}
+	if watchLifecycle(stringMapValue(row, "lifecycle")) == "ephemeral" {
+		if _, ok := watchNextEligibleFire(row); !ok {
+			out["next_fire_at"] = ""
+		}
 	}
 	evidence := mapFromAny(parseJSONValue(jsonMapString(row, "evidence_json")))
 	if evidence == nil {

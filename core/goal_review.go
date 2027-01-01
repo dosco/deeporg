@@ -9,6 +9,15 @@ import (
 	"maps"
 )
 
+type goalStepCheckKey struct{}
+
+// WithGoalStepCheck installs a trusted host precondition inside each step's
+// serializable transaction, including resumed and repaired runs. The check
+// must be read-only. Return an error to stop before the receipt and mutation.
+func WithGoalStepCheck(ctx context.Context, check func(context.Context, *sql.DB, *sql.Tx, GoalStep) error) context.Context {
+	return context.WithValue(ctx, goalStepCheckKey{}, check)
+}
+
 type goalTransactionKey struct{}
 
 // WithGoalTransactionScope lets a trusted host share the target transaction
@@ -80,7 +89,7 @@ func (s *gstate) executeGoal(ctx context.Context, g *GraphJin, m goalModel, resu
 		if g.Load() != s.gj || !SourceAccessStillCurrent(ctx) {
 			return result, ErrReviewedDataChanged
 		}
-		uncertain, err := s.applyGoalStep(ctx, g, a, receipt, len(result.Completed))
+		uncertain, err := s.applyGoalStep(ctx, g, a, m.plan.Steps[i], receipt, len(result.Completed))
 		if err != nil {
 			if uncertain {
 				result.Unconfirmed = &m.plan.Steps[i]
@@ -122,7 +131,7 @@ func (s *gstate) checkGoalRows(ctx context.Context, rows []*goalRow) error {
 
 // The target read, registered mutation and postcondition share one serializable
 // transaction. Do not hold a connection while inspecting another source.
-func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction, receipt goalStepReceipt, index int) (bool, error) {
+func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction, step GoalStep, receipt goalStepReceipt, index int) (bool, error) {
 	r := a.row
 	return r.db.runWriteTransaction(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable}, func(c context.Context, tx *sql.Tx) error {
 		if bind, _ := c.Value(goalTransactionKey{}).(func(context.Context, *sql.DB, *sql.Tx) context.Context); bind != nil {
@@ -137,6 +146,11 @@ func (s *gstate) applyGoalStep(ctx context.Context, g *GraphJin, a *goalAction, 
 		}
 		if r.db.dbtype == "mysql" || r.db.dbtype == "mariadb" {
 			if err := requireInnoDB(c, tx, r.table); err != nil {
+				return err
+			}
+		}
+		if check, _ := c.Value(goalStepCheckKey{}).(func(context.Context, *sql.DB, *sql.Tx, GoalStep) error); check != nil {
+			if err := check(c, r.db.db, tx, step); err != nil {
 				return err
 			}
 		}

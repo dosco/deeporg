@@ -86,6 +86,11 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 	parent := turnDocumentReads(ctx)
 	evidence := workerReads(ctx)
 	key := []any{d.Question, d.ReadOnly}
+	binding, _ := ctx.Value(accessHistoryWorkerKey{}).(string)
+	if binding != "" {
+		// A recovered private read must still have the same authority.
+		key = append(key, binding)
+	}
 	if d.Proposal || d.StatedChange {
 		key = append(key, "proposal", d.Proposal, documentHash(proofFrom(ctx).snapshot()))
 	}
@@ -100,7 +105,7 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		var err error
 		// Keep the proposal with the lead. Older worker replicas cannot
 		// enforce the explicit approval and measurement requirement.
-		if dispatch := l.j.s.liveService().dispatch; !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
 			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
 		} else {
 			resp, err = runner.Run(l.j.lane(ctx, name), req)
@@ -477,7 +482,7 @@ func (j *chatJournal) finish(ctx context.Context, r *threadRun, state, reason st
 		}
 		safe := gjagent.SanitizeValue(resp, configuredAgentSecret(agentConfigFromService(j.s.conf())))
 		stored := safe
-		if resp.DocumentSelection != nil {
+		if resp.DocumentSelection != nil || resp.PermissionContext {
 			stored = documentEventResponse(resp)
 		}
 		if settled.resultSeq, err = j.event(ctx, tx, "result", stored); err != nil {

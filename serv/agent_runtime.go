@@ -228,7 +228,35 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	// routine's watch reads, and the rows it fired on, are evidence its data
 	// agents start with instead of rediscovering.
 	var investigation investigationReads
+	permissions := r.permissionTools(ctx, req)
 	delegate := func(ctx context.Context, d gjagent.DelegateRequest) (gjagent.Response, error) {
+		// Route an explicit request for the protected view to an ordinary
+		// read-only worker. Naming the view conveys no authority. The live
+		// handler independently checks the binding and the caller's scope.
+		history := strings.Contains(strings.ToLower(d.Question), accessHistoryRootTable)
+		prefetch, capabilities := req.PrefetchCatalogIDs, req.Capabilities
+		if history {
+			if permissions == nil || permissions.botTask != "" || d.Goal || d.Proposal || d.StatedChange {
+				return gjagent.Response{}, errAccessResourceUnavailable
+			}
+			binding := r.service.permissionChatBinding(ctx)
+			if binding == "" {
+				return gjagent.Response{}, errAccessResourceUnavailable
+			}
+			ctx = context.WithValue(ctx, accessHistoryWorkerKey{}, binding)
+			if !r.service.canReadPermissionHistory(ctx) {
+				return gjagent.Response{}, errAccessResourceUnavailable
+			}
+			d.ReadOnly, d.Observer = true, nil
+			prefetch = []string{"help:" + accessHistoryRootTable}
+			d.Question += "\nUse only the prepared help:gj_access_history view. For recent activity start with its example as written. Use the guide's exact action and kind values. Do not infer a calendar date for ‘recent’. Match claims to grants by grant_ref. actor_id and recipient_id are membership IDs."
+			if capabilities != nil {
+				profile := *capabilities
+				profile.AvailableSystemRoots = []string{accessHistoryRootTable}
+				profile.AllowedActions = nil
+				capabilities = &profile
+			}
+		}
 		worker, err := r.workerFor(d)
 		if err != nil {
 			return gjagent.Response{}, err
@@ -261,15 +289,20 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 			proof := investigation.proof()
 			proof.withinHours = explicitVerificationHours(req.Instruction)
 			ctx = context.WithValue(ctx, proofKey{}, proof)
-		} else if !r.conf.ReadOnly && r.conf.WriteApproval == gjagent.WriteApprovalRequired {
+		} else if !history && !r.conf.ReadOnly && r.conf.WriteApproval == gjagent.WriteApprovalRequired {
 			ctx = context.WithValue(ctx, proposalReadsKey{}, new(proposalProof))
 		}
 		resp, err := checkpointWorker(ctx, d, worker, gjagent.Request{
-			Operating: req.Operating.Worker(), Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: req.Capabilities,
-			Observer: d.Observer, PrefetchCatalogIDs: req.PrefetchCatalogIDs, ObservedRows: req.ObservedRows,
+			Operating: req.Operating.Worker(), Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: capabilities,
+			Observer: d.Observer, PrefetchCatalogIDs: prefetch, ObservedRows: req.ObservedRows,
 			GoalMode: goalMode,
 		})
-		if err == nil && resp.Status == gjagent.StatusAnswered && len(resp.Errors) == 0 {
+		if history {
+			resp.PermissionContext = true
+			if r.service.permissionChatBinding(ctx) != ctx.Value(accessHistoryWorkerKey{}) {
+				return gjagent.Response{PermissionContext: true}, errAccessResourceUnavailable
+			}
+		} else if err == nil && resp.Status == gjagent.StatusAnswered && len(resp.Errors) == 0 {
 			investigation.answered(d.Index, workerReads(ctx).snapshot())
 		}
 		return resp, err
@@ -277,6 +310,11 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	lead, err := gjagent.NewLead(r.conf, delegate, r.opts...)
 	if err != nil {
 		return gjagent.Response{}, err
+	}
+	// Resolve the selected bot before account guidance decorates the
+	// default lead with a synthetic instruction profile.
+	if permissions != nil {
+		lead.Permissions = permissions
 	}
 	if req.DocumentSelection == nil {
 		lead.Store = r.store
@@ -371,6 +409,16 @@ func (r *serviceAgentRuntime) agentCatalogSnapshot(ctx context.Context) (*core.C
 	snap, err := r.service.catalogSnapshotForContext(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Value(accessHistoryWorkerKey{}) != nil {
+		// Limit discovery as well as execution. In particular, table detail
+		// and goal checks can reveal facts without a GraphQL document.
+		if !r.service.canReadPermissionHistory(ctx) {
+			return nil, errAccessResourceUnavailable
+		}
+		return snap.Without(func(card core.CatalogCard) bool {
+			return card.ID != "help:"+accessHistoryRootTable
+		}), nil
 	}
 	return r.service.agentCatalogViews.Get(snap), nil
 }
@@ -718,10 +766,16 @@ func agentCatalogDetailResult(snap *core.CatalogSnapshot, ids []string) agentCat
 }
 
 func (r *serviceAgentRuntime) ValidateWhereClause(ctx context.Context, args map[string]any) (any, error) {
+	if ctx.Value(accessHistoryWorkerKey{}) != nil {
+		return nil, errAccessResourceUnavailable
+	}
 	return gjagent.Checkpoint(ctx, "validateWhere", args, false, func() (any, error) { return r.base.ValidateWhereClause(ctx, args) })
 }
 
 func (r *serviceAgentRuntime) ResolveGoalTargets(ctx context.Context, doc core.Document) ([]core.ActionTarget, error) {
+	if ctx.Value(accessHistoryWorkerKey{}) != nil {
+		return nil, errAccessResourceUnavailable
+	}
 	return r.service.gj().ResolveGoalTargets(withAgentCaller(ctx), doc)
 }
 
@@ -733,6 +787,9 @@ const workerDatabaseCallsPerOperation = 256
 // runtime instead of the public MCP tool handler.
 func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
 	ctx = withAgentCaller(core.WithoutDataCache(ctx))
+	if ctx.Value(accessHistoryWorkerKey{}) != nil && !r.service.historyWorkerQuery(ctx, stringArg(args, "query")) {
+		return nil, errAccessResourceUnavailable
+	}
 	if r != nil && r.service != nil && r.service.conf() != nil && !r.service.conf().MCP.AllowMutations {
 		if query := stringArg(args, "query"); isMutation(query) {
 			return nil, fmt.Errorf("mutations are not allowed. Enable allow_mutations in config")

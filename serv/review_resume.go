@@ -266,14 +266,14 @@ func (s *graphjinService) sweepReviews(ctx context.Context, now time.Time) error
 	if s.conf().artifactSourceReadOnly() {
 		return nil
 	}
-	rows, err := s.readReviews(ctx, gql.In("state", []string{"draft", "needs_review", "needs_context", "running"}))
+	rows, err := s.readReviews(ctx, gql.In("state", []string{"draft", "needs_review", "needs_context", "running", "ready"}))
 	if err != nil {
 		return err
 	}
 	for i := range rows {
 		q := &rows[i]
 		switch {
-		case q.expired(now):
+		case q.expired(now) || q.Blueprint != nil && q.Status == reviewReady && !now.Before(q.Expires):
 			_, err = s.finishReview(ctx, q, reviewExpired)
 		case q.RoutineSetup != nil && q.Status == reviewRunning && !now.Before(q.RetryAt):
 			err = s.reconcileFirstRoutineSchedule(ctx, q)

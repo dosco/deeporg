@@ -165,19 +165,12 @@ func TestWorkspaceBatchMembershipLabelAndHistory(t *testing.T) {
 	}
 	label, desc := "reader", "Finance approvals"
 	patch := workspaceAccessPatch{Description: &desc, DefaultLabel: &label, Memberships: []workspaceMembershipEdit{{User: strconv.FormatInt(casey.id, 10), Role: "member"}},
-		Ceiling: &workspaceAccessCeiling{SourceCeiling: map[string]bool{"billing": false}, LabelRoles: []string{"user"}},
-		Labels:  []workspaceAccessLabel{{ID: label, Name: "Reader", Description: "Finance bills", Role: "user", Sources: map[string]bool{"billing": false}}}}
-	apply := func(tx *sql.Tx, current workspacePolicy) (workspacePolicy, []accessChange, error) {
-		next, err := patch.apply(current)
-		if err != nil {
-			return next, nil, err
-		}
-		changes, err := patch.applyMembers(ctx, d, tx, account, &next)
-		return next, changes, err
-	}
+		Ceiling: &workspaceAccessCeiling{SourceCeiling: map[string]bool{"app": false}, LabelRoles: []string{"user"}},
+		Labels:  []workspaceAccessLabel{{ID: label, Name: "Reader", Description: "Finance bills", Role: "user", Sources: map[string]bool{"app": false}}}}
+	patch.Version = initial.Version
 	actor := accessAuditActor{userID: admin.id, comment: "Approve Casey's Billing access"}
 	patch.Memberships = append(patch.Memberships, workspaceMembershipEdit{User: "9223372036854775807", Role: "member"})
-	if _, err := d.editAccess(ctx, account, actor, initial.Version, apply); err == nil {
+	if _, err := s.applyAccessPatch(ctx, account, actor, patch); err == nil {
 		t.Fatal("invalid batch succeeded")
 	}
 	if got, err := d.memberships(ctx, casey); err != nil || len(got) != 0 {
@@ -188,7 +181,7 @@ func TestWorkspaceBatchMembershipLabelAndHistory(t *testing.T) {
 		t.Fatalf("failed batch appended audit history: %+v %v", history, err)
 	}
 	patch.Memberships = patch.Memberships[:1]
-	saved, err := d.editAccess(ctx, account, actor, initial.Version, apply)
+	saved, err := s.applyAccessPatch(ctx, account, actor, patch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +189,7 @@ func TestWorkspaceBatchMembershipLabelAndHistory(t *testing.T) {
 	if err != nil || len(grants) != 1 {
 		t.Fatalf("membership was not committed: %+v %v", grants, err)
 	}
-	if saved.DefaultLabel != label || saved.Assignments[grants[0].owner()] != label || !core.SourceAccessAllowed(s.workspaceContext(ctx, casey, grants[0]), "billing", false) {
+	if saved.DefaultLabel != label || saved.Assignments[grants[0].owner()] != label || !core.SourceAccessAllowed(s.workspaceContext(ctx, casey, grants[0]), "app", false) {
 		t.Fatal("new member did not receive an explicit assignment of the staged default label")
 	}
 	history, err = d.accessHistory(ctx, account, 0, 10)

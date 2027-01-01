@@ -364,6 +364,91 @@ func TestRoutineHeldWriteIsFiledUnderItsWatch(t *testing.T) {
 	}
 }
 
+func TestTimeLimitedRoutineApprovalUsesOneRecordAndCurrentLease(t *testing.T) {
+	db, svc, rt := newApprovalService(t)
+	owner := approvalUserCtx("user_1")
+	svc.conf().Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto}}
+	expires := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	save := func(enabled bool) map[string]any {
+		t.Helper()
+		watch, err := newWatchControlPlane(svc).mutateRow(owner, core.ManagedMutationRoot{
+			Table: watchesRootTable, Operation: "insert",
+			Input: map[string]any{
+				"name": "Review open orders", "lifecycle": "ephemeral", "lease_expires_at": expires.Format(time.RFC3339),
+				"schedule": map[string]any{"cron": "* * * * *", "timezone": "UTC"}, "enabled": enabled,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := svc.internalWatchStoreRow(t.Context(), stringMapValue(watch, "id"))
+		if err != nil || row == nil {
+			t.Fatalf("load routine: %+v, %v", row, err)
+		}
+		return row
+	}
+	due := time.Now().UTC().Truncate(time.Minute)
+	run := func(row map[string]any, tick time.Time) context.Context {
+		t.Helper()
+		def := watchScheduleDefinition(svc, row)
+		schedule, err := parseWatchSchedule("* * * * *", "UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inserted, err := svc.insertWatchScheduleEvent(t.Context(), &def, watchActionProposal{}, schedule, tick, time.Now(), nil, nil)
+		if err != nil || !inserted {
+			t.Fatalf("insert routine event: %v, %v", inserted, err)
+		}
+		event, _ := watchScheduleEventID(def.ID, tick)
+		return withRunOrigin(owner, runOrigin{Origin: approvalOriginRoutine, WatchID: def.ID, EventID: event, WatchLease: def.LeaseExpiresAt})
+	}
+	propose := func(ctx context.Context, query string) (*gjagent.Approval, error) {
+		t.Helper()
+		_, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": query, "expect": closedOrdersExpect})
+		return approval, err
+	}
+	ctx := run(save(true), due.Add(-time.Minute))
+	if _, err := propose(ctx, strings.Replace(approvalTestWrite, "eq: 1", "gt: 0", 1)); err == nil {
+		t.Fatal("time-limited routine could propose a multi-record update")
+	}
+	approval, err := propose(ctx, approvalTestWrite)
+	if err != nil || approval == nil || approval.Decided() || approval.ExpiresAt != expires.Format(time.RFC3339Nano) {
+		t.Fatalf("time-limited proposal must await owner approval before the deadline: %+v, %v", approval, err)
+	}
+	save(false)
+	if _, err := svc.decideApproval(owner, approval.ID, "approve", approval.Hash); !errors.Is(err, errApprovalWatchLease) {
+		t.Fatalf("paused routine had a live approval: %v", err)
+	}
+	resumed := save(true)
+	if _, err := svc.decideApproval(owner, approval.ID, "approve", approval.Hash); !errors.Is(err, errApprovalWatchLease) {
+		t.Fatalf("resumed routine revived an old approval: %v", err)
+	}
+	if status := orderStatus(t, db, 1); status != "open" {
+		t.Fatalf("stale proposal changed the order to %s", status)
+	}
+	second, err := propose(run(resumed, due), approvalTestWrite)
+	if err != nil || second == nil {
+		t.Fatalf("fresh proposal: %+v, %v", second, err)
+	}
+	if _, err := svc.decideApproval(owner, second.ID, "approve", second.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if status := orderStatus(t, db, 1); status != "closed" {
+		t.Fatalf("approved change did not run: %s", status)
+	}
+	if _, err := svc.decideApproval(owner, second.ID, "approve", second.Hash); err == nil {
+		t.Fatal("approved change replayed")
+	}
+	if _, err := svc.sweepOutcomeChecks(t.Context(), expires.Add(25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := svc.approvalRow(t.Context(), second.ID)
+	if err != nil || stringMapValue(settled, "outcome_status") != outcomeError ||
+		stringMapValue(settled, "outcome_value") != errApprovalWatchLease.Error() {
+		t.Fatalf("expired routine performed a new outcome read: %v, %v", settled, err)
+	}
+}
+
 // A routine's held write, once approved, continues with the model: it sees the
 // outcome and the original watch event, runs as unattended as the routine
 // did, and the owner is told it followed up.

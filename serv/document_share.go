@@ -44,8 +44,9 @@ type documentRecipient struct {
 	Capture  string `json:"capture,omitempty"`
 }
 type documentAudience struct {
-	Version    string              `json:"version"`
-	Recipients []documentRecipient `json:"recipients"`
+	CanPreviewSections bool                `json:"can_preview_sections,omitempty"`
+	Version            string              `json:"version"`
+	Recipients         []documentRecipient `json:"recipients"`
 }
 
 const documentGrantFields = "id document_id member_id grant_id owner_id account_id access_mode revision capture_id config_version"
@@ -145,7 +146,7 @@ func (s *graphjinService) documentShareAllowed(owner, viewer context.Context, ns
 }
 
 func (s *graphjinService) documentAudience(ctx context.Context, id, owner, version string) (documentAudience, error) {
-	out := documentAudience{Version: version, Recipients: []documentRecipient{}}
+	out := documentAudience{CanPreviewSections: s.conf().PermissionWorkflows.ReportSections, Version: version, Recipients: []documentRecipient{}}
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("document_shares", documentGrantFields).Where(workOwnerScope(ctx, owner), gql.Eq("document_id", id)).OrderBy(gql.Asc("member_id")).Limit(maxRoutineRecipients+1))
 	if err != nil {
 		return out, err

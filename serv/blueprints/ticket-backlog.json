@@ -1,0 +1,20 @@
+{
+  "format": "deeporg.blueprint/v1",
+  "name": "ticket-backlog",
+  "version": "1.0.0",
+  "role": {
+    "id": "support",
+    "skill": "ticket-review"
+  },
+  "metric": {
+    "id": "open-tickets",
+    "source": "published",
+    "aggregate": "count",
+    "window": "all"
+  },
+  "result": {
+    "id": "report",
+    "operation": "report-count",
+    "metric": "open-tickets"
+  }
+}

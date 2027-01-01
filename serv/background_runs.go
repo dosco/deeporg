@@ -90,6 +90,9 @@ func (s *graphjinService) backgroundOwner(in chatInput) (context.Context, string
 			a.watch = watchScheduleDefinition(s, row)
 			a.watch.SavedQueryName = stringMapValue(row, "saved_query_name")
 			a.event = watchDeliveryEventFromRow(event)
+			if !watchEventCanRun(row, a.event.EvidenceJSON) {
+				return nil, "", errChatAccess
+			}
 			a.event.claim = stringMapValue(event, "delivery_status")
 			delivery, ok, err := parseWatchDeliveryConfig(a.event.DeliveryJSON)
 			if err != nil || !ok || !delivery.threadDelivery() || delivery.Agent.Profile != origin.Profile || !strings.HasPrefix(a.event.claim, "sending:") {

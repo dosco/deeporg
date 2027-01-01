@@ -3884,10 +3884,11 @@ func malformedWatchSubscriptionString(query string) bool {
 // documented by. Roots absent from this map get no supply and keep the normal
 // discovery refusal.
 var systemRootHelpIDs = map[string]string{
-	systemRootWatch:      "help:watches",
-	systemRootWatchEvent: "help:watches",
-	"gj_task":            "help:tasks",
-	"gj_artifact":        "help:artifacts",
+	systemRootAccessHistory: "help:" + systemRootAccessHistory,
+	systemRootWatch:         "help:watches",
+	systemRootWatchEvent:    "help:watches",
+	"gj_task":               "help:tasks",
+	"gj_artifact":           "help:artifacts",
 }
 
 // supplySystemRootDiscovery discharges the raw-GraphQL discovery prerequisite

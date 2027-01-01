@@ -42,6 +42,7 @@ describe("console account selection", () => {
       "/api/v1/console/bootstrap", "/api/v1/accounts", "/api/v1/accounts/9007199254740993/console/bootstrap",
     ]);
     expect(accountURL("/api/v1/graphql")).toBe("/api/v1/accounts/9007199254740993/graphql");
+    expect(accountURL("/api/v1/access/requests")).toBe("/api/v1/accounts/9007199254740993/access/requests");
     expect(accountURL("/api/v1/auth/session")).toBe("/api/v1/auth/session");
     expect(accountURL("/api/v1/inbox/notifications")).toBe("/api/v1/inbox/notifications");
     expect(accountURL("/api/v1/notifications/abc/seen", "1")).toBe("/api/v1/accounts/1/notifications/abc/seen");

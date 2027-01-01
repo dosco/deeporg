@@ -168,16 +168,16 @@ func liveMaintenanceMatrix(t *testing.T, run func(*testing.T, *shareFixture, con
 		t.Skip("run scripts/agent-document-eval.sh")
 	}
 	for _, author := range []string{gjagent.DocumentAuthorGen, gjagent.DocumentAuthorAgent} {
-		for _, jev := range []bool{false, true} {
-			if jev && (os.Getenv("GJ_DOCUMENT_JEV") == "off" || os.Getenv("TYPESAFE_API_KEY") == "") {
+		for _, selection := range []bool{false, true} {
+			if selection && os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") != "true" {
 				continue
 			}
-			t.Run(fmt.Sprintf("%s/jev=%t", author, jev), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/selection=%t", author, selection), func(t *testing.T) {
 				t.Parallel()
 				f, ctx := formFixture(t, gjagent.WriteApprovalRequired)
 				cfg := f.svc.conf().Agent
 				cfg.DocumentAuthor, cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = author, "openai", os.Getenv("GJ_DOCUMENT_MODEL"), "OPENAI_API_KEY", 120
-				cfg.Selection = gjagent.SelectionConfig{Documents: jev, Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}
+				cfg.Selection = liveDocumentSelection(selection)
 				f.svc.conf().Agent = cfg
 				run(t, f, ctx)
 			})

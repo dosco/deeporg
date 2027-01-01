@@ -895,6 +895,9 @@
       "AgentDocumentAudience": {
         "additionalProperties": false,
         "properties": {
+          "can_preview_sections": {
+            "type": "boolean"
+          },
           "recipients": {
             "items": {
               "$ref": "#/components/schemas/AgentDocumentRecipient"
@@ -1945,6 +1948,21 @@
       "AgentExtensionDirectory": {
         "additionalProperties": false,
         "properties": {
+          "blueprint_actions": {
+            "type": "boolean"
+          },
+          "blueprint_library": {
+            "type": "boolean"
+          },
+          "blueprint_protocols": {
+            "type": "boolean"
+          },
+          "blueprints": {
+            "items": {
+              "$ref": "#/components/schemas/Agentblueprint"
+            },
+            "type": "array"
+          },
           "catalog": {
             "items": {
               "$ref": "#/components/schemas/AgentCapabilityTemplate"
@@ -1975,9 +1993,18 @@
           "label_options": {
             "$ref": "#/components/schemas/AgentPublicationAccount"
           },
+          "revenue_operations": {
+            "type": "boolean"
+          },
           "reviews": {
             "items": {
               "$ref": "#/components/schemas/AgentExtensionView"
+            },
+            "type": "array"
+          },
+          "standing_blueprints": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -2934,6 +2961,77 @@
         },
         "type": "object"
       },
+      "AgentPermissionCheck": {
+        "additionalProperties": false,
+        "description": "PermissionCheck describes a successful scoped lookup, not an authorization.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "string"
+          },
+          "person": {
+            "type": "string"
+          },
+          "record": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentPermissionEffect": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentPermissionReview": {
+        "additionalProperties": false,
+        "properties": {
+          "can_decide": {
+            "type": "boolean"
+          },
+          "draft": true,
+          "effects": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPermissionEffect"
+            },
+            "type": "array"
+          },
+          "panel_action": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentPickMaxRule": {
         "additionalProperties": false,
         "properties": {
@@ -3550,6 +3648,10 @@
           "namespace": {
             "type": "string"
           },
+          "permissions_only": {
+            "description": "Inspect or preview account access in the private access panel. Send only instruction and permissions_only. This mode has no business tools or thread history.",
+            "type": "boolean"
+          },
           "return_trace": {
             "type": "boolean"
           },
@@ -3629,6 +3731,24 @@
           "notices": {
             "items": {
               "$ref": "#/components/schemas/AgentResponseNotice"
+            },
+            "type": "array"
+          },
+          "permission_binding": {
+            "type": "string"
+          },
+          "permission_checks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPermissionCheck"
+            },
+            "type": "array"
+          },
+          "permission_context": {
+            "type": "boolean"
+          },
+          "permission_reviews": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPermissionReview"
             },
             "type": "array"
           },
@@ -3876,6 +3996,11 @@
           },
           "model": {
             "type": "string"
+          },
+          "permissions": {
+            "default": false,
+            "description": "Match private permission questions to verified lookups",
+            "type": "boolean"
           },
           "provider": {
             "type": "string"
@@ -4197,6 +4322,24 @@
             },
             "type": "array"
           },
+          "permission_binding": {
+            "type": "string"
+          },
+          "permission_checks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPermissionCheck"
+            },
+            "type": "array"
+          },
+          "permission_context": {
+            "type": "boolean"
+          },
+          "permission_reviews": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPermissionReview"
+            },
+            "type": "array"
+          },
           "preparation": {
             "$ref": "#/components/schemas/AgentPreparationStats"
           },
@@ -4321,6 +4464,66 @@
             "type": "integer"
           },
           "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Agentblueprint": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "metric": {
+            "additionalProperties": false,
+            "properties": {
+              "aggregate": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "window": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "result": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "metric": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "role": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "skill": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "version": {
             "type": "string"
           }
         },

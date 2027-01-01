@@ -170,7 +170,7 @@ func (st extensionStore) botViews(ctx context.Context, defs []extensionView, row
 		profiles = append(profiles, v)
 	}
 	if len(profiles) > 0 {
-		if _, err := st.applyRules(ctx, st.db, workAccountID(ctx), profiles); err != nil {
+		if _, err := st.applyRules(ctx, accessConnection(ctx, st.db), workAccountID(ctx), profiles); err != nil {
 			return nil, err
 		}
 		defs = append(defs, profiles...)
@@ -183,7 +183,7 @@ func (st extensionStore) botViews(ctx context.Context, defs []extensionView, row
 		return nil, err
 	}
 	choices := map[string]botChoice{}
-	rs, err := st.stmt(listCapabilityRules).Query(ctx, st.db, scope)
+	rs, err := st.stmt(listCapabilityRules).Query(ctx, accessConnection(ctx, st.db), scope)
 	if err != nil {
 		return nil, err
 	}

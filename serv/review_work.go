@@ -1,9 +1,6 @@
 package serv
 
-import (
-	"context"
-	"time"
-)
+import "context"
 
 // A link belongs to the stored answer. Neither the caller nor the model
 // chooses which task or watch an existing decision can continue.
@@ -67,12 +64,6 @@ func (s *graphjinService) reviewPinWithWatch(ctx context.Context, q humanReview,
 		if stringMapValue(row, "id") != q.WatchID || !matchesThreadOwner(row, q.Owner, q.Account) || !watchRowRunnable(row) || stringMapValue(row, "task_id") != q.TaskID {
 			return "", false
 		}
-		if watchLifecycle(stringMapValue(row, "lifecycle")) == "ephemeral" {
-			until, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "lease_expires_at"))
-			if err != nil || !time.Now().Before(until) {
-				return "", false
-			}
-		}
 		pin = watchReviewPin(row, pin)
 	}
 	if q.Workflow != nil {
@@ -88,6 +79,12 @@ func watchReviewPin(row map[string]any, taskPin string) string {
 	}
 	for _, key := range []string{"delivery_json", "variables_json", "enrich_json", "absence_json", "metric_json"} {
 		parts = append(parts, jsonMapString(row, key))
+	}
+	if watchLifecycle(stringMapValue(row, "lifecycle")) == "ephemeral" {
+		parts = append(parts, stringMapValue(row, "lease_expires_at"))
+		if revision := watchPermissionRevision(row); revision != "" {
+			parts = append(parts, revision)
+		}
 	}
 	return reviewKey(parts...)
 }

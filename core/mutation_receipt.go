@@ -112,7 +112,7 @@ func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string
 			return nil, MutationReceipt{}, ErrReviewedDataChanged
 		}
 		review.apply = func(ctx context.Context, tx *sql.Tx, apply func(context.Context) error) error {
-			return g.ApplyReviewedRowsTx(ctx, tx, rows, review.digest, apply)
+			return g.ApplyReviewedRowsTx(WithSourceUsage(ctx, nil), tx, rows, review.digest, apply)
 		}
 	}
 	ctx, receipt, err := engine.mutationReceiptContext(ctx, req, key, inspect, review)

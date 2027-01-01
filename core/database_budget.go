@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // ErrDatabaseCallBudgetExceeded means the next database call was refused.
@@ -32,6 +33,16 @@ func WithDatabaseCallBudget(ctx context.Context, maxCalls int) (context.Context,
 // explicit @budget still requires support for budgeting the whole operation.
 func WithPhysicalDatabaseCallBudget(ctx context.Context, maxCalls int) (context.Context, error) {
 	return withDatabaseCallBudget(ctx, maxCalls, true)
+}
+
+type databaseCounterKey struct{}
+
+// WithDatabaseCallCounter counts Core dispatches without activating budget
+// restrictions or changing cache, transaction or retry behavior. A refused
+// reservation does not count. Read the result after the operation completes.
+func WithDatabaseCallCounter(ctx context.Context) (context.Context, func() int64) {
+	count := new(atomic.Int64)
+	return context.WithValue(ctx, databaseCounterKey{}, count), count.Load
 }
 
 func withDatabaseCallBudget(ctx context.Context, maxCalls int, physicalOnly bool) (context.Context, error) {
@@ -63,6 +74,18 @@ func requiresManagedDatabaseBudget(ctx context.Context) bool {
 }
 
 func spendDatabaseCall(ctx context.Context) error {
+	if err := reserveDatabaseCall(ctx); err != nil {
+		return err
+	}
+	if ctx != nil {
+		if count, ok := ctx.Value(databaseCounterKey{}).(*atomic.Int64); ok {
+			count.Add(1)
+		}
+	}
+	return nil
+}
+
+func reserveDatabaseCall(ctx context.Context) error {
 	b := databaseBudgetFrom(ctx)
 	if b == nil {
 		return nil

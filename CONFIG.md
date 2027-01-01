@@ -1166,6 +1166,48 @@ group membership because scheduled jobs have no live group claims. Remove
 the link or withdraw the publication if access to the formula must end.
 A change to the calculation needs a fresh check and confirmation.
 
+### Optional permission workflows
+
+Each workflow defaults to disabled. Enable the workflows you want to make available in the selected installation.
+
+```yaml
+permission_workflows:
+  team_reports: true
+  report_sections: true
+  bot_checks: true
+```
+
+See [group reports, private sections and bounded bot checks](docs/IDENTITY.md#group-reports-private-sections-and-bounded-bot-checks) for the available controls and account-scoped API.
+
+### Optional Ax decision models
+
+The catalog, document editor, review assistant and Permissions Agent share the Ax deployment profile under `agent.selection`. Each has its own switch. AxGen handles typed evidence, scores and refusals. Choose a profile that supports the decision fields you need. The provider and model below are an example. They are never inferred from the lead or a key found on disk.
+
+```yaml
+agent:
+  selection:
+    permissions: true
+    provider: typesafe
+    model: jev-latest
+    api_key_env: TYPESAFE_API_KEY
+    startup_budget_ms: 2000
+```
+
+`permissions` defaults to false. Enabling it lets the private **Accounts and access** panel send eligible single-message questions and a proposed lookup description to this model. The description uses names from the question. The selector receives no tool access, account directory, report contents, prior conversation or answers. The question itself may include personal information. Use a provider approved for that data.
+
+The service can match editable fields, recorded usage, bot memory settings, viewing an existing private report and displaying pending access requests. A positive match only selects a lookup. The server rechecks its scope and obtains the result from the same account handlers. Opening a private result or acting on a request still requires a click. Corrections, ambiguous requests, incomplete evidence, refusal and timeout use the normal Permissions Agent. The model never sets a permission, target, duration or use count. Ordinary chat stays on the lead.
+
+For local tests, set the profile variables explicitly in the shell. The live scripts can read the named key from the environment or the repository's `.env` file.
+
+```sh
+export GJ_AGENT_SELECTION_PROVIDER=typesafe
+export GJ_AGENT_SELECTION_MODEL=jev-latest
+export GJ_AGENT_SELECTION_API_KEY_ENV=TYPESAFE_API_KEY
+GJ_AGENT_SELECTION_PERMISSIONS=true scripts/agent-permissions-eval.sh --compare
+```
+
+The corresponding switches for documents, reviews and catalog discovery are `GJ_AGENT_SELECTION_DOCUMENTS`, `GJ_AGENT_SELECTION_REVIEWS` and `GJ_AGENT_SELECTION_ENABLED`.
+
 ### Task and routine reviews
 
 For task reviews, enable `tasks.enabled` and allow the owner to read

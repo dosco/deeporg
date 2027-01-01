@@ -234,7 +234,7 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 	if !s.threadsEnabled() {
 		return receipt, errors.New("agent delivery needs agent threads; enable threads in the agent config")
 	}
-	origin := runOrigin{Origin: approvalOriginRoutine, WatchID: def.ID, EventID: event.ID, Profile: cfg.Profile}
+	origin := runOrigin{Origin: approvalOriginRoutine, WatchID: def.ID, EventID: event.ID, Profile: cfg.Profile, WatchLease: def.LeaseExpiresAt}
 	runAs := s.routineServiceIdentity(s.watchOwnerContext(ctx, def), def, cfg)
 	if runAs != nil {
 		origin.DelegatedBy = def.OwnerID
@@ -290,6 +290,12 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 	data := parseJSONValue(event.DataJSON)
 	threadID := run.threadID
 	receipt := map[string]any{"kind": cfg.deliveryKind(), "status": "failed", "thread_id": threadID, "run_id": run.runID}
+	if def.Lifecycle == "ephemeral" && cfg.Report == nil {
+		row, err := s.internalWatchStoreRow(ownerCtx, def.ID)
+		if err != nil || !matchesThreadOwner(row, def.OwnerID, def.AccountID) || !watchEventCanRun(row, event.EvidenceJSON) {
+			return receipt, errApprovalWatchLease
+		}
+	}
 	if !cfg.Once {
 		// The watch already knows what it is about: its query's tables. The
 		// lead's data agents start with that detail (leadRunner.Run).
@@ -327,6 +333,10 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 		run.execute(ownerCtx, failingAgentRunner{err: err}, req, s.watchRoutineSettle(req), nil) //nolint:errcheck
 		return receipt, err
 	}
+	if def.Lifecycle == "ephemeral" && cfg.Report == nil {
+		deadline, _ := parseWatchTime(def.LeaseExpiresAt)
+		runner = leasedRoutineRunner{next: runner, expires: deadline}
+	}
 	resp, err := run.execute(ownerCtx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		if cfg.Report != nil {
 			return resp, err
@@ -353,6 +363,22 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 		s.notifyRoutineAnswer(ownerCtx, def, event, threadID, resp)
 	}
 	return receipt, nil
+}
+
+type leasedRoutineRunner struct {
+	next    graphjinAgentRunner
+	expires time.Time
+}
+
+func (r leasedRoutineRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+	// The thread survives the initiating HTTP request. Reapply the watch's
+	// deadline to the work itself, including when a queued run resumes.
+	ctx, cancel := context.WithDeadline(ctx, r.expires)
+	defer cancel()
+	if ctx.Err() != nil {
+		return gjagent.Response{}, ctx.Err()
+	}
+	return r.next.Run(ctx, req)
 }
 
 type watchReportRunner struct{ value any }

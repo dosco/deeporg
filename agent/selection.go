@@ -23,6 +23,7 @@ const rootScopeInstruction = `"GraphJin prepared-root scope check. Decide whethe
 // Explicit provider configuration avoids accidentally using the expensive
 // execution model for speculative discovery.
 type SelectionConfig struct {
+	Permissions     bool   `mapstructure:"permissions" json:"permissions,omitempty" jsonschema:"default=false,description=Match private permission questions to verified lookups"`
 	Documents       bool   `mapstructure:"documents" json:"documents,omitempty" jsonschema:"default=false,description=Rank document context before ambiguous edits"`
 	Reviews         bool   `mapstructure:"reviews" json:"reviews,omitempty" jsonschema:"default=false,description=Use this decision model for review routing and matching private notes to options"`
 	Enabled         bool   `mapstructure:"enabled" json:"enabled" jsonschema:"default=false"`
@@ -46,13 +47,26 @@ func (c SelectionConfig) Validate() error {
 	if c.Reviews && strings.TrimSpace(c.APIKeyEnv) == "" {
 		return fmt.Errorf("agent.selection.api_key_env is required for review decisions")
 	}
-	if (c.Enabled || c.Reviews || c.Documents) && strings.TrimSpace(c.Provider) == "" {
+	if c.Permissions && strings.TrimSpace(c.APIKeyEnv) == "" {
+		return fmt.Errorf("agent.selection.api_key_env is required for permission decisions")
+	}
+	if c.Active() && strings.TrimSpace(c.Provider) == "" {
 		return fmt.Errorf("agent.selection.provider is required when selection is enabled")
 	}
 	if c.StartupBudgetMS < 0 || c.Concurrency < 0 || c.Concurrency > 16 || c.ContextBytes < 0 || (c.ContextBytes > 0 && c.ContextBytes < 1024) {
 		return fmt.Errorf("agent.selection requires a nonnegative budget, concurrency between 0 and 16, and context_bytes zero or at least 1024")
 	}
 	return nil
+}
+
+// Active reports whether any decision stage is enabled.
+func (c SelectionConfig) Active() bool {
+	return c.Enabled || c.Documents || c.Reviews || c.Permissions
+}
+
+// Ax owns provider protocols, including whether evidence is native or elicited.
+func (c SelectionConfig) modelConfig() Config {
+	return Config{Provider: c.Provider, Model: c.Model, APIKeyEnv: c.APIKeyEnv, BaseURL: c.BaseURL}.withDefaults()
 }
 
 func (c SelectionConfig) withDefaults() SelectionConfig {
@@ -241,15 +255,14 @@ func (p *preparation) decide(job preparationJob) ([]map[string]any, any, error) 
 		if score {
 			kind = `score "Irrelevant, Related, Useful, Essential"(evidence, refusal return)`
 		}
-		fields[i] = fmt.Sprintf("slot%d:%s", i, kind)
+		fields[i] = fmt.Sprintf(`slot%d:%s "Relevance of candidate %d"`, i, kind, i)
 	}
 	instruction := selectionInstruction
 	if job.kind == "root_scope" {
 		instruction = rootScopeInstruction
 	}
 	signature := instruction + ` instruction:string, candidates:string, parent_ids:string -> ` + strings.Join(fields, ", ")
-	config := Config{Provider: p.config.Provider, Model: p.config.Model, APIKeyEnv: p.config.APIKeyEnv, BaseURL: p.config.BaseURL}
-	return p.agent.decideSlots(p.ctx, config.withDefaults(), signature, map[string]ax.Value{"instruction": p.req.Instruction, "candidates": stringify(candidates), "parent_ids": stringify(job.parentIDs)}, len(candidates), score)
+	return p.agent.decideSlots(p.ctx, p.config.modelConfig(), signature, map[string]ax.Value{"instruction": p.req.Instruction, "candidates": stringify(candidates), "parent_ids": stringify(job.parentIDs)}, len(candidates), score)
 }
 
 // One typed Ax decision per slot, in a single bounded call. Both catalog

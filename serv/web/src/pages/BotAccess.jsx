@@ -3,6 +3,7 @@ import { Select } from "@/components/ui/select";
 import { useQuery } from "@/lib/query";
 import { BookOpenText, Lock, Plug } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { Link } from "@/app/router";
 import { LoadingState } from "../components/ui";
 import { botAction } from "../services/agent";
 import { capabilityTitle, kindName, accessHealth, restrictions, connectionName, owners, scopes, targets } from "./extensionAccess";
@@ -76,6 +77,7 @@ export default function BotAccess({ account, identityKey, bots, initialBot, onMa
         </Select>
       </label>
       <p className="text-muted-foreground">This shows what you can use in a new web chat with your current access label. It checks saved settings without contacting providers.</p>
+      {!missing && <Link to={"/user/agent?permissions=bot&for=" + encodeURIComponent(id)} className="justify-self-start underline">Ask about this bot’s access</Link>}
       <div aria-live="polite">
         {missing || query.error ? <p role="alert" className="text-destructive">{missing ? "This bot is no longer available." : query.error.message}</p>
           : query.isLoading ? <LoadingState />

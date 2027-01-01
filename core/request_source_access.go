@@ -145,6 +145,17 @@ func (gj *graphjinEngine) metadataRequestRole(ctx context.Context) (string, bool
 	return role, requestDataRoleAllowed(ctx, role)
 }
 
+// RequestDataRoleAvailable checks whether the current caller can resolve a
+// data role for discovery. Table and operation policies are checked separately.
+func (g *GraphJin) RequestDataRoleAvailable(ctx context.Context) (bool, error) {
+	gj, err := g.getEngine()
+	if err != nil {
+		return false, err
+	}
+	_, ok := gj.metadataRequestRole(ctx)
+	return ok, nil
+}
+
 func sourceAccessFixesRole(ctx context.Context) bool {
 	return requestSourceScope(ctx).fixedRole
 }
@@ -450,4 +461,16 @@ func (v metadataVisibility) foreignKey(database string, column sdata.DBColumn) b
 	}
 	col, err := target.GetColumn(column.FKeyCol)
 	return err == nil && v.column(database, target, col)
+}
+
+// RequiresAccountRead checks the actual compiled table policy for the
+// generated account predicate. This is a prerequisite for an isolated
+// report, never a substitute for authorizing the read.
+func (g *GraphJin) RequiresAccountRead(database, schema, table, role string) bool {
+	gj, err := g.getEngine()
+	if err != nil || role == "" || isReservedRoleName(role) {
+		return false
+	}
+	db, filter := gj.sharedDatabase(database)
+	return db != nil && db.qcodeCompiler.RequiresReadFilter(role, schema, table, filter)
 }

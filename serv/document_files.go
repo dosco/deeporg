@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
@@ -110,6 +111,7 @@ func (s *graphjinService) readDocumentFile(ctx context.Context, v documentView, 
 	if err != nil || len(rows) != 1 {
 		return nil, errDocumentAccess
 	}
+	s.recordWorkspaceUsage(ctx, "file", "", core.SourceUse{Source: "Document files"})
 	return map[string]string{"data": stringMapValue(rows[0], "payload")}, nil
 }
 

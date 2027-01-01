@@ -20,7 +20,8 @@ func reportScheduleVersion(row map[string]any) string {
 		return "new"
 	}
 	return documentHash(stringMapValue(row, "id"), stringMapValue(row, "created_at"), watchDocumentReport(row),
-		stringMapValue(row, "schedule_cron"), stringMapValue(row, "schedule_tz"), boolMapValue(row, "enabled"), stringMapValue(row, "status"), stringMapValue(row, "approval"))
+		stringMapValue(row, "schedule_cron"), stringMapValue(row, "schedule_tz"), boolMapValue(row, "enabled"), stringMapValue(row, "status"), stringMapValue(row, "approval"),
+		stringMapValue(row, "lifecycle"), stringMapValue(row, "lease_expires_at"), watchPermissionRevision(row))
 }
 
 var errScheduleChanged = errors.New("this schedule changed. Reopen the saved report to review it")
@@ -79,14 +80,23 @@ func (s *graphjinService) reportSchedule(ctx context.Context, ref gjagent.Docume
 
 func reportScheduleSummary(row map[string]any, r *scheduledDocumentReport) map[string]any {
 	zone := stringMapValue(row, "schedule_tz")
+	now := time.Now()
+	runnable := watchRowRunnableAt(row, now)
 	summary := map[string]any{
 		"revision": r.Revision, "capture": r.Capture, "cron": stringMapValue(row, "schedule_cron"), "timezone": zone,
-		"enabled": watchRowRunnable(row), "status": stringMapValue(row, "status"),
+		"enabled": runnable, "status": stringMapValue(row, "status"),
 		"rolling": r.Rolling, "rule": r.Rule, "recipient_count": len(r.Recipients),
+	}
+	lifecycle, expiry := stringMapValue(row, "lifecycle"), stringMapValue(row, "lease_expires_at")
+	if watchLifecycle(lifecycle) == "ephemeral" {
+		summary["expires_at"] = expiry
+		if !watchWorkWithinLease(lifecycle, expiry, now) {
+			summary["status"] = "expired"
+		}
 	}
 	// Use the same zone database as the scheduler. The lead should never
 	// infer a UTC offset from the name of a city.
-	if next, ok := parseWatchTime(stringMapValue(row, "next_fire_at")); ok && watchRowRunnable(row) {
+	if next, ok := watchNextEligibleFire(row); ok && runnable {
 		if loc, err := time.LoadLocation(zone); err == nil {
 			summary["next_run_local"] = next.In(loc).Format("Monday 2006-01-02 15:04")
 		}
@@ -113,7 +123,7 @@ func (t *documentTools) reportScheduleTool(ctx context.Context, req gjagent.Docu
 		if err != nil {
 			return reply, errDocumentAccess
 		}
-		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", "id delivery_json schedule_cron schedule_tz enabled approval status next_fire_at").Where(workOwnerScope(ctx, owner)))
+		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", "id delivery_json schedule_cron schedule_tz enabled approval status next_fire_at lifecycle lease_expires_at").Where(workOwnerScope(ctx, owner)))
 		if err != nil {
 			return reply, errDocumentAccess
 		}
@@ -165,6 +175,9 @@ func (t *documentTools) reportScheduleTool(ctx context.Context, req gjagent.Docu
 	case "pause", "resume":
 		if boolMapValue(state, "enabled") != (req.Action == "pause") {
 			return reply, errors.New("the schedule is already in that state")
+		}
+		if req.Action == "resume" && stringMapValue(state, "status") == "expired" {
+			return reply, errors.New("choose a new end time on the saved report to renew the expired schedule")
 		}
 		plan.Cron, plan.Timezone = stringMapValue(state, "cron"), stringMapValue(state, "timezone")
 	default:

@@ -261,6 +261,12 @@ var helpTopics = []helpTopic{
 
 func addHelp(out *Snapshot, opts BuildOptions) {
 	topics := helpTopics
+	for _, view := range opts.ReadViews {
+		topics = append(slices.Clip(topics), helpTopic{
+			Key: view.Name, Title: view.Name, Summary: view.Summary, Guide: view.Guide,
+			Search: view.Name, Kinds: []string{"help"}, Examples: []string{view.Example}, Next: []string{"execute_graphql"},
+		})
+	}
 	if opts.DataOperationsGuide != "" {
 		topics = append(slices.Clip(topics), helpTopic{
 			Key: "data_operations", Title: "GraphJin Core data operations",

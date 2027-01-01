@@ -602,6 +602,44 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 		}
 	}
 
+	applyLive := func(conf *core.Config) error {
+		editLiveRoles(conf, name, true)
+		for _, database := range databases {
+			if source := databaseSource(conf, database); source != nil {
+				source.Access.Grants = setRoleGrants(source.Access.Grants, database, name, grants[database])
+			}
+		}
+		return nil
+	}
+	if r.URL.Query().Get("preview") == "1" {
+		w.Header().Set("Cache-Control", "private, no-store")
+		config := s.conf()
+		draft := config.Core
+		draft.Roles = append([]core.Role(nil), draft.Roles...)
+		draft.Sources = append([]core.SourceConfig(nil), draft.Sources...)
+		_ = applyLive(&draft)
+		engine := s.gj()
+		if engine == nil {
+			writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "the database schema is unavailable"})
+			return
+		}
+		limits, err := engine.PreviewRelatedAccess(ctx, &draft, name)
+		if err != nil {
+			writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+			return
+		}
+		if _, err := s.configEditRevision(ctx, version); err != nil {
+			writeStoredConfigUpdateError(w, err, "could not verify the settings revision")
+			return
+		}
+		if config != s.conf() || engine != s.gj() {
+			writeStoredConfigUpdateError(w, ErrStoredConfigChanged, "could not verify the settings revision")
+			return
+		}
+		writeJSONStatus(w, http.StatusOK, map[string]any{"related_limits": limits})
+		return
+	}
+
 	ctx, err = s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name, Comment: strings.TrimSpace(req.Comment), expected: version})
 	if err != nil {
 		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not verify the administrator"})
@@ -623,16 +661,7 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 				}
 			}
 			return marshalStoredConfig(settings)
-		},
-		func(conf *core.Config) error {
-			editLiveRoles(conf, name, true)
-			for _, database := range databases {
-				if source := databaseSource(conf, database); source != nil {
-					source.Access.Grants = setRoleGrants(source.Access.Grants, database, name, grants[database])
-				}
-			}
-			return nil
-		})
+		}, applyLive)
 	if err != nil {
 		writeStoredConfigUpdateError(w, err, "could not save the change")
 		return

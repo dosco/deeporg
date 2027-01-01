@@ -691,6 +691,12 @@ function RollingReport({disabled,onSave}) {
   </details>;
 }
 
+function localScheduleDeadline(value) {
+  const date = new Date(value || "");
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
   const [rolling,setRolling]=React.useState(initial?.rolling || "");
   const metrics = blocks.filter(b => b.kind === "metric" && (!rolling || datedMetrics.includes(b.id)));
@@ -701,6 +707,7 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
   const proposal = stale || confirmed ? null : plan;
   const action = proposal?.action;
   const toggle = action === "pause" || action === "resume";
+  const renewing = !action && current?.status === "expired";
   const rule = initial?.rule;
   const [metric,setMetric] = React.useState(rule?.metric || "");
   const [operator,setOperator] = React.useState(rule?.operator || "changed");
@@ -724,6 +731,9 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
   const parts = simple || monthly;
   const [time, setTime] = React.useState(parts ? parts[2].padStart(2,"0")+":"+parts[1].padStart(2,"0") : "09:00");
   const [zone, setZone] = React.useState(() => proposal?.timezone || initial?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [endDate, setEndDate] = React.useState(() => localScheduleDeadline(initial?.expires_at));
+  const [endChanged, setEndChanged] = React.useState(false);
+  const deadlineHelp = React.useId();
   const [saving, setSaving] = React.useState(false);
   const [message, setMessage] = React.useState("");
   const [error, setError] = React.useState("");
@@ -731,7 +741,11 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
     decision:decision || undefined, investigate, live:investigate && !editing && live || undefined,
     ...(editing && (updates.length===1 && updates[0].cell===undefined && !initial?.rule?.updates
       ? {maintain:updates[0].block} : {updates}))} : undefined;
-  const invalid=conflict || Boolean(problem) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0));
+  const timedReport = !rolling && !proposedRule && !recipients.trim();
+  const deadline = endDate ? new Date(!endChanged && current?.expires_at || endDate) : null;
+  const invalidEnd = !toggle && (Boolean(deadline && (!timedReport || !(deadline.getTime() > Date.now()))) ||
+    Boolean(current?.expires_at && !deadline));
+  const invalid=conflict || invalidEnd || Boolean(problem) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0));
   async function schedule() {
     const [hour, minute] = time.split(":").map(Number);
     setSaving(true);
@@ -741,19 +755,27 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
       const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
       const watch = await scheduleDocumentReport({
         ...report, rule:proposedRule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
-      }, { cron: day === "custom" ? custom.trim() : `${minute} ${hour} ${day==="monthly" ? "1 * *" : "* * "+day}`, timezone: zone.trim() }, action);
+      }, { cron: day === "custom" ? custom.trim() : `${minute} ${hour} ${day==="monthly" ? "1 * *" : "* * "+day}`, timezone: zone.trim() },
+      renewing ? "resume" : action, !toggle && deadline ? deadline.toISOString().replace(".000Z", "Z") : undefined);
       if (!watch?.id) throw new Error("Could not save this schedule.");
       setConfirmed(true);
-      if (current?.version) {
-        setCurrent(null);
-        const history = await requestDocument({ ...report, action: "history" });
+      setCurrent(null);
+      const history = await requestDocument({ ...report, action: "history" });
+      if (history.schedule) {
         setCurrent(history.schedule);
         setRecipients((history.schedule?.recipients || []).join(", "));
+        setEndDate(localScheduleDeadline(history.schedule?.expires_at));
+        setEndChanged(false);
       }
       if (watch.enabled === false || watch.status === "paused") {
         setMessage(action === "pause" ? "Schedule paused." : "Schedule saved. It’s still paused. Resume it in Watches.");
       } else {
-        setMessage(watch.next_fire_at ? `Next report on ${stamp(watch.next_fire_at)}. Manage it in Watches.` : "Schedule saved. Check its status in Watches.");
+        const savedDeadline = history.schedule?.expires_at || (toggle ? current?.expires_at : deadline);
+        if (savedDeadline && (!watch.next_fire_at || !(new Date(watch.next_fire_at) < new Date(savedDeadline)))) {
+          setMessage("Schedule saved. No run is scheduled before the end time.");
+        } else {
+          setMessage(watch.next_fire_at ? `Next report on ${stamp(watch.next_fire_at)}. Manage it in Watches.` : "Schedule saved. Check its status in Watches.");
+        }
       }
     } catch (e) {
       onFailure(e);
@@ -765,8 +787,10 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
   return <details open={plan ? true : undefined} className="rounded-lg border border-border p-3 text-sm">
     <summary className="cursor-pointer font-medium"><CalendarClock className="doc-menu-icon" size={16}/>Schedule this report</summary>
     <p className="my-2">Each run keeps these filters. {rolling ? "It saves the last two completed periods using the reporting calendar in the schedule’s time zone." : "It saves a report for the same dates."} Edits outside this schedule pause the next run. Saving again replaces this report’s schedule.</p>
+    <p className="my-2"><a className="underline" href="/user/agent?permissions=job">Ask what access this job needs</a></p>
     {stale && <p role="alert">This proposal is out of date. Reopen the report from Documents to review the current schedule.</p>}
-    {current?.cron && <p className="mb-2">{current.enabled ? "Active" : "Paused"} · {current.cron} · {current.timezone}</p>}
+    {current?.cron && <p className="mb-2">{current.status === "expired" ? "Expired" : current.enabled ? "Active" : "Paused"} · {current.cron} · {current.timezone}
+      {current.expires_at && ` · Ends ${stamp(current.expires_at)}`}</p>}
     {proposal && <p className="mb-2 font-medium">Proposed action — {action} schedule</p>}
     <fieldset disabled={disabled || saving || stale || (initial && !current)} className="grid gap-3">
       <fieldset disabled={toggle} className="flex flex-wrap items-end gap-2">
@@ -791,6 +815,16 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
       {day === "custom" ? <label className="grid gap-1">Cron expression<Input compact value={custom} onChange={e => setCustom(e.target.value)} /></label>
         : <label className="grid gap-1">Time<Input type="time" compact value={time} onChange={e => setTime(e.target.value)} /></label>}
       <label className="grid gap-1">Time zone<Input compact value={zone} onChange={e => setZone(e.target.value)} /></label>
+      {(timedReport || endDate) && <div className="grid gap-1">
+        <label className="grid gap-1">End date and time
+          <Input type="datetime-local" compact value={endDate} aria-describedby={deadlineHelp}
+            onChange={e => { setEndDate(e.target.value); setEndChanged(true); }} />
+        </label>
+        <p id={deadlineHelp} className="text-xs text-muted-foreground">Uses your device’s time zone. A private report with saved dates stops running at this time.</p>
+      </div>}
+      {invalidEnd && <p role="alert" className="w-full text-xs text-destructive">
+        Choose a future end time for a private report with saved dates and no conditions.
+      </p>}
       {metrics.length > 0 && <label className="grid gap-1">Notify me
         <Select compact value={metric} onChange={e=>setMetric(e.target.value)}>
           <option value="">Every report</option>
@@ -836,7 +870,7 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
       {editing && allowUpdates && !invalid && current?.version && !toggle && !saving &&
         <MaintenanceReplay key={JSON.stringify([report.id,report.capture,page.head,rolling,current.version])}
           report={report} page={page} rule={proposedRule} expected={current.version} rolling={rolling} timezone={zone.trim()} onFailure={onFailure}/>}
-      <Button type="button" className="justify-self-start" size="sm" disabled={invalid || !(day === "custom" ? custom.trim() : time)} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
+      <Button type="button" className="justify-self-start" size="sm" disabled={invalid || !(day === "custom" ? custom.trim() : time)} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : renewing ? "Renew schedule" : "Save schedule"}</Button>
     </fieldset>
     {message && <p role="status" className="mt-2">{message}</p>}
     {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}

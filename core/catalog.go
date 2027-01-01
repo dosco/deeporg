@@ -27,6 +27,7 @@ type CatalogQueryOutput = catalog.QueryResult
 type CatalogMatch = catalog.Match
 type CatalogCandidateHint = catalog.CandidateHint
 type CatalogBuildOptions = catalog.BuildOptions
+type CatalogReadView = catalog.ReadView
 type CatalogWorkflow = catalog.Workflow
 type CatalogWorkflowVariable = catalog.WorkflowVariable
 type CatalogFragment = catalog.Fragment

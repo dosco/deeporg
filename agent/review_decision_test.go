@@ -27,21 +27,46 @@ func TestReviewScoresNative(t *testing.T) {
 	}
 }
 
+func liveSelection() SelectionConfig {
+	return SelectionConfig{Provider: os.Getenv("GJ_AGENT_SELECTION_PROVIDER"), Model: os.Getenv("GJ_AGENT_SELECTION_MODEL"), APIKeyEnv: os.Getenv("GJ_AGENT_SELECTION_API_KEY_ENV"), BaseURL: os.Getenv("GJ_AGENT_SELECTION_BASE_URL")}
+}
+
 func TestLiveReviewDecision(t *testing.T) {
 	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
 		t.Skip("run scripts/agent-review-eval.sh")
 	}
 	cfg := Config{Provider: "openai", Model: os.Getenv("GJ_REVIEW_MODEL"), APIKeyEnv: "OPENAI_API_KEY"}
-	if model := os.Getenv("GJ_REVIEW_SELECTOR"); model != "lead" {
-		cfg.Selection = SelectionConfig{Reviews: true, Provider: "typesafe", APIKeyEnv: "TYPESAFE_API_KEY", Model: model, StartupBudgetMS: 8000}
+	if os.Getenv("GJ_AGENT_SELECTION_REVIEWS") == "true" {
+		cfg.Selection = liveSelection()
+		cfg.Selection.Reviews = true
+		cfg.Selection.StartupBudgetMS = 8000
 	}
 	start := time.Now()
 	scores, usage, err := ReviewScores(context.Background(), cfg, "How should we handle late payment on recurring subscriptions?", "", []string{"Support ticket escalation and response deadlines", "Billing policy for invoices, renewals and collections"})
-	t.Logf("selector=%s elapsed=%s scores=%v usage=%+v", os.Getenv("GJ_REVIEW_SELECTOR"), time.Since(start), scores, SummarizeUsage(usage))
+	t.Logf("selector=%s elapsed=%s scores=%v usage=%+v", cfg.Selection.Model, time.Since(start), scores, SummarizeUsage(usage))
 	if err != nil {
 		t.Fatalf("provider error (%T): %v", err, err)
 	}
 	if len(scores) != 2 || scores[1] < 2 || scores[1]-scores[0] < 0.5 {
 		t.Fatal("did not distinguish payments from ticket deadlines")
+	}
+}
+
+// A second native Ax profile exercises the same ranking entry point. A
+// provider-name switch to plain numbers would fail before the transport.
+func TestReviewScoresAcrossAxProfiles(t *testing.T) {
+	cfg := Config{Selection: SelectionConfig{Reviews: true, Provider: "openai-decisions", Model: "gpt-6-luna", APIKeyEnv: "TEST_SELECTOR"}}
+	probabilities := []ax.Value{}
+	for n, label := range []string{"Unrelated", "Tangential", "Plausible", "Direct owner"} {
+		probabilities = append(probabilities, ax.Object("value", n, "label", label, "probability", []float64{0, 0, 0.25, 0.75}[n]))
+	}
+	transport := ax.NewScriptedTransport([]ax.Value{ax.Object("model", cfg.Selection.Model,
+		"answers", ax.Array(ax.Object("name", "slot0", "type", "score", "score", 2.75, "confidence", 0.75, "probabilities", probabilities)),
+		"usage", ax.Object("input_tokens", 21, "output_tokens", 3, "total_tokens", 24, "input_tokens_details", ax.Object("cached_tokens", 0, "cache_write_tokens", 0), "output_tokens_details", ax.Object("reasoning_tokens", 0)))})
+	scores, usage, err := ReviewScores(t.Context(), cfg, "Who tracks collections?", "", []string{"Finance"}, WithClientFactory(func(c Config) (ax.AIClient, error) {
+		return ax.NewAI(c.Provider, ax.Object("api_key", "scripted", "model", c.Model, "transport", transport)), nil
+	}))
+	if err != nil || len(transport.Requests) != 1 || len(scores) != 1 || scores[0] != 2.75 || SummarizeUsage(usage).TotalTokens != 24 {
+		t.Fatal(scores, usage, err)
 	}
 }

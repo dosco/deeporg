@@ -47,9 +47,9 @@ the built-in demo in a new directory.
 ### Run the live evaluation
 
 Run `scripts/agent-mrr-demo-eval.sh` from the repo root with
-`OPENAI_API_KEY` and `TYPESAFE_API_KEY` in your environment or the root
-`.env`. It builds and starts a fresh built-in demo, uses Luna for drafting
-and continuing the report and Jev for review assistance, and checks both
+`OPENAI_API_KEY` and [an Ax selection profile](../../CONFIG.md#optional-ax-decision-models).
+It builds and starts a fresh built-in demo, uses Luna for drafting
+and continuing the report and the configured model for review assistance, and checks both
 totals against the database. It also verifies that the review waits for a
 human decision, consensus requires both endorsements, and the routine pauses
 with one Inbox item after Sales changes its calculation.

@@ -69,12 +69,14 @@ func accessConnection(ctx context.Context, db *sql.DB) accessQueryer {
 }
 
 type workspacePolicyScope struct {
-	operatingLabel func() (labelTarget, error)
-	version        string
-	membership     string
-	label          string
-	sources        map[string]bool
-	teams          func(context.Context) []workspaceTeam
+	serviceIdentity bool
+	operatingLabel  func(context.Context) (labelTarget, error)
+	version         string
+	membership      string
+	label           string
+	role            string
+	sources         map[string]bool
+	teams           func(context.Context) []workspaceTeam
 }
 
 func emptyWorkspacePolicy() workspacePolicy {
@@ -123,22 +125,8 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 			if err != nil {
 				return err
 			}
-			if actor.membershipID != 0 {
-				if !maps.Equal(candidate.SourceCeiling, current.SourceCeiling) || !slices.Equal(candidate.LabelRoles, current.LabelRoles) {
-					return errWorkspacePolicyCeiling
-				}
-				for _, l := range candidate.Labels {
-					if !candidate.allowsLabel(l) {
-						return errWorkspaceLabelCeiling
-					}
-				}
-			}
-			candidate.clampLabels()
-			for _, team := range current.Teams {
-				i := slices.IndexFunc(candidate.Teams, func(t workspaceTeam) bool { return t.ID == team.ID })
-				if i < 0 || team.Archived && !candidate.Teams[i].Archived {
-					return errWorkspaceTeamArchived
-				}
+			if err := checkWorkspacePolicyTransition(current, &candidate, actor); err != nil {
+				return err
 			}
 			candidate.Version, err = randomURLToken(18)
 			if err != nil {
@@ -157,6 +145,9 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 				saved = current
 				return nil
 			}
+			if err := d.invalidatePermissions(ctx, tx, account, actor, current, candidate, membershipChanges); err != nil {
+				return err
+			}
 			if err := d.appendAccessAudit(ctx, tx, account, candidate.Version, "policy_changed", actor, changes); err != nil {
 				return err
 			}
@@ -168,6 +159,27 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 		}
 		return saved, err
 	})
+}
+
+func checkWorkspacePolicyTransition(current workspacePolicy, candidate *workspacePolicy, actor accessAuditActor) error {
+	if actor.membershipID != 0 {
+		if !maps.Equal(candidate.SourceCeiling, current.SourceCeiling) || !slices.Equal(candidate.LabelRoles, current.LabelRoles) {
+			return errWorkspacePolicyCeiling
+		}
+		for _, label := range candidate.Labels {
+			if !candidate.allowsLabel(label) {
+				return errWorkspaceLabelCeiling
+			}
+		}
+	}
+	candidate.clampLabels()
+	for _, team := range current.Teams {
+		i := slices.IndexFunc(candidate.Teams, func(t workspaceTeam) bool { return t.ID == team.ID })
+		if i < 0 || team.Archived && !candidate.Teams[i].Archived {
+			return errWorkspaceTeamArchived
+		}
+	}
+	return nil
 }
 
 func (s *graphjinService) validAccessRole(role string) bool {
@@ -259,11 +271,32 @@ func (p workspacePolicy) allowsLabel(label workspaceAccessLabel) bool {
 	return slices.Contains(p.LabelRoles, label.Role) && maps.Equal(label.Sources, p.labelSources(label))
 }
 
+type workspaceSourceLimit uint8
+
+const (
+	workspaceSourceExcluded workspaceSourceLimit = iota
+	workspaceSourceRead
+	workspaceSourceWriteEligible
+)
+
+func sourceLimit(sources map[string]bool, name string) workspaceSourceLimit {
+	write, included := sources[name]
+	switch {
+	case !included:
+		return workspaceSourceExcluded
+	case write:
+		return workspaceSourceWriteEligible
+	default:
+		return workspaceSourceRead
+	}
+}
+
 func (p workspacePolicy) labelSources(label workspaceAccessLabel) map[string]bool {
 	out := make(map[string]bool, len(label.Sources))
-	for source, requestedWrite := range label.Sources {
-		if canWrite, ok := p.SourceCeiling[source]; ok {
-			out[source] = canWrite && requestedWrite
+	for source := range label.Sources {
+		limit := min(sourceLimit(label.Sources, source), sourceLimit(p.SourceCeiling, source))
+		if limit != workspaceSourceExcluded {
+			out[source] = limit == workspaceSourceWriteEligible
 		}
 	}
 	return out
@@ -315,18 +348,27 @@ func (s *graphjinService) attachWorkspacePolicy(ctx context.Context, member work
 // selector. The account's delegated roles bound the result.
 const workspaceIdentityRole = "@identity"
 
+type workspaceRoleSelection struct {
+	header accessHeader
+	label  string
+	role   string
+}
+
 // Owner revalidation may run during another member's commit. Retry only
 // transient SQLite contention, using the same membership on every attempt.
-func (d *workspaceDirectory) memberRoleLabel(ctx context.Context, member workspaceMembership) (accessHeader, string, string, error) {
-	type result struct {
-		header      accessHeader
-		label, role string
-	}
-	got, err := storeWithBusyRetry(ctx, d.dbType, func() (result, error) {
-		h, l, role, err := d.currentRoleLabel(ctx, d.db, member)
-		return result{h, l, role}, err
+func (s *graphjinService) workspaceRoleSelection(ctx context.Context, member workspaceMembership) (workspaceRoleSelection, error) {
+	d := s.workspaceDirectory
+	got, err := storeWithBusyRetry(ctx, d.dbType, func() (workspaceRoleSelection, error) {
+		h, label, role, err := d.currentRoleLabel(ctx, accessConnection(ctx, d.db), member)
+		return workspaceRoleSelection{h, label, role}, err
 	})
-	return got.header, got.label, got.role, err
+	if err != nil {
+		return workspaceRoleSelection{role: accountRoleUser}, err
+	}
+	if got.label == "" || !s.validAccessRole(got.role) {
+		got.label, got.role = "", accountRoleUser
+	}
+	return got, nil
 }
 
 func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member workspaceMembership, serviceIdentity bool) context.Context {
@@ -334,13 +376,8 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 	if d == nil || member.ID == 0 {
 		return ctx
 	}
-	h, label, role, err := d.memberRoleLabel(ctx, member)
-	if err != nil {
-		h = accessHeader{}
-	}
-	if label == "" || !s.validAccessRole(role) {
-		label, role = "", accountRoleUser
-	}
+	selection, _ := s.workspaceRoleSelection(ctx, member)
+	h, label, role := selection.header, selection.label, selection.role
 	sources, err := storeWithBusyRetry(ctx, d.dbType, func() (map[string]bool, error) {
 		return d.memberSources(ctx, member, label)
 	})
@@ -355,24 +392,28 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 	} else if role == workspaceIdentityRole {
 		fixedRole = ""
 		allowedRoles, err = storeWithBusyRetry(ctx, d.dbType, func() ([]string, error) {
-			return accessRows(ctx, d.db, d.statement(wsAllowedRoles), scanAccessText, member.ID)
+			return accessRows(ctx, accessConnection(ctx, d.db), d.statement(wsAllowedRoles), scanAccessText, member.ID)
 		})
 		if err != nil {
 			h.version = ""
 			sources = map[string]bool{}
+			allowedRoles = []string{}
 		}
 		allowedRoles = slices.DeleteFunc(allowedRoles, func(role string) bool { return role == workspaceIdentityRole || !s.validAccessRole(role) })
 	}
 	var once sync.Once
 	var teams []workspaceTeam
-	scope := workspacePolicyScope{version: h.version, membership: member.owner(), label: label, sources: sources, teams: func(c context.Context) []workspaceTeam {
+	scope := workspacePolicyScope{serviceIdentity: serviceIdentity, version: h.version, membership: member.owner(), label: label, role: role, sources: sources, teams: func(c context.Context) []workspaceTeam {
 		once.Do(func() { teams, _ = d.callerTeams(c, member) })
 		return teams
 	}}
 	if label != "" {
-		scope.operatingLabel = sync.OnceValues(func() (labelTarget, error) { return d.operatingLabel(ctx, member, label) })
+		scope.operatingLabel = d.labelResolver(member, label)
 	}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
+	if s.conf().AccessUsageDays > 0 && h.version != "" && member.MembershipID > 0 {
+		ctx = core.WithSourceUsage(ctx, s.observeSourceUsage)
+	}
 	if label != "" || s.skillsEnabled() || s.profilesEnabled() {
 		ctx = withPublicationScope(ctx, member, scope)
 	}
@@ -407,17 +448,14 @@ func (s *graphjinService) configuredWorkspaceRole(ctx context.Context, member wo
 	if d == nil || member.ID == 0 {
 		return "", false
 	}
-	_, label, role, err := d.memberRoleLabel(ctx, member)
+	selection, err := s.workspaceRoleSelection(ctx, member)
 	if err != nil {
 		return "", true
 	}
-	if label != "" && s.validAccessRole(role) {
-		if role == workspaceIdentityRole {
-			return "", false
-		}
-		return role, true
+	if selection.role == workspaceIdentityRole {
+		return "", false
 	}
-	return accountRoleUser, true
+	return selection.role, true
 }
 
 func (p *workspacePolicy) prune(active []workspaceMember) {

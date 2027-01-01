@@ -152,7 +152,7 @@ Use Setup to select a model. Store provider overrides when required.
 ```yaml
 agent:
   provider: openai
-  model: gpt-4.1-mini
+  model: gpt-6-luna
   api_key_env: OPENAI_API_KEY
 ```
 
@@ -1147,13 +1147,7 @@ for startup instructions and how to run it with Luna and Jev.
 
 ### Live review evaluations
 
-Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
-`OPENAI_API_KEY` set in the shell or the repository's `.env`. It uses
-an isolated SQLite fixture and paid model calls. The default models are
-`jev-latest` for decisions and `gpt-6-luna` for investigation, drafting and chat.
-Set `GJ_REVIEW_SELECTOR=lead` to test the general model alone,
-`GJ_REVIEW_MODEL` to change the OpenAI model, or `GJ_REVIEW_REPEATS=3`
-to repeat every case. The script fails on any missed case.
+Run `scripts/agent-review-eval.sh` with `OPENAI_API_KEY` set in the shell or the repository's `.env`. It uses an isolated SQLite fixture and paid model calls. It uses `gpt-6-luna` by default. To add a separate decision model, [configure an Ax selection profile](CONFIG.md#optional-ax-decision-models) and run `GJ_AGENT_SELECTION_REVIEWS=true scripts/agent-review-eval.sh`. Set `GJ_REVIEW_MODEL` to change the lead or `GJ_REVIEW_REPEATS=3` to repeat every case. The script fails on any missed case.
 
 The tests compare assisted routing with deterministic matches, require
 abstention for ambiguous and unrelated questions, check note matching
@@ -2468,9 +2462,9 @@ filter. The requester can pause, resume or delete the scheduled report in
 **Watches**.
 
 Run `scripts/agent-first-routine-eval.sh` with `OPENAI_API_KEY` and
-`TYPESAFE_API_KEY` in the environment or repo-root `.env`. It uses the
+an [Ax selection profile](CONFIG.md#optional-ax-decision-models). It uses the
 normal setup flow to connect a separately seeded SQLite database and invite
-real test accounts. Luna drafts the calculation and Jev suggests a review
+real test accounts. Luna drafts the calculation and the selected model suggests a review
 answer. The evaluation checks the preview and two scheduled readings
 against SQLite, as well as who can approve, activate, receive and open the
 routine’s reports. It also checks private follow-ups and background review

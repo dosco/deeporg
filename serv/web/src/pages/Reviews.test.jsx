@@ -295,3 +295,111 @@ it("leaves an expert answer available for editing before continuing", async () =
   expect(screen.getByText("Continue in chat")).toBeTruthy();
   expect(commands).toHaveLength(0);
 });
+it("requires Finance to review the exact private mapping before sharing a result", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const bootstrap = { account_directory: true, identity: { user_ref: "member" }, account: { id: "17" } };
+  const commands = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, req = {}) => {
+    if (url.endsWith("/console/bootstrap")) return Response.json(bootstrap);
+    const body = JSON.parse(req.body);
+    if (url.endsWith("/graphql")) return Response.json({ data: { gj_artifacts: body.variables.kind === "skill"
+      ? [{ id: "skill:sales", name: "Sales totals", tier: "approved" }]
+      : [{ id: "agent_profile:clerk", tier: "approved", name: "Clerk", skill_ids: ["skill:sales"] }] } });
+    commands.push(body);
+    return Response.json({ review: "token", summary: "Wait for payment clearance." });
+  }));
+  const review = { ...row, kind: "blueprint", workspace_id: "17", actions: ["answer", "evaluate"],
+    title: "Has payment cleared for dispatch 7001?", detail: { subject: "7001", role: "Finance", reference: true } };
+  render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap }}>
+    <MemoryRouter><ReviewInbox query={{ data: [review] }} /></MemoryRouter>
+  </ConsoleProvider></QueryClientProvider>);
+  await user.selectOptions(await screen.findByLabelText(/^Bot for Finance/), "agent_profile:clerk");
+  await user.selectOptions(screen.getByLabelText(/^Pinned skill/), "skill:sales");
+  const ref = screen.getByLabelText("Private invoice number");
+  await user.type(ref, "8111");
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByText("Check evidence"));
+  expect(await screen.findByText("Share result")).toBeInTheDocument();
+  await user.type(ref, "2");
+  expect(screen.queryByText("Share result")).toBeNull();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByText("Check evidence"));
+  await user.click(await screen.findByText("Share result"));
+  expect(commands.at(-1)).toEqual({ action: "answer", review: "token", protocol: {
+    id: row.id, version: "v1", subject: "7001", profile: "agent_profile:clerk", skill: "skill:sales", reference: "81112", confirmed: true,
+  } });
+});
+
+it("offers only this dispatch's hold permission after a fresh clearance", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const bootstrap = { account_directory: true, identity: { user_ref: "member" }, account: { id: "17" } };
+  const commands = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, req = {}) => {
+    if (url.endsWith("/console/bootstrap")) return Response.json(bootstrap);
+    if (url.includes("work=hold")) return Response.json({ grants: [
+      { id: "wrong", name: "Different dispatch", subject: "7002", authority: 2 },
+      { id: "local", name: "Shipping hold", subject: "7001", authority: 3 },
+    ] });
+    const body = JSON.parse(req.body);
+    commands.push(body);
+    return Response.json(body.action === "check" ? { decision: "cleared", summary: "Payment cleared." }
+      : { id: "approval", summary: "Review the change in Inbox." });
+  }));
+  const review = { ...row, kind: "blueprint", direction: "outgoing", workspace_id: "17", actions: ["check", "propose_hold"],
+    title: "Has payment cleared for dispatch 7001?", detail: { subject: "7001", role: "Finance" } };
+  render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap }}>
+    <MemoryRouter><ReviewInbox query={{ data: [review] }} /></MemoryRouter>
+  </ConsoleProvider></QueryClientProvider>);
+  expect(screen.queryByText("Propose hold")).toBeNull();
+  await user.click(screen.getByText("Recheck result"));
+  const field = await screen.findByLabelText(/^Hold permission/);
+  expect(screen.queryByText(/Different dispatch/)).toBeNull();
+  await user.selectOptions(field, "local");
+  await user.click(screen.getByText("Propose hold"));
+  expect(await screen.findByText("Review the change in Inbox.")).toBeInTheDocument();
+  expect(commands.at(-1)).toEqual({ action: "propose_hold", protocol: {
+    id: row.id, version: "v1", subject: "7001", grants: [{ id: "local", authority: 3 }],
+  } });
+});
+
+it("proposes a linked ticket goal from a fresh outgoing verdict", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const bootstrap = { account_directory: true, identity: { user_ref: "member" }, account: { id: "17" } };
+  const commands = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, req = {}) => {
+    if (url.endsWith("/console/bootstrap")) return Response.json(bootstrap);
+    if (url.includes("work=ticket")) return Response.json({ grants: [
+      { id: "priority", name: "Raise priority", subject: "41", authority: 2, field: "priority", expires: 2000000000 },
+      { id: "status", name: "Escalate", subject: "41", authority: 3, field: "status", expires: 2000000000 },
+    ] });
+    const body = JSON.parse(req.body);
+    if (url.endsWith("/graphql")) return Response.json({ data: { gj_artifacts: body.variables.kind === "skill"
+      ? [{ id: "skill:sales", name: "Sales totals", tier: "approved" }]
+      : [{ id: "agent_profile:clerk", tier: "approved", name: "Clerk", skill_ids: ["skill:sales"] }] } });
+    commands.push(body);
+    return Response.json(body.action === "check" ? { decision: "cleared", summary: "Packing confirmed." }
+      : { id: "approval", summary: "Review the change in Inbox." });
+  }));
+  const review = { ...row, kind: "blueprint", direction: "outgoing", workspace_id: "17", actions: ["check", "propose_escalation"],
+    title: "Is packing complete for dispatch 7001?", detail: { subject: "7001", role: "Warehouse" } };
+  render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap }}>
+    <MemoryRouter><ReviewInbox query={{ data: [review] }} /></MemoryRouter>
+  </ConsoleProvider></QueryClientProvider>);
+  expect(screen.queryByText("Propose escalation")).toBeNull();
+  await user.click(screen.getByText("Recheck result"));
+  await user.selectOptions(await screen.findByLabelText(/^Bot for Support/), "agent_profile:clerk");
+  await user.selectOptions(screen.getByLabelText(/^Pinned skill/), "skill:sales");
+  await user.selectOptions(screen.getByLabelText(/^Priority permission/), "priority");
+  await user.selectOptions(screen.getByLabelText(/^Escalation permission/), "status");
+  expect(screen.queryByLabelText(/^Open task/)).toBeNull();
+  await user.click(screen.getByText("Propose escalation"));
+  expect(await screen.findByText("Review the change in Inbox.")).toBeInTheDocument();
+  expect(commands.at(-1)).toEqual({ action: "propose_escalation", protocol: {
+    id: row.id, version: "v1", subject: "41", profile: "agent_profile:clerk", skill: "skill:sales",
+    grants: [{ id: "priority", authority: 2 }, { id: "status", authority: 3 }],
+  } });
+});

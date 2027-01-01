@@ -302,7 +302,8 @@ assert.equal(bootstrap.identity.role, "user");
 const status = await call(owner, "agent/status");
 assert.equal(status.model, "gpt-6-luna");
 assert.equal(status.selection?.reviews, true);
-assert.equal(status.selection?.model, "jev-latest");
+assert.equal(status.selection?.provider, process.env.GJ_AGENT_SELECTION_PROVIDER);
+assert.equal(status.selection?.model, process.env.GJ_AGENT_SELECTION_MODEL);
 
 const draft = await call(owner, api, { action: "draft", plan: { goal } });
 assert.match(draft.query, /sum_amount_cents/i, draft.query);
@@ -335,7 +336,7 @@ assert.deepEqual((await watches(owner)).gj_watch, []);
 
 const suggestion = (await mutate(reviewer, incoming, "match", { value: "The numbers are calculated the way Finance needs. Go ahead and put this on the calendar." })).gj_review;
 assert.equal(suggestion.detail.choice, approve, JSON.stringify(suggestion.detail));
-assert.equal((await latest(request.id)).status, "needs_review", "Jev cannot approve or schedule.");
+assert.equal((await latest(request.id)).status, "needs_review", "The decision model cannot approve or schedule.");
 await mutate(reviewer, incoming, "answer", { value: approve });
 const ready = await latest(request.id);
 assert(ready.actions.includes("schedule_routine"));
@@ -347,7 +348,7 @@ const watch = (await watches(owner)).gj_watch.find((row) => row.id === scheduled
 assert(watch?.enabled && watch.next_fire_at);
 await mutate(owner, ready, "schedule_routine");
 assert.equal((await watches(owner)).gj_watch.length, 1, "A retried activation must not duplicate a watch.");
-console.log("Jev suggested approval. Only the named reviewer could decide, and only the requester could schedule.");
+console.log("The decision model suggested approval. Only the named reviewer could decide, and only the requester could schedule.");
 
 const delivery = "routines/delivery?watch=" + encodeURIComponent(watch.id);
 const audience = await call(owner, delivery);
@@ -921,7 +922,7 @@ async function runAccountAccessEval() {
   const boot = await call(owner, "console/bootstrap");
   assert.equal(boot.team_names["team:billing"], "Billing");
   assert.equal((await call(owner, "agent/status")).model, "gpt-6-luna");
-  assert.equal((await call(owner, "agent/status")).selection?.model, "jev-latest");
+  assert.equal((await call(owner, "agent/status")).selection?.model, process.env.GJ_AGENT_SELECTION_MODEL);
   const input = { goal: "Report the sum of amount_cents for paid receivables only, in cents." };
   const drafted = await call(owner, api, { action: "draft", plan: input });
   assert.match(drafted.query, /sum_amount_cents/i);
@@ -953,7 +954,7 @@ async function runAccountAccessEval() {
   await mutate(reviewer, incoming, "answer", { value: approve });
   const ready = await latest(sent.id);
   assert(ready.actions.includes("schedule_routine"));
-  console.log("Luna calculated the expected result. Jev suggested approval in the existing Inbox, and the designated team reviewer made the decision.");
+  console.log("Luna calculated the expected result. The decision model suggested approval in the existing Inbox, and the designated team reviewer made the decision.");
 
   console.log("The access batch committed membership, label, and team changes with one attributed audit entry. An invalid batch left no changes.");
   const noReviewer = await save(admin, { ...matched, teams: [{ ...matched.teams[0], members: { [omid]: { review: true }, [emid]: {} } }] });
@@ -1137,7 +1138,7 @@ async function runAccountInviteEval() {
   async function approveRoutine(account, instruction, field, oracle) {
     const requester = account.manager;
     assert.equal((await call(requester, "agent/status")).model, "gpt-6-luna");
-    assert.equal((await call(requester, "agent/status")).selection?.model, "jev-latest");
+    assert.equal((await call(requester, "agent/status")).selection?.model, process.env.GJ_AGENT_SELECTION_MODEL);
     const { query } = await call(requester, api, { action: "draft", plan: { goal: instruction } });
     assert.match(query, field);
     const plan = { name: account.name + " weekly report", goal: instruction, query, cadence: "weekly", day: "1", time: "09:00", timezone: "UTC" };
@@ -1162,7 +1163,7 @@ async function runAccountInviteEval() {
       .find((notice) => notice.kind === "team_routine_report"), Boolean, account.name + " Inbox report", 150);
     const path = "notifications/" + encodeURIComponent(notice.id) + "/routine-report";
     assert.equal((await call(recipient, path)).value, oracle);
-    console.log(account.name + " used Luna to draft the verified calculation, Jev to suggest approval, and the existing Inbox to deliver its approved report.");
+    console.log(account.name + " used Luna to draft the verified calculation, the decision model to suggest approval, and the existing Inbox to deliver its approved report.");
     return path;
   }
 

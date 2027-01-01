@@ -11,16 +11,10 @@ case "${GJ_FIRST_ROUTINE_ACCOUNT:-initial}" in
   *) echo "GJ_FIRST_ROUTINE_ACCOUNT must be initial or finance." >&2; exit 2 ;;
 esac
 
-for name in OPENAI_API_KEY TYPESAFE_API_KEY; do
-  if [[ -z "${!name:-}" && -f .env ]]; then
-    value="$(sed -n "s/^${name}=//p" .env | head -1)"
-    value="${value%\"}"; value="${value#\"}"
-    value="${value%\'}"; value="${value#\'}"
-    export "$name=$value"
-  fi
-done
-: "${OPENAI_API_KEY:?Set OPENAI_API_KEY for Luna}"
-: "${TYPESAFE_API_KEY:?Set TYPESAFE_API_KEY for Jev}"
+source scripts/agent-eval-models.sh
+load_eval_key OPENAI_API_KEY
+load_eval_selection
+
 command -v sqlite3 >/dev/null
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/deeporg-first-routine.XXXXXX")"
@@ -59,8 +53,7 @@ unset GO_ENV DEEPORG_CONFIG
 export DEEPORG_STORE="$scratch/store.db" DEEPORG_SECRET_KEY="$(openssl rand -hex 32)" DEEPORG_LISTEN="127.0.0.1:$port"
 (
   cd "$scratch"
-  export GJ_AGENT_SELECTION_REVIEWS=true GJ_AGENT_SELECTION_PROVIDER=typesafe
-  export GJ_AGENT_SELECTION_MODEL=jev-latest GJ_AGENT_SELECTION_API_KEY_ENV=TYPESAFE_API_KEY
+  export GJ_AGENT_SELECTION_REVIEWS=true
   export GJ_ARTIFACTS_POLL_SECONDS=2
   exec ./deeporg serve
 ) >"$scratch/server.log" 2>&1 &

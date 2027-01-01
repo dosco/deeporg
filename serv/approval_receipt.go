@@ -98,7 +98,11 @@ func (s *graphjinService) applyReceiptedApproval(ctx context.Context, row map[st
 	if err != nil {
 		return nil, core.MutationReceipt{}, err
 	}
-	return s.gj().GraphQLWithReviewedReceipt(ctx, key, query, vars, rc, target.review, digest)
+	result, receipt, err := s.gj().GraphQLWithReviewedReceipt(core.WithSourceUsage(ctx, nil), key, query, vars, rc, target.review, digest)
+	if err == nil && receipt.ID != "" && !receipt.Replay {
+		s.recordReviewedApprovalUsage(ctx, row, target.review.Source, result)
+	}
+	return result, receipt, err
 }
 
 func (s *graphjinService) inspectApprovalReceipt(ctx context.Context, row map[string]any) (core.MutationReceipt, error) {

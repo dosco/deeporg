@@ -382,3 +382,23 @@ func (co *Compiler) SharedReadRule(role, schema, table, accountFilter string, fu
 	}
 	return true, accountFilter != "" && rule.query.filKey == accountFilter
 }
+
+// RequiresReadFilter reports whether the effective single-role read rule
+// includes this exact mandatory predicate. compileFilter ANDs these terms.
+// Unlike shared reads, an isolated invocation still evaluates every other
+// predicate as the current person.
+func (co *Compiler) RequiresReadFilter(role, schema, table, filter string) bool {
+	if filter == "" || strings.Contains(role, "+") {
+		return false
+	}
+	rule := co.getRole(role, schema, table, table)
+	if rule.isBlocked(QTQuery) || rule.query.fil == nil || rule.query.fil.Op == OpNop {
+		return false
+	}
+	for part := range strings.SplitSeq(rule.query.filKey, "\x1f") {
+		if part == filter {
+			return true
+		}
+	}
+	return false
+}

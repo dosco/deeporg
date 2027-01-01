@@ -190,7 +190,8 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		}
 		now := time.Now().UTC()
 		for _, r := range rows {
-			if stringMapValue(r, "owner_id") != user || stringMapValue(r, "account_id") != account || stringMapValue(r, "namespace") != ns {
+			if stringMapValue(r, "owner_id") != user || stringMapValue(r, "account_id") != account || stringMapValue(r, "namespace") != ns ||
+				!s.permissionApprovalReadable(ctx, r) {
 				continue
 			}
 			actions := []string{"approve", "reject"}
@@ -201,7 +202,16 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 				if approvalCanCheckCommit(r) {
 					actions = []string{"check_commit"}
 				} else if _, ok := repairableGoal(r); ok {
-					actions = []string{"repair"}
+					actions = nil
+					if !storedApprovalWatchLease(r).policyGoal() {
+						actions = append(actions, "repair")
+					}
+					if canRetryBlueprint(r) {
+						actions = append(actions, "resume")
+					}
+					if len(actions) == 0 {
+						continue
+					}
 				} else if after, ok := goalResumeAfter(r); ok && !now.Before(after) {
 					actions = []string{"resume"}
 				} else {
@@ -317,7 +327,7 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 			return nil, e
 		}
 		out := map[string]any{"status": row["status"], "outcome": row["outcome"]}
-		if strings.HasPrefix(stringMapValue(row, "id"), connectorApprovalPrefix) {
+		if id := stringMapValue(row, "id"); strings.HasPrefix(id, connectorApprovalPrefix) || strings.HasPrefix(id, accessApprovalPrefix) {
 			out["error"] = row["error"]
 		}
 		if cmd.Action == "check_commit" {

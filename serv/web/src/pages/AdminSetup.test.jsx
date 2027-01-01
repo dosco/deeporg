@@ -368,8 +368,18 @@ describe("admin setup", () => {
       { name: "subscriptions", access: "everyone", columns: ["account_id", "id"], links: [{ column: "account_id", table: "accounts" }] },
       { name: "audit", access: "admins", columns: ["account_id", "id"], links: [{ column: "account_id", table: "accounts" }] },
     ];
+    const fromAccounts = { database: "sample", table: "subscriptions", from: ["accounts"] };
     let roles = [];
     const fetchMock = stubFetch((method, url, options) => {
+      if (method === "POST" && url === "/api/v1/setup/roles?preview=1") {
+        const body = JSON.parse(options.body);
+        const limited = body.rules.some((rule) => rule.table === "invoices" && rule.access === "every");
+        return { status: 200, body: { related_limits: limited ? [fromAccounts] : [
+          { database: "sample", table: "invoices", from: ["accounts", "subscriptions"] },
+          { database: "sample", table: "payments", from: ["invoices"] },
+          fromAccounts,
+        ] } };
+      }
       if (method === "POST" && url === "/api/v1/setup/roles") {
         const body = JSON.parse(options.body);
         roles = [{ name: body.name, people: 0, rules: body.rules }];
@@ -381,24 +391,21 @@ describe("admin setup", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Make a role" }));
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "enterprise_team" } });
-    // Nothing is limited yet, so no table offers every row.
-    expect(screen.queryByRole("option", { name: "every row" })).not.toBeInTheDocument();
-
     fireEvent.change(screen.getByLabelText("What the role sees of accounts"), { target: { value: "some" } });
     fireEvent.change(screen.getByLabelText("Column of accounts the rows match on"), { target: { value: "plan" } });
     fireEvent.change(screen.getByLabelText("Value of accounts.plan"), { target: { value: "enterprise" } });
-    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Only the invoices of accounts and subscriptions this role can see.")).toBeInTheDocument();
-    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Only the payments of invoices this role can see.")).toBeInTheDocument();
-    expect(screen.getByLabelText("What the role sees of invoices")).toHaveDisplayValue("linked rows");
+    fireEvent.click(screen.getByRole("button", { name: "Preview row restrictions" }));
+    expect(await screen.findByText((_, el) => el?.tagName === "LI" && el.textContent?.includes("Only the payments of invoices"))).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === "LI" && el.textContent?.includes("Only the invoices of accounts and subscriptions"))).toBeInTheDocument();
 
-    // Invoices show every row, so payments are no longer limited through them.
     fireEvent.change(screen.getByLabelText("What the role sees of invoices"), { target: { value: "every" } });
-    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Every row, including invoices of accounts and subscriptions this role cannot see.")).toBeInTheDocument();
-    expect(screen.queryByText((_, el) => el?.tagName === "P" && el.textContent.startsWith("Only the payments"))).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Preview row restrictions" }));
+    expect(await screen.findByText((_, el) => el?.tagName === "LI" && el.textContent?.includes("Only the subscriptions of accounts"))).toBeInTheDocument();
+    expect(screen.queryByText((_, el) => el?.tagName === "LI" && el.textContent?.includes("Only the payments"))).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Make the role" }));
 
     expect(await screen.findByText("enterprise_team")).toBeInTheDocument();
-    expect(screen.getByText(rule("subscriptions: only those of accounts this role can see"))).toBeInTheDocument();
     expect(screen.getByText(rule("invoices: every row, including those linked to rows this role cannot see"))).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/roles" && options?.method === "POST");
     expect(JSON.parse(post[1].body)).toEqual({

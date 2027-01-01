@@ -90,8 +90,9 @@ type graphjinService struct {
 	// rt holds what a config apply swaps: the config, the engine, the
 	// connections and the system databases. Read it through the accessors in
 	// runtime_state.go; a commit publishes a new snapshot in one store.
-	rt        atomic.Pointer[runtimeSnapshot]
-	rtWriteMu sync.Mutex // serializes the setters' copy-on-write
+	blueprintProofKey atomic.Pointer[string]
+	rt                atomic.Pointer[runtimeSnapshot]
+	rtWriteMu         sync.Mutex // serializes the setters' copy-on-write
 
 	// Connections a config apply replaced wait here until the requests that
 	// started before it finish (see closeWhenIdle).
@@ -289,6 +290,15 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(tasks)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, tasks))
+		}
+	}
+	if systemRootRegistered(s.conf(), accessHistoryRootTable) {
+		targetDB := s.metadataDB()
+		if targetDB == "" {
+			targetDB = core.DefaultDBName
+		}
+		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
+			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(accessHistoryControlPlane{live})))
 		}
 	}
 	if s.conf() != nil && s.threadsEnabled() {

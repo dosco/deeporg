@@ -238,7 +238,11 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		if v.Access.Role != docOwner && v.Access.Role != docReport {
 			return nil, errDocumentAccess
 		}
-		return s.openCapture(ctx, v, c.Capture)
+		saved, err := s.openCapture(ctx, v, c.Capture)
+		if err == nil {
+			s.observeDocument(ctx, saved, true)
+		}
+		return saved, err
 	case "live", "change", "capture":
 		if c.Action == "capture" && isAgentCaller(ctx) {
 			return nil, errDocumentAccess

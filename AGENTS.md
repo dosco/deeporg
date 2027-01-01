@@ -89,6 +89,18 @@ The public MCP endpoint offers only `ask_graphjin_agent`. Send a plain-language 
 
 Test both discovery and direct calls against the public transport with `TestMCPLeadOnly` and `TestMCPModernAxDiscoveryAndCacheMetadata`. Calling a Go handler directly bypasses registration.
 
+#### Give workers access through the catalog first
+
+When the lead needs to answer a new kind of question, check what its existing data worker can discover and query through the GraphJin catalog. Prefer an authorized table, view or read-only managed system root. Add a custom tool only when the existing query path cannot express the operation or enforce its guarantees. Document that gap.
+
+- Expose the fewest fields needed to answer the question. For example, expose a permission event's time, action and authorized participants. Keep private store tables, comments, request bodies and results out of the catalog.
+- Use the authenticated caller's current account, membership and permissions for discovery and execution. Enforce row and column restrictions in Core or the managed handler on every read. Worker filters can only narrow that scope. A prompt, a hidden catalog entry or a worker-supplied ID is never authorization.
+- Keep read-only projections free of mutation handlers. Apply the same privacy rules to caches, shared conversations, background work and replay.
+- For a private answer, check where the lead can send it next. Enforce restrictions when a tool runs, including a second call in the same model step. Restore private replies only on an authorized follow-up. Test an unrelated request in the same conversation.
+- Test what the worker can discover and actually read across roles and accounts, including after access is removed. Check that broader filters, direct queries and mutations cannot bypass the boundary.
+
+See [permission history](serv/permission_history.go) and [its worker tests](serv/permission_history_test.go). For a managed query outside normal schema discovery, add a `core.CatalogReadView` to the authorized caller's catalog build options. Include a runnable example and explain any limits on what the records prove.
+
 ### 3. Source Capability Maintenance
 
 When adding a new `sources[].capabilities` key, add it first to the central registry in `core/sourcecap`. Do not introduce ad hoc capability strings in catalog, security, MCP, or source-default code.
@@ -138,6 +150,12 @@ Read the [identity and permissions implementation guide](docs/IDENTITY.md) befor
 -   **Use Core for versioned store edits.** Match the key, scope and expected revision, and advance the revision in the same update. Use `StoreStatement.ExecRevision` inside the transaction or `internalStoreRevision` for autocommit. Map `core.ErrRevisionConflict` to the domain's stale-edit error. Propagate driver errors. Retry SQLite contention only at the transaction boundary.
 -   **Limit driver SQL to infrastructure** such as schema inspection, compiler-generated DDL, connection setup, advisory locks and transaction recovery. Extend the compiler for new data operations. Keep the boundary covered in `serv/control_store_sql_gate_test.go`.
 -   **Test fresh installs and upgrades** with existing data and repeated startup. Run the [upgrade and recovery matrix](docs/STORE.md#reproducing-migration-recovery-checks) on SQLite, PostgreSQL, MySQL and MariaDB when changing shared DDL. Exercise rollback and restart recovery for transactional work.
+
+## Model selection for live agent work
+
+Use OpenAI Luna (`gpt-6-luna`) or a newer model for live agent tests, demos, evaluations and usability trials, including the Permissions Agent. Prefer the repository's Luna configuration. Check the actual provider and model before reporting results. Do not use GPT-4.1 or its variants, including as a fallback or comparison arm, unless the user explicitly requests that model. If Luna is unavailable, use a verified newer model or report the blocker. Preserve explicit user selections and keep recorded historical results labeled with the model that produced them.
+
+Use AxGen through the existing Ax client factory and typed decision fields for selection, ranking and classification. Keep decision models optional and independent of the lead. Use `agent.selection` to configure the Ax profile, model and credential variable. Do not call a decision provider directly, import its SDK, branch on its name or hardcode it in live evaluations. Provider-specific examples and scripted transport fixtures can demonstrate interoperability. A model may suggest a lookup or rank options. The service verifies access and people confirm changes.
 
 ## Testing Guidelines
 
@@ -215,7 +233,7 @@ Smoke suites run against a **persistent, reused** demo state (`<path>/demo`). An
 -   **Assert outcomes, not tool presence.** "The agent called `query_catalog`" is procedure; the eval must check the conclusion: real seeded values quoted in the answer, a verdict actually stated, and negative patterns excluding the known failure shapes (schema-blaming, "cannot determine", invented columns). Pin an exact verdict or figure only when one is unambiguously derivable from the seed — if the prompt's scope is genuinely open (orders alone vs orders plus subscriptions), several verdicts are defensible and pinning one makes the eval reject correct answers. Route the calculation through a workflow before pinning its result.
 -   **Natural language first.** At least one eval per demo uses the PROMPTS.md wording verbatim with zero tool coaching — that is what users type, and tool-prescriptive prompts hide real failures.
 -   **Absorb variance, not wrongness.** Model-driven evals may retry (2 attempts); an assertion that a wrong conclusion could pass on retry is a broken eval.
--   **Model floor**: these evals need roughly a gpt-4.1-class server model (`GJ_AGENT_MODEL=gpt-4.1`); provider defaults in the mini/flash tier stall in the discovery loop. Switch providers per run with `GJ_AGENT_PROVIDER` / `GJ_AGENT_API_KEY_ENV`.
+-   **Live model selection.** Set `GJ_AGENT_PROVIDER=openai`, `GJ_AGENT_MODEL=gpt-6-luna` and `GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY` for Luna. Use the same model for comparable baseline and candidate runs.
 
 ### 5. Data-accuracy eval loop (`scripts/agent-data-eval.sh`)
 
@@ -236,7 +254,7 @@ make agent-data-eval BASELINE=.graphjin-evals/<report>.json   # exits 2 on gate 
 make agent-data-eval-trend                         # recall history across iterations
 ```
 
-The candidate phase gates as a **ratchet**: ground-truth recall and method recall must not regress vs the baseline (method is the leading indicator — it can improve before answers do). The 0.90 ground-truth target is a warning until reached, so below-target candidates that improve still land during the climb. `--weak-arm gpt-4.1-mini` adds an advisory flash-tier run to measure guardrail robustness; it never gates.
+The candidate phase gates as a **ratchet**: ground-truth recall and method recall must not regress vs the baseline (method is the leading indicator — it can improve before answers do). The 0.90 ground-truth target is a warning until reached, so below-target candidates that improve still land during the climb. Use `--weak-arm <model>` only for an explicitly requested advisory comparison. That run never gates the result.
 
 `--corpus lead` scores the **lead** instead (`agent/testdata/lead_eval_cases.json`, ledger `.graphjin-evals/lead`). A bare question reaches only the worker, so every lead case runs as a console thread turn: a fresh thread, its `turns` replayed for real history, then the scored prompt, then the thread deleted. Multi-part cases list `parts`, each with its own oracle and method rule, and pass only when every part matches; the report adds `part_recall`, median latency/tokens and `median_delegations`, with each run's `delegated_questions` so a miss can be pinned on the lead's question or the worker's answer. Compare lead reports only with lead reports. Corpus rules live in `agent/cmd/skill-eval/lead_corpus_test.go`, which decodes with the runner's own types.
 

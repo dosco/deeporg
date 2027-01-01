@@ -312,6 +312,10 @@ func (s *gstate) runDataOperation(ctx context.Context) (err error) {
 			s.data, err = json.Marshal(map[string]json.RawMessage{root.FieldName: row.After})
 			s.dhash = sha256.Sum256(s.data)
 			s.role = read.role
+			if err == nil && sourceUsageObserver(ctx) != nil && !s.trustedReservedRole && !s.management {
+				s.audit = &ExecutionAudit{Operation: "query"}
+				s.audit.plan(read.getTargetDBCtx().name, "database", read.qcode(), false, nil)
+			}
 			return err
 		}
 	}

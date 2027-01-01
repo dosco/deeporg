@@ -20,6 +20,27 @@ func TestCatalogIncludesCoreDataOperationsGuide(t *testing.T) {
 	}
 }
 
+func TestCatalogReadViewScopedToBuild(t *testing.T) {
+	view := CatalogReadView{Name: "gj_example", Summary: "Look up recent decisions.", Guide: "Only your own decisions.", Example: "query { gj_example { id } }"}
+	build := func(v CatalogReadView) *CatalogSnapshot {
+		return BuildCatalogSnapshotWithOptions(nil, nil, CatalogBuildOptions{ReadViews: []CatalogReadView{v}})
+	}
+	snap := build(view)
+	if card, ok := snap.Card("help:gj_example"); !ok || !strings.Contains(card.ExamplesJSON, view.Example) {
+		t.Fatal("missing managed query example")
+	}
+	if details := snap.CardDetails("help:gj_example"); len(details) != 1 || !strings.Contains(details[0].Content, view.Guide) {
+		t.Fatal("missing disclosure limits")
+	}
+	if other := BuildCatalogSnapshot(nil, nil); len(other.CardDetails("help:gj_example")) != 0 || other.Revision == snap.Revision {
+		t.Fatal("authorized help escaped into the default catalog")
+	}
+	view.Guide = "Last seven days only."
+	if build(view).Revision == snap.Revision {
+		t.Fatal("updated limits reused a cached guide")
+	}
+}
+
 func TestCatalogSnapshotIncludesSchemaAndLanguageCards(t *testing.T) {
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{
 		Databases: []MetadataDatabase{{ID: "default", Name: "default", Type: "postgres", IsDefault: true}},

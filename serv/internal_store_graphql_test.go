@@ -12,6 +12,43 @@ import (
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
+func TestPermissionDisabledConversationStore(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			s := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{Enabled: true, Source: "main", Schema: "_graphjin"}, func(c *Config) {
+				c.Core.Threads.Enabled = false
+				if existing {
+					db, err := sql.Open("sqlite", c.Core.Sources[0].Path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer db.Close()
+					if err = migrateThreadSchema(t.Context(), db, "sqlite", "_graphjin"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			db, _, _, ok := s.artifactDB()
+			if !ok || s.threadsEnabled() {
+				t.Fatal("expected a public data source with threads disabled")
+			}
+			for _, table := range threadStoreTables {
+				name := "_graphjin_" + table
+				columns, err := storeColumns(t.Context(), db, name)
+				if (err == nil && len(columns) > 0) != existing {
+					t.Fatal("unexpected physical table state", table, err)
+				}
+				for _, ctx := range []context.Context{t.Context(), artifactUserCtx("user_1")} {
+					schema, err := s.gj().GetTableSchemaFor(ctx, "main", name)
+					if err == nil && schema != nil && !schema.Blocked {
+						t.Fatal("disabled chat exposed", table)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestInternalStoreRoleCanQueryBlockedArtifactTable(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
 	ctx := artifactUserCtx("user_1")

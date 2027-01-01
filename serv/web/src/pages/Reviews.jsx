@@ -16,6 +16,7 @@ import { MarkdownContent } from "../components/ui/markdown-content";
 import { agentStatus, changeReview, listReviews } from "../services/agent";
 import { weekDays } from "../services/mission";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+import { ProtocolReview } from "./BlueprintProtocol";
 import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
 
@@ -461,6 +462,8 @@ export function ReviewInbox({ query }) {
           {row.status === "draft" && row.detail.draft && row.detail.message_id
             ? <ChatReview inbox query={query} account={row.workspace_id} proposal={row.detail.draft} messageID={row.detail.message_id}
                 rankings={status.data?.review_rankings || []} routes={row.detail?.routes || status.data?.review_routes || []} routeNames={row.detail?.route_names} />
+            : row.kind === "blueprint"
+            ? <ProtocolReview row={row} />
             : row.kind === "knowledge"
             ? <BusinessDefinitions community={!row.detail.card_id} card={row.detail.card_id ? { id: row.detail.card_id } : undefined}
                 reviewVersion={row.version} identity={[identityKey, row.workspace_id, row.id]} account={row.workspace_id} accessRevision={row.detail.access_revision} />

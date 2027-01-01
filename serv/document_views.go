@@ -103,7 +103,11 @@ func (s *graphjinService) streamDocument(ctx context.Context, ns string, w http.
 			m.Unsubscribe()
 		}
 	}()
-	changed := make(chan struct{}, 1)
+	type reportChange struct {
+		member *core.Member
+		result *core.Result
+	}
+	changed := make(chan reportChange, 1)
 	for _, q := range d.Definitions {
 		if !sources[q.ID] {
 			continue
@@ -140,7 +144,7 @@ func (s *graphjinService) streamDocument(ctx context.Context, ns string, w http.
 						return
 					}
 					select {
-					case changed <- struct{}{}:
+					case changed <- reportChange{m, result}:
 					default:
 					}
 				}
@@ -156,13 +160,14 @@ func (s *graphjinService) streamDocument(ctx context.Context, ns string, w http.
 	defer ping.Stop()
 	for {
 		var message string
+		var change reportChange
 		select {
 		case <-ctx.Done():
 			writeSSEComplete(w, flusher)
 			return nil
 		case <-ping.C:
 			message = ": ping\n\n"
-		case <-changed:
+		case change = <-changed:
 			message = "event: change\ndata: {}\n\n"
 		}
 		if s.runtime() != rt || !core.SourceAccessStillCurrent(ctx) || !s.documentAllowed(ctx, systemActionRead) {
@@ -186,5 +191,8 @@ func (s *graphjinService) streamDocument(ctx context.Context, ns string, w http.
 			return nil
 		}
 		flusher.Flush()
+		if change.member != nil {
+			change.member.ObserveDelivery(withUsagePath(ctx, "document"), change.result)
+		}
 	}
 }

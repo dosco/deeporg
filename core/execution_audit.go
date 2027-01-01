@@ -73,6 +73,11 @@ func (s *gstate) startAudit(ctx context.Context) func(context.Context, Execution
 		// must never reach the foreground request's audit observer.
 		record, _ = ctx.Value(liveAuditKey{}).(func(context.Context, ExecutionAudit))
 	}
+	if record == nil && !s.trustedReservedRole && sourceUsageObserver(ctx) != nil {
+		// The usage observer consumes the same dispatched plan after result
+		// validation and commit. No detailed audit escapes this execution.
+		record = func(context.Context, ExecutionAudit) {}
+	}
 	if record != nil {
 		op := "query"
 		if s.r.operation == qcode.QTMutation {

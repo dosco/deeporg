@@ -756,6 +756,7 @@ func (c *Config) EffectiveSystemRootAccess() map[string]string {
 		"gj_approval":           AccessModeOwner,
 		"gj_notification":       AccessModeOwner,
 		"gj_review":             AccessModeOwner,
+		"gj_access_history":     AccessModeOwner,
 		"gj_workflow":           AccessModeOwner,
 		"gj_workflow_execution": AccessModeOwner,
 		"gj_runtime":            AccessModeAdmin,

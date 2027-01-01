@@ -32,7 +32,15 @@ func (s *graphjinService) chatOwner(in chatInput) (context.Context, string, erro
 	if in.Background != nil {
 		return s.backgroundOwner(in)
 	}
-	ctx := context.Background()
+	return s.chatOwnerContext(context.Background(), in)
+}
+
+func (s *graphjinService) chatOwnerContext(ctx context.Context, in chatInput) (context.Context, string, error) {
+	ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]any{})
+	ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{})
+	ctx = context.WithValue(ctx, installationAuthorityKey{}, "")
+	ctx = context.WithValue(ctx, localAccountInstanceKey{}, "")
+	ctx = context.WithValue(ctx, localAccountKey{}, "")
 	person, role, err := s.localWorkLogin(ctx, in.Owner, in.Account)
 	if err != nil {
 		return nil, "", err

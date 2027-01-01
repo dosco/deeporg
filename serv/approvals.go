@@ -132,6 +132,7 @@ type runOrigin struct {
 	DelegatedBy string
 	RunAsID     string
 	RunAsRole   string
+	WatchLease  string
 }
 
 func withRunOrigin(ctx context.Context, origin runOrigin) context.Context {
@@ -164,6 +165,9 @@ func approvalHash(query, variablesJSON, namespace, ownerID, ownerRole string, di
 // dry run goes through ExecuteGraphQL, so a write that would fail returns the
 // same failure the real write would have, and nothing is stored.
 func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
+	if ctx.Value(accessHistoryWorkerKey{}) != nil {
+		return nil, nil, errAccessResourceUnavailable
+	}
 	type proposal struct {
 		Result   any
 		Approval *gjagent.Approval
@@ -186,6 +190,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	query := strings.TrimSpace(stringArg(args, "query"))
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
 	verified, _ := ctx.Value(verifiedProposalKey{}).(bool)
+	requester := ctx
 	goal, _ := args["propose_goal"].(bool)
 	if only, _ := ctx.Value(goalProposalOnlyKey{}).(bool); only && !goal {
 		return nil, nil, errors.New("this delegation holds goal plans only. Supply the records and their final values using goal and propose_goal")
@@ -207,6 +212,25 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 			return nil, nil, errors.New("this proposal requires one data change")
 		}
 	}
+	origin := runOriginFrom(ctx)
+	ownerID, signedIn := artifactUserID(ctx)
+	if origin.DelegatedBy != "" {
+		// The accountable owner decides a service identity's proposal.
+		ownerID = origin.DelegatedBy
+	}
+	accountID := workAccountID(ctx)
+	lease, err := s.proposalWatchLease(ctx, origin, ownerID, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lease != nil {
+		if (goal && !lease.policyGoal() && (lease.Blueprint == nil || lease.Blueprint.Review != "")) || (!goal && lease.policyGoal()) || len(actions) != 1 || actions[0] != gjagent.CapabilityActionDataUpdate || !goal && len(gjagent.MutationRootFields(query)) != 1 {
+			return nil, nil, errors.New("a time-limited routine can request approval for an update to one record")
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, lease.Expires)
+		defer cancel()
+	}
 	// A configuration change is validated and held for an admin to approve,
 	// never dry-run as a data write (agent_config_guard.go).
 	if gjagent.ContainsMutationOperation(query) {
@@ -223,14 +247,8 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	if doc == nil && !s.approvalsEnabled() {
 		return nil, nil, fmt.Errorf("this write did NOT execute: write approvals need the artifact store")
 	}
-	ownerID, ok := artifactUserID(ctx)
-	if !ok {
+	if !signedIn {
 		return nil, nil, fmt.Errorf("this write did NOT execute: a write that needs approval needs a signed-in user to approve it")
-	}
-	if delegator := runOriginFrom(ctx).DelegatedBy; delegator != "" {
-		// A service-identity run proposes on behalf of the person who
-		// delegated it: they approve it, and it runs as the service.
-		ownerID = delegator
 	}
 	varsJSON := "{}"
 	if v, ok := args["variables"]; ok && v != nil {
@@ -260,6 +278,9 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		}
 		if len(plan.Steps) == 0 {
 			return map[string]any{"data": map[string]any{"goal": plan}}, nil, nil
+		}
+		if lease != nil && !lease.allowsGoal(plan.Steps, true) {
+			return nil, nil, errBlueprintRoute
 		}
 		origin := runOriginFrom(ctx).Origin
 		// An interactive proposal holds Core's freshly computed plan and
@@ -350,7 +371,6 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	}
 	summary := approvalSummary(actions, table, preview)
 	role := runtimeRoleClass(ctx)
-	accountID := workAccountID(ctx)
 	var digest string
 	if target != nil {
 		digest = target.digest
@@ -359,12 +379,47 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		digest = plan.Fingerprint
 		summary = goalSummary(plan)
 	}
-	hash := approvalHash(query, varsJSON, namespace, ownerID, role, digest)
+	if lease != nil && !goal && (target == nil || digest == "" || intFromAny(preview["rows"]) != 1) {
+		return nil, nil, errors.New("a time-limited routine can request approval for an update to one record")
+	}
+	// Only an explicit policy can request automatic execution. Keep the
+	// normal Inbox path if Core cannot count the change or the rule changed.
+	var policyDecision gjagent.AutonomyDecision
+	if lease != nil && lease.Count != nil && lease.Count.AutoRule != "" {
+		policyDecision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, 1)
+		if preview["counted"] != true || policyDecision.Level == gjagent.AutonomyAsk || policyDecision.Rule != lease.Count.AutoRule {
+			lease.Count.AutoRule = ""
+		}
+	}
+	hash := approvalHash(query, varsJSON, namespace, ownerID, role, reviewedEffectDigest(digest, lease))
 	ref := runThreadFrom(ctx)
 	now := time.Now().UTC()
 	expires := now.Add(s.approvalTTL())
 	actionsJSON, _ := json.Marshal(actions)
 	details := map[string]any{"text": summary, "table": table, "database": database, "actions": actions}
+	if m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok && s.conf().AccessUsageDays > 0 {
+		details["usage_actor"] = usageActor(ctx, m, "")
+	}
+	if lease != nil {
+		details["watch_lease"] = lease
+		if c := lease.Count; c != nil {
+			summary = fmt.Sprintf("Only while the Blueprint count is %s %d, %s", c.Direction, c.Threshold, summary)
+			details["text"] = summary
+		}
+		if lease.Blueprint != nil {
+			details["task"] = lease.Blueprint.Task
+			if !goal {
+				summary = "Hold queued south dispatch " + lease.Blueprint.Subject + " only while payment is cleared and more than one dispatch is queued."
+				details["text"] = summary
+			} else if handoff := lease.Blueprint.Handoff; handoff != nil {
+				summary = "Requires a current team clearance and verified link to dispatch " + handoff.Dispatch + ". " + summary
+				details["text"] = summary
+			}
+		}
+		if lease.Expires.Before(expires) {
+			expires = lease.Expires
+		}
+	}
 	if goal {
 		if taskID, _ := ctx.Value(goalTaskKey{}).(string); taskID != "" {
 			pin, err := s.currentGoalTask(ctx, ownerID, accountID, taskID)
@@ -377,7 +432,11 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	if digest != "" {
 		details["target_digest"] = digest
 	}
-	if doc != nil {
+	if lease != nil && lease.Permission != "" {
+		if id != lease.EventID || !(strings.HasPrefix(id, permissionApprovalPrefix) || goal && (lease.Blueprint != nil || lease.policyGoal()) && strings.HasPrefix(id, goalApprovalPrefix)) {
+			return nil, nil, errPermissionEnded
+		}
+	} else if doc != nil {
 		details["document"] = doc
 	} else if goal {
 		id = goalApprovalPrefix + taskRandomHex()
@@ -394,7 +453,6 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		"account_id": accountID, "owner_id": ownerID, "owner_role": role,
 		"created_at": now.Format(time.RFC3339Nano), "expires_at": expires.Format(time.RFC3339Nano), "decided_at": "",
 	}
-	origin := runOriginFrom(ctx)
 	for k, v := range map[string]string{
 		"origin": origin.Origin, "watch_id": origin.WatchID, "event_id": origin.EventID, "profile": origin.Profile,
 		"decided_by": "", "delegated_by": origin.DelegatedBy, "run_as_id": origin.RunAsID, "run_as_role": origin.RunAsRole,
@@ -415,7 +473,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	decision := gjagent.AutonomyDecision{Level: gjagent.AutonomyAsk}
 	// Autonomy needs the engine's own count of changed rows: max_rows must not
 	// rest on a count that can be low.
-	if !goal && !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
+	if lease == nil && !goal && !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
 		decision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
 	}
 	if doc != nil {
@@ -449,6 +507,36 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		}
 	}
 
+	if lease != nil && (lease.Blueprint != nil || lease.Count != nil) {
+		auto := lease.Count != nil && lease.Count.AutoRule != ""
+		if auto {
+			// Reserve the decision with the permission and case before the
+			// effect. A lost result can never authorize a second dispatch.
+			input["status"], input["decided_by"], input["decided_at"] = approvalStatusApproved, policyDecision.Rule, storeNow()
+		}
+		// Core plans as the agent. Reserve a count proposal as the original
+		// monitor owner so the transaction can re-read the private assignment.
+		reserve := ctx
+		if lease.policyGoal() {
+			var cancel context.CancelFunc
+			reserve, cancel = context.WithDeadline(requester, lease.Expires)
+			defer cancel()
+		}
+		if err := s.storeBlueprintApproval(reserve, input, lease); err != nil {
+			return nil, nil, err
+		}
+		if auto {
+			exec := context.WithValue(withAgentCaller(ctx), countApprovalOwner{}, ctx)
+			return r.runAutonomousWrite(exec, input, approval, policyDecision)
+		}
+		s.notify(ctx, approvalPendingNotification(input, summary))
+		return out, approval, nil
+	}
+	if lease != nil && lease.Permission != "" {
+		if err := s.approvalStillPermitted(ctx, input); err != nil {
+			return nil, nil, err
+		}
+	}
 	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
 		return nil, nil, fmt.Errorf("this write did NOT execute: storing it for approval failed: %w", err)
 	}
@@ -513,7 +601,7 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 			input[k] = v
 		}
 	}
-	if strings.HasPrefix(approval.ID, documentApprovalPrefix) {
+	if strings.HasPrefix(approval.ID, documentApprovalPrefix) || strings.HasPrefix(approval.ID, permissionApprovalPrefix) {
 		if _, err := s.transitionApproval(ctx, input, approvalChange{from: approvalStatusApproved, status: status, result: resultJSON, message: errText}); err != nil {
 			return nil, nil, err
 		}
@@ -627,6 +715,9 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 	run := func(ctx context.Context) error {
 		var err error
 		out, err = r.ExecuteGraphQL(ctx, args)
+		if lease, ok := ctx.Value(permissionProposalKey{}).(approvalWatchLease); ok && lease.Permission != "" && err == nil && target != nil && !dryRunFailed(out) {
+			out, err = target.confirmPermissionChange(ctx, r.service.gj(), tx)
+		}
 		return err
 	}
 	if target == nil {
@@ -815,14 +906,14 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			return nil, errApprovalNotFound
 		}
 	} else if repair {
-		if _, ok := repairableGoal(row); !ok {
+		if _, ok := repairableGoal(row); !ok || storedApprovalWatchLease(row).policyGoal() {
 			return nil, errApprovalDecided
 		}
 	} else if resume {
 		if !goal {
 			return nil, fmt.Errorf("only an interrupted goal can be resumed")
 		}
-		if stringMapValue(row, "status") != approvalStatusApproved {
+		if stringMapValue(row, "status") != approvalStatusApproved && !canRetryBlueprint(row) {
 			return nil, errApprovalDecided
 		}
 	} else if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
@@ -833,13 +924,16 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if strings.TrimSpace(expectedHash) == "" || expectedHash != stringMapValue(row, "hash") ||
 		approvalHash(stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
-			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), approvalDigest(row)) != expectedHash {
+			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), reviewedEffectDigest(approvalDigest(row), storedApprovalWatchLease(row))) != expectedHash {
 		return nil, errApprovalStale
 	}
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
 		return s.decideConnector(ctx, row, decision)
 	}
-	if (goal || isDocumentApproval(id)) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
+	if strings.HasPrefix(id, accessApprovalPrefix) {
+		return s.decidePermissionApproval(ctx, row, decision)
+	}
+	if (goal || isDocumentApproval(id) || strings.HasPrefix(id, permissionApprovalPrefix)) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
 		return nil, errApprovalNotFound
 	}
 	if strings.HasPrefix(id, maintenanceApprovalPrefix) {
@@ -876,6 +970,25 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		execCtx = s.runOwnerContext(ctx, stringMapValue(row, "owner_id"), stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"), runAs)
 	}
 	execCtx = withAgentCaller(execCtx)
+	if s.conf().AccessUsageDays > 0 {
+		execCtx = withApprovalUsage(execCtx, row)
+	}
+	lease := storedApprovalWatchLease(row)
+	if lease != nil && lease.Count != nil {
+		// Resolve the owner's private assignment separately from the agent
+		// context used to execute the approved data mutation.
+		execCtx = context.WithValue(execCtx, countApprovalOwner{}, ctx)
+	}
+	if goal && lease != nil && lease.Blueprint == nil && !lease.policyGoal() {
+		return nil, errApprovalWatchLease
+	}
+	if lease != nil && lease.Blueprint != nil && !goal {
+		var guardErr error
+		execCtx, guardErr = s.prepareBlueprintHold(ctx, execCtx, *lease.Blueprint)
+		if guardErr != nil {
+			return nil, guardErr
+		}
+	}
 	if goal {
 		if binding := goalTaskFromApproval(row); binding.ID != "" {
 			pin, err := s.currentGoalTask(execCtx, ownerID, workAccountID(ctx), binding.ID)
@@ -887,21 +1000,41 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			return nil, err
 		}
 	}
+	inspectOnly := false
 	if !configChange {
 		if err := s.approvalStillPermitted(execCtx, row); err != nil {
-			return nil, err
+			// Once delegation ends the owner can reconcile existing receipts
+			// under current goal rights, but cannot dispatch a remaining step.
+			if !resume || lease == nil || lease.Blueprint == nil && !lease.policyGoal() || !errors.Is(err, errPermissionEnded) || !core.SourceAccessStillCurrent(ctx) {
+				return nil, err
+			}
+			inspectOnly = true
+		}
+	}
+	if goal && lease.policyGoal() && lease.Count.Scheduled {
+		// Core binds the reviewed fingerprint to the planning identity.
+		// Rebuild the watch's fixed-role identity after checking the signed-in
+		// owner above. Browser-only claims cannot be added to a scheduled plan.
+		role := stringMapValue(row, "owner_role")
+		if !s.backgroundWorkspaceMember(ctx, ownerID, workAccountID(ctx), role) {
+			return nil, errPermissionEnded
+		}
+		background := context.WithValue(context.WithValue(execCtx, core.UserIDRawKey, nil), core.UserIDProviderKey, nil)
+		execCtx = s.ownerContext(background, ownerID, role, workAccountID(ctx))
+		if execCtx.Err() != nil || !core.SourceAccessStillCurrent(execCtx) || s.goalPermitted(execCtx) != nil {
+			return nil, errPermissionEnded
 		}
 	}
 	if repair {
 		return s.reviewGoalRepair(ctx, execCtx, row)
 	}
 	if goal {
-		return s.decideGoalApproval(ctx, execCtx, row, resume)
+		return s.decideGoalApproval(ctx, execCtx, row, resume, inspectOnly)
 	}
 	if check {
 		return s.checkApprovalCommit(ctx, execCtx, row)
 	}
-	if s.canReceiptApproval(execCtx, row) {
+	if lease == nil && s.canReceiptApproval(execCtx, row) {
 		return s.runReceiptedApproval(ctx, execCtx, row)
 	}
 	if err := s.claimApproval(ctx, row); err != nil {
@@ -927,6 +1060,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	settled, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusApproved, status: status, result: resultJSON, message: errText})
 	if err == nil {
+		if lease != nil && lease.Blueprint != nil {
+			s.recordBlueprintHold(ctx, row, lease, status)
+		}
 		if status == approvalStatusExecuted {
 			s.scheduleOutcomeCheck(ctx, id)
 		}
@@ -939,6 +1075,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 // write be proposed: writes are still enabled and the owner still holds each
 // capability the write needs.
 func (s *graphjinService) approvalStillPermitted(ctx context.Context, row map[string]any) error {
+	if err := s.checkApprovalWatchLease(ctx, row, storedApprovalWatchLease(row)); err != nil {
+		return err
+	}
 	if s.conf().Agent.ReadOnly || !s.conf().MCP.AllowMutations {
 		return fmt.Errorf("writes are disabled on this server, so the approval cannot run")
 	}
@@ -1000,7 +1139,7 @@ func (s *graphjinService) claimApproval(ctx context.Context, row map[string]any)
 
 func (s *graphjinService) transitionApproval(ctx context.Context, row map[string]any, change approvalChange) (map[string]any, error) {
 	id := stringMapValue(row, "id")
-	bound := isDocumentApproval(id) || strings.HasPrefix(id, connectorApprovalPrefix)
+	bound := stringMapValue(row, "origin") == "blueprint" || isDocumentApproval(id) || strings.HasPrefix(id, permissionApprovalPrefix) || strings.HasPrefix(id, connectorApprovalPrefix) || strings.HasPrefix(id, accessApprovalPrefix)
 	final := change.status != approvalStatusApproved
 	pending := 0
 	if final && !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && change.status != approvalStatusExpired {
@@ -1182,7 +1321,8 @@ func (s *graphjinService) executeApprovalRun(ownerCtx, agentCtx context.Context,
 	if req.OutcomeMiss {
 		req.ChangeAlreadyMade = false
 	}
-	if origin.WatchID != "" || req.OutcomeMiss {
+	timed := storedApprovalWatchLease(row) != nil
+	if !timed && (origin.WatchID != "" || req.OutcomeMiss) {
 		conf = watchRoutineAgentConfig(s.conf())
 		// Its data agents start with the evidence of the table its change
 		// touched.
@@ -1194,7 +1334,7 @@ func (s *graphjinService) executeApprovalRun(ownerCtx, agentCtx context.Context,
 	// receipt in the same thread, including on recovery. A model must not
 	// retry the write or turn the old decision into permission for a new one.
 	stale := stringMapValue(row, "status") == approvalStatusFailed && stringMapValue(row, "error") == errTargetChanged.Error()
-	if !stale {
+	if !stale && !timed {
 		if built, err := s.agentEntryRunner(conf); err == nil {
 			runner = continuationRunner{inner: built, fallback: turn.fallback}
 		}
@@ -1250,6 +1390,9 @@ func approvalContinuationDisplay(row map[string]any) string {
 
 func approvalContinuationInstruction(row map[string]any) string {
 	if message := goalFailureMessage(row); message != "" {
+		if storedApprovalWatchLease(row).policyGoal() {
+			return message + " Report the confirmed steps. The owner can check the original approval in Inbox. Only the original sequence is permitted."
+		}
 		if _, ok := repairableGoal(row); ok {
 			return message + " Report the recorded outcome and point the owner to Find a replacement plan on the approval. Only the owner can review a replacement."
 		}
@@ -1328,12 +1471,17 @@ func approvalStatus(row map[string]any, now time.Time) string {
 
 func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 	var variables any
-	if !strings.HasPrefix(stringMapValue(row, "id"), maintenanceApprovalPrefix) {
+	if id := stringMapValue(row, "id"); !strings.HasPrefix(id, maintenanceApprovalPrefix) && !strings.HasPrefix(id, accessApprovalPrefix) {
 		variables = parseJSONValue(stringMapValue(row, "variables_json"))
 	}
 	summary := parseJSONValue(stringMapValue(row, "summary_json"))
 	if details, ok := summary.(map[string]any); ok {
 		delete(details, "target_digest")
+		delete(details, "usage_actor")
+		if lease, ok := details["watch_lease"].(map[string]any); ok {
+			delete(lease, "blueprint")
+			delete(lease, "count")
+		}
 	}
 	return configApprovalAPIView(row, map[string]any{
 		"id": row["id"], "thread_id": row["thread_id"], "run_id": row["run_id"],
@@ -1432,7 +1580,7 @@ func (s *graphjinService) listApprovals(ctx context.Context) ([]map[string]any, 
 	now := time.Now().UTC()
 	out := make([]map[string]any, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
-		if stringMapValue(rows[i], "owner_id") == ownerID && s.workspaceRowAllowed(ctx, rows[i]) {
+		if stringMapValue(rows[i], "owner_id") == ownerID && s.workspaceRowAllowed(ctx, rows[i]) && s.permissionApprovalReadable(ctx, rows[i]) {
 			out = append(out, approvalAPIRow(rows[i], now))
 		}
 	}

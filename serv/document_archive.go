@@ -125,13 +125,18 @@ func (s *graphjinService) documentArchive(ctx context.Context, ns string, c docu
 		gql.Eq("account_id", account), gql.Eq("owner_id", owner), gql.Eq("scope_key", scope),
 		gql.Eq("revision", c.Revision), gql.Eq("access_version", version))
 	if c.Action == "archive" {
-		// A schedule created after the check above advances this token
-		// atomically with the watch, invalidating this archive attempt.
-		q = q.Require(gql.Eq("schedule_version", scheduleVersion)).Delete()
+		// Retire frozen section releases in the same owned transaction as
+		// the archive. A schedule edit still conflicts with this change.
+		nextVersion := taskRandomHex()
+		fence := q.As("retire_releases").Require(gql.Eq("schedule_version", scheduleVersion)).
+			Update(map[string]any{"access_version": nextVersion})
+		archive := s.storeQuery("documents", "id").As("archive_document").ByID(gql.Bind(c.ID)).
+			Require(gql.Eq("account_id", account), gql.Eq("owner_id", owner), gql.Eq("access_version", nextVersion)).Delete()
+		_, err = s.internalStoreResult(ctx, gql.ChangeSet(fence, archive))
 	} else {
-		q = q.Restore()
+		_, err = s.internalStoreResult(ctx, q.Restore())
 	}
-	if _, err = s.internalStoreResult(ctx, q); err != nil {
+	if err != nil {
 		if errors.Is(err, core.ErrMatchCount) {
 			return nil, errDocumentConflict
 		}

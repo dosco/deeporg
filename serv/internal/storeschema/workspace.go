@@ -112,6 +112,43 @@ var workspace = []ddl.TableBuilder{
 		ForeignKey([]string{"account_id", "team_id"}, "workspace_teams", []string{"account_id", "team_id"}, "").
 		ForeignKey([]string{"account_id", "membership_id"}, "workspace_members", []string{"account_id", "id"}, ""),
 
+	// One independently revocable permission. The definition is immutable,
+	// renewals advance the authority revision without resetting usage.
+	ddl.Table("workspace_permissions").
+		Column("account_id", ddl.Bigint().NotNull()).
+		Column("permission_id", ddl.Varchar(64).NotNull()).
+		Column("kind", ddl.Varchar(24).NotNull()).
+		Column("issuer_id", ddl.Bigint().NotNull()).
+		Column("recipient_id", ddl.Bigint().NotNull()).
+		Column("revision", ddl.Bigint().NotNull()).
+		Column("data", ddl.Text().NotNull().MySQLLongText()).
+		PrimaryKey("account_id", "permission_id").
+		Index("idx_permission_recipient", "account_id", "recipient_id", "permission_id").
+		Index("idx_permission_issuer", "account_id", "issuer_id", "permission_id").
+		Index("idx_permission_kind", "account_id", "kind", "permission_id"),
+
+	ddl.Table("workspace_permission_events").
+		Column("account_id", ddl.Bigint().NotNull()).
+		Column("operation_id", ddl.Varchar(64).NotNull()).
+		Column("permission_id", ddl.Varchar(64).NotNull()).
+		Column("actor_id", ddl.Bigint().NotNull()).
+		Column("action", ddl.Varchar(24).NotNull()).
+		Column("occurred_at", ddl.Bigint().NotNull()).
+		Column("fingerprint", ddl.Varchar(64).NotNull()).
+		Column("data", ddl.Text().NotNull().MySQLLongText()).
+		PrimaryKey("account_id", "operation_id").
+		Index("idx_permission_event", "account_id", "permission_id", "action", "occurred_at"),
+
+	ddl.Table("workspace_access_usage").
+		Column("account_id", ddl.Bigint().NotNull()).
+		Column("membership_id", ddl.Bigint().NotNull()).
+		Column("source_name", ddl.Varchar(191).NotNull()).
+		Column("scope_id", ddl.Varchar(64).NotNull()).
+		Column("action", ddl.Varchar(24).NotNull()).
+		Column("observed_day", ddl.Bigint().NotNull()).
+		PrimaryKey("account_id", "membership_id", "scope_id", "source_name", "action", "observed_day").
+		Index("idx_access_usage_age", "account_id", "observed_day"),
+
 	ddl.Table("workspace_invites").
 		Column("id", ddl.Varchar(32).PrimaryKey()).
 		Column("account_id", ddl.Bigint().NotNull()).

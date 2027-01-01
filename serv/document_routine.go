@@ -104,8 +104,13 @@ func (r documentReportRunner) current(ctx context.Context) (map[string]any, bool
 		return nil, false
 	}
 	row, err := r.s.internalWatchStoreRow(ctx, r.def.ID)
-	schedule := mapFromAny(mapFromAny(parseJSONValue(r.event.EvidenceJSON))["schedule"])
+	evidence := mapFromAny(parseJSONValue(r.event.EvidenceJSON))
+	schedule := mapFromAny(evidence["schedule"])
+	expiry := stringMapValue(evidence, "lease_expires_at")
+	leaseMatches := expiry == "" && watchLifecycle(stringMapValue(row, "lifecycle")) != "ephemeral" ||
+		expiry != "" && watchEventLeaseMatches(row, r.event.EvidenceJSON)
 	return row, err == nil && row != nil && watchRowRunnable(row) &&
+		leaseMatches &&
 		matchesThreadOwner(row, r.event.OwnerID, r.event.AccountID) &&
 		stringMapValue(row, "schedule_cron") != "" &&
 		stringMapValue(row, "schedule_cron") == stringMapValue(schedule, "cron") &&
@@ -119,6 +124,12 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 	row, ok := r.current(ctx)
 	if !ok {
 		return empty, errDocumentAccess
+	}
+	if watchLifecycle(stringMapValue(row, "lifecycle")) == "ephemeral" {
+		end, _ := parseWatchTime(stringMapValue(row, "lease_expires_at"))
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, end)
+		defer cancel()
 	}
 	v, err := r.s.scheduledDocument(ctx, r.report)
 	if err != nil {

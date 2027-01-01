@@ -1,5 +1,5 @@
 import React from "react";
-import { useQuery, useQueryClient } from "@/lib/query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 
 import { CopyLine } from "@/components/ui/copy-button";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { RoleFilter } from "@/components/graphql/RoleFilter";
 import { DataErrorState, LoadingState, PageHeader, Panel } from "@/components/ui";
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
-import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
+import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, previewRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
 import { useLocation } from "@/app/router";
 import LeadExtensions, { useExtensions } from "./LeadExtensions";
 import OperatingContext from "./OperatingContext";
@@ -314,54 +314,6 @@ function roleValue(role, roles) {
   return "user";
 }
 
-// relatedLimitHops is how many foreign keys a row rule is followed through,
-// as in the engine (core/source_access_related.go).
-const relatedLimitHops = 3;
-
-// relatedLimits works out, the way the engine does, which tables of one
-// database a role's row rules carry to. A rule that shows only some rows of
-// a table also limits the tables that point at it through a foreign key: a
-// role that sees only some accounts sees only the invoices of those
-// accounts, and only the payments of those invoices. A hidden table limits
-// nothing, and a table set to every row takes no limit and passes none on.
-// It returns, for each table that takes a limit, the tables it points at
-// that limit it.
-export function relatedLimits(tables, ruleFor) {
-  const byName = new Map();
-  for (const table of tables) {
-    byName.set(table.name.toLowerCase(), table);
-    byName.set(table.name.toLowerCase().split(".").pop(), table);
-  }
-  const readable = (table) => ruleFor(table.name)?.access !== "hidden";
-  function carried(table, depth, chain) {
-    if (ruleFor(table.name)?.access === "every" || depth >= relatedLimitHops) {
-      return [];
-    }
-    const out = [];
-    for (const link of table.links || []) {
-      const target = byName.get(String(link.table).toLowerCase());
-      if (!target || chain.includes(target) || out.includes(target.name) || !readable(target)) {
-        continue;
-      }
-      const next = [...chain, target];
-      if (ruleFor(target.name)?.access === "matching" || carried(target, depth + 1, next).length > 0) {
-        out.push(target.name);
-      }
-    }
-    return out;
-  }
-  const result = {};
-  for (const table of tables) {
-    if (readable(table)) {
-      const from = carried(table, 0, [table]);
-      if (from.length > 0) {
-        result[table.name] = from;
-      }
-    }
-  }
-  return result;
-}
-
 // listWords joins names into "a", "a and b" or "a, b and c".
 function listWords(names) {
   const items = names.map((name) => <span key={name} className="font-mono">{name}</span>);
@@ -463,21 +415,12 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
                 ) : null}
               </div>
               <ul className="grid gap-0.5 text-muted-foreground">
-                {role.rules.length === 0 && (role.custom || []).length === 0 && <li>Reads every table that is open to everyone.</li>}
+                {role.rules.length === 0 && (role.custom || []).length === 0 && <li>Uses the source’s default read rules.</li>}
                 {role.rules.map((rule) => (
                   <li key={`${rule.database}:${rule.table}`}>{ruleSummary(rule)}{rule.blocked_operations?.length > 0 && (
                     <span> · Blocks {listWords(rule.blocked_operations)}</span>
                   )}</li>
                 ))}
-                {databases.flatMap((database) => {
-                  const ruleFor = (table) => role.rules.find((rule) => rule.database === database.name && rule.table === table);
-                  const open = (database.table_list || []).filter((table) => table.access === "everyone");
-                  return Object.entries(relatedLimits(open, ruleFor))
-                    .filter(([table]) => !ruleFor(table))
-                    .map(([table, from]) => (
-                      <li key={`linked:${database.name}:${table}`}><span className="font-mono">{table}</span>: only those of {listWords(from)} this role can see</li>
-                    ));
-                })}
                 {(role.custom || []).map((rule) => (
                   <li key={`custom:${rule.database}:${rule.table}`}><span className="font-mono">{rule.table}</span>: a rule written in the configuration, which this page leaves as it is</li>
                 ))}
@@ -536,6 +479,19 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
     });
   }
 
+  const list = Object.values(rules).map((rule) => ({
+    database: rule.database, table: rule.table, access: rule.access,
+    ...(rule.access === "matching" && { column: rule.column, equals: rule.equals, value: rule.equals === "value" ? rule.value : "" }),
+    ...(rule.access !== "hidden" && rule.blocked_operations?.length && { blocked_operations: rule.blocked_operations }),
+  }));
+  const draft = { name: name.trim(), rules: list, version };
+  const previewKey = JSON.stringify(draft);
+  const preview = useMutation({
+    mutationFn: (body) => previewRole(body),
+  });
+  const previewIsCurrent = preview.variables === previewKey;
+  const limits = previewIsCurrent ? preview.data?.related_limits : undefined;
+
   async function save(event) {
     event.preventDefault();
     if (pending) {
@@ -544,11 +500,6 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
     setPending(true);
     setError("");
     try {
-      const list = Object.values(rules).map((rule) => ({
-        database: rule.database, table: rule.table, access: rule.access,
-        ...(rule.access === "matching" && { column: rule.column, equals: rule.equals, value: rule.equals === "value" ? rule.value : "" }),
-        ...(rule.access !== "hidden" && rule.blocked_operations?.length && { blocked_operations: rule.blocked_operations }),
-      }));
       const reply = await saveRole(name.trim(), list, version, comment);
       if (reply.restarting) {
         await waitForRestart({ boot: reply.boot, restarting: true });
@@ -573,10 +524,8 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
         </label>
       )}
       <p className="text-muted-foreground">Choose what people with this role see of each table. Admin-only and hidden tables are not listed, because they stay that way for every role.</p>
-      <p className="text-muted-foreground">When the role sees only some rows of a table, it also sees only the rows of other tables that are linked to those rows. For example, if it sees only some accounts, it sees only the invoices of those accounts. Choose every row for a table to show all of its rows anyway.</p>
-      {open.map((database) => {
-        const linked = relatedLimits(database.tables, (name) => rules[`${database.name}:${name}`]);
-        return (
+      <p className="text-muted-foreground">When the role sees only some rows of a table, it also sees only the rows of other tables that are linked to those rows. For example, if it sees only some accounts, it sees only the invoices of those accounts. Choose Ignore relationship limits to use that table’s own rules.</p>
+      {open.map((database) => (
         <div key={database.name} className="grid gap-2">
           {open.length > 1 && <p className="font-mono text-muted-foreground">{database.name}</p>}
           <ul className="grid gap-3">
@@ -585,11 +534,6 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
               const rule = ruleFor(database.name, table);
               const choice = { hidden: "none", every: "every", matching: "some" }[rule?.access] || "all";
               const blocked = rule?.blocked_operations || [];
-              const from = linked[table.name] || [];
-              // The links a table would take if it were not set to every row.
-              const reachable = choice === "every"
-                ? relatedLimits(database.tables, (name) => (name === table.name ? undefined : rules[`${database.name}:${name}`]))[table.name] || []
-                : from;
               return (
                 <li key={table.name} className="grid gap-2">
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
@@ -606,18 +550,12 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
                         });
                       }}
                     >
-                      <option value="all">{reachable.length > 0 ? "linked rows" : "all of it"}</option>
-                      {(reachable.length > 0 || choice === "every") && <option value="every">every row</option>}
-                      <option value="some">some rows</option>
-                      <option value="none">none of it</option>
+                      <option value="all">Use source and relationship rules</option>
+                      <option value="every">Ignore relationship limits</option>
+                      <option value="some">Some rows</option>
+                      <option value="none">No rows</option>
                     </Select>
                   </div>
-                  {choice !== "none" && choice !== "every" && from.length > 0 && (
-                    <p className="pl-4 text-muted-foreground">{carriedSentence(table.name, from)}</p>
-                  )}
-                  {choice === "every" && reachable.length > 0 && (
-                    <p className="pl-4 text-muted-foreground">Every row, including <span className="font-mono">{table.name}</span> of {listWords(reachable)} this role cannot see.</p>
-                  )}
                   {choice === "some" && (
                     <div className="flex flex-wrap items-center gap-2 pl-4 text-muted-foreground">
                       <span>rows where</span>
@@ -660,8 +598,24 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
             })}
           </ul>
         </div>
-        );
-      })}
+      ))}
+      <div className="grid gap-2">
+        <Button type="button" variant="outline" size="sm" className="justify-self-start"
+          disabled={pending || preview.isPending || !draft.name}
+          onClick={() => preview.mutate(previewKey)}>
+          {preview.isPending ? "Checking…" : "Preview row restrictions"}
+        </Button>
+        {previewIsCurrent && preview.error && <p role="alert">{preview.error.message}</p>}
+        {limits && <div role="status">
+          {limits.length ? <ul className="grid gap-1">{limits.map((limit) => (
+            <li key={limit.database + ":" + limit.table}>
+              {limit.database} · {limit.blocked
+                ? <>{limit.table} is hidden because the required relationship to {listWords(limit.from)} cannot be filtered.</>
+                : carriedSentence(limit.table, limit.from)}
+            </li>
+          ))}</ul> : <p>No additional row restrictions carry through relationships under these rules.</p>}
+        </div>}
+      </div>
       <label className="grid max-w-xs gap-1.5">Change comment
         <Input value={comment} maxLength={1000} onChange={(event) => setComment(event.target.value)} disabled={pending} />
       </label>

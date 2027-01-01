@@ -1153,6 +1153,24 @@
 			"type": "object",
 			"description": "PartitionConfig declares the partition key for a warehouse table."
 		},
+		"PermissionWorkflowConfig": {
+			"properties": {
+				"team_reports": {
+					"type": "boolean",
+					"default": false
+				},
+				"report_sections": {
+					"type": "boolean",
+					"default": false
+				},
+				"bot_checks": {
+					"type": "boolean",
+					"default": false
+				}
+			},
+			"additionalProperties": false,
+			"type": "object"
+		},
 		"RateLimitConfig": {
 			"properties": {
 				"requests_per_minute": {
@@ -1411,6 +1429,11 @@
 		},
 		"SelectionConfig": {
 			"properties": {
+				"permissions": {
+					"type": "boolean",
+					"description": "Match private permission questions to verified lookups",
+					"default": false
+				},
 				"documents": {
 					"type": "boolean",
 					"description": "Rank document context before ambiguous edits",
@@ -2473,6 +2496,17 @@
 			"$ref": "#/$defs/FederationConfig",
 			"title": "Apollo Federation v2",
 			"description": "Federation opts the engine into Apollo Federation v2 subgraph mode.\nWhen Federation.Enabled is true, `_service { sdl }` returns a\nfederation-flavoured SDL describing the schema's tables. See\nFederationConfig for the full surface."
+		},
+		"permission_workflows": {
+			"$ref": "#/$defs/PermissionWorkflowConfig"
+		},
+		"access_usage_days": {
+			"type": "integer",
+			"maximum": 365,
+			"minimum": 0,
+			"title": "Access usage retention in days",
+			"description": "Opt in to daily, per-membership evidence for standing access reviews.\nZero disables observation. Read and write evidence expires by UTC day.",
+			"default": 0
 		},
 		"app_name": {
 			"type": "string",

@@ -6,9 +6,22 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { capabilityTitle, kindName, scopes } from "./extensionAccess";
 
-export function CapabilityCatalog({ catalog, installed, defaults, editable, choose }) {
+import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+import { DispatchCheck, TicketEscalation } from "./BlueprintProtocol";
+import StandingBlueprint, { standingTemplates } from "./StandingBlueprint";
+
+export function CapabilityCatalog({ catalog: templates, workflows = [], protocols, actions, bots, skills, installed, defaults, editable, choose }) {
   const [filter, setFilter] = React.useState("");
   const [type, setType] = React.useState("");
+  const identity = useOperatorIdentity();
+  const catalog = [
+    ...workflows.filter(id => Object.hasOwn(standingTemplates, id)).map(id => ({
+      kind: "blueprint", workflow: id, name: standingTemplates[id].title, description: standingTemplates[id].description,
+    })),
+    ...(actions ? [{ kind: "blueprint", escalation: true, name: "Ticket escalation", description: "Propose a priority and status change for a ticket" }] : []),
+    ...(protocols ? [{ kind: "blueprint", protocol: true, name: "Dispatch checks", description: "Shipping Finance warehouse payment packing" }] : []),
+    ...templates,
+  ];
   const results = catalog.filter((item) => (!type || item.kind === type) &&
     [capabilityTitle(item), item.description, item.url, kindName(item)].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
   return <section className="grid min-w-0 gap-3" aria-label="Capability catalog">
@@ -22,6 +35,9 @@ export function CapabilityCatalog({ catalog, installed, defaults, editable, choo
     </div>
     {!results.length && <p>No matching templates.</p>}
     {results.map((item) => {
+      if (item.workflow) return <StandingBlueprint key={item.workflow + operatorIdentityKey(identity)} workflow={item.workflow} bots={bots} skills={skills} />;
+      if (item.escalation) return <TicketEscalation key={"ticket-" + operatorIdentityKey(identity)} bots={bots} skills={skills} />;
+      if (item.protocol) return <DispatchCheck key={"dispatch-" + operatorIdentityKey(identity)} bots={bots} skills={skills} />;
       const existing = installed.find((v) => !v.inactive && v.kind === item.kind && (v.name === item.name || (item.url && v.url === item.url)));
       const blocked = item.kind === "mcp" && defaults?.personal_mode === "shared" && editable.length === 1 && editable[0] === "personal";
       const locked = existing && (existing.scope === "installation" || (existing.scope === "account" && !editable.includes("installation")));

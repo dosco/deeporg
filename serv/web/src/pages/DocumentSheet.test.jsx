@@ -225,6 +225,10 @@ it("schedules the reviewed capture without copying its private results into the 
   expect(await screen.findByText(/Next report on/)).toBeInTheDocument();
   expect(input).toEqual({name:"Report report",schedule:{cron:"15 8 * * 1-5",timezone:"America/Vancouver"},
     delivery_json:{kind:"document", report:{...target,capture:"report"}}});
+  const end = `${new Date().getFullYear() + 1}-02-01T12:00`;
+  fireEvent.change(screen.getByLabelText("End date and time"), { target: { value: end } });
+  await user.click(screen.getByText("Save schedule"));
+  expect(input).toMatchObject({ lifecycle: "ephemeral", lease_expires_at: new Date(end).toISOString().replace(".000Z", "Z") });
   enabled = false;
   await user.click(screen.getByText("Save schedule"));
   expect(await screen.findByText(/still paused/)).toBeInTheDocument();

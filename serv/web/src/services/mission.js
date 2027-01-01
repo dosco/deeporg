@@ -100,13 +100,14 @@ export function undoMetricWatch(id, history) {
   return saveWatch(id, { edit_revision: history.edit_revision, undo_revision: history.definition_revision });
 }
 
-export function scheduleDocumentReport(report, schedule, action) {
+export function scheduleDocumentReport(report, schedule, action, expiresAt) {
   // A watch is upserted by name. Keep one schedule per saved report and
   // leave private titles, filter values and queries in the document store.
   return saveWatch(null, {
     name: "Report " + report.capture,
     ...(action === "pause" && { enabled: false, status: "paused" }),
     ...(action === "resume" && { enabled: true, status: "active" }),
+    ...(expiresAt && { lifecycle: "ephemeral", lease_expires_at: expiresAt }),
     schedule,
     delivery_json: { kind: "document", report },
   });
@@ -125,10 +126,11 @@ async function saveWatch(id, input) {
   return firstRow(payload?.data?.gj_watch);
 }
 
-export async function setWatchEnabled(id, enabled) {
+export async function setWatchEnabled(id, enabled, account) {
   const payload = await graphqlRequest(
     operations.setWatchEnabled,
-    { id, enabled }
+    { id, enabled },
+    account
   );
   return firstRow(payload?.data?.gj_watch);
 }

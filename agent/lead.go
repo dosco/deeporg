@@ -172,6 +172,8 @@ type Lead struct {
 	DisabledBuiltins   map[string]bool
 	CheckBuiltin       func(context.Context, string) bool
 	Documents          DocumentTools
+	Permissions        PermissionTools
+	permissionsOnly    bool
 
 	config       Config
 	delegate     DelegateFunc
@@ -412,6 +414,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 
 	run := &leadRun{lead: l, observer: req.Observer, readOnly: l.config.ReadOnly, answered: map[string]leadDelegation{}, remembered: map[string]MemoryDoc{}, followUps: map[string]FollowUp{}}
+	run.permissionsUsed = req.PermissionHistory
 	run.outcomeMiss = req.OutcomeMiss
 	run.grounding.Add(req.Instruction, req.History, req.Memories, req.Context)
 	if req.Profile != nil {
@@ -447,7 +450,10 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	})...)
 	var docTools []ax.Tool
 	target := explicitDocumentEdit(req.Instruction)
-	if selection := req.DocumentSelection; selection != nil {
+	if l.permissionsOnly {
+		tools = run.permissionTools(ctx)
+		target = nil
+	} else if selection := req.DocumentSelection; selection != nil {
 		run.readOnly = true
 		if selection.Edit {
 			target = &DocumentRequest{Tool: "edit_document", DocumentRef: selection.DocumentRef, Selected: selection.Block, Selection: selection}
@@ -460,6 +466,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	} else {
 		docTools = run.documentTools(ctx, target, req.Instruction)
 		tools = append(tools, docTools...)
+		if target == nil {
+			tools = append(tools, run.permissionTools(ctx)...)
+		}
 		tools = append(tools, run.connectorTools(ctx)...)
 		if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly && !l.DisabledBuiltins[toolRemember] {
 			tools = append(tools, run.rememberTool(ctx))
@@ -517,15 +526,27 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if req.DocumentSelection == nil && (len(l.Connectors) > 0 || len(l.MissingConnections) > 0) {
 		instructions = connectorInstructions(instructions)
 	}
+	if l.permissionsOnly {
+		instructions = permissionPanelInstructions + permissionLeadInstructions
+	} else if req.DocumentSelection == nil && target == nil && l.Permissions != nil {
+		instructions = permissionRouting + "\n" + permissionLeadInstructions + "\n" + instructions
+	}
 	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
 	signature := leadSignatureFor(instructions) + outputs
 	runtime.usage = leadCodeInstructions(instructions)
+	if l.permissionsOnly {
+		runtime.usage = instructions
+	} else if l.Permissions != nil && target == nil && req.DocumentSelection == nil {
+		// The code stage sees the delegation instructions first. Tell it
+		// which facts live outside the business catalog before it routes.
+		runtime.usage = permissionRouting + "\n" + runtime.usage
+	}
 	usedSkills := &skillUsageCollector{}
 	usedMemories := &memoryUsageCollector{}
 	options := map[string]ax.Value{
 		// Plain records, which Ax registers itself: it ends a block after an
 		// answer that has to be read (lead_answers.go).
-		"functions":         leadFunctionRecords(tools, returned),
+		"functions":         run.leadFunctionRecords(tools, returned),
 		"functionDiscovery": false,
 		"responderOptions":  ax.Object("description", operatingReply),
 		"onUsedSkills":      ax.AxAgentObserverFn(usedSkills.observe),
@@ -559,6 +580,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	// built with, so that is the runtime itself, complete, and not a
 	// {language, usageInstructions} record.
 	options["runtime"] = runtime
+	if l.permissionsOnly {
+		options["responderOptions"] = ax.Object("description", operatingReply+" Answer the access question in plain language. Describe the exact verified scope. Bot capabilities are for this caller in interactive chat only. Never claim a rule applies to everyone based on a bot or user check. Missing observations cannot prove inactivity. A preview is not a completed change.")
+	}
 	program := newLeadProgram(signature, options, req)
 	forwardOptions := modelForwardOptions(modelCfg, rateLimiter)
 	forwardOptions["runtime"] = runtime
@@ -569,22 +593,36 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if seed := memories.seed(req.Instruction); len(seed) != 0 {
 		input["memories"] = seed
 	}
-	if req.DocumentSelection != nil && req.DocumentSelection.Edit {
+	if l.permissionsOnly {
+		input["permissions"] = "Inspect access and prepare previews only. Every access change requires an explicit human decision."
+	} else if req.DocumentSelection != nil && req.DocumentSelection.Edit {
 		input["permissions"] = "May edit this selected document block, Markdown passage or local spreadsheet cell through edit_document. This includes formulas and formatting. Business data is read only."
 	} else if permissions := leadPermissions(l.config.ReadOnly, req.Capabilities); permissions != "" {
+		if l.Permissions != nil && target == nil && req.DocumentSelection == nil {
+			permissions = "You may inspect access and prepare permission previews with the Permissions Agent. A delegated record check with a deadline and use limit is an access preview (plan_permissions), even when the user calls it a task. It never creates a work item. The following limits apply to the data agent and ordinary work items. " + permissions
+		}
 		input["permissions"] = permissions
 	}
 
 	forward := func(program *ax.AxAgent, input map[string]ax.Value) (ax.Value, error) {
 		if req.OnAnswer != nil {
-			return forwardStreamingAnswer(ctx, program, client, input, forwardOptions, req.OnAnswer)
+			return forwardStreamingAnswer(ctx, program, client, input, forwardOptions, func(text string, reset bool) {
+				// The service only releases permission answers after rechecking
+				// the original membership and policy at settlement.
+				run.mu.Lock()
+				private := run.permissionsUsed
+				run.mu.Unlock()
+				if !private {
+					req.OnAnswer(text, reset)
+				}
+			})
 		}
 		return program.Forward(ctx, client, input, forwardOptions)
 	}
 	out, ferr := forward(program, input)
 	usage := usageSummary(program)
 	var stated *leadDelegation
-	if proposes && ferr == nil {
+	if proposes && ferr == nil && !run.privatePermissions() {
 		fields := mapValue(normalizeValue(out))
 		if !req.HasReviewDestination() || (stringValue(fields["status"]) == StatusAnswered && strings.TrimSpace(stringValue(fields["review_question"])) == "") {
 			stated = run.proposeStated(ctx, out)
@@ -657,7 +695,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 	resp = settleReply(resp, replyFacts{refusal: run.delegatedRefusal, failures: run.failures(), approval: approval})
-	if ferr == nil && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
+	if ferr == nil && !run.privatePermissions() && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
 		resp.Review = leadReviewProposal(req, mapValue(normalizeValue(out)))
 	}
 	if resp.Status == StatusAnswered {
@@ -1141,6 +1179,11 @@ func (m leadMemorySource) seed(instruction string) []ax.Value {
 
 // search runs one recall per search string, leaving out what is loaded.
 func (m leadMemorySource) search(searches []ax.Value, alreadyLoaded []ax.Value) []ax.Value {
+	// Ax can also request recall outside the ordinary tool handlers.
+	// A search string derived from a private answer must stay out of storage.
+	if m.run.privatePermissions() {
+		return nil
+	}
 	loaded := map[string]bool{}
 	for _, item := range alreadyLoaded {
 		switch v := normalizeValue(item).(type) {
@@ -1331,16 +1374,19 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // leadRun is one turn's delegation state. ask runs from Ax's tool loop while
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
-	docMu          sync.Mutex
-	docSchedule    *ReportSchedulePlan
-	docRef         *DocumentRef
-	docSave        *documentSave
-	docUsed        bool
-	documentStream bool
-	docUsage       any
-	lead           *Lead
-	observer       func(ActionEvent)
-	readOnly       bool
+	permissionsUsed   bool
+	permissionReviews []PermissionReview
+	permissionKinds   []string
+	docMu             sync.Mutex
+	docSchedule       *ReportSchedulePlan
+	docRef            *DocumentRef
+	docSave           *documentSave
+	docUsed           bool
+	documentStream    bool
+	docUsage          any
+	lead              *Lead
+	observer          func(ActionEvent)
+	readOnly          bool
 
 	mu         sync.Mutex
 	asked      int
@@ -1386,6 +1432,9 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 		return r.ask(ctx, args)
 	})
 	tool.Description = "Ask the GraphJin data agent one or more self-contained questions. Questions in one call run in parallel. Returns one result per question, in order: {question, status, answer, data, errors}. status is one of " + leadResultStatuses + "."
+	if r.lead != nil && r.lead.Permissions != nil {
+		tool.Description += " For access, bot abilities, usage reviews or delegated permissions, use inspect_permissions, plan_permissions or simulate_permissions instead."
+	}
 	tool.Args = map[string]ax.Field{
 		"mode": {Name: "mode", IsOptional: true, Type: ax.FieldType{Name: "string"}, Description: "Optional. plan_goal previews a goal. propose_goal creates an approval for a goal when explicitly requested. investigate reads evidence. propose holds a direct edit. Omit for ordinary questions."},
 		"questions": {
@@ -1598,6 +1647,7 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 		}
 	}
 	r.mu.Lock()
+	r.permissionsUsed = r.permissionsUsed || resp.PermissionContext
 	r.grounding.Add(question, resp.Answer, resp.Data, resp.Errors)
 	r.mu.Unlock()
 	r.figures.add(FigureSourceDataAgent, resp.Answer)
@@ -1631,6 +1681,11 @@ func (r *leadRun) emit(event ActionEvent) time.Time {
 
 func (r *leadRun) forward(event ActionEvent) {
 	if r.observer == nil {
+		return
+	}
+	// An action summary can contain the delegated answer. Permission
+	// answers are released only after the service rechecks the caller.
+	if r.privatePermissions() {
 		return
 	}
 	defer func() { _ = recover() }()
@@ -1715,6 +1770,10 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	}
 	r.mu.Lock()
 	resp.CapabilityUsage = append(resp.CapabilityUsage, r.capabilityUsage...)
+	resp.PermissionContext = r.permissionsUsed
+	if resp.Approval == nil && resp.Review == nil && resp.Status == StatusAnswered {
+		resp.PermissionReviews = r.permissionReviews
+	}
 	if resp.Approval == nil && resp.Review == nil {
 		resp.ConnectionRequest = r.connectionRequest
 	}
@@ -1758,6 +1817,12 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	var actions []any
 	seenNotice := map[string]bool{}
 	for _, d := range delegations {
+		usage = mergedUsage(usage, usageTotalsMap(SummarizeUsage(d.resp.Usage)))
+		// Only the settled answer and explicit review cards belong in a
+		// private reply. Omit worker rows, queries and intermediate errors.
+		if resp.PermissionContext {
+			continue
+		}
 		item := map[string]any{"question": d.question, "status": d.status()}
 		if d.resp.Answer != "" {
 			item["answer"] = d.resp.Answer
@@ -1797,9 +1862,8 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 				resp.Notices = append(resp.Notices, notice)
 			}
 		}
-		usage = mergedUsage(usage, usageTotalsMap(SummarizeUsage(d.resp.Usage)))
 	}
-	if len(delegations) != 0 {
+	if len(data) != 0 {
 		resp.Data = map[string]any{"delegations": data}
 		resp.Evidence = map[string]any{"delegations": evidence}
 	}

@@ -1442,6 +1442,24 @@ var WorkspaceAccessEvents = struct {
 	CreatedAt:    "created_at",
 }
 
+var WorkspaceAccessUsage = struct {
+	gql.Table
+	AccountID    gql.Column[int64]
+	MembershipID gql.Column[int64]
+	SourceName   gql.Column[string]
+	ScopeID      gql.Column[string]
+	Action       gql.Column[string]
+	ObservedDay  gql.Column[int64]
+}{
+	Table:        gql.Table{Name: "workspace_access_usage"},
+	AccountID:    "account_id",
+	MembershipID: "membership_id",
+	SourceName:   "source_name",
+	ScopeID:      "scope_id",
+	Action:       "action",
+	ObservedDay:  "observed_day",
+}
+
 var WorkspaceAccountSources = struct {
 	gql.Table
 	AccountID  gql.Column[int64]
@@ -1564,6 +1582,48 @@ var WorkspaceMembers = struct {
 	AccountID: "account_id",
 	Role:      "role",
 	Active:    "active",
+}
+
+var WorkspacePermissionEvents = struct {
+	gql.Table
+	AccountID    gql.Column[int64]
+	OperationID  gql.Column[string]
+	PermissionID gql.Column[string]
+	ActorID      gql.Column[int64]
+	Action       gql.Column[string]
+	OccurredAt   gql.Column[int64]
+	Fingerprint  gql.Column[string]
+	Data         gql.Column[string]
+}{
+	Table:        gql.Table{Name: "workspace_permission_events"},
+	AccountID:    "account_id",
+	OperationID:  "operation_id",
+	PermissionID: "permission_id",
+	ActorID:      "actor_id",
+	Action:       "action",
+	OccurredAt:   "occurred_at",
+	Fingerprint:  "fingerprint",
+	Data:         "data",
+}
+
+var WorkspacePermissions = struct {
+	gql.Table
+	AccountID    gql.Column[int64]
+	PermissionID gql.Column[string]
+	Kind         gql.Column[string]
+	IssuerID     gql.Column[int64]
+	RecipientID  gql.Column[int64]
+	Revision     gql.Column[int64]
+	Data         gql.Column[string]
+}{
+	Table:        gql.Table{Name: "workspace_permissions"},
+	AccountID:    "account_id",
+	PermissionID: "permission_id",
+	Kind:         "kind",
+	IssuerID:     "issuer_id",
+	RecipientID:  "recipient_id",
+	Revision:     "revision",
+	Data:         "data",
 }
 
 var WorkspaceSkillAudiences = struct {

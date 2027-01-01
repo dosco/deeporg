@@ -212,6 +212,11 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 			// Disabling watches must not expose private definitions left on disk.
 			candidates = append(candidates, "watches", "watch_events", "metric_definitions")
 		}
+		if !s.threadsEnabled() {
+			// Thread and conversation tables may remain after disabling chat.
+			// Fresh stores omit them, so block existing tables only.
+			candidates = append(candidates, threadStoreTables...)
+		}
 		for _, private := range candidates {
 			if _, err := storeColumns(context.Background(), db, directory.table(private)); err == nil {
 				privateTables = append(privateTables, private)
@@ -407,6 +412,9 @@ func storeTransactionWithOptions(ctx context.Context, db *sql.DB, dbType string,
 // storeWithBusyRetry is only for reads and writes safe to repeat in full.
 // Never retry a single statement in the middle of a transaction.
 func storeWithBusyRetry[T any](ctx context.Context, dbType string, run func() (T, error)) (T, error) {
+	if tx, _ := ctx.Value(internalStoreTxKey{}).(*sql.Tx); tx != nil {
+		return run()
+	}
 	return storeBusyAttempts(ctx, dbType, internalStoreSQLiteBusyMaxAttempts, run)
 }
 

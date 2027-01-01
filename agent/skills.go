@@ -36,17 +36,18 @@ const (
 // Fixed gj_* system roots. Application/database roots are never named here; see
 // the invariant on CapabilityProfile.
 const (
-	systemRootCatalog      = "gj_catalog"
-	systemRootSecurity     = "gj_security"
-	systemRootRuntime      = "gj_runtime"
-	systemRootConfig       = "gj_config"
-	systemRootWorkflow     = "gj_workflow"
-	systemRootWorkflowExec = "gj_workflow_execution"
-	systemRootArtifacts    = "gj_artifacts"
-	systemRootWatch        = "gj_watch"
-	systemRootWatchEvent   = "gj_watch_event"
-	systemRootTask         = "gj_task"
-	systemRootTaskEntry    = "gj_task_entry"
+	systemRootCatalog       = "gj_catalog"
+	systemRootSecurity      = "gj_security"
+	systemRootRuntime       = "gj_runtime"
+	systemRootConfig        = "gj_config"
+	systemRootWorkflow      = "gj_workflow"
+	systemRootWorkflowExec  = "gj_workflow_execution"
+	systemRootArtifacts     = "gj_artifacts"
+	systemRootWatch         = "gj_watch"
+	systemRootWatchEvent    = "gj_watch_event"
+	systemRootTask          = "gj_task"
+	systemRootTaskEntry     = "gj_task_entry"
+	systemRootAccessHistory = "gj_access_history"
 )
 
 // fixedSystemRoots is the complete GraphJin-owned root vocabulary. Capability
@@ -64,6 +65,7 @@ var fixedSystemRoots = []string{
 	systemRootWatchEvent,
 	systemRootTask,
 	systemRootTaskEntry,
+	systemRootAccessHistory,
 }
 
 // skillDefinition is GraphJin-owned prompt content plus server-side filtering

@@ -57,6 +57,12 @@ type Config struct {
 
 // Serv contains settings owned by the service.
 type Serv struct {
+	PermissionWorkflows PermissionWorkflowConfig `mapstructure:"permission_workflows"`
+
+	// Opt in to daily, per-membership evidence for standing access reviews.
+	// Zero disables observation. Read and write evidence expires by UTC day.
+	AccessUsageDays int `mapstructure:"access_usage_days" jsonschema:"title=Access usage retention in days,minimum=0,maximum=365,default=0"`
+
 	// Application name is used in log and debug messages
 	AppName string `mapstructure:"app_name" jsonschema:"title=Application Name"`
 
@@ -920,6 +926,7 @@ var configEnvKeys = []string{
 	"agent.selection.provider",
 	"agent.selection.documents",
 	"agent.selection.reviews",
+	"agent.selection.permissions",
 	"agent.selection.startup_budget_ms",
 	"agent.service_tier",
 	"agent.show_thoughts",
@@ -938,6 +945,9 @@ var configEnvKeys = []string{
 	"catalog_search.semantic.provider",
 	"default_limit",
 	"discovery_cache.enabled",
+	"permission_workflows.team_reports",
+	"permission_workflows.report_sections",
+	"permission_workflows.bot_checks",
 	"discovery_cache.path",
 	"discovery_cache.refresh_interval",
 	"discovery_cache.retain_generations",

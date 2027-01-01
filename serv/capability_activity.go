@@ -124,6 +124,9 @@ func (st extensionStore) observe(ctx context.Context, v extensionView, action, t
 	if recordErr := st.recordActivity(logCtx, st.db, event); recordErr != nil {
 		return recordErr
 	}
+	if action == "call" && err == nil {
+		st.service.observeConnector(ctx, v, st.botID, false)
+	}
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errSkillChanged) {
 		st.notifyConnectionOwner(logCtx, v, event)
 	}

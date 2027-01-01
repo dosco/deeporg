@@ -111,6 +111,7 @@ func (s *graphjinService) apiV1SSE(
 				return
 			}
 			flusher.Flush()
+			m.ObserveDelivery(withUsagePath(ctx, "subscription"), v)
 
 		case <-pingTick.C:
 			if !m.SourceAccessCurrent(ctx) {

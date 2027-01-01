@@ -311,7 +311,7 @@ func DraftDocument(ctx context.Context, cfg Config, g DocumentGoal, opts ...Opti
 // whole ranking so a later batch cannot silently become unreachable.
 func rankDocumentBlocks(ctx context.Context, cfg Config, g DocumentGoal, stats *DocumentStats, opts ...Option) ([]DocumentBlock, any) {
 	c := cfg.Selection.withDefaults()
-	model := Config{Provider: c.Provider, Model: c.Model, BaseURL: c.BaseURL, APIKeyEnv: c.APIKeyEnv}.withDefaults()
+	model := c.modelConfig()
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.StartupBudgetMS)*time.Millisecond)
 	defer cancel()

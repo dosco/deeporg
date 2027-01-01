@@ -19,8 +19,10 @@ func liveReviewConfig(c *Config) {
 	c.Agent.Model = os.Getenv("GJ_REVIEW_MODEL")
 	c.Agent.APIKeyEnv = "OPENAI_API_KEY"
 	c.Agent.TimeoutSeconds = 90
-	if model := os.Getenv("GJ_REVIEW_SELECTOR"); model != "lead" {
-		c.Agent.Selection = gjagent.SelectionConfig{Reviews: true, Provider: "typesafe", Model: model, APIKeyEnv: "TYPESAFE_API_KEY", StartupBudgetMS: 8000}
+	if os.Getenv("GJ_AGENT_SELECTION_REVIEWS") == "true" {
+		c.Agent.Selection = liveSelection()
+		c.Agent.Selection.Reviews = true
+		c.Agent.Selection.StartupBudgetMS = 8000
 	}
 	c.ReviewRoutes = []ReviewRoute{
 		{Name: "Support", Group: "Support leads", Subjects: []string{"ticket escalation and customer response deadlines"}},
@@ -116,7 +118,7 @@ func TestLiveReviewHandoff(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &turn) != nil || turn.Review == nil || turn.Review.ID == "" {
 		t.Fatalf("no draft: HTTP %d, status %s, answer %s", w.Code, turn.Status, turn.Answer)
 	}
-	if os.Getenv("GJ_REVIEW_SELECTOR") == "lead" && turn.Review.Question != "" && turn.Review.Route == "" {
+	if os.Getenv("GJ_AGENT_SELECTION_REVIEWS") != "true" && turn.Review.Question != "" && turn.Review.Route == "" {
 		// Without a separate selector, only the explicit suggestion button
 		// spends a model call on a non-literal match.
 		row, err := s.reviewDecision(owner, "", reviewCommand{ID: turn.Review.ID, Action: "recommend", MessageID: id + "-00000002", Question: turn.Review.Question, Options: turn.Review.Options})
@@ -293,7 +295,7 @@ func TestLiveReviewLongWork(t *testing.T) {
 				question, route = q.Question, q.Route
 			}
 			t.Logf("%s private question=%q route=%q", kind, question, route)
-			if question == "" || !strings.Contains(strings.ToLower(question), "past") || route != "Finance" && os.Getenv("GJ_REVIEW_SELECTOR") != "lead" {
+			if question == "" || !strings.Contains(strings.ToLower(question), "past") || route != "Finance" && os.Getenv("GJ_AGENT_SELECTION_REVIEWS") == "true" {
 				t.Fatalf("missing Finance decision: %q %q", question, route)
 			}
 			if got := reviewGraph(t, s, reviewer, reviewListQuery, nil); strings.Contains(got, id) {

@@ -62,7 +62,7 @@ export default function AccountInvites({ account, labels, teams }) {
               <option value="admin">Account admin</option>
             </Select>
           </label>
-          <label className="grid gap-1">Access label
+          <label className="grid gap-1">Access profile
             <Select value={invite.label_id} onChange={set("label_id")}>
               <option value="">No data access</option>
               {labels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}

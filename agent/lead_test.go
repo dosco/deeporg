@@ -1753,3 +1753,32 @@ func TestLeadProposalReplyUsesReceipt(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+type recordedPermissions struct {
+	tool string
+}
+
+func (p *recordedPermissions) PermissionTool(_ context.Context, name string, _ json.RawMessage) (any, *PermissionReview, error) {
+	p.tool = name
+	card := &PermissionReview{Title: "Review the dispatch check", Effects: []PermissionEffect{{Label: "Scope", Text: "One order status."}}}
+	return card.Effects, card, nil
+}
+
+func TestLeadPermissionsHandoff(t *testing.T) {
+	client := &scriptedLeadClient{responses: []ax.Value{
+		leadCode(`console.log(await plan_permissions({input:'{"kind":"record","source":"app","table":"orders","record":"1","fields":["status"]}'}))`),
+		leadCode(`final("The access check is ready.")`),
+		leadReply(StatusAnswered, "The dispatch access check is ready."),
+	}}
+	lead := newTestLead(t, Config{}, client, func(context.Context, DelegateRequest) (Response, error) {
+		t.Fatal("a permission question delegated the business operation")
+		return Response{}, nil
+	})
+	p := &recordedPermissions{}
+	lead.Permissions = p
+	resp, err := lead.Run(t.Context(), Request{Instruction: "What permissions would I need to check this dispatched order?"})
+	if err != nil || p.tool != "plan_permissions" || !resp.PermissionContext || len(resp.PermissionReviews) != 1 ||
+		resp.PermissionReviews[0].Title != "Review the dispatch check" || resp.Approval != nil {
+		t.Fatalf("permission handoff = %+v, %q, %v", resp, p.tool, err)
+	}
+}
