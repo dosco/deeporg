@@ -252,3 +252,29 @@ it("separates projections from a confirmed commit and follow-up miss", () => {
   expect(screen.getByText(/Observed 320/)).toHaveTextContent("Difference from projection 70");
   expect(screen.queryByRole("textbox")).toBeNull();
 });
+
+it("shows repeated observations and links a proposed recovery without implying it ran", () => {
+  const reading = { name: "limit1", label: "Revenue", unit: "cents", projected: "1750000", actual: "1650000", difference: "-100000", check: { operator: "at_least", target: "1700000", met: false, gap: "50000" } };
+  const history = {
+    ...scenarioApproval.decision_history, monitor: { checks: 3, every_hours: 2, recover: true }, recovery_approval: "apr_draft",
+    events: [{ kind: "hit", measures: [{ ...reading, actual: "1750000", difference: "0", check: { ...reading.check, met: true, gap: "0" } }] }, { kind: "miss", measures: [reading] }],
+    due_at: "2027-01-01T12:00:00Z",
+  };
+  render(<ApprovalCard approval={{ ...scenarioApproval, status: "executed", expect: "Overdue below 300", outcome: { status: "miss" }, decision_history: history }} onDecision={vi.fn()} />);
+  expect(screen.queryByText(/measured undefined/)).toBeNull();
+  expect(screen.getByText(/2 of 3 checks/)).toBeVisible();
+  expect(screen.getByText(/Missed by 50,000 cents/)).toBeVisible();
+  expect(screen.getByText(/Difference -100,000/)).toBeVisible();
+  expect(screen.getByText(/Recovery proposed · apr_draft/)).toBeVisible();
+  expect(screen.getByText(/The recovery has its own review/)).toBeVisible();
+  expect(screen.queryByText(/Next check due/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+it("identifies a recovery before the owner approves it", () => {
+  const history = { ...scenarioApproval.decision_history, recovery_of: "apr_parent", monitor: { every_hours: 1, checks: 4, recover: true } };
+  render(<ApprovalCard approval={{ ...scenarioApproval, decision_history: history }} onDecision={vi.fn()} />);
+  expect(screen.getByText("Recovery for decision apr_parent")).toBeVisible();
+  expect(screen.getByText(/Any change requires fresh approval/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});

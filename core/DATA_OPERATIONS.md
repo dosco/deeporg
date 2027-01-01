@@ -232,6 +232,12 @@ An internal data worker can use this `execute_graphql` argument object with appr
 * To test subsets, use a single primary key predicate such as `where:{id:{in:$ids}}`, identical assignments and one distinct key in each option's `ids` list. Set `search` to `{"combine":"ids","max_picks":2,"max_trials":10,"require_best":true}`. A result such as `a+c` combines keys in member order. If `complete` is false, identify the best among the tested options and disclose the limit. A required optimum needs a complete search.
 * The host uses `RowReview.WithScenarios` and the reviewed mutation receipt. Changes to losing options can invalidate the choice. The worker can read `query { gj_approval { id status decision_history } }` with current owner access. Distinguish the proposal, the owner's decision, a confirmed commit and the later observation. Never approve, retry a write or infer causality from a follow-up.
 
+### Verify all bounds after a decision
+
+By default the later check measures only the primary target once. For an explicit monitoring request add `"monitor":{"checks":3,"recover":true}` inside `expect.scenarios` and keep it on the submitted selection. Check every bound together at each `within_hours` interval (1–32 checks, minimum one minute, at most 720 planned hours). Omit `recover` for observation only. The first miss or unavailable check stops the series. An unavailable reading is unknown. A miss may trigger a fresh bounded comparison. Only a complete search with a failing baseline and eligible option can create a separate pending approval. No change runs until the owner approves again.
+
+Go applications call `VerifyScenario` with the original targets, pinned plan, approved comparison, selection and time. Keep the returned observations in `DecisionEvidence`. On a miss, `PlanScenarioRecovery` can return a new selection and private variable bindings for a fresh review. The worker reads `decision_history.events[].measures` and can look up `recovery_approval` by ID for current status. The service rechecks scope, active revisions and receipts. Never infer execution from a linked proposal.
+
 See [Scenarios, decision history and optimization](../docs/SCENARIOS.md) for the full contract, opt-in and examples.
 
 ## Plan from registered actions

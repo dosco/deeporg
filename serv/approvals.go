@@ -184,9 +184,15 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 	return r.proposeBoundWrite(ctx, args, "", nil)
 }
 
-// Only the explicit document endpoint supplies a durable request identity.
+// Document and delegated policy paths can supply a durable request identity.
 // No model-controlled argument can choose the origin or override a policy.
 func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[string]any, id string, doc *documentActionRef) (any, *gjagent.Approval, error) {
+	return r.prepareBoundProposal(ctx, args, id, doc, nil)
+}
+
+// A recovery draft stops before any insert or autonomy decision. Its pending
+// approval and the parent's terminal observation must commit together.
+func (r *serviceAgentRuntime) prepareBoundProposal(ctx context.Context, args map[string]any, id string, doc *documentActionRef, draft *recoveryDraft) (any, *gjagent.Approval, error) {
 	s := r.service
 	query := strings.TrimSpace(stringArg(args, "query"))
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
@@ -413,6 +419,15 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 			}
 			preview["kind"] = "scenario"
 			summary += " using scenario " + p.Request.Select
+			if monitor := p.Request.Monitor; monitor != nil {
+				summary += monitor.description(expectation.WithinHours)
+			}
+			if draft != nil {
+				if err := draft.bind(p); err != nil {
+					return nil, nil, err
+				}
+				summary = "Recovery for " + draft.parent + ". " + summary
+			}
 		}
 		view, message, err := expectation.metricPreview(impact)
 		if err != nil {
@@ -522,6 +537,14 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	}
 	if expectation != nil {
 		approval.Expect = expectation.describe()
+	}
+
+	if draft != nil {
+		if !metricCheck || expectation.Metric.Scenario == nil || expectation.Metric.Scenario.RecoveryOf != draft.parent || doc != nil || goal || lease != nil || !core.SourceAccessStillCurrent(ctx) || s.approvalStillPermitted(withAgentCaller(ctx), input) != nil {
+			return nil, nil, errScenarioUnavailable
+		}
+		draft.input = input
+		return out, approval, nil
 	}
 
 	// A configured autonomy rule may run the write now instead of holding it.
@@ -1599,6 +1622,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 		delete(details, "target_digest")
 		delete(details, "metric_expectation")
 		delete(details, "scenario_decision")
+		delete(details, "scenario_checks")
 		delete(details, "usage_actor")
 		if lease, ok := details["watch_lease"].(map[string]any); ok {
 			delete(lease, "blueprint")
@@ -1641,6 +1665,15 @@ func approvalOutcomeAPI(row map[string]any) any {
 	status := stringMapValue(row, "outcome_status")
 	if status == "" {
 		return nil
+	}
+	if p := storedScenario(row); p != nil && p.Request.Monitor != nil {
+		// The authorized decision history owns the readings. Do not expose
+		// a claim token or imply the primary value describes all measures.
+		view := map[string]any{"status": status, "due_at": row["outcome_due_at"]}
+		if status != outcomeChecking {
+			view["checked_at"] = row["outcome_checked_at"]
+		}
+		return view
 	}
 	return map[string]any{
 		"status": status, "value": stringMapValue(row, "outcome_value"),

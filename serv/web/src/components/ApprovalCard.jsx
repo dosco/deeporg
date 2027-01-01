@@ -133,7 +133,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
         This changes the whole profile.
       </p>}
       {permissions && <PermissionEffects effects={orderedEffects} />}
-      {approval.expect && (
+      {approval.expect && (!scenario || (state.history && !state.history.monitor)) && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
       )}
       {scenario && (state.history ?
@@ -343,9 +343,10 @@ function outcomeText(outcome) {
   }
 }
 
-function approvalOutcome({ status, error }) {
+function approvalOutcome({ status, error, history }) {
   switch (status) {
     case "executed":
+      if (history?.recovery_approval) return "The original change was applied. The recovery has its own review.";
       return "Approved and applied.";
     case "failed":
       return `Approved, but the change failed and nothing was applied${error ? `: ${error}` : "."}`;

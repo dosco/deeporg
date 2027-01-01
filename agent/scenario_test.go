@@ -69,6 +69,12 @@ func TestWorkerScenarioExamples(t *testing.T) {
 	if err != nil || result.Guide == nil {
 		t.Fatal(err)
 	}
+	help := strings.Join(result.Guide.Limits, " ")
+	for _, required := range []string{`"monitor":{"checks":3,"recover":true}`, "owner approval", "measures", "recovery_approval", "unknown"} {
+		if !strings.Contains(help, required) {
+			t.Fatalf("missing monitoring guidance %q", required)
+		}
+	}
 	seen := map[string]bool{}
 	for _, example := range result.Guide.Limits {
 		if !strings.HasPrefix(example, "{") {

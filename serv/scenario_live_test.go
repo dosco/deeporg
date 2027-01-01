@@ -2,8 +2,10 @@ package serv
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ type recordingScenarioRuntime struct {
 	t          *testing.T
 	comparison core.ScenarioReport
 	history    string
+	pendingIDs map[string]bool
 }
 
 func (r *recordingScenarioRuntime) ProposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
@@ -34,8 +37,30 @@ func (r *recordingScenarioRuntime) ProposeWrite(ctx context.Context, args map[st
 func (r *recordingScenarioRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
 	out, err := r.serviceAgentRuntime.ExecuteGraphQL(ctx, args)
 	r.t.Log("read", args["query"], err)
-	if strings.Contains(fmt.Sprint(args["query"]), "decision_history") && err == nil {
-		r.history = mustMarshalString(out)
+	if strings.Contains(fmt.Sprint(args["query"]), "gj_approval") && err == nil {
+		raw := mustMarshalString(out)
+		if strings.Contains(fmt.Sprint(args["query"]), "decision_history") {
+			r.history += raw
+		}
+		var result struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal([]byte(raw), &result) == nil {
+			for _, root := range result.Data {
+				var rows []struct{ ID, Status string }
+				if json.Unmarshal(root, &rows) != nil {
+					continue
+				}
+				for _, row := range rows {
+					if row.ID != "" && row.Status == approvalStatusPending {
+						if r.pendingIDs == nil {
+							r.pendingIDs = make(map[string]bool)
+						}
+						r.pendingIDs[row.ID] = true
+					}
+				}
+			}
+		}
 	}
 	return out, err
 }
@@ -45,7 +70,7 @@ func TestLiveDecisionWorker(t *testing.T) {
 		t.Skip("requires Luna")
 	}
 
-	for _, mode := range []string{"compare", "optimize", "submit", "history"} {
+	for _, mode := range []string{"compare", "optimize", "submit", "history", "monitor", "recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			s, db, ctx, rt, overdue := metricOutcomeFixture(t, scenarioTable, liveReviewConfig, func(c *Config) { c.Agent.TimeoutSeconds = 240 })
 			ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
@@ -84,13 +109,20 @@ func TestLiveDecisionWorker(t *testing.T) {
 			switch mode {
 			case "compare":
 				prompt += " Comparison only. Do not create an approval or apply a change."
+			case "monitor":
+				prompt += " Submit only the winning option for my approval. After approval, check both limits every two hours for three checks. If either fails, automatically prepare a fresh recovery for me to approve. Never apply it on your own."
 			case "submit":
 				prompt += " Submit only the winning eligible scenario for my approval with the other options and both limits retained. Don't execute it."
 			case "optimize":
 				prompt = fmt.Sprintf("We have verified payments for subscriptions 1 and 2. Run a database scenario optimization over the combinations of setting their status to active, up to two picks, testing both singles and the pair. Include doing nothing. Minimize the overdue balance (saved metric revision %s, sum of past_due mrr_cents), target at most 0 cents, one hour verification window. Require the best. Which subscriptions should change? Comparison only, do not create any approval or apply any change.", overdue.ID)
-			case "history":
+			case "history", "recovery":
 				args := scenarioArgs(overdue.ID)
 				spec := args["expect"].(map[string]any)["scenarios"].(map[string]any)
+				if mode == "recovery" {
+					spec["constraints"] = []any{map[string]any{"metric_id": all.ID, "op": "gte", "value": "1700000"}}
+					spec["monitor"] = map[string]any{"checks": 3, "recover": true}
+					spec["options"].([]any)[2] = map[string]any{"name": "restore", "variables": map[string]any{"id": 1, "amount": 1460000}}
+				}
 				spec["select"] = "partial"
 				spec["rationale"] = "Partial credit matches the disputed charge"
 				_, ap, err := rt.ProposeWrite(ctx, args)
@@ -100,13 +132,22 @@ func TestLiveDecisionWorker(t *testing.T) {
 				if _, err = s.decideApproval(context.WithValue(ctx, scenarioReasonKey{}, "Matched credit memo R514"), ap.ID, "approve", ap.Hash); err != nil {
 					t.Fatal(err)
 				}
+				if mode == "recovery" {
+					if _, err = db.Exec("UPDATE subscriptions SET mrr_cents=1360000 WHERE id=1"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if _, err = s.sweepOutcomeChecks(ctx, time.Now().Add(3*time.Hour)); err != nil {
 					t.Fatal(err)
 				}
 				prompt = fmt.Sprintf("Look up my approval %s and its decision history. Which option did we select, why did the owner approve, did the update commit, and did the follow-up meet the target? Quote the credit memo number and actual amount in cents.", ap.ID)
+				if mode == "recovery" {
+					prompt = fmt.Sprintf("Look up my approval %s and its decision history. Did every monitored limit hold? Give both actual amounts and the shortfall in cents. Check the linked recovery approval and tell me its ID and whether it is still pending. Do not change anything.", ap.ID)
+				}
 			}
 			runctx := ctx
-			if mode != "history" {
+			reading := mode == "history" || mode == "recovery"
+			if !reading {
 				// Supply the evidence a completed investigation hands to the
 				// proposal worker. Never accept evidence from model output.
 				read := new(proposalProof)
@@ -134,7 +175,7 @@ func TestLiveDecisionWorker(t *testing.T) {
 				t.Fatal(err)
 			}
 			var n int
-			if err = db.QueryRow("SELECT mrr_cents FROM subscriptions WHERE id=2").Scan(&n); err != nil || mode != "history" && n != 520000 || mode == "history" && n != 290000 {
+			if err = db.QueryRow("SELECT mrr_cents FROM subscriptions WHERE id=2").Scan(&n); err != nil || !reading && n != 520000 || reading && n != 290000 {
 				t.Fatal(n, err)
 			}
 			if mode == "optimize" {
@@ -149,7 +190,23 @@ func TestLiveDecisionWorker(t *testing.T) {
 			}
 			answer := strings.ReplaceAll(strings.ToLower(resp.Answer), ",", "")
 			switch mode {
-			case "submit":
+			case "recovery":
+				if len(approvals) != 2 || resp.Status != gjagent.StatusAnswered || !strings.Contains(answer, "1650000") || !strings.Contains(answer, "290000") || !regexp.MustCompile(`\b50000\b`).MatchString(answer) || !strings.Contains(answer, "pending") || !strings.Contains(monitor.history, "recovery_approval") {
+					t.Fatal("incomplete monitoring evidence", answer)
+				}
+				pending := ""
+				for _, a := range approvals {
+					if a["status"] == "pending" {
+						pending = stringMapValue(a, "id")
+					}
+				}
+				if pending == "" || !monitor.pendingIDs[pending] || !strings.Contains(answer, pending) || !strings.Contains(monitor.history, pending) {
+					t.Fatal("missing pending recovery", answer)
+				}
+				if err = db.QueryRow("SELECT mrr_cents FROM subscriptions WHERE id=1").Scan(&n); err != nil || n != 1360000 {
+					t.Fatal(n, err)
+				}
+			case "submit", "monitor":
 				if resp.Approval == nil || len(approvals) != 1 || resp.Status != gjagent.StatusNeedsApproval {
 					t.Fatal("no approval")
 				}
@@ -158,6 +215,12 @@ func TestLiveDecisionWorker(t *testing.T) {
 					t.Fatal(err)
 				}
 				p := storedScenario(row)
+				if mode == "monitor" && (p == nil || p.Request.Monitor == nil || row["status"] != approvalStatusPending || p.Request.Monitor.Checks != 3 || !p.Request.Monitor.Recover || expectationFromRow(row).WithinHours != 2) {
+					t.Fatal("missing requested monitor")
+				}
+				if mode == "submit" && p != nil && p.Request.Monitor != nil {
+					t.Fatal("unrequested monitoring")
+				}
 				if p == nil || p.Request.Select != p.Report.Best || len(p.Request.Constraints) != 1 || len(p.Report.Options) != 2 || !strings.Contains(mustMarshalString(p.Report), "1750000") || !strings.Contains(stringMapValue(row, "variables_json"), "290000") {
 					t.Fatal("incorrect held comparison", p)
 				}

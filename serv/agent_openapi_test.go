@@ -839,7 +839,7 @@ func agentOpenAPIRowSchemas() map[string]any {
 			"variables":        map[string]any{"description": "Its variables."},
 			"namespace":        str("The namespace it runs in."),
 			"summary":          map[string]any{"description": "What it changes: target, operation and values."},
-			"decision_history": map[string]any{"description": "Authorized scenario comparison, owner decision, commit receipt and later observation when available."},
+			"decision_history": map[string]any{"description": "Authorized scenario comparison, owner decision, commit receipt, monitored readings and linked recovery approval when available."},
 			"preview":          map[string]any{"description": "Rows from a rolled back dry run, ordered goal steps or the reason a preview is unavailable."},
 			"hash":             str("Binds a decision to this exact write."),
 			"status":           map[string]any{"type": "string", "enum": []any{approvalStatusPending, approvalStatusApproved, approvalStatusExecuted, approvalStatusFailed, approvalStatusRejected, approvalStatusExpired}},

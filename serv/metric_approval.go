@@ -86,6 +86,9 @@ func (s *graphjinService) prepareChangeExpectation(ctx context.Context, ns strin
 		}
 		within = proof.withinHours
 	}
+	if proposal != nil && !validMonitor(proposal.Request.Monitor, within) {
+		return nil, "", read, errScenarioMonitor
+	}
 	m, err := s.outcomeRevision(ctx, ns, key)
 	if err != nil {
 		return nil, "", read, err
@@ -145,6 +148,9 @@ func (e *approvalExpectation) metricPreview(impact *core.OutcomeReport) (map[str
 	view := map[string]any{"metric_id": p.ID, "name": p.Name, "unit": p.Unit, "before": p.Before, "op": e.Op, "target": p.Target}
 	if impact != nil {
 		view["projected"], view["delta"], view["met"], view["gap"] = p.Projected, impact.Delta, impact.Check.Met, impact.Check.Gap
+	}
+	if p.Scenario != nil && p.Scenario.Request.Monitor != nil {
+		return view, strings.TrimSpace(prefix), nil
 	}
 	return view, prefix + "Check " + e.metricDescription() + ".", nil
 }

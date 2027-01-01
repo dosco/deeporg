@@ -136,7 +136,91 @@ query { gj_approval(where:{id:{eq:$id}}) { id status decision_history } }
 
 The JSON history contains the original comparison, selection, proposal rationale, timestamped events and a follow-up due time when available. Private inputs for other options stay in the installation store. The service checks the owner, account, data scope and active definitions again. A stale revision or lost access can make history unavailable. The presentation is a view over the approval record. It follows that record's retention policy.
 
-`ScenarioReport.History` takes trusted `core.DecisionEvidence`. A proposal can expire or be rejected. An approval can fail or remain unconfirmed. Only a receipt supports a committed event. At the scheduled check the service measures the primary target again. The other constraints cover the immediate projected state. If 290,000 was projected and the later amount is 310,000, the recorded difference is +20,000 and the target was missed by 10,000. An unavailable reading is an error, never a zero.
+`ScenarioReport.History` takes trusted `core.DecisionEvidence`. A proposal can expire or be rejected. An approval can fail or remain unconfirmed. Only a receipt supports a committed event. By default the service measures the primary target once after commit. The other constraints cover the immediate projected state. Opt into [monitoring](#monitor-every-limit-and-propose-recovery) to check them again. If 290,000 was projected and the later amount is 310,000, the recorded difference is +20,000 and the target was missed by 10,000. An unavailable reading is an error, never a zero.
+
+## Monitor every limit and propose recovery
+
+A credit can meet both limits when approved. A separate cancellation tomorrow might leave the overdue balance under its ceiling while total revenue falls below the agreed floor. The original decision should still say what the owner approved. The follow-up should show which limit failed and what can be done with today's data.
+
+For the [worker example](#compare-with-the-worker), suppose finance also verified that subscription 1 may be restored to 1,460,000 cents if its recorded value changes. Read both rows first. Supply only alternatives that the owner may legitimately consider. The worker can take this instruction together with the two saved metric revision IDs.
+
+> Compare the partial and full credits on subscription 2 and the verified correction on subscription 1. Submit the eligible partial credit for my review. Check both limits every two hours for three checks after it commits. If either fails, prepare a new recovery proposal for me to approve. Do not execute it.
+
+The internal worker request for the approval is below. For comparison alone remove `select` and `rationale`. No schedule starts from a comparison, a pending proposal or a rejection.
+
+```json
+{
+  "query":"mutation { subscriptions(where:{id:{eq:$id}}, update:{mrr_cents:$amount}) {id status mrr_cents} }",
+  "variables":{"id":2,"amount":290000},
+  "expect":{
+    "metric_id":"OVERDUE_REVISION","op":"lte","value":"300000","within_hours":2,
+    "scenarios":{
+      "monitor":{"checks":3,"recover":true},
+      "prefer":"min","search":{"require_best":true},
+      "options":[
+        {"name":"partial","variables":{"id":2,"amount":290000}},
+        {"name":"full","variables":{"id":2,"amount":100000}},
+        {"name":"restore","variables":{"id":1,"amount":1460000}}
+      ],
+      "constraints":[{"metric_id":"REVENUE_REVISION","op":"gte","value":"1700000"}],
+      "select":"partial","rationale":"Retain the agreed revenue floor."
+    }
+  }
+}
+```
+
+* `monitor.checks` is the total number of observations, including the first. Use 1 to check every bound once, or up to 32 for repeated checks. Set `expect.within_hours` to the interval. The minimum interval is one minute. The planned duration cannot exceed 720 hours. The host uses its existing outcome checker. Delayed jobs observe the current state once and set the next due time from that observation. They cannot reconstruct missed samples.
+* `recover` defaults to false. Enable it explicitly to ask for a fresh proposal on the first miss. All monitored limits must hold in the same uncached snapshot. Each hit schedules the next observation until the count is exhausted. A miss or unreadable snapshot ends this series. No observation proves what happened between checks.
+* A miss triggers a new comparison using the original filtered update, alternatives, constraints and ranking. This may include combinations. No new parameters or external effects are invented. Trials use the same table safety checks and roll back. If all limits hold again when recovery starts, Core skips trials and returns `restored`. An incomplete search, missing access or no feasible option yields no proposal.
+* The new proposal and terminal observation are stored together. The owner must review a new ID, hash, selection and comparison. Autonomy rules cannot approve it. Reject it or let it expire to end the process. Approval checks current permissions, active metric revisions, all options and the row proof again. A stale proposal cannot apply. A committed recovery gets its own receipt and the same monitoring settings. Each subsequent change needs a new human decision.
+* The worker can read the original and linked `gj_approval` records under current owner permissions. It cannot decide them. No model runs in the background to check or rank these scenarios. No additional public MCP tool is required.
+
+### Read the evidence
+
+If subscription 1 falls to 1,360,000 after the first hit, the second check should show the following results in `decision_history.events[].measures`. All amounts are cents. The difference is actual minus projected. The gap is the distance beyond a bound.
+
+| Measure | Projected | Actual | Difference | Bound | Gap |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Overdue | 290,000 | 290,000 | 0 | At most 300,000 | 0 |
+| Total revenue | 1,750,000 | 1,650,000 | −100,000 | At least 1,700,000 | 50,000 |
+
+The check is a `miss` even though overdue met its target. An `error` supplies no readings. If access or the saved definition changed, the entire history can be unavailable. A future reading never rewrites the original comparison or proves causality.
+
+| `recovery_status` on the parent | Meaning |
+| --- | --- |
+| Absent | No recovery was requested or no miss occurred. |
+| `proposed` | A new approval was created. Read its current status using `recovery_approval`. The child links back with `recovery_of`. |
+| `restored` | A fresh comparison found every limit already holds. |
+| `infeasible` | No reviewed option passed every limit. |
+| `incomplete` | The search budget prevented a complete ranking. |
+| `unavailable` | The new comparison or proposal could not be verified. |
+
+### Embed the check in Go
+
+Both [raw and fluent](#use-core-directly) mutations use the same `RowReview` and `ScenarioPlan`. The caller retains the original authorized plan, approved projection, selection and receipt. Pass the original unwrapped targets, before `WithScenarios`. Revalidate the same identity, scope and saved metric definitions before each invocation. Require `ScenarioSafe` in the table configuration for recovery. Supply the observation time from the host.
+
+```go
+obs, event, err := engine.VerifyScenario(ctx, targets, plan, comparison, "partial", checkedAt)
+if err != nil {
+    return err
+}
+evidence.Observations = append(evidence.Observations, obs)
+if event.Kind == "miss" {
+    candidate, err := engine.PlanScenarioRecovery(ctx, targets, plan, comparison, "partial")
+    if err != nil { return err }
+    if candidate.Status == "proposed" {
+        // Use only for a separate preview and review. Never execute here.
+        next := targets
+        next.Variables = candidate.Variables
+        var preview core.ScenarioReport
+        review := next.WithScenarios(plan, candidate.Selection, &preview)
+        // Supply review to the host's existing PreviewRowsTx workflow.
+        _ = review
+    }
+}
+```
+
+Core returns an observation and recomputes each verdict from exact integers when rebuilding `ScenarioReport.History`. Persist `DecisionEvidence.Observations` in order. For intermediate hits set `Observation` to `pending`, with the next `DueAt`. On the terminal check set `Observation` to its kind and `CheckedAt` to its time. Leave the legacy scalar `Actual` empty. For an unavailable snapshot record only `ScenarioObservation{At: checkedAt, Unavailable: true}` and a terminal `error`. The embedding host owns scheduling, persistence, authorization and review. It must not use a recommendation as permission to write.
 
 ## Search combinations deterministically
 
@@ -160,7 +244,7 @@ Run `go test ./core ./core/gql ./core/internal/psql ./agent ./serv -run 'Scenari
 
 ### Live worker verification
 
-The optional live test uses synthetic subscriptions in an isolated SQLite fixture and sends prompts to the configured OpenAI model. It supplies the worker with rows verified by a preceding investigation. It checks the returned answer against the real Core comparison, the contents of any pending approval, the unchanged source rows and a separate owner-confirmed history. It does not evaluate how the lead chooses to delegate.
+The optional live test uses synthetic subscriptions in an isolated SQLite fixture and sends prompts to the configured OpenAI model. It supplies the worker with rows verified by a preceding investigation. It checks the returned answer against the real Core comparison, the contents of any pending approval, the unchanged source rows and a separate owner-confirmed history. It also tests requesting repeated monitoring and querying a linked pending recovery after an independent revenue drop. It does not evaluate how the lead chooses to delegate.
 
 With `OPENAI_API_KEY` available, run the following from the repository root.
 

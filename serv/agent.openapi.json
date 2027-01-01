@@ -174,7 +174,7 @@
             "type": "string"
           },
           "decision_history": {
-            "description": "Authorized scenario comparison, owner decision, commit receipt and later observation when available."
+            "description": "Authorized scenario comparison, owner decision, commit receipt, monitored readings and linked recovery approval when available."
           },
           "delegated_by": {
             "description": "Whom a service-identity run acted for.",

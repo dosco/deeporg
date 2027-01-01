@@ -15,6 +15,41 @@ function bound(check) {
   return (check.operator === "at_least" ? "≥ " : "≤ ") + amount(check.target);
 }
 
+function MonitorSummary({ history }) {
+  const { monitor, recovery_of: parent, recovery_approval: draft, recovery_status: recovery, due_at: due } = history;
+  if (!monitor) return null;
+  const observations = history.events.filter(event => event.measures || event.kind === "error");
+  const last = observations.at(-1);
+  const active = observations.length < monitor.checks && (!last || last.kind === "hit");
+  const outcome = {
+    infeasible: "None of the reviewed options met every limit.",
+    incomplete: "The search was incomplete. No recovery was proposed.",
+    unavailable: "Recovery could not be verified. No change was made.",
+    restored: "All limits held again when recovery was checked.",
+  }[recovery];
+  return (
+    <div className="grid gap-1 text-xs leading-5">
+      {parent && <p className="font-medium">Recovery for decision {parent}</p>}
+      <p>Check all limits every {monitor.every_hours} {monitor.every_hours === 1 ? "hour" : "hours"} · {observations.length} of {monitor.checks} checks</p>
+      {monitor.recover && <p>On a miss, stop checks and look for a recovery. Any change requires fresh approval.</p>}
+      {active && due && <p>Next check due <time dateTime={due}>{new Date(due).toLocaleString()}</time></p>}
+      {draft && <p className="font-medium">Recovery proposed · {draft}. Check its current status in Inbox.</p>}
+      {outcome && <p>{outcome}</p>}
+    </div>
+  );
+}
+
+function CheckReadings({ event }) {
+  if (event.kind === "error") return <p>Unable to verify the limits. No result was assumed.</p>;
+  return event.measures?.map(m => (
+    <div key={m.name} className="mt-1 border-l-2 border-border pl-2 leading-5">
+      <span className="font-medium">{m.label || m.name}</span> · {amount(m.actual)} {m.unit} (limit {bound(m.check)})
+      <p className="text-muted-foreground">Projected {amount(m.projected)} · Difference {amount(m.difference)}</p>
+      {m.check.met ? <p>Within limit</p> : <p className="text-destructive">Missed by {amount(m.check.gap)} {m.unit}</p>}
+    </div>
+  ));
+}
+
 export function ScenarioReview({ history, variables, pending, note, setNote, disabled }) {
   const { comparison, selection, rationale, events } = history;
   const columns = comparison.baseline.metrics;
@@ -24,6 +59,7 @@ export function ScenarioReview({ history, variables, pending, note, setNote, dis
         <p className="font-semibold">Proposed option · {selection}</p>
         <p>{rationale}</p>
       </div>
+      <MonitorSummary history={history} />
       <Table aria-label="Projected results" className="text-xs">
         <TableHeader>
           <TableRow>
@@ -74,9 +110,10 @@ export function ScenarioReview({ history, variables, pending, note, setNote, dis
         </label>
       ) : (
         <ol aria-label="Decision history" className="grid gap-2 text-xs">
-          {events.map(event => <li key={event.kind}>
+          {events.map((event, index) => <li key={index} className="border-t border-border pt-2 first:border-0 first:pt-0">
             <strong className="capitalize">{event.kind}</strong>{" "}
             {event.at && <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>}
+            <CheckReadings event={event} />
             {event.reason && <p>{event.reason}</p>}
             {event.receipt && <p className="break-all">Receipt {event.receipt.id}</p>}
             {event.actual && <p>Observed {amount(event.actual)} · Difference from projection {amount(event.difference)}</p>}

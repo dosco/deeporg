@@ -122,7 +122,7 @@ const (
 	noticeApprovalClaimNotHeld = "approval_claim_not_held"
 	// noApprovalHeldSentence is scoped to the turn: a change an earlier turn
 	// proposed may still be waiting.
-	noApprovalHeldSentence = "No change was proposed for approval in this turn, so nothing new is waiting for approval."
+	noApprovalHeldSentence = "This turn created no new approval request."
 )
 
 // pendingApprovalWords are the words that, in a sentence that also says
