@@ -119,7 +119,7 @@ Connect Claude Code or Codex to a running DeepORG server. An administrator revie
 # Start the SQLite demo in one terminal.
 deeporg serve --demo
 # Connect Claude Code from another terminal.
-deeporg mcp add claude http://localhost:8083
+claude mcp add --transport http --scope user deeporg http://localhost:8083/api/v1/mcp
 {{< /code-card >}}
 
 

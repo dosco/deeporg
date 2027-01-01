@@ -143,8 +143,8 @@ Paste their usual Postgres connection URL in setup.
 Use the same account you created in Setup.
 
 ```bash
-deeporg mcp add claude
-deeporg mcp add codex
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
 ```
 
 `read_only: true` blocks every write to the source, whatever a role or the agent asks for. [Database config](/configure/database/) lists every option.

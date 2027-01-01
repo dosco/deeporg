@@ -14,7 +14,7 @@ Use the [GraphQL and fluent API guide](../core/DATA_FEATURES.md) to pick a write
 
 See [reusable data operations](../core/DATA_OPERATIONS.md) for atomic batches, actions, transitions, budgets, computed fields and recovery across sources. The [DeepORG examples](STORE.md#where-deeporg-uses-core-data-operations) show how the service uses these APIs and where it retains domain-specific behavior.
 
-For a coding agent, `deeporg mcp add codex` or `deeporg mcp add claude` configures the MCP connection and installs the bundled skills in the project. Use `all` for both clients or `--global` for the home directory. To install only the core guidance, copy [graphjin-core/SKILL.md](../cmd/tmpl/skills/graphjin-core/SKILL.md) to `.codex/skills/graphjin-core/SKILL.md` or `.claude/skills/graphjin-core/SKILL.md` in the project.
+Read the [bundled Core skill](../cmd/tmpl/skills/graphjin-core/SKILL.md) with `deeporg skills show graphjin-core`. You can copy the skill into your coding agent’s skill directory. For a running DeepORG server, open **Connect** in the console or follow the [HTTP MCP setup guide](https://deeporg.io/agentic/mcp/#connect-to-a-running-server).
 
 Run the [data feature stress test](../core/DATA_FEATURES.md#stress-testing-data-features) when changing caching, transaction handling or cross-source execution. The guide covers all 12 mutation drivers, 66 cross-source pairs, both caches and a separate workload for the four installation databases.
 

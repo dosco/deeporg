@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -13,10 +12,10 @@ func mcpResourcesCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "resources",
 		Short: "List and read MCP resources",
-		Long: `Direct MCP resource access.
-
-Use resources list to inspect the resource catalog, or resources read <uri>
-to fetch any resource by URI.`,
+		Long: `Inspect the resources the server currently exposes. When watches are enabled,
+use resources read graphjin://watch-events/unseen for the caller's unseen events.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	c.AddCommand(mcpResourcesListCmd())
 	c.AddCommand(mcpResourcesReadCmd())
@@ -57,41 +56,6 @@ func mcpResourcesReadCmd() *cobra.Command {
 			defer cancel()
 
 			payload, err := readMCPResource(ctx, cmd, args[0])
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error: %s\n", err)
-				os.Exit(1)
-			}
-			if err := emitResult(payload); err != nil {
-				fmt.Fprintf(os.Stderr, "error: %s\n", err)
-				os.Exit(1)
-			}
-		},
-	}
-}
-
-func mcpParityResourceCmds() []*cobra.Command {
-	specs := serv.MCPCLIResources()
-	cmds := make([]*cobra.Command, 0, len(specs))
-	for _, spec := range specs {
-		cmds = append(cmds, mcpResourceShortcutCmd(spec.Command, spec.Short, spec.URI))
-	}
-	return cmds
-}
-
-func mcpResourceShortcutCmd(name, short, uri string) *cobra.Command {
-	return &cobra.Command{
-		Use:   name,
-		Short: short,
-		Long: fmt.Sprintf(`Read the MCP resource %s.
-
-The resource URI is %s.`, name, uri),
-		Args: cobra.NoArgs,
-		Run: func(cmd *cobra.Command, _ []string) {
-			mcpClientRedirectLog()
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			payload, err := readMCPResource(ctx, cmd, uri)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "error: %s\n", err)
 				os.Exit(1)

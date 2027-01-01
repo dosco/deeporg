@@ -25,7 +25,7 @@ deeporg serve --demo
 Connect from another terminal while the demo is running.
 
 ```bash
-deeporg mcp add claude http://localhost:8083
+claude mcp add --transport http --scope user deeporg http://localhost:8083/api/v1/mcp
 ```
 
 Ask your client which account is most at risk of churning. The demo is extracted to `./graphjin-demo`; delete that folder to reset it.
@@ -49,10 +49,10 @@ sources:
 ```
 
 ```bash
-deeporg mcp add claude
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
 ```
 
-Run this once your installation is running on port 8080. Pass its URL if it listens on another address.
+Run this once your installation is running on port 8080. Use the address in **Connect** when DeepORG listens elsewhere.
 
 {{< endband >}}
 

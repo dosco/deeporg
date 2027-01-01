@@ -69,11 +69,11 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-deeporg mcp add claude
-deeporg mcp add codex
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
 ```
 
-Your client's model does the reasoning. With a server already running, `deeporg mcp add claude http://localhost:8080` registers it over HTTP.
+Your client's model does the reasoning. Use the server address in **Connect** when DeepORG runs on another host.
 
 {{< endband >}}
 

@@ -10,12 +10,12 @@ account and source permissions.
 Current public connection paths:
 
 ```bash
-# Hosted GraphJin with standards MCP OAuth
-codex mcp add graphjin --url https://graphjin.example.com/api/v1/mcp
+# Hosted DeepORG with MCP OAuth
+codex mcp add deeporg --url https://deeporg.example.com/api/v1/mcp
 
 # Local development against a running server
-deeporg mcp add codex http://localhost:8080
-deeporg mcp add claude http://localhost:8080
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
 ```
 
 Use `deeporg cli setup` to sign the DeepORG CLI into a remote server.
@@ -46,23 +46,15 @@ MCP clients connect directly to the Streamable HTTP endpoint:
 /api/v1/mcp
 ```
 
-## CLI Add Flow
+## Client setup
 
-`deeporg mcp add [client] [server-url]` defaults to:
+The console's **Connect** page shows the running server's HTTP MCP address.
+Configure the client with its own setup command. When the endpoint offers OAuth,
+the client opens a sign-in flow.
 
-- `client=codex`
-- `server=http://localhost:8080`
-- project scope
-
-For a base server URL, it adds `/api/v1/mcp` before probing the endpoint.
-
-| Probe result | Installed config |
-| --- | --- |
-| No auth | Native MCP URL |
-| Standards OAuth challenge with `resource_metadata` | Native MCP URL |
-| Other auth | Configure the required authorization header in the client |
-
-`--global` is the simple global-scope shortcut. `--scope` remains for scripts.
+The legacy `deeporg mcp add [client] [server-url]` remains callable for
+compatibility. It prints a deprecation warning and only configures the HTTP MCP
+connection. Use `deeporg skills show <name>` to read a bundled skill separately.
 
 ## OAuth
 

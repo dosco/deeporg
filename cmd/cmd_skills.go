@@ -1,12 +1,18 @@
 package main
 
 import (
+	"embed"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
+
+//go:embed tmpl/skills
+var bundledSkillFiles embed.FS
+
+var bundledSkills = []string{"graphjin-eval", "graphjin-env", "graphjin-core", "deeporg-deploy"}
 
 func skillsCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -18,13 +24,13 @@ func skillsCmd() *cobra.Command {
 		Short:     "Print a bundled SKILL.md without connecting to a server",
 		Example:   "  deeporg skills show deeporg-deploy",
 		Args:      cobra.ExactArgs(1),
-		ValidArgs: installedSkills,
+		ValidArgs: bundledSkills,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
-			if !slices.Contains(installedSkills, name) {
-				return fmt.Errorf("unknown skill %q. Available skills are %s", name, strings.Join(installedSkills, ", "))
+			if !slices.Contains(bundledSkills, name) {
+				return fmt.Errorf("unknown skill %q. Available skills are %s", name, strings.Join(bundledSkills, ", "))
 			}
-			data, err := tmpl.ReadFile(bundledSkillPath(name))
+			data, err := bundledSkillFiles.ReadFile("tmpl/skills/" + name + "/SKILL.md")
 			if err != nil {
 				return err
 			}

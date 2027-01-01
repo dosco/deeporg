@@ -64,17 +64,24 @@ func newRootCmd() *cobra.Command {
 	rootCmd.PersistentFlags().StringVar(&cpath,
 		"path", ".", "path to demo data or evaluation assets")
 
-	rootCmd.AddCommand(servCmd())
-	rootCmd.AddCommand(tickCmd())
-	rootCmd.AddCommand(skillsCmd())
-	rootCmd.AddCommand(mcpCmd())
-	rootCmd.AddCommand(cliCmd())
-	rootCmd.AddCommand(configCmd())
-	rootCmd.AddCommand(resetPasswordCmd())
-	rootCmd.AddCommand(evalCmd())
-	rootCmd.AddCommand(envCmd())
-	rootCmd.AddCommand(versionCmd())
-	rootCmd.AddCommand(sampleDataCmd())
+	rootCmd.AddGroup(
+		&cobra.Group{ID: "server", Title: "Server and administration:"},
+		&cobra.Group{ID: "automation", Title: "Automation and guides:"},
+		&cobra.Group{ID: "developer", Title: "Developer tools:"},
+	)
+	for _, cmd := range []*cobra.Command{servCmd(), tickCmd(), configCmd(), resetPasswordCmd(), versionCmd()} {
+		cmd.GroupID = "server"
+		rootCmd.AddCommand(cmd)
+	}
+	for _, cmd := range []*cobra.Command{cliCmd(), skillsCmd()} {
+		cmd.GroupID = "automation"
+		rootCmd.AddCommand(cmd)
+	}
+	for _, cmd := range []*cobra.Command{evalCmd(), envCmd()} {
+		cmd.GroupID = "developer"
+		rootCmd.AddCommand(cmd)
+	}
+	rootCmd.AddCommand(mcpCmd(), sampleDataCmd())
 
 	return rootCmd
 }

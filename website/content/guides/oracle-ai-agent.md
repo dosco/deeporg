@@ -58,8 +58,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-deeporg mcp add claude
-deeporg mcp add codex
+claude mcp add --transport http --scope user deeporg http://localhost:8080/api/v1/mcp
+codex mcp add deeporg --url http://localhost:8080/api/v1/mcp
 ```
 
 Your client connects to the running DeepORG server over HTTP and uses its own model to query Oracle.

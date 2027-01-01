@@ -242,7 +242,7 @@ func isConditionalTool(name string) bool {
 // printMCPConnectHint prints the commands that register this server with an
 // MCP client over HTTP.
 func printMCPConnectHint(displayHost string) {
-	serverURL := fmt.Sprintf("http://%s", displayHost)
-	fmt.Printf("  deeporg mcp add claude %s\n", serverURL)
-	fmt.Printf("  deeporg mcp add codex %s\n", serverURL)
+	mcpURL := fmt.Sprintf("http://%s%s", displayHost, routeMCP)
+	fmt.Printf("  claude mcp add --transport http --scope user deeporg %s\n", mcpURL)
+	fmt.Printf("  codex mcp add deeporg --url %s\n", mcpURL)
 }
