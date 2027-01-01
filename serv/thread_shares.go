@@ -464,5 +464,6 @@ func (s *graphjinService) sharedPage(ctx context.Context, id, grant, version str
 	if st.statement(configGetVersion).Row(ctx, st.db, threadShareKind, id).Scan(&v) != nil || strconv.FormatInt(v, 10) != rev {
 		return nil, errThreadNotFound
 	}
+	s.recordWorkspaceUsage(ctx, "shared", "", core.SourceUse{Source: "Shared conversations", Cached: true})
 	return body, nil
 }

@@ -185,6 +185,10 @@ func (s *graphjinService) compareDocument(ctx context.Context, ns string, v docu
 	if err != nil {
 		return empty, err
 	}
+	s.observeDocument(ctx, before, true)
+	if c.Compare != nil {
+		s.observeDocument(ctx, after, true)
+	}
 	if v.Document.ID != after.Document.ID {
 		return after, nil
 	}

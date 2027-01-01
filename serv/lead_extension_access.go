@@ -76,35 +76,43 @@ func (v extensionView) exclusion(label string, custom bool, pins []string) strin
 }
 
 func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) {
-	st, err := s.extensionStore(ctx)
-	if err != nil || isAgentCaller(ctx) || !consoleSameOrigin(r) {
+	if isAgentCaller(ctx) || !consoleSameOrigin(r) {
 		workspaceError(w, 403, "Access preview unavailable.")
 		return
+	}
+	preview, status, message := s.effectiveBotAccess(ctx, id, r.URL.Query().Get("chat") == "1")
+	if status != 0 {
+		workspaceError(w, status, message)
+		return
+	}
+	writeJSONStatus(w, 200, preview)
+}
+
+func (s *graphjinService) effectiveBotAccess(ctx context.Context, id string, chat bool) (effectiveAccess, int, string) {
+	st, err := s.extensionStore(ctx)
+	if err != nil {
+		return effectiveAccess{}, 403, "Access preview unavailable."
 	}
 	custom := id != "default"
 	var profile gjagent.ProfileInstructions
 	if custom {
 		row, err := s.visibleProfileRow(ctx, id)
 		if err != nil || row == nil || stringMapValue(row, "target_ref") != "" {
-			workspaceError(w, 404, "Bot unavailable.")
-			return
+			return effectiveAccess{}, 404, "Bot unavailable."
 		}
 		instructions := s.botInstructions(ctx, row)
 		if instructions == nil {
-			workspaceError(w, 409, "This bot has a pinned skill you cannot use. Ask its owner to update it.")
-			return
+			return effectiveAccess{}, 409, "This bot has a pinned skill you cannot use. Ask its owner to update it."
 		}
 		profile = *instructions
 	}
 	defs, err := st.definitions(ctx)
 	if err != nil {
-		workspaceError(w, 503, "Could not load extensions.")
-		return
+		return effectiveAccess{}, 503, "Could not load extensions."
 	}
 	preview := effectiveAccess{Items: []accessItem{}}
 	editable := s.extensionScopes(ctx)
 	label := workspaceScope(ctx).label
-	chat := r.URL.Query().Get("chat") == "1"
 	builtin := map[string]bool{}
 	memoryOff := false
 	if chat && custom {
@@ -163,8 +171,7 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 	if store := s.leadStore(); store != nil {
 		docs, err := store.Skills(ctx)
 		if err != nil {
-			workspaceError(w, 503, "Could not load the skill library.")
-			return
+			return effectiveAccess{}, 503, "Could not load the skill library."
 		}
 		reserved := extensionSkills{reserved: reservedSkillNames(defs)}
 		for i, doc := range append(profile.Skills, docs...) {
@@ -183,10 +190,9 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 		}
 	}
 	if !core.SourceAccessStillCurrent(ctx) {
-		workspaceError(w, 403, "Access changed.")
-		return
+		return effectiveAccess{}, 403, "Access changed."
 	}
-	writeJSONStatus(w, 200, preview)
+	return preview, 0, ""
 }
 
 func (st extensionStore) connectionAccess(ctx context.Context, v extensionView, editable []string, heldWritesOnly, chat bool) (int, int, string, string) {

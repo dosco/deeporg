@@ -32,7 +32,7 @@ func liveDocumentThread(t *testing.T, author string) {
 	if _, err := s.dbs()["app"].ExecContext(ctx, "INSERT INTO orders (id,status,updated_at) VALUES (1,'open','2026-05-04'),(2,'closed','2026-05-04'),(3,'open','2026-05-15')"); err != nil {
 		t.Fatal(err)
 	}
-	cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: gjagent.SelectionConfig{Documents: os.Getenv("GJ_DOCUMENT_JEV") != "off" && os.Getenv("TYPESAFE_API_KEY") != "", Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+	cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: liveDocumentSelection(os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") == "true")}
 	runner, err := s.agentRunnerBeforeBudget(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestLiveDocumentForms(t *testing.T) {
 			if _, err := db.Exec("INSERT INTO orders(id,status) VALUES(1,'open'),(2,'open')"); err != nil {
 				t.Fatal(err)
 			}
-			cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, WriteApproval: gjagent.WriteApprovalRequired, Selection: gjagent.SelectionConfig{Documents: os.Getenv("GJ_DOCUMENT_JEV") != "off" && os.Getenv("TYPESAFE_API_KEY") != "", Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+			cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, WriteApproval: gjagent.WriteApprovalRequired, Selection: liveDocumentSelection(os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") == "true")}
 			runner, err := s.agentRunnerBeforeBudget(cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -266,7 +266,7 @@ func liveDocumentCollaboration(t *testing.T, sameNote bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: gjagent.SelectionConfig{Documents: os.Getenv("GJ_DOCUMENT_JEV") != "off" && os.Getenv("TYPESAFE_API_KEY") != "", Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+			cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: liveDocumentSelection(os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") == "true")}
 			runner, err := s.agentRunnerBeforeBudget(cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -410,16 +410,16 @@ func TestLiveDocumentMaintenance(t *testing.T) {
 		t.Skip("run scripts/agent-document-eval.sh")
 	}
 	for _, author := range []string{gjagent.DocumentAuthorGen, gjagent.DocumentAuthorAgent} {
-		for _, jev := range []bool{false, true} {
-			if jev && (os.Getenv("GJ_DOCUMENT_JEV") == "off" || os.Getenv("TYPESAFE_API_KEY") == "") {
+		for _, selection := range []bool{false, true} {
+			if selection && os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") != "true" {
 				continue
 			}
-			t.Run(fmt.Sprintf("%s/jev=%t", author, jev), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/selection=%t", author, selection), func(t *testing.T) {
 				t.Parallel()
 				f, ctx := formFixture(t, gjagent.WriteApprovalRequired)
 				s := f.svc
 				v := maintenanceFixture(t, f, ctx, "review", "chat")
-				cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, WriteApproval: gjagent.WriteApprovalRequired, Selection: gjagent.SelectionConfig{Documents: jev, Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+				cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, WriteApproval: gjagent.WriteApprovalRequired, Selection: liveDocumentSelection(selection)}
 				runner, err := s.agentRunnerBeforeBudget(cfg)
 				if err != nil {
 					t.Fatal(err)
@@ -457,17 +457,17 @@ func TestLiveDocumentWorkspace(t *testing.T) {
 		t.Skip("run scripts/agent-document-eval.sh")
 	}
 	for _, author := range []string{gjagent.DocumentAuthorGen, gjagent.DocumentAuthorAgent} {
-		for _, jev := range []bool{false, true} {
-			if jev && (os.Getenv("GJ_DOCUMENT_JEV") == "off" || os.Getenv("TYPESAFE_API_KEY") == "") {
+		for _, selection := range []bool{false, true} {
+			if selection && os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") != "true" {
 				continue
 			}
-			t.Run(fmt.Sprintf("%s/jev=%t", author, jev), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/selection=%t", author, selection), func(t *testing.T) {
 				t.Parallel()
 				f, ctx := formFixture(t, gjagent.WriteApprovalRequired)
 				s := f.svc
 				cfg := s.conf().Agent
 				cfg.DocumentAuthor, cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = author, "openai", os.Getenv("GJ_DOCUMENT_MODEL"), "OPENAI_API_KEY", 120
-				cfg.Selection = gjagent.SelectionConfig{Documents: jev, Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}
+				cfg.Selection = liveDocumentSelection(selection)
 				s.conf().Agent = cfg
 				v := maintenanceFixture(t, f, ctx, "review", "scheduled")
 				pin := captureOrders(t, s, ctx, v.Document.DocumentRef)

@@ -270,7 +270,7 @@ func (s *graphjinService) executeReports(ctx context.Context, ns string, d gjage
 					rc.Tx = tx
 				}
 				var proof core.ExecutionAudit
-				read := core.WithExecutionAudit(withAccessTx(ctx, db, tx), func(_ context.Context, a core.ExecutionAudit) { proof = a })
+				read := core.WithExecutionAudit(core.WithSourceUsage(withAccessTx(ctx, db, tx), nil), func(_ context.Context, a core.ExecutionAudit) { proof = a })
 				var r *core.Result
 				if size > 0 {
 					r, err = gj.ExecuteReportPage(read, source, def.Query, size, vars, rc)
@@ -280,7 +280,7 @@ func (s *graphjinService) executeReports(ctx context.Context, ns string, d gjage
 				if err != nil {
 					return nil, fmt.Errorf("%w: %w", errDocumentRead, err)
 				}
-				if r == nil || proof.Failed || proof.Partial || proof.Operation != "query" || len(proof.Fragments) == 0 || len(r.RootLimits()) != 1 {
+				if r == nil || proof.Failed || proof.Partial || proof.Operation != "query" || len(proof.Fragments) != 1 || len(r.RootLimits()) != 1 {
 					return nil, errDocumentRead
 				}
 				budget -= len(r.Data)
@@ -335,6 +335,13 @@ func (s *graphjinService) executeReports(ctx context.Context, ns string, d gjage
 		s.documentCache.put(rt, scope, reads[0].Snapshot.Started, cmd.Action == "live", pending)
 	}
 
+	// Include cache hits and snapshot transactions only after every
+	// definition passed the final evidence and revision checks.
+	if cmd.Action != "" && cmd.Action != "preview" {
+		for _, view := range reads {
+			s.observeDocument(ctx, view, false)
+		}
+	}
 	return reads, nil
 }
 

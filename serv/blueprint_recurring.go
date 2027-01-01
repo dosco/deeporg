@@ -1,0 +1,186 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dosco/graphjin/core/v4"
+)
+
+// A recurring report is an existing assignment with a local monitoring
+// policy. Its task pins the release, bot, skill, publication and date filter.
+// There is no catalog entry or executable operation per count.
+const (
+	reportMonitorKind    = "blueprint_report_monitor_v1"
+	reportMonitorRelease = "report/1"
+)
+
+type standingCountRule struct {
+	Grant     blueprintGrant `json:"grant,omitzero"`
+	Direction string         `json:"direction"`
+	Threshold int            `json:"threshold"`
+	Recovery  int            `json:"recovery"`
+	Checks    int            `json:"checks"`
+}
+
+func (c standingCountRule) valid() bool {
+	if c.Grant != (blueprintGrant{}) && (c.Grant.ID == "" || c.Grant.Authority <= 0) {
+		return false
+	}
+	if c.Checks < 1 || c.Checks > 30 || c.Threshold < 0 || c.Threshold > maxBlueprintMaximum || c.Recovery < 0 || c.Recovery > maxBlueprintMaximum {
+		return false
+	}
+	switch c.Direction {
+	case "above":
+		return c.Recovery <= c.Threshold
+	case "below":
+		return c.Threshold > 0 && c.Recovery >= c.Threshold
+	}
+	return false
+}
+
+// Read-only reports have no connector or team handoff. Their owner needs
+// the normal report and clock permissions, plus a private Inbox.
+func (s *graphjinService) canScheduleBlueprintReport(ctx context.Context) bool {
+	return s.blueprintsAllowed(ctx) && s.workspaceDirectory != nil && workspaceScope(ctx).membership != "" &&
+		s.notificationsEnabled() && s.canUseStandingClock(ctx) && s.reviewNamespace(ctx) == ""
+}
+
+func (w standingWorkflow) allowed(s *graphjinService, ctx context.Context) bool {
+	if w.ReportTask != "" {
+		return s.canScheduleBlueprintReport(ctx)
+	}
+	return s.standingAllowed(ctx)
+}
+
+func reportMonitor(task string) standingWorkflow {
+	return standingWorkflow{Release: reportMonitorRelease, Kind: reportMonitorKind, ReportTask: task,
+		Title: "Blueprint count", Cron: "0 9 * * *", Inputs: []standingBlueprintSlot{{ID: "count", Name: "Saved published count"}}}
+}
+
+func (s *graphjinService) reportAssignment(ctx context.Context, task string) (blueprintBinding, error) {
+	if !strings.HasPrefix(task, "task:bp_") || len(task) != len("task:bp_")+32 || !s.blueprintsAllowed(ctx) {
+		return blueprintBinding{}, errBlueprintStale
+	}
+	row, err := s.internalTaskStoreRow(ctx, task)
+	a, ok := blueprintAssignment(ctx, "", row)
+	if err != nil || !ok || a.id(ctx, "") != task {
+		return blueprintBinding{}, errBlueprintStale
+	}
+	return a, nil
+}
+
+type standingInput struct {
+	scheduled   bool
+	pin         string
+	mapping     blueprintMapping
+	publication workPublication
+}
+
+// Always resolve both sides of a read. A clock event may use only the
+// exact formula explicitly reviewed by the member at activation. Interactive
+// requests still require a visible publication in the member's current teams.
+func (s *graphjinService) standingInput(ctx context.Context, w standingWorkflow, m standingMonitor, scheduled bool) (standingInput, error) {
+	pin, err := s.standingPin(ctx, w, m.Mapping)
+	if err != nil || w.ReportTask == "" {
+		return standingInput{pin: pin}, err
+	}
+	a, err := s.reportAssignment(ctx, w.ReportTask)
+	if err != nil {
+		return standingInput{}, err
+	}
+	b, digest, _, ok := s.blueprintRelease(ctx, "", a.Mapping.Name, a.Mapping.Release)
+	if !ok || digest != a.Mapping.Release {
+		return standingInput{}, errBlueprintStale
+	}
+	var grant *workMetric
+	if scheduled {
+		if m.Report == nil || m.Report.ID != w.ReportTask {
+			return standingInput{}, errBlueprintStale
+		}
+		grant = m.Report
+	}
+	binding, pub, err := s.resolveBlueprintMetric(ctx, "", a.Mapping, b, grant)
+	binding.Origin = a.Origin
+	if err != nil || binding != a || !core.SourceAccessStillCurrent(ctx) {
+		return standingInput{}, errBlueprintStale
+	}
+	return standingInput{scheduled: scheduled, pin: documentHash(pin, w.ReportTask, binding), mapping: a.Mapping, publication: pub}, nil
+}
+
+func (s *graphjinService) readStanding(ctx context.Context, w standingWorkflow, m standingMonitor, in standingInput, now time.Time) (standingReading, error) {
+	if w.ReportTask == "" {
+		return w.measure(s, ctx, m, now)
+	}
+	value, description, err := s.readBlueprintCount(ctx, "", in.publication, in.mapping)
+	if err != nil {
+		return standingReading{}, err
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return standingReading{}, errBlueprintStale
+	}
+	loc, err := time.LoadLocation(m.Mapping.Zone)
+	if err != nil {
+		return standingReading{}, errBlueprintStale
+	}
+	rule := m.Mapping.Count
+	r := standingReading{Day: now.In(loc).Format(time.DateOnly), Count: value, Calculation: in.publication.Rule.Name + " · " + description}
+	if rule.Direction == "above" {
+		r.Breach, r.MeetsRecovery = n > int64(rule.Threshold), n <= int64(rule.Recovery)
+	} else {
+		r.Breach, r.MeetsRecovery = n < int64(rule.Threshold), n >= int64(rule.Recovery)
+	}
+	r.Evidence = documentHash(in.pin, r.Day, value)
+	return r, nil
+}
+
+func reportMonitorOwner(ctx context.Context) string {
+	owner, _ := artifactUserID(ctx)
+	return documentHash(reportMonitorRelease, workAccountID(ctx), owner)
+}
+
+// Use the installation store's existing owner lookup and keyset paging.
+// Only the watch worker and the owner's Running view enumerate assignments.
+// The worker reloads each record under its own revision before observing it.
+func (s *graphjinService) activeReportMonitors(ctx context.Context) ([]standingMonitor, error) {
+	st := s.blueprintStore()
+	if st == nil || !s.canScheduleBlueprintReport(ctx) {
+		return nil, nil
+	}
+	var out []standingMonitor
+	after := ""
+	for {
+		rows, err := st.statement(blueprintRowsAfter).Query(ctx, st.configConnection(ctx), reportMonitorKind, reportMonitorOwner(ctx), after)
+		if err != nil {
+			return nil, err
+		}
+		n := 0
+		for rows.Next() {
+			row, err := st.scanRow(rows)
+			var m standingMonitor
+			if err != nil || row == nil || json.Unmarshal(row.data, &m) != nil || m.Report == nil ||
+				row.id != standingMonitorKey(ctx, reportMonitor(m.Report.ID)) {
+				rows.Close()
+				return nil, errBlueprintStale
+			}
+			if m.Active {
+				out = append(out, m)
+			}
+			after = row.id
+			n++
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if n < 51 {
+			return out, nil
+		}
+	}
+}

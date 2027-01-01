@@ -159,6 +159,10 @@ type Request struct {
 	// protocol guard — every run must re-establish its own tool evidence.
 	History []Turn `json:"history,omitempty"`
 
+	// PermissionHistory marks a private reply restored by the host. It
+	// cannot be copied to another destination by a later model step.
+	PermissionHistory bool `json:"-"`
+
 	// Capabilities is the caller's role/visibility profile. It is intentionally
 	// json:"-" so it can never be supplied or spoofed from the REST body or MCP
 	// arguments; the service populates it after unmarshalling the wire request.
@@ -315,6 +319,10 @@ type ConnectionRequest struct {
 }
 
 type Response struct {
+	PermissionChecks  []PermissionCheck   `json:"permission_checks,omitempty"`
+	PermissionReviews []PermissionReview  `json:"permission_reviews,omitempty"`
+	PermissionContext bool                `json:"permission_context,omitempty"`
+	PermissionBinding string              `json:"permission_binding,omitempty"`
 	ConnectionRequest *ConnectionRequest  `json:"connection_request,omitempty"`
 	CapabilityUsage   []CapabilityUse     `json:"capability_usage,omitempty"`
 	ConnectorContext  bool                `json:"connector_context,omitempty"`

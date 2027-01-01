@@ -189,7 +189,7 @@ func (s *graphjinService) executeSavedQueryByName(ctx context.Context, name stri
 	if err != nil {
 		return nil, err
 	}
-	return s.gj().GraphQLBySavedQuery(ctx, details, vars, rc)
+	return s.gj().GraphQLBySavedQuery(withUsagePath(ctx, "saved"), details, vars, rc)
 }
 
 func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string, rc *core.RequestConfig) (bool, error) {
@@ -360,6 +360,9 @@ func (s *graphjinService) getFragmentForContext(ctx context.Context, qualifiedNa
 
 func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) core.CatalogBuildOptions {
 	opts := s.catalogBuildOptions()
+	if s.canReadPermissionHistory(ctx) {
+		opts.ReadViews = append(opts.ReadViews, accessHistoryView)
+	}
 	ctx = s.applyIdentityContext(ctx)
 	// Tables the caller's role may not read are left out of its catalog. The
 	// list is part of the build options, so each role gets a cache entry of

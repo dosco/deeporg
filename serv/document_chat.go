@@ -256,6 +256,9 @@ func documentMessageContent(resp gjagent.Response) string {
 	if resp.DocumentSelection != nil {
 		return documentChatPlaceholder
 	}
+	if resp.PermissionContext {
+		return permissionChatPlaceholder
+	}
 	if resp.Answer == "" && len(resp.Errors) > 0 {
 		return resp.Errors[0].Message
 	}
@@ -263,6 +266,9 @@ func documentMessageContent(resp gjagent.Response) string {
 }
 
 func documentEventResponse(resp gjagent.Response) gjagent.Response {
+	if resp.PermissionContext && resp.DocumentSelection == nil {
+		return gjagent.Response{Status: resp.Status, Answer: permissionChatPlaceholder, PermissionContext: true, Usage: resp.Usage}
+	}
 	if resp.DocumentSelection == nil {
 		return resp
 	}
@@ -271,6 +277,16 @@ func documentEventResponse(resp gjagent.Response) gjagent.Response {
 
 func (s *graphjinService) documentMessageRow(ctx context.Context, row map[string]any) map[string]any {
 	out := messageAPIRow(row)
+	if out["content"] == permissionChatPlaceholder && out["role"] == "assistant" {
+		delete(out, "response")
+		var resp gjagent.Response
+		if json.Unmarshal([]byte(jsonMapString(row, "response_json")), &resp) == nil &&
+			resp.PermissionContext && resp.PermissionBinding != "" && resp.PermissionBinding == s.permissionChatBinding(ctx) && !isAgentCaller(ctx) {
+			resp.PermissionBinding = ""
+			out["content"], out["response"] = resp.Answer, resp
+		}
+		return out
+	}
 	if out["content"] != documentChatPlaceholder || out["role"] != "assistant" {
 		return out
 	}

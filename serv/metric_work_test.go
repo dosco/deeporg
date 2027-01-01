@@ -203,7 +203,7 @@ func TestLiveReviewWorkMetrics(t *testing.T) {
 	}
 	check := func(answer, want, wrong string) {
 		t.Helper()
-		t.Logf("model=%s selector=%s answer=%s", os.Getenv("GJ_REVIEW_MODEL"), os.Getenv("GJ_REVIEW_SELECTOR"), answer)
+		t.Logf("model=%s selector=%s answer=%s", os.Getenv("GJ_REVIEW_MODEL"), os.Getenv("GJ_AGENT_SELECTION_MODEL"), answer)
 		line := strings.ReplaceAll(strings.ToLower(answer), ",", "")
 		amount := regexp.MustCompile(`(?:[$]\s*` + want + `(?:\.00)?(?:[^.\w]|\.(?:\D|$)|$)|(?:^|[^.\w])` + want + `(?:\.00)?\s*(?:dollars|usd)\b)`)
 		if !amount.MatchString(line) || strings.Contains(line, wrong) || !regexp.MustCompile(`\bactive\b`).MatchString(line) {

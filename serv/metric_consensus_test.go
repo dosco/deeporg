@@ -402,7 +402,7 @@ func TestLiveReviewOrganizationConsensus(t *testing.T) {
 	mixedOrganizationDefaults(t, s)
 	res := consensusStep(t, s, "Finance", "proposed", "assist_organization")
 	note := stringMapValue(mapFromAny(res["detail"]), "draft")
-	t.Logf("model=%s selector=%s expert brief=%q", os.Getenv("GJ_REVIEW_MODEL"), os.Getenv("GJ_REVIEW_SELECTOR"), note)
+	t.Logf("model=%s selector=%s expert brief=%q", os.Getenv("GJ_REVIEW_MODEL"), os.Getenv("GJ_AGENT_SELECTION_MODEL"), note)
 	if !strings.Contains(strings.ToLower(note), "active") || !strings.Contains(note, "?") || strings.Contains(note, "fin-editor") || strings.Contains(note, "1460000 cents") {
 		t.Fatal(note)
 	}

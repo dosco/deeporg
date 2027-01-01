@@ -22,6 +22,7 @@ const runEventRecoveryInterval = 3 * time.Second
 // These fields are handled only by the service. A UI choice is tied to
 // the revision the user saw and is never an instruction for a model.
 type agentThreadRef struct {
+	PermissionsOnly      bool                 `json:"permissions_only,omitempty" jsonschema:"description=Inspect or preview account access in the private access panel. Send only instruction and permissions_only. This mode has no business tools or thread history."`
 	DocumentSelection    *documentChatRequest `json:"document_selection,omitempty" jsonschema:"description=Attach a saved document (whole=true) or a block or cell or Markdown range to a private web thread. A whole document is read-only. Defaults to a read-only question. Set edit to true for an explicit scoped edit."`
 	BotID                string               `json:"bot_id,omitempty" jsonschema:"description=Use a visible bot on this turn only. Requires an ordinary web thread."`
 	ThreadID             string               `json:"thread_id,omitempty" jsonschema:"description=Run the turn in this thread (create it with the gj_thread GraphQL root). Its stored history replaces any history in the body\\, and the turn is stored with its run."`
@@ -309,7 +310,7 @@ func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req 
 	runner = s.withBudgets(runner)
 	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		resp, err = s.settleAgentResponse(ctx, req, taskWarm, resp, err)
-		if err == nil && !protected {
+		if err == nil && !protected && !resp.PermissionContext && !req.PermissionHistory {
 			s.prepareReviewDraft(ctx, req, &resp)
 			if resp.Review != nil && req.TaskID != "" {
 				resp.Review.TaskID = req.TaskID
@@ -326,7 +327,7 @@ func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req 
 		s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
 		audit := resp
 		auditErr := runErr
-		if protected {
+		if protected || resp.PermissionContext {
 			// Runtime events have their own readers, outside thread permissions.
 			audit = gjagent.Response{Status: resp.Status, Usage: resp.Usage}
 			if auditErr != nil {

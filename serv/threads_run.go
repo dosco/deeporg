@@ -108,7 +108,11 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	// would let two clients of one thread disagree about what was said.
 	var inputs auditInputs
 	inputs.ReviewedInputs = opts.RunID == "" && opts.RunAs == nil && !opts.Recurring && opts.HistoryBefore == 0 && opts.Display == "" && !threadHasSource(thread)
-	history, err := s.threadHistoryBefore(ctx, &inputs, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore, opts.Recurring, opts.Document)
+	historyOpts := threadHistoryOptions{before: opts.HistoryBefore, recurring: opts.Recurring, document: opts.Document}
+	historyOpts.permissions = s.workspaceDirectory != nil && opts.Interactive && inputs.ReviewedInputs &&
+		opts.Background == nil && opts.Document == nil && opts.BotID == "" && (opts.Chat == nil || !opts.Chat.MCP) &&
+		req.Profile == nil && req.TaskID == "" && len(req.Context) == 0 && privateMetricThread(ctx, thread)
+	history, err := s.threadHistoryBefore(ctx, &inputs, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, historyOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +148,10 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 				return nil, err
 			}
 			thread, run.thread = current, current
+		}
+		if inputs.PermissionHistory && !privateMetricThread(ctx, thread) {
+			release()
+			return nil, errChatAccess
 		}
 		if opts.Document != nil && !privateMetricThread(ctx, thread) {
 			release()
@@ -302,7 +310,11 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}()
 
 	callerObserver := req.Observer
-	protected := threadHasSource(r.thread) || r.document != nil
+	req.PermissionHistory = r.inputs.PermissionHistory
+	protected := threadHasSource(r.thread) || r.document != nil || r.inputs.PermissionHistory
+	if protected {
+		req.OnAnswer = nil
+	}
 	req.Observer = func(event gjagent.ActionEvent) {
 		if !protected {
 			r.record(base, emit, "action", event)
@@ -330,7 +342,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	var recorder *runAuditRecorder
 	if !s.conf().Core.Threads.DisableExecutionAudit {
 		inputs := r.inputs
-		inputs.Supplied = r.document != nil || req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
+		inputs.Supplied = inputs.Supplied || r.document != nil || req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
 		if op := req.Operating; op != nil {
 			inputs.Operating = op.Worker().Prompt()
 			delete(inputs.Operating, "calendar_events")
@@ -364,9 +376,12 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		}
 		return runner.Run(agentCtx, req)
 	})
+	// A follow-up can repeat a private answer without calling another
+	// permission tool. Give it the same replay and disclosure restrictions.
+	resp.PermissionContext = resp.PermissionContext || r.inputs.PermissionHistory
 	if recorder != nil {
 		evidence, _ := resp.Evidence.(map[string]any)
-		if resp.ConnectorContext || resp.DocumentContext || resp.Document != nil || evidence["catalog_metric"] != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
+		if resp.PermissionContext || resp.ConnectorContext || resp.DocumentContext || resp.Document != nil || evidence["catalog_metric"] != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
 			recorder.mu.Lock()
 			recorder.audit.Inputs.Supplied = true
 			recorder.mu.Unlock()
@@ -375,7 +390,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	audit := recorder.snapshot()
 	close(stopMonitor)
 	<-monitorDone
-	if !protected {
+	if !protected && !resp.PermissionContext {
 		logFailedDelegations(s, "thread", resp)
 	}
 
@@ -436,6 +451,12 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 			errMsg = err.Error()
 		}
 	}
+	if resp.PermissionContext {
+		resp.PermissionBinding = s.permissionChatBinding(base)
+		if resp.PermissionBinding == "" {
+			resp = gjagent.Response{Status: gjagent.StatusError, Answer: "Your access changed during the review. Ask again to check the current permissions."}
+		}
+	}
 
 	if r.document != nil {
 		if _, check := s.chatDocument(base, req.Namespace, r.document); check != nil || !core.SourceAccessStillCurrent(base) {
@@ -476,7 +497,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}); merr != nil && s.log != nil {
 		s.log.Warnf("run %s: persist answer: %v", r.runID, merr)
 	}
-	if resp.DocumentSelection != nil {
+	if resp.DocumentSelection != nil || resp.PermissionContext {
 		r.record(base, nil, "result", documentEventResponse(resp))
 		if emit != nil {
 			emit(r.seq, "result", resp)

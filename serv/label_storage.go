@@ -5,6 +5,18 @@ import (
 	"sync"
 )
 
+// Resolve lazily using the context at the point of use. A send can
+// already own the installation's only connection by then.
+func (d *workspaceDirectory) labelResolver(member workspaceMembership, label string) func(context.Context) (labelTarget, error) {
+	var once sync.Once
+	var target labelTarget
+	var err error
+	return func(ctx context.Context) (labelTarget, error) {
+		once.Do(func() { target, err = d.operatingLabel(ctx, member, label) })
+		return target, err
+	}
+}
+
 // Subscription polls carry verified identity data, but not the original
 // request's closures. Restore the lookup against the current directory.
 func (s *graphjinService) restoreLabelResolver(ctx context.Context) context.Context {
@@ -16,7 +28,7 @@ func (s *graphjinService) restoreLabelResolver(ctx context.Context) context.Cont
 	if !ok || scope.membership != m.owner() {
 		return ctx
 	}
-	scope.operatingLabel = sync.OnceValues(func() (labelTarget, error) { return s.workspaceDirectory.operatingLabel(ctx, m, scope.label) })
+	scope.operatingLabel = s.workspaceDirectory.labelResolver(m, scope.label)
 	return context.WithValue(ctx, workspacePolicyKey{}, scope)
 }
 

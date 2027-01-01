@@ -31,6 +31,15 @@ func repairableGoal(row map[string]any) (goalApprovalResult, bool) {
 		stored.Run.ID == stringMapValue(row, "id") && stored.Run.Fingerprint == approvalDigest(row)
 }
 
+func canRetryBlueprint(row map[string]any) bool {
+	if stringMapValue(row, "origin") != "blueprint" || stringMapValue(row, "status") != approvalStatusFailed {
+		return false
+	}
+	lease := storedApprovalWatchLease(row)
+	stored, ok := repairableGoal(row)
+	return ok && stored.RepairID == "" && lease != nil && (lease.Blueprint != nil || lease.policyGoal())
+}
+
 func goalRepairParentID(row map[string]any) string {
 	return stringMapValue(mapFromAny(parseJSONValue(stringMapValue(row, "summary_json"))), "goal_repair_parent")
 }
@@ -62,8 +71,31 @@ func (s *graphjinService) reviewGoalRepair(ctx, execCtx context.Context, row map
 		"previousCost": repair.PreviousCost, "removed": repair.Removed, "added": repair.Added,
 	}
 	response["repair"] = detail
+	if repair.Status == "resume" && canRetryBlueprint(row) {
+		detail["canResume"] = true
+	}
 	if repair.Status != "review" || repair.Plan == nil {
 		return response, nil
+	}
+	lease := storedApprovalWatchLease(row)
+	expiry := now.Add(s.approvalTTL())
+	if lease != nil {
+		if lease.Blueprint == nil || !lease.Blueprint.allowsRoute(append(append([]core.GoalStep{}, repair.Completed...), repair.Plan.Steps...), false) {
+			return nil, errBlueprintRoute
+		}
+		original, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "expires_at"))
+		if err != nil {
+			return nil, errApprovalStale
+		}
+		if original.Before(expiry) {
+			expiry = original
+		}
+		if lease.Expires.Before(expiry) {
+			expiry = lease.Expires
+		}
+		if !now.Before(expiry) {
+			return nil, errPermissionEnded
+		}
 	}
 	if stored.RepairID != "" {
 		existing, err := s.approvalRow(ctx, stored.RepairID)
@@ -98,13 +130,13 @@ func (s *graphjinService) reviewGoalRepair(ctx, execCtx context.Context, row map
 	input := map[string]any{
 		"id": id, "summary_json": mustMarshalString(details), "preview_json": mustMarshalString(preview),
 		"status": approvalStatusPending, "created_at": now.Format(time.RFC3339Nano),
-		"expires_at": now.Add(s.approvalTTL()).Format(time.RFC3339Nano),
+		"expires_at": expiry.Format(time.RFC3339Nano),
 	}
 	for _, field := range strings.Fields("thread_id run_id query variables_json namespace actions account_id owner_id owner_role origin watch_id event_id profile delegated_by run_as_id run_as_role expect_json") {
 		input[field] = row[field]
 	}
 	input["hash"] = approvalHash(query, string(vars), stringMapValue(row, "namespace"),
-		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), repair.Plan.Fingerprint)
+		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), reviewedEffectDigest(repair.Plan.Fingerprint, lease))
 	stored.RepairID = id
 	link := s.goalApprovalAtResult(row, "predecessor").Update(map[string]any{"result_json": mustMarshalString(stored)})
 	insert := s.storeQuery("approvals", "id").As("replacement").Insert(input)

@@ -38,7 +38,7 @@ it("issues a labeled invite and revokes it in the selected account", async () =>
   expect(await screen.findByLabelText("Teammate email")).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: "Old team" })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Teammate email"), { target: { value: invite.email } });
-  fireEvent.change(screen.getByLabelText("Access label"), { target: { value: "reader" } });
+  fireEvent.change(screen.getByLabelText("Access profile"), { target: { value: "reader" } });
   fireEvent.change(screen.getByLabelText("Team"), { target: { value: "finance" } });
   fireEvent.click(screen.getByRole("button", { name: "Create invite link" }));
   expect(await screen.findByLabelText("Account invite link")).toHaveValue(link);

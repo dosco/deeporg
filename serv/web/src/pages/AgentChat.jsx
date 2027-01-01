@@ -2,6 +2,7 @@ import React from "react";
 import { Select } from "@/components/ui/select";
 import { ChatCapabilities, ConnectionCard, CapabilitySummary, connectorLabel, useChatConnection } from "./ChatCapabilities";
 import { ShareThread, SharedThread } from "./SharedThread";
+import { PermissionReview } from "@/components/PermissionReview";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
@@ -215,7 +216,28 @@ const OperatorChat = ({ identityKey }) => {
   }, [fromInbox, hideInboxThread, reloadThread, threadID]);
   const [activeRunID, setActiveRunID] = React.useState("");
   const [resuming, setResuming] = React.useState(false);
-  const [instruction, setInstruction] = React.useState("");
+  const accessStarter = React.useMemo(() => {
+    if (threadID || draftProfile || linkedTaskID) return "";
+    const mode = searchParams.get("permissions");
+    const bot = searchParams.get("for");
+    if (mode === "mine") return "What access do I have in this account?";
+    if (mode === "account") return "Help me review access for someone in this account.";
+    if (mode === "job") return "What access would this job need? ";
+    if (mode === "bot" && /^(?:(?:artifact|agent_profile):)?[a-zA-Z0-9_-]{1,80}$/.test(bot || "")) {
+      return bot === "default" ? "What can the primary bot access in my chats?"
+        : `What can the bot with ID ${bot} access in my chats?`;
+    }
+    return "";
+  }, [threadID, draftProfile, linkedTaskID, searchParams]);
+  const [instruction, setInstruction] = React.useState(accessStarter);
+  const previousStarter = React.useRef(accessStarter);
+  React.useEffect(() => {
+    const previous = previousStarter.current;
+    previousStarter.current = accessStarter;
+    // My access is available while a chat is already open. Preserve
+    // anything the person has typed and never send a starter automatically.
+    setInstruction((draft) => !draft || draft === previous ? accessStarter : draft);
+  }, [accessStarter]);
   const [pendingActions, setPendingActions] = React.useState([]);
   // The reply as it streams in; replaced by the final answer when it lands.
   const [streamingText, setStreamingText] = React.useState("");
@@ -405,6 +427,8 @@ const OperatorChat = ({ identityKey }) => {
     setShowMentions(false);
     const next = new URLSearchParams(searchParams);
     next.delete("bot");
+    next.delete("permissions");
+    next.delete("for");
     if (nextID) {
       next.set("thread", nextID);
     } else {
@@ -688,10 +712,13 @@ const OperatorChat = ({ identityKey }) => {
         {(ready || pending) && !inboxUnavailable && (
           <div className="compose-box min-w-0">
             {attached && <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs" aria-label="Document selection">
-              <span className="font-medium text-brand">{attached.selection.edit ? "Edit once" : "Ask"}</span>
+              <span className="font-medium text-brand">{attached.selection.edit ? "Edit once" : "Ask privately"}</span>
               <ThreadDocument compact target={attached.selection} title={attached.title} onOpen={setDocumentRef}/>
               <Button type="button" size="sm" variant="ghost" onClick={()=>setAttachment(null)}>Remove</Button>
             </div>}
+            {attached?.selection.edit && <p className="px-3 pt-2 text-xs text-muted-foreground">
+              Your chat stays private. Anyone with access to the document can see saved changes.
+            </p>}
             {suggestions.length > 0 && (
               <div className="grid gap-1 border-b border-border px-4 py-2" aria-label="Mention a bot">
                 {suggestions.map((bot) => (
@@ -1502,6 +1529,9 @@ function ChatMessage({ message, connectionCard, onDocument, onSelection, onSaveD
         </Bubble>
         {!isUser && response && <CapabilitySummary response={response} />}
         {!isUser && connectionCard}
+        {!isUser && response?.permission_reviews?.map((review, index) => (
+          <PermissionReview key={review.review || index} review={review} />
+        ))}
         {!isUser && response?.display?.length > 0 && <AnswerDisplays hints={response.display} />}
         {!isUser && onDocument && response?.report_schedule && (
           <Button type="button" variant="outline" onClick={() => onDocument({

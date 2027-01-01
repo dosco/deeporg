@@ -291,7 +291,7 @@ var (
 )
 
 func (st *sqlAuthStore) get(ctx context.Context, kind, id string) (*authStoreRow, error) {
-	return st.scanRow(st.statement(authGet).Row(ctx, st.db, kind, id))
+	return st.scanRow(st.statement(authGet).Row(ctx, accessConnection(ctx, st.db), kind, id))
 }
 
 // list returns up to limit rows of a kind, oldest first.

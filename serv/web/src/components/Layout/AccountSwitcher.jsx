@@ -4,6 +4,8 @@ import { Building2 } from "@/components/icons";
 import { Link } from "@/app/router";
 
 import AccountAccess from "./AccountAccess";
+import AccessPlanner from "./AccessPlanner";
+import MyAccess from "./MyAccess";
 import { useConsole } from "./console-context";
 import { Tooltip } from "@/components/ui/tooltip";
 import { openAccount } from "@/services/accounts";
@@ -22,13 +24,14 @@ export default function AccountSwitcher() {
   if (!directory) return null;
   const accounts = directory.accounts || [];
   const managedAccounts = directory.managed_accounts || [];
+  const canPlan = bootstrap.scope?.environment === "agentic" && !bootstrap.setup?.needs_model;
   const membershipAccount = directory.can_create
     ? (managed || account?.id || managedAccounts[0]?.id)
     : (account?.role === "admin" ? account.id : undefined);
   return <Sheet open={open} onOpenChange={setOpen}>
-    <Tooltip label={account?.name ? `Switch account · ${account.name}` : "Choose account"}>
+    <Tooltip label={account?.name ? `Accounts and access · ${account.name}` : "Choose account"}>
       <SheetTrigger as={Button} variant="rail" size="icon-sm"
-        aria-label="Switch account"
+        aria-label="Accounts and access"
         aria-description={account?.name}
         className="max-md:size-10"
       >
@@ -37,7 +40,7 @@ export default function AccountSwitcher() {
     </Tooltip>
     <SheetContent className="w-[min(32rem,100%)]">
       <SheetHeader>
-        <SheetTitle>Accounts</SheetTitle>
+        <SheetTitle>Accounts and access</SheetTitle>
         <SheetDescription>Choose the account you want to work in. Inbox shows items from all your accounts.</SheetDescription>
       </SheetHeader>
       <div className="mt-4 grid grid-cols-1 gap-5">
@@ -48,6 +51,11 @@ export default function AccountSwitcher() {
           </Select>
         </label>
         <p className="text-sm text-muted-foreground">Your DeepORG user ID is <code>{directory.user_id}</code>.</p>
+        {account && open && canPlan && account.role !== "admin" && <AccessPlanner
+          key={JSON.stringify([account.id, account.membership_id])} account={account.id} />}
+        {account && open && <MyAccess
+          key={JSON.stringify([account.id, account.membership_id, bootstrap.scope?.access_revision])}
+          account={account} revision={bootstrap.scope?.access_revision} onAsk={() => setOpen(false)} />}
         {directory.can_create && managedAccounts.length > 0 && (
           <label className="grid gap-2 text-sm font-medium">Manage access in
             <Select value={membershipAccount || ""} onChange={(event) => setManaged(event.target.value)}>
@@ -56,7 +64,7 @@ export default function AccountSwitcher() {
           </label>
         )}
         {membershipAccount && open && <React.Fragment key={membershipAccount}>
-          <AccountAccess account={membershipAccount} />
+          <AccountAccess account={membershipAccount} canAsk={canPlan && accounts.some((item) => item.id === membershipAccount && item.role === "admin")} />
         </React.Fragment>}
         {directory.can_create && open && <CreateAccount />}
         {bootstrap.manage && <Link className="text-sm underline" to="/admin/setup" onClick={() => setOpen(false)}>Installation setup</Link>}

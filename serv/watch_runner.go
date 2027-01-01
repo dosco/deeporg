@@ -75,6 +75,7 @@ type watchRuntimeDefinition struct {
 	AbsenceJSON        string
 	Lifecycle          string
 	LeaseExpiresAt     string
+	PermissionRevision string
 	LeaseOwnerID       string
 	AccountID          string
 	OwnerID            string
@@ -297,23 +298,24 @@ func (s *graphjinService) loadRunnableWatches(ctx context.Context) ([]watchRunti
 		}
 		snapshot := watchSnapshot(row)
 		def := watchRuntimeDefinition{
-			ID:             stringMapValue(row, "id"),
-			Name:           stringMapValue(row, "name"),
-			Query:          stringMapValue(row, "query"),
-			SavedQueryName: stringMapValue(row, "saved_query_name"),
-			VariablesJSON:  jsonMapString(row, "variables_json"),
-			DeliveryJSON:   jsonMapString(row, "delivery_json"),
-			EnrichJSON:     jsonMapString(row, "enrich_json"),
-			AbsenceJSON:    jsonMapString(row, "absence_json"),
-			Lifecycle:      watchLifecycle(stringMapValue(row, "lifecycle")),
-			LeaseExpiresAt: stringMapValue(row, "lease_expires_at"),
-			LeaseOwnerID:   stringMapValue(row, "lease_owner_id"),
-			AccountID:      stringMapValue(row, "account_id"),
-			OwnerID:        stringMapValue(row, "owner_id"),
-			OwnerRole:      stringMapValue(row, "owner_role"),
-			LastDataHash:   stringMapValue(row, "last_data_hash"),
-			LastCursorJSON: jsonMapString(row, "last_cursor_json"),
-			snapshot:       &snapshot,
+			ID:                 stringMapValue(row, "id"),
+			Name:               stringMapValue(row, "name"),
+			Query:              stringMapValue(row, "query"),
+			SavedQueryName:     stringMapValue(row, "saved_query_name"),
+			VariablesJSON:      jsonMapString(row, "variables_json"),
+			DeliveryJSON:       jsonMapString(row, "delivery_json"),
+			EnrichJSON:         jsonMapString(row, "enrich_json"),
+			AbsenceJSON:        jsonMapString(row, "absence_json"),
+			Lifecycle:          watchLifecycle(stringMapValue(row, "lifecycle")),
+			LeaseExpiresAt:     stringMapValue(row, "lease_expires_at"),
+			PermissionRevision: watchPermissionRevision(row),
+			LeaseOwnerID:       stringMapValue(row, "lease_owner_id"),
+			AccountID:          stringMapValue(row, "account_id"),
+			OwnerID:            stringMapValue(row, "owner_id"),
+			OwnerRole:          stringMapValue(row, "owner_role"),
+			LastDataHash:       stringMapValue(row, "last_data_hash"),
+			LastCursorJSON:     jsonMapString(row, "last_cursor_json"),
+			snapshot:           &snapshot,
 		}
 		if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 			continue
@@ -386,7 +388,7 @@ func (s *graphjinService) expireEphemeralWatches(ctx context.Context) error {
 			continue
 		}
 		expiresAt, ok := parseWatchTime(stringMapValue(row, "lease_expires_at"))
-		if !ok || expiresAt.After(now) {
+		if ok && expiresAt.After(now) {
 			continue
 		}
 		id := stringMapValue(row, "id")
@@ -398,8 +400,14 @@ func (s *graphjinService) expireEphemeralWatches(ctx context.Context) error {
 			"enabled":    false,
 			"updated_at": nowText,
 		}
-		if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update)); err != nil {
+		rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+			Where(gql.Eq("id", id), gql.Eq("lifecycle", "ephemeral"), gql.Eq("updated_at", row["updated_at"]),
+				gql.Eq("lease_expires_at", row["lease_expires_at"])).Update(update))
+		if err != nil {
 			return err
+		}
+		if len(rows) == 0 {
+			continue
 		}
 		s.consoleChanged(ctx, "watches", stringMapValue(row, "account_id"), stringMapValue(row, "owner_id"))
 		changed = true
@@ -430,6 +438,9 @@ func (d watchRuntimeDefinition) runtimeKey() string {
 		d.OwnerID,
 		d.OwnerRole,
 		d.ActionHash,
+	}
+	if d.PermissionRevision != "" {
+		parts = append(parts, d.PermissionRevision)
 	}
 	if d.snapshot != nil {
 		parts = append(parts, d.snapshot.createdAt, d.snapshot.revision)
@@ -579,6 +590,7 @@ func (s *graphjinService) sweepWatchAbsence(
 			"repeat":    cfg.Repeat,
 		},
 	}
+	bindWatchEventLease(def, eventEvidence)
 	if actionProposal.Required {
 		eventEvidence["action_hash"] = actionProposal.Hash
 		eventEvidence["delivery_kind"] = actionProposal.Kind
@@ -679,6 +691,15 @@ func (s *graphjinService) runWatchSubscription(ctx context.Context, def watchRun
 			_ = coord.Release(context.Background(), def.lease)
 		}()
 		go s.renewWatchLease(runCtx, cancel, coord, def.lease)
+		ctx = runCtx
+	}
+	if def.Lifecycle == "ephemeral" {
+		end, ok := parseWatchTime(def.LeaseExpiresAt)
+		if !ok || !time.Now().Before(end) {
+			return
+		}
+		runCtx, cancel := context.WithDeadline(ctx, end)
+		defer cancel()
 		ctx = runCtx
 	}
 	current := def
@@ -818,6 +839,9 @@ func (s *graphjinService) watchSubscriptionSession(
 				current.LastDataHash = dataHash
 			}
 			if inserted {
+				if s.conf().AccessUsageDays > 0 {
+					member.ObserveDelivery(s.watchOwnerContext(ctx, *current), res)
+				}
 				s.recordRuntimeEvent(ctx, runtimeEvent{
 					Phase:      "watch",
 					Status:     runtimeStatusReady,
@@ -914,7 +938,7 @@ func (s *graphjinService) renewWatchLease(ctx context.Context, cancel context.Ca
 }
 
 func (s *graphjinService) watchOwnerContext(parent context.Context, def watchRuntimeDefinition) context.Context {
-	return s.ownerContext(parent, def.OwnerID, def.OwnerRole, def.AccountID)
+	return withUsagePath(s.ownerContext(parent, def.OwnerID, def.OwnerRole, def.AccountID), "schedule")
 }
 
 func (s *graphjinService) ownerContext(parent context.Context, ownerID, ownerRole, accountID string) context.Context {
@@ -1062,6 +1086,7 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 		"role":        res.Role(),
 		"observed_at": now,
 	}
+	bindWatchEventLease(def, eventEvidence)
 	if actionProposal.Required {
 		eventEvidence["action_hash"] = actionProposal.Hash
 		eventEvidence["delivery_kind"] = actionProposal.Kind
@@ -1317,8 +1342,11 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 }
 
 func (s *graphjinService) watchLeaseCurrent(ctx context.Context, def *watchRuntimeDefinition) bool {
-	if def != nil && !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
-		return false
+	if def != nil {
+		if !watchWorkWithinLease(def.Lifecycle, def.LeaseExpiresAt, time.Now()) ||
+			!s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
+			return false
+		}
 	}
 	if def == nil || !def.lease.valid() {
 		return true

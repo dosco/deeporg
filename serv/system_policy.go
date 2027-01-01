@@ -88,6 +88,8 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 			return false
 		}
 		return action == systemActionRead || (action == systemActionUpdate && !conf.artifactSourceReadOnly())
+	case accessHistoryRootTable:
+		return action == systemActionRead && workspaceDirectoryEnabled(conf)
 	case reviewsRootTable:
 		return configNotificationsEnabled(conf) && (action == systemActionRead || (action == systemActionUpdate && !conf.artifactSourceReadOnly()))
 	case notificationsRootTable:

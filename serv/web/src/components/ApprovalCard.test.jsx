@@ -32,6 +32,16 @@ it.each([[false, "Resume plan"], [true, "Check committed steps"]])("recovers thr
   expect(screen.queryByRole("button", { name: label })).toBeNull();
 });
 
+it("resumes only the original policy plan after a partial change", async () => {
+  const decide = vi.fn(async () => ({ status: "executed", result: { completed: approved.preview.steps } }));
+  const approval = { ...approved, status: "failed", result: { canResume: true, completed: [] } };
+  render(<ApprovalCard approval={approval} onDecision={decide} />);
+  expect(screen.queryByRole("button", { name: "Find a replacement plan" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Resume reviewed steps" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("resume");
+  expect(screen.getByText("Committed")).toBeVisible();
+});
+
 it("does not offer a takeover while the current attempt is live", () => {
   render(<ApprovalCard approval={{ ...approved, result: { resumeAfter: approved.expires_at } }} onDecision={vi.fn()} />);
   expect(screen.getByRole("status")).toHaveTextContent("current attempt");
@@ -103,6 +113,20 @@ it("shows the exact external write and identity and avoids a false rollback clai
   expect(screen.queryByText(/nothing was applied/)).toBeNull();
 });
 
+it("waits for the owner to resume a still valid Blueprint route", async () => {
+  const approval = { ...approved, status: "failed", result: { canRepair: true } };
+  const decide = vi.fn().mockResolvedValueOnce({
+    ...approval, repair: { status: "resume", canResume: true },
+  }).mockResolvedValueOnce({ status: "executed", result: { completed: approved.preview.steps } });
+  render(<ApprovalCard approval={approval} onDecision={decide} />);
+  expect(screen.queryByText("Resume reviewed steps")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Find a replacement plan" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("repair");
+  await userEvent.click(await screen.findByRole("button", { name: "Resume reviewed steps" }));
+  expect(decide).toHaveBeenLastCalledWith("resume");
+  expect(screen.getByText("Committed")).toBeVisible();
+});
+
 it("reviews the replacement after a partial commit and waits for its separate approval", async () => {
   const [ship] = approved.preview.steps;
   const accept = { ...ship, action: "accept" };
@@ -134,6 +158,50 @@ it("reviews the replacement after a partial commit and waits for its separate ap
   await userEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(decideApproval).toHaveBeenCalledExactlyOnceWith(replacement.id, "approve", replacement.hash, "ours");
   expect(await screen.findByText("Requested state verified")).toBeVisible();
+});
+
+const accessApproval = {
+  id: "apr_access_test", hash: "reviewed", summary: "Review Ticket status",
+  preview: { kind: "permissions", effects: [
+    { label: "Recipient", text: "Membership 42" },
+    { label: "Limits", text: "One use before Friday." },
+  ] },
+};
+
+it("keeps permission details private when the current review is unavailable", async () => {
+  fetchApproval.mockRejectedValueOnce(new Error("Review unavailable"));
+  render(<ApprovalCard approval={accessApproval} account="17" />);
+  expect(screen.queryByText("Membership 42")).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+  expect(screen.queryByText("Membership 42")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+it("shows the access decision and preserves an uncertain outcome", async () => {
+  const decide = vi.fn(async () => ({ status: "failed", error: "Check current access before preparing a new request." }));
+  render(<ApprovalCard approval={accessApproval} onDecision={decide} />);
+  expect(screen.getByText("Membership 42")).toBeVisible();
+  expect(screen.getByText("One use before Friday.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("approve");
+  expect(await screen.findByText(/Check current access/)).toBeVisible();
+  expect(screen.queryByText(/nothing was applied/i)).toBeNull();
+});
+
+it("requires a fresh confirmation for a change to the entire profile", async () => {
+  const user = userEvent.setup();
+  const decide = vi.fn(async () => ({ status: "executed" }));
+  const approval = { id: "apr_access_example", hash: "first", status: "pending", preview: { kind: "permissions", shared_profile: true } };
+  const { rerender } = render(<ApprovalCard approval={approval} onDecision={decide} />);
+  expect(screen.getByText(/This changes the whole profile/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Reject request" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Review profile change" }));
+  expect(decide).not.toHaveBeenCalled();
+  rerender(<ApprovalCard approval={{ ...approval, hash: "second" }} onDecision={decide} />);
+  expect(screen.queryByRole("button", { name: "Approve for whole profile" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Review profile change" }));
+  await user.click(screen.getByRole("button", { name: "Approve for whole profile" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("approve");
 });
 
 it("checks the receipt for an interrupted insert", async () => {

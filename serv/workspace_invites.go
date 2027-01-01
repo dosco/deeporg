@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -25,7 +27,7 @@ var (
 	errWorkspaceInvite   = errors.New(inviteGone)
 	errInviteSignIn      = errors.New("sign in with the email address on this invitation")
 	errInviteMember      = errors.New("you already belong to this account")
-	errInviteChoices     = errors.New("choose an available access label and team")
+	errInviteChoices     = errors.New("check the access profile and any optional team")
 	errInviteRequired    = errors.New("ask an account admin to invite you to DeepORG")
 )
 
@@ -129,11 +131,7 @@ func (s *graphjinService) workspaceInviteChoices(ctx context.Context, db accessQ
 			return "", errInviteChoices
 		}
 		label := policy.Labels[0]
-		sources, err := json.Marshal(label.Sources)
-		if err != nil {
-			return "", err
-		}
-		pin = workspaceKey(label.Role, string(sources))
+		pin = workspaceInviteLabelPin(label)
 	}
 	if invite.Team != "" {
 		var active int
@@ -147,6 +145,83 @@ func (s *graphjinService) workspaceInviteChoices(ctx context.Context, db accessQ
 		}
 	}
 	return pin, nil
+}
+
+func workspaceInviteLabelPin(label workspaceAccessLabel) string {
+	// A map whose values are bools cannot fail to marshal.
+	sources, _ := json.Marshal(label.Sources)
+	return workspaceKey(label.Role, string(sources))
+}
+
+type workspaceInviteImpact struct {
+	Lost, Restored []string
+}
+
+// Review the invitation IDs that may change state. A count alone would
+// miss an invitation replaced between preview and commit.
+func (s *graphjinService) workspaceAccessInviteImpact(ctx context.Context, db accessQueryer, account int64, before, after workspacePolicy, active []workspaceMember, changes []workspaceMembershipChange) (workspaceInviteImpact, error) {
+	var out workspaceInviteImpact
+	admins := make(map[string]bool)
+	for _, member := range active {
+		if member.Role == "admin" {
+			admins[member.ID] = true
+		}
+	}
+	demoted := make(map[string]bool)
+	for _, change := range changes {
+		if admins[change.id] && change.role != "admin" {
+			demoted[change.id] = true
+		}
+	}
+	choices := func(policy workspacePolicy) (map[string]string, map[string]bool) {
+		pins, teams := make(map[string]string), make(map[string]bool)
+		for _, label := range policy.Labels {
+			if policy.allowsLabel(label) && s.validAccessRole(label.Role) {
+				pins[label.ID] = workspaceInviteLabelPin(label)
+			}
+		}
+		for _, team := range policy.Teams {
+			if !team.Archived {
+				teams[team.ID] = true
+			}
+		}
+		return pins, teams
+	}
+	oldPins, oldTeams := choices(before)
+	newPins, newTeams := choices(after)
+	if len(demoted) == 0 && maps.Equal(oldPins, newPins) && maps.Equal(oldTeams, newTeams) {
+		return out, nil
+	}
+	d := s.workspaceDirectory
+	invites, err := accessRows(ctx, db, d.statement(wsListInvites), func(row *sql.Rows) (storedWorkspaceInvite, error) {
+		var invitation storedWorkspaceInvite
+		var raw string
+		if err := row.Scan(&raw); err != nil {
+			return invitation, err
+		}
+		err := json.Unmarshal([]byte(raw), &invitation)
+		return invitation, err
+	}, account, time.Now().Unix())
+	if err != nil {
+		return out, err
+	}
+	matches := func(invite storedWorkspaceInvite, pins map[string]string, teams map[string]bool) bool {
+		pin, exists := pins[invite.Label]
+		return (invite.Label == "" || exists && pin == invite.LabelPin) && (invite.Team == "" || teams[invite.Team])
+	}
+	for _, invitation := range invites {
+		switch {
+		case demoted[strconv.FormatInt(invitation.IssuerMember, 10)]:
+			out.Lost = append(out.Lost, invitation.ID)
+		case matches(invitation, oldPins, oldTeams) && !matches(invitation, newPins, newTeams):
+			out.Lost = append(out.Lost, invitation.ID)
+		case !matches(invitation, oldPins, oldTeams) && matches(invitation, newPins, newTeams):
+			out.Restored = append(out.Restored, invitation.ID)
+		}
+	}
+	slices.Sort(out.Lost)
+	slices.Sort(out.Restored)
+	return out, nil
 }
 
 func (s *graphjinService) checkWorkspaceInvite(ctx context.Context, db accessQueryer, invite storedWorkspaceInvite) error {
@@ -169,6 +244,10 @@ func (i storedWorkspaceInvite) auditData() map[string]any {
 }
 
 func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin workspaceAdministration, invite workspaceInvite, comment string) (workspaceInvite, string, error) {
+	return s.issueWorkspaceInviteAtVersion(ctx, admin, invite, comment, "")
+}
+
+func (s *graphjinService) issueWorkspaceInviteAtVersion(ctx context.Context, admin workspaceAdministration, invite workspaceInvite, comment, version string) (workspaceInvite, string, error) {
 	d := s.workspaceDirectory
 	token, err := randomURLToken(32)
 	if err != nil {
@@ -184,6 +263,12 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 		err := storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
 			if err := d.lockMembershipChange(ctx, tx, admin.account, admin.membership); err != nil {
 				return err
+			}
+			if version != "" {
+				header, err := d.accessHeader(ctx, tx, admin.account)
+				if err != nil || header.version != version {
+					return errWorkspacePolicyConflict
+				}
 			}
 			record := storedWorkspaceInvite{workspaceInvite: invite, Account: admin.account, Issuer: admin.user, IssuerMember: admin.membership}
 			if admin.installation {

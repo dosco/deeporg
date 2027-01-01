@@ -21,14 +21,11 @@ job, not the reader's. The server-side agent does not see saved queries; the
 require a capable model. Set one explicitly:
 
 ```bash
-GJ_AGENT_MODEL=gpt-4.1 deeporg serve --demo --path examples/coffee-roastery
+GJ_AGENT_MODEL=gpt-6-luna deeporg serve --demo --path examples/coffee-roastery
 ```
 
-With no `agent.model` configured the provider default applies, which for OpenAI
-is `gpt-5-mini`. That model does not reliably complete these multi-step runs: it
-tends to stall or return blocked rather than run the query. GraphJin's
-protocol guards keep a weak model from publishing an ungrounded answer, but they
-cannot make it finish the work.
+The OpenAI agent defaults to `gpt-6-luna`. Setting the model explicitly helps
+keep runs comparable when you have other provider settings in your shell.
 
 ## Daily Roast Planner
 

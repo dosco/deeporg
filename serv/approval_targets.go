@@ -99,6 +99,12 @@ func (t *approvalTargets) txOptions() *sql.TxOptions {
 // Recheck and execute on the same connection and serializable snapshot.
 // A concurrent edit must either serialize after this write or abort it.
 func (s *graphjinService) executeApprovalData(ctx context.Context, row map[string]any) (*core.Result, error) {
+	lease := storedApprovalWatchLease(row)
+	if lease != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, lease.Expires)
+		defer cancel()
+	}
 	query, vars, ns := stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace")
 	rc := &core.RequestConfig{}
 	if ns != "" {
@@ -123,9 +129,26 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 	var res *core.Result
 	var rejected, resultErrors bool
 	err = storeTransactionWithOptions(ctx, db, kind, target.txOptions(), func(ctx context.Context, tx *sql.Tx) error {
-		ctx = withAccessTx(ctx, db, tx)
+		// The reviewed target set is authoritative even if an update stops
+		// matching the original filter. Publish once after commit, excluding
+		// the verification read and the approval preview.
+		ctx = core.WithSourceUsage(withAccessTx(ctx, db, tx), nil)
 		engine := s.gj()
 		err := engine.ApplyReviewedRowsTx(ctx, tx, target.review, expected, func(ctx context.Context) error {
+			leaseCtx := ctx
+			if store, _, _, _ := s.artifactDB(); store == db {
+				leaseCtx = withStoreTx(leaseCtx, tx)
+			}
+			if err := s.checkApprovalWatchLease(leaseCtx, row, lease); err != nil {
+				rejected = true
+				return err
+			}
+			if lease != nil && lease.Blueprint != nil {
+				if err := s.verifyBlueprintHold(leaseCtx, db, tx, *lease.Blueprint); err != nil {
+					rejected = true
+					return err
+				}
+			}
 			var err error
 			res, err = engine.GraphQLTx(ctx, tx, query, json.RawMessage(vars), rc)
 			if err != nil {
@@ -138,6 +161,15 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 			if len(res.Errors) != 0 {
 				rejected, resultErrors = true, true
 				return errTargetUnavailable
+			}
+			if lease != nil && lease.Permission != "" {
+				confirmed, err := target.confirmPermissionChange(ctx, engine, tx)
+				if err != nil {
+					rejected = true
+					return err
+				}
+				confirmed.Extensions = res.Extensions
+				res = confirmed
 			}
 			return nil
 		})
@@ -152,11 +184,10 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 	if err != nil && !rejected {
 		return nil, err
 	}
+	if err == nil {
+		s.recordReviewedApprovalUsage(ctx, row, dbName, res)
+	}
 	return res, err
-}
-
-func approvalDigest(row map[string]any) string {
-	return stringMapValue(mapFromAny(parseJSONValue(stringMapValue(row, "summary_json"))), "target_digest")
 }
 
 func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, details map[string]any, query, vars, ns string) (*approvalTargets, error) {
@@ -169,4 +200,15 @@ func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, details m
 		return nil, errTargetChanged
 	}
 	return target, nil
+}
+
+func (s *graphjinService) recordReviewedApprovalUsage(ctx context.Context, row map[string]any, source string, res *core.Result) {
+	if res != nil && len(res.Errors) == 0 && len(res.Validation) == 0 &&
+		intFromAny(mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))["rows"]) > 0 {
+		s.recordWorkspaceUsage(ctx, "approval", "", core.SourceUse{Source: source, Write: true})
+	}
+}
+
+func approvalDigest(row map[string]any) string {
+	return stringMapValue(mapFromAny(parseJSONValue(stringMapValue(row, "summary_json"))), "target_digest")
 }

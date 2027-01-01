@@ -570,6 +570,12 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 			"error":  "watch definition no longer exists",
 		})
 	}
+	lifecycle, expiry := stringMapValue(watchRow, "lifecycle"), stringMapValue(watchRow, "lease_expires_at")
+	if !watchEventCanRun(watchRow, event.EvidenceJSON) {
+		return s.completeWatchDelivery(ctx, event, "failed", 0, map[string]any{
+			"status": "failed", "error": "the watch's time-limited permission has ended",
+		})
+	}
 	if err := s.deliverTeamRoutineReport(ctx, claimed); err != nil {
 		// Leave the claim for the normal recovery sweep. Recipient notices
 		// deduplicate by event and grant, and the owner run has yet to start.
@@ -634,6 +640,14 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 		def.ActionApproved = true
 		def.WorkflowSourceHash = proposal.WorkflowSourceHash
 	}
+	if def.Lifecycle == "ephemeral" {
+		if err := s.runStandingWatches(ctx, watchRow, event); err != nil {
+			s.recordWatchRunnerError("check standing Blueprints", err, nil)
+		}
+		if err := s.runPermissionTasks(ctx, watchRow, event); err != nil {
+			s.recordWatchRunnerError("check delegated tasks", err, nil)
+		}
+	}
 	// After this point the destination may have accepted an external effect.
 	// A stale pre-dispatch claim is safe to retry. A stale send is ambiguous.
 	if eventAction && eventDelivery.Kind != "inbox" {
@@ -644,7 +658,14 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 		}
 		event.claim = sending
 	}
-	receipt, attempts, err := s.deliverWatchEvent(ctx, def, event)
+	deliveryCtx := ctx
+	if watchLifecycle(lifecycle) == "ephemeral" {
+		deadline, _ := parseWatchTime(expiry)
+		var cancel context.CancelFunc
+		deliveryCtx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	receipt, attempts, err := s.deliverWatchEvent(deliveryCtx, def, event)
 	if errors.Is(err, errChatUnavailable) {
 		return err
 	}

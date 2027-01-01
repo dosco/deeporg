@@ -69,14 +69,14 @@ func TestDocumentPrefetch(t *testing.T) {
 					}
 					scores := map[string]ax.Value{}
 					for i := range g.Document.Blocks {
-						scores[fmt.Sprintf("slot%d", i)] = 0
+						scores[fmt.Sprintf("slot%d", i)] = ax.Object("value", 0)
 					}
 					k := "slot2"
 					if mode == "miss" || mode == "named" {
 						k = "slot1"
 					}
 					if mode != "no_match" {
-						scores[k] = 3
+						scores[k] = ax.Object("value", 3)
 					}
 					return &fakeProgram{output: scores, onForward: func(p *fakeProgram) {
 						if strings.Contains(stringify(p.forwardValues), "original analysis") {

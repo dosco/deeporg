@@ -13,25 +13,33 @@ const notificationScheduledDocument = "scheduled_document_report"
 
 // Both one-off shares and recurring deliveries bind a membership, never an email.
 func (s *graphjinService) documentRecipient(ctx context.Context, input, owner string) (string, context.Context, error) {
+	member, err := s.shareRecipientMembership(ctx, input, owner)
+	if err != nil {
+		return "", nil, err
+	}
+	return member, s.ownerContext(ctx, member, accountRoleUser, workAccountID(ctx)), nil
+}
+
+func (s *graphjinService) shareRecipientMembership(ctx context.Context, input, owner string) (string, error) {
 	member := strings.TrimSpace(input)
 	if _, ok := positiveWorkspaceID(member); !ok {
 		email := normalizeEmail(member)
 		if !validAccountEmail(email) || s.accounts == nil {
-			return "", nil, errShareRecipient
+			return "", errShareRecipient
 		}
 		_, id, _, err := s.localRecipient(ctx, email)
 		if err != nil {
-			return "", nil, errShareRecipient
+			return "", errShareRecipient
 		}
 		member = id
 	}
 	if member == owner || member == "" || s.workspaceDirectory == nil {
-		return "", nil, errShareRecipient
+		return "", errShareRecipient
 	}
 	if _, err := s.workspaceDirectory.grant(ctx, member, workAccountID(ctx)); err != nil {
-		return "", nil, errShareRecipient
+		return "", errShareRecipient
 	}
-	return member, s.ownerContext(ctx, member, accountRoleUser, workAccountID(ctx)), nil
+	return member, nil
 }
 
 func watchDocumentReport(row map[string]any) *scheduledDocumentReport {
@@ -185,5 +193,6 @@ func (s *graphjinService) openScheduledDocument(ctx context.Context, notice map[
 	if err != nil || !matchesThreadOwner(latest, event.OwnerID, account) || jsonMapString(watch, "delivery_json") != jsonMapString(latest, "delivery_json") {
 		return empty, errDocumentAccess
 	}
+	s.observeDocument(ctx, frozen, true)
 	return frozen, nil
 }

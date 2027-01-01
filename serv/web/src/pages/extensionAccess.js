@@ -1,5 +1,5 @@
 const typeNames = { bot: "Bot", skill: "Skill", mcp: "MCP connector", instruction: "Instructions", knowledge: "Knowledge", builtin: "Built-in tool" };
-export function kindName(item) { return typeNames[item.kind] || "Capability"; }
+export function kindName(item) { return item.kind === "blueprint" ? "Blueprint" : typeNames[item.kind] || "Capability"; }
 export function capabilityTitle(item) {
   return item.kind === "builtin" ? ({ remember: "Save memories", follow_up: "Schedule follow-ups" }[item.name] || item.name) : item.name;
 }

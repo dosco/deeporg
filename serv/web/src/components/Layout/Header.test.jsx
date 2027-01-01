@@ -78,12 +78,13 @@ describe("console header", () => {
 
   it("keeps account and appearance choices accessible from the compact controls", () => {
     const account = { id: "7", name: "Default account", role: "user" };
-    renderHeader({ account, directory: { accounts: [account] }, workspaces: [{ id: "user" }] });
-    const switcher = screen.getByRole("button", { name: "Switch account" });
+    renderHeader({ account, scope: { environment: "agentic" }, directory: { accounts: [account] }, workspaces: [{ id: "user" }] });
+    const switcher = screen.getByRole("button", { name: "Accounts and access" });
     expect(switcher).toHaveAccessibleDescription(account.name);
     expect(switcher.textContent).toBe("");
     fireEvent.click(switcher);
     expect(screen.getByRole("combobox", { name: "Active account" })).toHaveValue("7");
+    expect(screen.getByRole("textbox", { name: "What do you need to do?" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     expect(screen.queryByRole("radiogroup", { name: "Appearance" })).toBeNull();

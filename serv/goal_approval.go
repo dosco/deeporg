@@ -144,7 +144,11 @@ func approvalPublicResult(row map[string]any) any {
 		delete(result, "run")
 		delete(result, "repairId")
 		delete(result, "retired")
-		if _, ok := repairableGoal(row); ok {
+		if storedApprovalWatchLease(row).policyGoal() {
+			if canRetryBlueprint(row) {
+				result["canResume"] = true
+			}
+		} else if _, ok := repairableGoal(row); ok {
 			result["canRepair"] = true
 		}
 	}
@@ -207,7 +211,7 @@ func (s *graphjinService) goalContext(ctx context.Context) context.Context {
 	return core.WithGoalReceipts(core.WithGoalTransactionScope(ctx, withAccessTx), s.goalReceipts)
 }
 
-func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row map[string]any, resume bool) (map[string]any, error) {
+func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row map[string]any, resume, inspectOnly bool) (map[string]any, error) {
 	id := stringMapValue(row, "id")
 	expiry, err := time.Parse(time.RFC3339Nano, stringMapValue(row, "expires_at"))
 	if err != nil {
@@ -216,11 +220,26 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	query, vars := stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json"))
 	rc := goalRequestConfig(stringMapValue(row, "namespace"))
 	execCtx = s.goalContext(execCtx)
+	lease := storedApprovalWatchLease(row)
+	if lease != nil {
+		if lease.Blueprint == nil && !lease.policyGoal() {
+			return nil, errApprovalWatchLease
+		}
+		if lease.Blueprint != nil && lease.Blueprint.Handoff != nil {
+			execCtx = s.blueprintGoalHandoffContext(ctx, execCtx, *lease.Blueprint)
+		}
+		execCtx = core.WithGoalStepCheck(execCtx, s.blueprintStepCheck(row, lease))
+	}
 	var run core.GoalRun
 	var parent map[string]any
 	var predecessor goalApprovalResult
 	claim := approvalChange{from: approvalStatusPending, status: approvalStatusApproved}
-	if resume {
+	retry := resume && canRetryBlueprint(row)
+	if retry {
+		stored, _ := repairableGoal(row)
+		run = *stored.Run
+		claim.result = mustMarshalString(run)
+	} else if resume {
 		claim.prior = stringMapValue(row, "decided_at")
 		after, ok := goalResumeAfter(row)
 		if !ok || time.Now().Before(after) {
@@ -241,7 +260,7 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 		}
 		if errors.Is(err, core.ErrReviewedDataChanged) {
 			result := core.GoalExecution{Completed: []core.GoalStep{}}
-			if parent == nil {
+			if parent == nil && lease == nil {
 				if fresh, e := s.gj().PlanGoal(prepare, query, vars, rc); e == nil {
 					result.Replan = &fresh
 				}
@@ -261,9 +280,19 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 		}
 		claim.result = string(raw)
 	}
+	if lease != nil && !lease.allowsGoal(run.Steps, goalRepairParentID(row) == "") {
+		return nil, errBlueprintRoute
+	}
 	claimed := time.Now().UTC()
 	claim.claimed = claimed.Format(time.RFC3339Nano)
-	if parent != nil {
+	if retry {
+		// Include the saved result in the claim. A concurrent repair may
+		// have linked a different approval without changing the status.
+		_, err = s.internalStoreResult(ctx, s.goalApprovalAtResult(row, "retry").Update(map[string]any{"status": claim.status, "decided_at": claim.claimed, "result_json": claim.result, "error": ""}))
+		if errors.Is(err, core.ErrMatchCount) {
+			return nil, errApprovalDecided
+		}
+	} else if parent != nil {
 		claimCtx, cancel := context.WithDeadline(ctx, expiry)
 		defer cancel()
 		err = s.claimGoalReplacement(claimCtx, row, parent, predecessor, claim)
@@ -278,7 +307,7 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	if !time.Now().Before(limit) {
 		return nil, errApprovalDecided
 	}
-	expired := !time.Now().Before(expiry)
+	expired := inspectOnly || !time.Now().Before(expiry)
 	if !expired && expiry.Before(limit) {
 		limit = expiry
 	}

@@ -186,6 +186,9 @@ func (st extensionStore) grantKey(owner, id, purpose string) string {
 	return DeriveStoreSecret(st.key, "mcp/"+owner+"/"+id+"/"+purpose)
 }
 func (st extensionStore) definitions(ctx context.Context) ([]extensionView, error) {
+	if db := accessConnection(ctx, st.db); db != st.db {
+		return st.definitionsAt(ctx, db)
+	}
 	return storeWithBusyRetry(ctx, st.kind, func() ([]extensionView, error) { return st.definitionsAt(ctx, st.db) })
 }
 func (st extensionStore) definitionsAt(ctx context.Context, db accessQueryer) ([]extensionView, error) {

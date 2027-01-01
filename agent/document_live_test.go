@@ -17,7 +17,7 @@ type documentTrial struct {
 	Group    string        `json:"group"`
 	Repeat   int           `json:"repeat"`
 	Position int           `json:"position"`
-	Jev      bool          `json:"jev"`
+	Selected bool          `json:"selection"`
 	Eligible bool          `json:"eligible"`
 	Correct  bool          `json:"correct"`
 	MS       int64         `json:"ms"`
@@ -26,7 +26,7 @@ type documentTrial struct {
 }
 
 func runDocumentTrial(ctx context.Context, c documentCase, cfg Config, repeat, position int) documentTrial {
-	r := documentTrial{Case: c.name, Group: c.group, Repeat: repeat, Position: position, Jev: cfg.Selection.Documents, Eligible: c.goal.Selected == "" && len(c.goal.Document.Blocks) > 1}
+	r := documentTrial{Case: c.name, Group: c.group, Repeat: repeat, Position: position, Selected: cfg.Selection.Documents, Eligible: c.goal.Selected == "" && len(c.goal.Document.Blocks) > 1}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -46,7 +46,7 @@ func runDocumentTrial(ctx context.Context, c documentCase, cfg Config, repeat, p
 		r.Error = "author or usage mismatch"
 	case cfg.DocumentAuthor == DocumentAuthorAgent && (s.DistillerCalls == 0 || s.ExecutorCalls == 0 || s.ResponderCalls == 0):
 		r.Error = "missing AxAgent stage"
-	case s.Fallback || (s.DecisionCalls > 0) != (r.Jev && r.Eligible) || s.DecisionCalls > 0 && s.Selection.TotalTokens == 0:
+	case s.Fallback || (s.DecisionCalls > 0) != (r.Selected && r.Eligible) || s.DecisionCalls > 0 && s.Selection.TotalTokens == 0:
 		r.Error = "selector failure or routing mismatch"
 	}
 	return r
@@ -70,7 +70,7 @@ func TestLiveDocumentPaired(t *testing.T) {
 	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
 		t.Skip("scripts/agent-document-eval.sh")
 	}
-	cfg := Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", Selection: SelectionConfig{Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+	cfg := Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", Selection: liveSelection()}
 	repeats := documentEvalInt(t, "GJ_DOCUMENT_REPEATS", 1, 20)
 	workers := documentEvalInt(t, "GJ_DOCUMENT_WORKERS", 3, 8)
 	cases := documentCases()
@@ -114,13 +114,13 @@ func TestLiveDocumentPaired(t *testing.T) {
 		}
 	}
 	type armConfig struct {
-		author string
-		jev    bool
+		author    string
+		selection bool
 	}
 	arms := []armConfig{{DocumentAuthorGen, false}, {DocumentAuthorGen, true}, {DocumentAuthorAgent, false}, {DocumentAuthorAgent, true}}
 	order := []int{0, 1, 3, 2}
-	if os.Getenv("GJ_DOCUMENT_JEV") == "off" || os.Getenv("TYPESAFE_API_KEY") == "" {
-		arms = slices.DeleteFunc(arms, func(a armConfig) bool { return a.jev })
+	if os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") != "true" {
+		arms = slices.DeleteFunc(arms, func(a armConfig) bool { return a.selection })
 		order = []int{0, 1}
 		cfg.Selection = SelectionConfig{}
 	}
@@ -134,12 +134,12 @@ func TestLiveDocumentPaired(t *testing.T) {
 				for pos, step := range order {
 					arm := arms[(i+rep+step)%len(arms)]
 					testCfg := cfg
-					testCfg.DocumentAuthor, testCfg.Selection.Documents = arm.author, arm.jev
+					testCfg.DocumentAuthor, testCfg.Selection.Documents = arm.author, arm.selection
 					r := runDocumentTrial(t.Context(), cases[i], testCfg, rep+1, pos+1)
 					results[j*len(arms)+pos] = r
 					t.Logf("trial %s", stringify(r))
 					if r.Error != "" {
-						t.Errorf("%s repeat %d %s jev=%t: %s", r.Case, r.Repeat, arm.author, arm.jev, r.Error)
+						t.Errorf("%s repeat %d %s selection=%t: %s", r.Case, r.Repeat, arm.author, arm.selection, r.Error)
 					}
 				}
 			}
@@ -171,7 +171,7 @@ func TestLiveDocumentPaired(t *testing.T) {
 		var forms, formCreates, formEdits, formEligible []documentTrial
 		var all, eligible, create, edit, controls, filteredEdits, sheets, sheetCreates, sheetEdits, sheetEligible []documentTrial
 		for _, r := range results {
-			if a.author != r.Stats.Author || a.jev != r.Jev {
+			if a.author != r.Stats.Author || a.selection != r.Selected {
 				continue
 			}
 			all = append(all, r)
@@ -273,7 +273,7 @@ func TestLiveDocumentPaired(t *testing.T) {
 			}
 		}
 		if len(all) != len(cases)*repeats {
-			t.Fatalf("incomplete arm %s jev=%t got %d trials", a.author, a.jev, len(all))
+			t.Fatalf("incomplete arm %s selection=%t got %d trials", a.author, a.selection, len(all))
 		}
 		reportDocumentTrials(t, "all", all)
 		reportDocumentTrials(t, "eligible", eligible)
@@ -364,6 +364,6 @@ func reportDocumentTrials(t *testing.T, scope string, trials []documentTrial) {
 	slices.Sort(times)
 	slices.Sort(selectionMS)
 	n := len(trials)
-	t.Logf("scope=%s author=%s jev=%t passed=%d/%d first=%d repairs=%d inspections=%d author_tokens=%d decision_tokens=%d author_model_calls=%d context_bytes=%d fallback=%d no_match=%d decision_median_ms=%d median_ms=%d p95_ms=%d",
-		scope, trials[0].Stats.Author, trials[0].Jev, correct, n, first, repairs, inspections, tokens, selector, calls, bytes, failures, empty, median(selectionMS), median(times), times[(95*n+99)/100-1])
+	t.Logf("scope=%s author=%s selection=%t passed=%d/%d first=%d repairs=%d inspections=%d author_tokens=%d decision_tokens=%d author_model_calls=%d context_bytes=%d fallback=%d no_match=%d decision_median_ms=%d median_ms=%d p95_ms=%d",
+		scope, trials[0].Stats.Author, trials[0].Selected, correct, n, first, repairs, inspections, tokens, selector, calls, bytes, failures, empty, median(selectionMS), median(times), times[(95*n+99)/100-1])
 }

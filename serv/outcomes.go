@@ -337,11 +337,25 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 		identityRole = stringMapValue(row, "run_as_role")
 	}
 	checkCtx := s.runOwnerContext(context.WithoutCancel(ctx), identityID, identityRole, stringMapValue(row, "account_id"), runAs)
+	measureCtx := checkCtx
+	var leaseErr error
+	if lease := storedApprovalWatchLease(row); lease != nil {
+		if !now.Before(lease.Expires) {
+			leaseErr = errApprovalWatchLease
+		} else {
+			var cancel context.CancelFunc
+			measureCtx, cancel = context.WithDeadline(checkCtx, lease.Expires)
+			defer cancel()
+			leaseErr = s.checkApprovalWatchLease(measureCtx, row, lease)
+		}
+	}
 	status, observedText := outcomeError, ""
 	var observed float64
-	if exp == nil {
+	if leaseErr != nil {
+		observedText = errApprovalWatchLease.Error()
+	} else if exp == nil {
 		observedText = "the expectation could not be read"
-	} else if n, err := s.measureExpectation(checkCtx, exp); err != nil {
+	} else if n, err := s.measureExpectation(measureCtx, exp); err != nil {
 		observedText = truncateUTF8(err.Error(), 500)
 	} else {
 		observed, observedText = n, formatOutcomeNumber(n)

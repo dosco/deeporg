@@ -285,6 +285,9 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 }
 
 func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now time.Time) map[string]any {
+	if q.Blueprint != nil {
+		return s.blueprintReviewView(ctx, q, now)
+	}
 	mine := q.owned(ctx)
 	if !mine && (!s.reviewer(ctx, q) || q.Status != reviewWaiting || q.expired(now)) {
 		return nil
@@ -417,7 +420,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	q, err := s.loadReview(ctx, cmd.ID)
 	user, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
-	if err != nil || q == nil || q.Account != account || q.Namespace != ns || (!q.owned(ctx) && !s.reviewer(ctx, *q)) {
+	if err != nil || q == nil || q.Blueprint != nil || q.Account != account || q.Namespace != ns || (!q.owned(ctx) && !s.reviewer(ctx, *q)) {
 		return nil, errReviewAccess
 	}
 	now := time.Now().UTC()
@@ -545,6 +548,9 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 
 func (s *graphjinService) reviewNotice(ctx context.Context, q humanReview) {
 	title := map[string]string{reviewReady: "A team answered your question", reviewContext: "A team needs more context", reviewDone: "DeepORG continued your work", reviewFailed: "A review needs your attention", reviewExpired: "A review expired"}[q.Status]
+	if q.Blueprint != nil && q.Status == reviewCancelled {
+		title = "A team check was withdrawn"
+	}
 	if title == "" {
 		return
 	}
@@ -580,6 +586,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 	if len(routes) > 0 {
 		filter = gql.Or(filter, gql.And(gql.In("audience", routes), gql.Eq("state", "needs_review")))
 	}
+	filter = gql.Or(filter, gql.And(gql.Eq("audience", reviewKey("blueprint", account, ns, user)), gql.Eq("state", reviewReady)))
 	if thread != "" {
 		filter = gql.And(requester, gql.Eq("thread_id", thread))
 	}

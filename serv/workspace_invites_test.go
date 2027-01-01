@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,58 @@ import (
 	"github.com/dosco/graphjin/auth/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
+
+func TestWorkspaceAccessPreviewBindsAffectedInvitations(t *testing.T) {
+	s, admin := workspaceInviteFixture(t)
+	d, ctx := s.workspaceDirectory, t.Context()
+	issue := func(email string) string {
+		t.Helper()
+		_, token, err := s.issueWorkspaceInvite(ctx, admin, workspaceInvite{Email: email, Role: "member"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	original := issue("first@example.test")
+	policy, err := d.currentPolicy(ctx, admin.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := workspaceAccessPatch{
+		Version:     policy.Version,
+		Memberships: []workspaceMembershipEdit{{User: strconv.FormatInt(admin.user, 10), Role: "member"}},
+	}
+	actor := accessAuditActor{userID: admin.user, membershipID: admin.membership}
+	review := func(want int) {
+		t.Helper()
+		patch.Review = ""
+		once, err := s.previewWorkspaceAccess(ctx, admin.account, actor, patch)
+		if err != nil || once.InvitesLost != want {
+			t.Fatalf("invitation impact: %+v, %v", once, err)
+		}
+		patch.Review = once.Review
+	}
+	review(1)
+	replacement := issue("first@example.test")
+	if _, err := s.applyAccessPatch(ctx, admin.account, actor, patch); !errors.Is(err, errWorkspacePolicyConflict) {
+		t.Fatalf("review accepted different invitation with same count: %v", err)
+	}
+	added := issue("second@example.test")
+	review(2)
+	for _, token := range []string{replacement, added} {
+		if _, err := d.loadWorkspaceInvite(ctx, d.db, token); err != nil {
+			t.Fatalf("preview retired an invitation: %v", err)
+		}
+	}
+	if _, err := s.applyAccessPatch(ctx, admin.account, actor, patch); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{original, replacement, added} {
+		if _, err := d.loadWorkspaceInvite(ctx, d.db, token); !errors.Is(err, errWorkspaceInvite) {
+			t.Fatalf("demotion left invitation usable: %v", err)
+		}
+	}
+}
 
 const inviteTestPassword = "correct horse battery staple"
 

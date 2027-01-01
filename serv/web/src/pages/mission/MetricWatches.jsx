@@ -1,3 +1,4 @@
+import { CADENCES } from "@/lib/watchCadences";
 import { Card } from "@/components/ui/card";
 import React from "react";
 import { WorkMetric } from "../WorkMetric";
@@ -34,14 +35,6 @@ const OP_LABELS = {
   changed: "changes",
   change_pct: "moves by ≥",
 };
-
-const CADENCES = [
-  { label: "Every 5 minutes", cron: "*/5 * * * *" },
-  { label: "Every 15 minutes", cron: "*/15 * * * *" },
-  { label: "Every hour", cron: "0 * * * *" },
-  { label: "Every day at 9:00", cron: "0 9 * * *" },
-  { label: "Weekdays at 9:00", cron: "0 9 * * 1-5" },
-];
 
 export function isMetricWatch(watch) {
   return Boolean(metricOf(watch)) || deliveryOf(watch).kind === "document";

@@ -459,6 +459,7 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 	if version, err := storedConfigVersion(ctx, s.accounts.store); err != nil || version != rt.conf.storeVersion {
 		return nil, errReviewAccess
 	}
+	s.recordWorkspaceUsage(ctx, "shared", "", core.SourceUse{Source: "Team reports", Cached: true})
 	return result, nil
 }
 

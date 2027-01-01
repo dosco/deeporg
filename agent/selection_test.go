@@ -662,3 +662,46 @@ func TestRelevantRootsAreNotStarvedBySupportingScopeJobs(t *testing.T) {
 		t.Fatal("supporting scopes starved the relevant starting root")
 	}
 }
+
+func TestPermissionDecisionEvidence(t *testing.T) {
+	cfg := Config{Selection: SelectionConfig{Permissions: true, Provider: "test-decision", Model: "test-model", APIKeyEnv: "DECISION_KEY"}}
+	for _, tc := range []struct {
+		name  string
+		field ax.Value
+		want  bool
+	}{
+		{"strong", ax.Object("value", true, "probability", 0.9), true},
+		{"uncertain", ax.Object("value", true, "probability", 0.89), false},
+		{"missing", nil, false},
+		{"refused", ax.Object("status", "refused", "value", true, "probability", 1), false},
+		{"invalid", ax.Object("value", true, "probability", 1.1), false},
+		{"negative", ax.Object("value", false, "probability", 0.01), false},
+		{"missing probability", ax.Object("value", true), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			match, _ := MatchPermissionLookup(t.Context(), cfg, "What is pending?", "Show my Inbox", WithClientFactory(func(c Config) (ax.AIClient, error) {
+				if c.Model != "test-model" || c.APIKeyEnv != "DECISION_KEY" {
+					t.Fatal("wrong decision credentials")
+				}
+				calls++
+				return fakeClient{}, nil
+			}), WithSelectionProgramFactory(func(sig string, opts map[string]ax.Value) Program {
+				if !strings.Contains(sig, "boolean(evidence") || opts["functions"] != nil {
+					t.Fatal("expected a tool-free Ax decision")
+				}
+				return &fakeProgram{output: ax.Object("slot0", tc.field)}
+			}))
+			if match != tc.want || calls != 1 {
+				t.Fatal(match, calls)
+			}
+		})
+	}
+	cfg.Selection.Permissions = false
+	if ok, _ := MatchPermissionLookup(t.Context(), cfg, "question", "lookup", WithClientFactory(func(Config) (ax.AIClient, error) {
+		t.Fatal("disabled decision created a client")
+		return nil, nil
+	})); ok {
+		t.Fatal("disabled decision used")
+	}
+}

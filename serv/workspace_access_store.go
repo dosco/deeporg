@@ -24,6 +24,9 @@ var workspaceAccessTables = []struct{ key, name string }{
 	{"teamTopics", "workspace_team_topics"},
 	{"teamGrants", "workspace_team_grants"},
 	{"invites", "workspace_invites"},
+	{"permissions", "workspace_permissions"},
+	{"permissionEvents", "workspace_permission_events"},
+	{"accessUsage", "workspace_access_usage"},
 	{"accessAudit", "workspace_access_events"},
 	{"auditChanges", "workspace_access_event_changes"},
 }
@@ -252,7 +255,7 @@ func (d *workspaceDirectory) memberSources(ctx context.Context, member workspace
 	if label == "" {
 		return map[string]bool{}, nil
 	}
-	rows, err := accessRows(ctx, d.db, d.statement(wsMemberSources), scanAccountSource, member.ID, label)
+	rows, err := accessRows(ctx, accessConnection(ctx, d.db), d.statement(wsMemberSources), scanAccountSource, member.ID, label)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +263,8 @@ func (d *workspaceDirectory) memberSources(ctx context.Context, member workspace
 }
 
 func (d *workspaceDirectory) callerTeams(ctx context.Context, member workspaceMembership) ([]workspaceTeam, error) {
-	teams, err := accessRows(ctx, d.db, d.statement(wsMemberTeams), func(row *sql.Rows) (workspaceTeam, error) {
+	conn := accessConnection(ctx, d.db)
+	teams, err := accessRows(ctx, conn, d.statement(wsMemberTeams), func(row *sql.Rows) (workspaceTeam, error) {
 		var v workspaceTeam
 		var assigned, review, publish, hasReview, hasPublish int
 		err := row.Scan(&v.ID, &v.Name, &assigned, &review, &publish, &hasReview, &hasPublish)
@@ -273,7 +277,7 @@ func (d *workspaceDirectory) callerTeams(ctx context.Context, member workspaceMe
 	if err != nil || len(teams) == 0 {
 		return teams, err
 	}
-	topics, err := d.accountTopics(ctx, d.db, member.ID)
+	topics, err := d.accountTopics(ctx, conn, member.ID)
 	if err != nil {
 		return nil, err
 	}

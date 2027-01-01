@@ -21,6 +21,8 @@ func workspaceInviteError(w http.ResponseWriter, err error) {
 		workspaceError(w, http.StatusNotFound, "account invitation administration is unavailable")
 	case errors.Is(err, errInviteSignIn), errors.Is(err, errInviteRequired):
 		workspaceError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, errWorkspacePolicyConflict):
+		workspaceError(w, http.StatusConflict, "Account access changed. Review the invitation again.")
 	case errors.Is(err, errInviteMember):
 		workspaceError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errInviteChoices):
@@ -69,6 +71,7 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 			writeJSONStatus(w, http.StatusOK, map[string]any{"invites": invites})
 		case http.MethodPost:
 			var input struct {
+				Version string `json:"version"`
 				Email   string `json:"email"`
 				Role    string `json:"role"`
 				Label   string `json:"label_id"`
@@ -84,9 +87,9 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "provide a valid email, account role, access label, team and comment")
 				return
 			}
-			invite, token, err := s.issueWorkspaceInvite(ctx, admin, workspaceInvite{
+			invite, token, err := s.issueWorkspaceInviteAtVersion(ctx, admin, workspaceInvite{
 				Email: normalizeEmail(input.Email), Role: input.Role, Label: input.Label, Team: input.Team,
-			}, strings.TrimSpace(input.Comment))
+			}, strings.TrimSpace(input.Comment), input.Version)
 			if err != nil {
 				workspaceInviteError(w, err)
 				return

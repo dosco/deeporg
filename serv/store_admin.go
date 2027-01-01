@@ -13,6 +13,8 @@ func (s *graphjinService) storeTableNames() []string {
 	return configStoreTableNames(s.conf())
 }
 
+var threadStoreTables = []string{"threads", "messages", "runs", "run_events", "chat_receipt_cleanup"}
+
 // configStoreTableNames lists the store tables a config creates. Schema
 // discovery depends on it, so it is part of the discovery fingerprint: a
 // table switched on by agent config (approvals) must not reuse a generation
@@ -30,7 +32,7 @@ func configStoreTableNames(conf *Config) []string {
 		names = append(names, "tasks", "task_entries")
 	}
 	if configThreadsEnabled(conf) {
-		names = append(names, "threads", "messages", "runs", "run_events", "chat_receipt_cleanup")
+		names = append(names, threadStoreTables...)
 	}
 	if configApprovalsEnabled(conf) || configThreadsEnabled(conf) {
 		names = append(names, "approvals")

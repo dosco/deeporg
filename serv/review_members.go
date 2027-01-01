@@ -26,6 +26,9 @@ func (q humanReview) namedReviewer() reviewRecipient {
 }
 
 func (q humanReview) audienceKey() string {
+	if q.Blueprint != nil && q.Decider != "" {
+		return reviewKey("blueprint", q.Account, q.Namespace, q.Decider)
+	}
 	if reviewer := q.namedReviewer(); reviewer.ID != "" {
 		return memberReviewAudience(q.Account, q.Namespace, reviewer.ID)
 	}

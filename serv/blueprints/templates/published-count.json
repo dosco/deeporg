@@ -1,0 +1,20 @@
+{
+  "format": "deeporg.blueprint/v1",
+  "name": "published-count",
+  "version": "1.0.0",
+  "role": {
+    "id": "analyst",
+    "skill": "count-review"
+  },
+  "metric": {
+    "id": "matching-records",
+    "source": "published",
+    "aggregate": "count",
+    "window": "all"
+  },
+  "result": {
+    "id": "report",
+    "operation": "report-count",
+    "metric": "matching-records"
+  }
+}

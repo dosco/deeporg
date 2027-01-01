@@ -207,7 +207,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
           </SheetHeader>
           {panel.mode === "access" && <BotAccess account={account} identityKey={identityKey} bots={bots}
             initialBot={active?.id} onManage={() => open("extensions")} />}
-          {panel.mode === "extensions" && <LeadExtensions bots={bots} onReviewBot={view?.can_publish ? (item) => {
+          {panel.mode === "extensions" && <LeadExtensions bots={bots} skills={skills} onReviewBot={view?.can_publish ? (item) => {
             const bot = reviewQueue.find((row) => row.id === item.id && String(row.revision) === item.version);
             if (bot) publish({ ...bot, status: "recommended" });
             else { setPanel(null); setFilter("Review"); void refresh(); }

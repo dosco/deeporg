@@ -110,7 +110,7 @@ func (s *graphjinService) visibleArtifactPublications(ctx context.Context) (map[
 	}
 	scope := workspaceScope(ctx)
 	return storeWithBusyRetry(ctx, d.dbType, func() (map[string]publicationGrant, error) {
-		rows, err := d.statement(privateVisibleSkills).Query(ctx, d.db, member.MembershipID, member.ID, member.Role, scope.version, scope.label)
+		rows, err := d.statement(privateVisibleSkills).Query(ctx, accessConnection(ctx, d.db), member.MembershipID, member.ID, member.Role, scope.version, scope.label)
 		if err != nil {
 			return nil, err
 		}

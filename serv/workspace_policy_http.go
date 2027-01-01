@@ -15,7 +15,10 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 )
 
-const routeWorkspacePolicy = "/api/v1/account-access"
+const (
+	routeWorkspacePolicy  = "/api/v1/account-access"
+	routeWorkspacePreview = routeWorkspacePolicy + "/preview"
+)
 
 func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,8 +37,9 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 			return
 		}
 
-		switch r.Method {
-		case http.MethodGet:
+		preview := r.URL.Path == routeWorkspacePreview
+		switch {
+		case r.Method == http.MethodGet && !preview:
 			if scoped && !core.SourceAccessStillCurrent(ctx) {
 				workspaceError(w, http.StatusNotFound, "account access administration is unavailable")
 				return
@@ -93,6 +97,21 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "invalid member cursor")
 				return
 			}
+			source := r.URL.Query().Get("source")
+			standingReview := r.URL.Query().Get("review") == "standing"
+			if source != "" && standingReview {
+				workspaceError(w, http.StatusBadRequest, "choose source access or standing access review")
+				return
+			}
+			var readRevision accessHeader
+			if source != "" || standingReview {
+				var err error
+				readRevision, err = dir.accessHeader(ctx, dir.db, account)
+				if err != nil {
+					workspaceError(w, http.StatusServiceUnavailable, "account access could not be verified")
+					return
+				}
+			}
 			const membersPerPage = 50
 			active, err := dir.membersPage(ctx, dir.db, account, after, membersPerPage+1)
 			if err != nil {
@@ -115,6 +134,20 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 				return
 			}
 			policy.prune(active)
+			if source != "" || standingReview {
+				if readRevision.version != policy.Version {
+					workspaceError(w, http.StatusConflict, errWorkspacePolicyConflict.Error())
+					return
+				}
+			}
+			if standingReview {
+				s.workspaceStandingReviewPage(w, r, admin, policy, active, nextAfter)
+				return
+			}
+			if source != "" {
+				s.workspaceSourceAccessPage(w, r, admin, source, policy, active, nextAfter)
+				return
+			}
 			s.workspaceMemberContacts(ctx, active)
 			sources := []map[string]any{}
 			configured := map[string]bool{}
@@ -155,11 +188,11 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 				"policy": policy, "members": active, "can_manage_ceiling": !scoped,
 				"can_define_labels": true, "sources": sources, "roles": roles, "next_after_user": nextAfter,
 			})
-		case http.MethodPatch:
+		case r.Method == http.MethodPost && preview, r.Method == http.MethodPatch && !preview:
 			var patch workspaceAccessPatch
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024))
 			dec.DisallowUnknownFields()
-			if dec.Decode(&patch) != nil || dec.Decode(new(any)) != io.EOF || patch.Version == "" || len(patch.Comment) > 1000 {
+			if dec.Decode(&patch) != nil || dec.Decode(new(any)) != io.EOF || patch.Version == "" || len(patch.Comment) > 1000 || len(patch.Review) > 128 || preview && patch.Review != "" {
 				workspaceError(w, http.StatusBadRequest, "provide an access revision and a change batch with a comment of up to 1000 bytes")
 				return
 			}
@@ -167,26 +200,35 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusForbidden, errWorkspacePolicyCeiling.Error())
 				return
 			}
-			saved, err := s.applyAccessPatch(ctx, account, accessAuditActor{userID: admin.user, membershipID: admin.membership, comment: strings.TrimSpace(patch.Comment)}, patch)
-
-			var invalid *workspacePatchError
-
-			switch {
-			case errors.As(err, &invalid):
-				workspaceError(w, http.StatusBadRequest, invalid.Error())
-			case errors.Is(err, errWorkspacePolicyConflict), errors.Is(err, errWorkspaceTeamArchived):
-				workspaceError(w, http.StatusConflict, err.Error())
-			case errors.Is(err, errWorkspaceAdmin), errors.Is(err, errWorkspacePolicyCeiling), errors.Is(err, errWorkspaceLabelCeiling):
-				workspaceError(w, http.StatusForbidden, err.Error())
-			case err != nil:
-				workspaceError(w, http.StatusServiceUnavailable, "account access could not be saved")
-			default:
-				writeJSONStatus(w, http.StatusOK, map[string]string{"version": saved.Version})
+			actor := accessAuditActor{userID: admin.user, membershipID: admin.membership, comment: strings.TrimSpace(patch.Comment)}
+			if preview {
+				result, err := s.previewWorkspaceAccess(ctx, account, actor, patch)
+				if err != nil {
+					writeWorkspaceAccessError(w, err, "account access changes could not be previewed")
+					return
+				}
+				writeJSONStatus(w, http.StatusOK, result)
+				return
 			}
+			saved, err := s.applyAccessPatch(ctx, account, actor, patch)
+			if err != nil {
+				writeWorkspaceAccessError(w, err, "account access could not be saved")
+				return
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]string{"version": saved.Version})
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	}), ah)
+}
+
+func writeWorkspaceAccessError(w http.ResponseWriter, err error, fallback string) {
+	status := workspaceAccessErrorStatus(err)
+	if status == http.StatusServiceUnavailable {
+		workspaceError(w, status, fallback)
+		return
+	}
+	workspaceError(w, status, err.Error())
 }
 
 type workspacePatchError struct{ error }

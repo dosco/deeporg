@@ -2,11 +2,26 @@ package serv
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 )
+
+// Synthetic evaluations opt into each type of selection independently.
+func liveSelection() gjagent.SelectionConfig {
+	return gjagent.SelectionConfig{
+		Provider: os.Getenv("GJ_AGENT_SELECTION_PROVIDER"), Model: os.Getenv("GJ_AGENT_SELECTION_MODEL"),
+		APIKeyEnv: os.Getenv("GJ_AGENT_SELECTION_API_KEY_ENV"), BaseURL: os.Getenv("GJ_AGENT_SELECTION_BASE_URL"),
+	}
+}
+
+func liveDocumentSelection(enabled bool) gjagent.SelectionConfig {
+	c := liveSelection()
+	c.Documents = enabled
+	return c
+}
 
 func TestAgentSelectionEnvironmentAndValidation(t *testing.T) {
 	document := "app_name: selection-test\nhost_port: 0.0.0.0:8080\nsources: []\n"
@@ -34,7 +49,17 @@ func TestAgentSelectionEnvironmentAndValidation(t *testing.T) {
 	if _, err := NewConfig(document, "yaml"); err == nil {
 		t.Fatal("review selector inherited execution key")
 	}
+	t.Setenv("GJ_AGENT_SELECTION_REVIEWS", "false")
+	t.Setenv("GJ_AGENT_SELECTION_PERMISSIONS", "true")
+	if _, err := NewConfig(document, "yaml"); err == nil {
+		t.Fatal("permission selector inherited execution key")
+	}
 	t.Setenv("GJ_AGENT_SELECTION_API_KEY_ENV", "JEV_API_KEY")
+	conf, err = NewConfig(document, "yaml")
+	if err != nil || !conf.Agent.Selection.Permissions || conf.Agent.Selection.Reviews || conf.Agent.Selection.Enabled || agentStatusFromConfig(conf.Agent, nil).Selection == nil {
+		t.Fatal("permission selection should be independent", err)
+	}
+	t.Setenv("GJ_AGENT_SELECTION_PERMISSIONS", "false")
 	t.Setenv("GJ_AGENT_SELECTION_ENABLED", "true")
 	t.Setenv("GJ_AGENT_SELECTION_REVIEWS", "false")
 	t.Setenv("GJ_AGENT_SELECTION_CONCURRENCY", "17")

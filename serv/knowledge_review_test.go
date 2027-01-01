@@ -60,7 +60,7 @@ func TestKnowledgeQuestion(t *testing.T) {
 	}
 	draft := turn.Review
 	t.Logf("question %s suggestion %s %s", draft.Question, draft.Route, draft.Reason)
-	if live && os.Getenv("GJ_REVIEW_SELECTOR") != "lead" && draft.Route != "team:welcome" {
+	if live && os.Getenv("GJ_AGENT_SELECTION_REVIEWS") == "true" && draft.Route != "team:welcome" {
 		t.Fatal("missing decision model routing")
 	}
 	if !s.conf().Agent.Selection.Reviews && draft.Route != "" {
@@ -181,7 +181,7 @@ func TestKnowledgeRoutine(t *testing.T) {
 		t.Fatalf("private routine draft missing %v %v", err, first)
 	}
 	t.Log(q.Question, q.Route)
-	if live && os.Getenv("GJ_REVIEW_SELECTOR") != "lead" && q.Route != "team:archive" {
+	if live && os.Getenv("GJ_AGENT_SELECTION_REVIEWS") == "true" && q.Route != "team:archive" {
 		t.Fatal("wrong team", q.Route)
 	}
 	if got := workTick(t, s, owner, watch); got["review_id"] != id {

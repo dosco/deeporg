@@ -37,14 +37,20 @@ type extensionCommand struct {
 	Version      string   `json:"version,omitempty"`
 }
 type extensionDirectory struct {
-	Catalog       []extensionDefinition `json:"catalog"`
-	WritesEnabled bool                  `json:"writes_enabled"`
-	Kinds         []capabilityKind      `json:"kinds,omitempty"`
-	Defaults      capabilityRule        `json:"defaults"`
-	LabelOptions  *skillTargetAccount   `json:"label_options,omitempty"`
-	Editable      []string              `json:"editable"`
-	Extensions    []extensionView       `json:"extensions"`
-	Reviews       []extensionView       `json:"reviews,omitempty"`
+	StandingBlueprints []string              `json:"standing_blueprints,omitempty"`
+	RevenueOperations  bool                  `json:"revenue_operations,omitempty"`
+	BlueprintActions   bool                  `json:"blueprint_actions,omitempty"`
+	BlueprintProtocols bool                  `json:"blueprint_protocols,omitempty"`
+	BlueprintLibrary   bool                  `json:"blueprint_library,omitempty"`
+	Blueprints         []blueprint           `json:"blueprints,omitempty"`
+	Catalog            []extensionDefinition `json:"catalog"`
+	WritesEnabled      bool                  `json:"writes_enabled"`
+	Kinds              []capabilityKind      `json:"kinds,omitempty"`
+	Defaults           capabilityRule        `json:"defaults"`
+	LabelOptions       *skillTargetAccount   `json:"label_options,omitempty"`
+	Editable           []string              `json:"editable"`
+	Extensions         []extensionView       `json:"extensions"`
+	Reviews            []extensionView       `json:"reviews,omitempty"`
 }
 
 func (s *graphjinService) extensionScopes(ctx context.Context) []string {
@@ -120,6 +126,20 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		editable = []string{"installation"}
 	}
 	dir := extensionDirectory{Catalog: capabilityCatalog, WritesEnabled: s.connectorWritesEnabled(ctx), Editable: editable, Extensions: defs, Defaults: defaults, Kinds: capabilityKinds}
+	if !st.setup && r.Method == http.MethodGet && r.URL.Query().Get("view") == "" {
+		dir.BlueprintProtocols = s.protocolsAllowed(ctx)
+		dir.RevenueOperations = s.reviewNamespace(ctx) == "" && s.standingAllowed(ctx)
+		if dir.RevenueOperations {
+			for _, w := range standingWorkflows {
+				dir.StandingBlueprints = append(dir.StandingBlueprints, w.Release)
+			}
+		}
+		dir.BlueprintActions = dir.BlueprintProtocols && s.reviewNamespace(ctx) == "" && s.blueprintWriteAllowed(ctx)
+		if s.blueprintsAllowed(ctx) {
+			dir.Blueprints = blueprintCatalog
+			dir.BlueprintLibrary = s.blueprintStore() != nil
+		}
+	}
 	if r.Method == "GET" && r.URL.Query().Get("view") != "" {
 		query := r.URL.Query()
 		switch query.Get("view") {

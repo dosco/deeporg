@@ -28,7 +28,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 PHASE="baseline"
-MODEL="${GJ_AGENT_MODEL:-gpt-4.1}"
+MODEL="${GJ_AGENT_MODEL:-gpt-6-luna}"
 PROVIDER=""
 BASELINE=""
 REPORT=""
@@ -114,7 +114,7 @@ done
 # only meaningful as an advisory --weak-arm, never as the gating model.
 if [ "$ALLOW_WEAK" -eq 0 ] && printf '%s' "$MODEL" | grep -Eqi '(mini|flash|nano|lite)'; then
   echo "model '$MODEL' looks below the documented floor for agent evals;" >&2
-  echo "use a GPT-4.1-class model, or pass --allow-weak to override," >&2
+  echo "use gpt-6-luna or a newer model, or pass --allow-weak to override," >&2
   echo "or measure weak-model robustness with --weak-arm '$MODEL' instead" >&2
   exit 1
 fi

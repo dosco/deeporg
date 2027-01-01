@@ -3,16 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$(pwd)"
-for name in OPENAI_API_KEY TYPESAFE_API_KEY; do
-  if [[ -z "${!name:-}" && -f .env ]]; then
-    value="$(sed -n "s/^${name}=//p" .env | head -1)"
-    value="${value%\"}"; value="${value#\"}"
-    value="${value%\'}"; value="${value#\'}"
-    export "$name=$value"
-  fi
-done
-: "${OPENAI_API_KEY:?Set OPENAI_API_KEY for Luna}"
-: "${TYPESAFE_API_KEY:?Set TYPESAFE_API_KEY for Jev}"
+source scripts/agent-eval-models.sh
+load_eval_key OPENAI_API_KEY
+load_eval_selection
+
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/deeporg-mrr-eval.XXXXXX")"
 server_pid=""
@@ -33,9 +27,7 @@ go build -o "$scratch/deeporg" ./cmd
   export DEEPORG_LISTEN="127.0.0.1:$port"
   export GJ_AGENT_PROVIDER=openai GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY
   export GJ_AGENT_MODEL="${GJ_REVIEW_MODEL:-gpt-6-luna}"
-  export GJ_AGENT_SELECTION_REVIEWS=true GJ_AGENT_SELECTION_PROVIDER=typesafe
-  export GJ_AGENT_SELECTION_MODEL="${GJ_REVIEW_SELECTOR:-jev-latest}"
-  export GJ_AGENT_SELECTION_API_KEY_ENV=TYPESAFE_API_KEY
+  export GJ_AGENT_SELECTION_REVIEWS=true
   echo "Live MRR walkthrough using $GJ_AGENT_MODEL and $GJ_AGENT_SELECTION_MODEL"
   exec ./deeporg serve --demo
 ) >"$scratch/server.log" 2>&1 &

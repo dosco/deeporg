@@ -118,7 +118,7 @@ func TestLiveDocumentSchedule(t *testing.T) {
 	s, ctx := f.svc, f.scoped(t, f.manager)
 	s.setMetadataDB("")
 	v := captureOrders(t, s, ctx, gjagent.DocumentRef{})
-	cfg := gjagent.Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: gjagent.SelectionConfig{Documents: os.Getenv("GJ_DOCUMENT_JEV") != "off" && os.Getenv("TYPESAFE_API_KEY") != "", Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+	cfg := gjagent.Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: liveDocumentSelection(os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") == "true")}
 	runner, err := s.agentRunnerBeforeBudget(cfg)
 	if err != nil {
 		t.Fatal(err)

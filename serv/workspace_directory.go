@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
@@ -35,9 +36,11 @@ type workspacePrincipal struct {
 }
 
 type workspaceDirectory struct {
-	console        *graphjinService
-	db             *sql.DB
-	dbType, schema string
+	permissionProofs      sync.Map // permissionConfigScope -> permissionConfigProof
+	usagePruned, usageGap sync.Map // account -> UTC day
+	console               *graphjinService
+	db                    *sql.DB
+	dbType, schema        string
 }
 
 const (
@@ -348,6 +351,11 @@ func (d *workspaceDirectory) setMemberAs(ctx context.Context, account, user int6
 					changes = append(changes, accessChange{Resource: "label_assignment", Key: change.Key, After: map[string]any{"membership_id": change.Key, "label_id": label}})
 				}
 			}
+			if change.Before != nil && role != "admin" {
+				if err := d.invalidatePermissions(ctx, tx, account, actor, workspacePolicy{}, workspacePolicy{Version: version}, changes); err != nil {
+					return err
+				}
+			}
 			return d.appendAccessAudit(ctx, tx, account, version, action, actor, changes)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -498,7 +506,7 @@ func (d *workspaceDirectory) grant(ctx context.Context, owner, account string) (
 	}
 	return storeWithBusyRetry(ctx, d.dbType, func() (workspaceGrant, error) {
 		g.member.ID, g.member.MembershipID = aid, mid
-		err := d.statement(wsGrantLogin).Row(ctx, d.db, mid, aid).Scan(
+		err := d.statement(wsGrantLogin).Row(ctx, accessConnection(ctx, d.db), mid, aid).Scan(
 			&g.principal.id, &g.principal.key, &g.principal.localID, &g.member.Role)
 		return g, err
 	})

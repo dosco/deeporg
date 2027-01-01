@@ -1,0 +1,20 @@
+{
+  "format": "deeporg.blueprint/v1",
+  "name": "overdue-invoices",
+  "version": "1.0.0",
+  "role": {
+    "id": "billing",
+    "skill": "invoice-review"
+  },
+  "metric": {
+    "id": "unpaid-invoices",
+    "source": "published",
+    "aggregate": "count",
+    "window": "before"
+  },
+  "result": {
+    "id": "report",
+    "operation": "report-count",
+    "metric": "unpaid-invoices"
+  }
+}

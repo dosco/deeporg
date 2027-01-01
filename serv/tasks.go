@@ -288,6 +288,12 @@ func (h taskControlPlane) allTaskEntryRowsForProjection(ctx context.Context) ([]
 }
 
 func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
+	return h.saveTask(ctx, root, "")
+}
+
+// A server-owned assignment can supply a stable insert key within its
+// delivery transaction. The public mutation never accepts a caller ID.
+func (h taskControlPlane) saveTask(ctx context.Context, root core.ManagedMutationRoot, assignment string) (map[string]any, error) {
 	s := h.service
 	if _, _, _, _, ok := s.taskDB(); !ok {
 		return nil, fmt.Errorf("task store database is not configured")
@@ -333,7 +339,10 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 	}
 	if existing == nil {
 		if id == "" {
-			id = taskID(ownerID, goal)
+			id = assignment
+			if id == "" {
+				id = taskID(ownerID, goal)
+			}
 		} else {
 			return nil, fmt.Errorf("gj_task id is server-managed")
 		}
@@ -515,6 +524,10 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 			return nil, err
 		}
 	}
+	if assignment != "" {
+		// The caller publishes the revision after commit.
+		return taskStoreRow(input, admin), nil
+	}
 	if err := s.bumpArtifactRevision(ctx, "tasks"); err != nil {
 		return nil, err
 	}
@@ -651,11 +664,29 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 		"created_at": now, "updated_at": now,
 	}
 	insert := s.storeQuery("task_entries", taskEntryStoreFields).Insert(input)
-	touch := s.storeQuery("tasks", "id").Where(gql.Eq("id", spec.TaskID)).
-		Require(gql.Eq("account_id", input["account_id"]), gql.Eq("owner_id", input["owner_id"]),
-			gql.In("status", []string{"open", "verifying"})).
-		Update(map[string]any{"last_entry_at": now, "updated_at": now})
-	rows, err := s.internalStoreRows(ctx, gql.ChangeSet(insert, touch))
+	guard := []gql.Predicate{gql.Eq("account_id", input["account_id"]), gql.Eq("owner_id", input["owner_id"]),
+		gql.In("status", []string{"open", "verifying"})}
+	touch := s.storeQuery("tasks", "id").Where(gql.Eq("id", spec.TaskID))
+	timestamps := map[string]any{"last_entry_at": now, "updated_at": now}
+	if tx, _ := ctx.Value(internalStoreTxKey{}).(*sql.Tx); tx != nil {
+		// The caller owns this transaction and publishes its revision after
+		// commit. Check the guarded touch before inserting the entry.
+		updated, err := s.internalStoreRows(ctx, touch.Where(guard...).Update(timestamps))
+		if err != nil {
+			return nil, false, err
+		}
+		if len(updated) != 1 {
+			return nil, false, errTaskNotFoundOrClosed
+		}
+		if _, err := s.internalStoreRows(ctx, insert); err != nil {
+			return nil, false, err
+		}
+		if err := h.pruneTaskEntries(ctx, spec.TaskID); err != nil {
+			return nil, false, err
+		}
+		return taskEntryStoreRow(input, admin), true, nil
+	}
+	rows, err := s.internalStoreRows(ctx, gql.ChangeSet(insert, touch.Require(guard...).Update(timestamps)))
 	if err != nil {
 		// Deterministic server-written entry IDs make cross-replica duplicate
 		// attempts benign. Re-read before surfacing the insert race.

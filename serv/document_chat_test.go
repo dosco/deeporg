@@ -90,11 +90,11 @@ func TestDocumentChatSelection(t *testing.T) {
 	if err != nil || strings.Contains(jsonText(events), answer) {
 		t.Fatal("unguarded replay")
 	}
-	history, _ := s.threadHistoryBefore(reader, &auditInputs{}, id, 8, 0, false, &p)
+	history, _ := s.threadHistoryBefore(reader, &auditInputs{}, id, 8, threadHistoryOptions{document: &p})
 	if len(history) != 2 || history[1].Content != answer {
 		t.Fatal("missing follow-up", history)
 	}
-	plain, _ := s.threadHistoryBefore(reader, &auditInputs{}, id, 8, 0, false, nil)
+	plain, _ := s.threadHistoryBefore(reader, &auditInputs{}, id, 8, threadHistoryOptions{})
 	if strings.Contains(jsonText(plain), answer) {
 		t.Fatal("ordinary history carried document answer")
 	}
@@ -130,7 +130,7 @@ func TestLiveDocumentConversation(t *testing.T) {
 			s.setMetadataDB("")
 			ctx := f.scoped(t, f.manager)
 			ref := selectionDoc(t, f)
-			cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: gjagent.SelectionConfig{Documents: os.Getenv("GJ_DOCUMENT_JEV") != "off" && os.Getenv("TYPESAFE_API_KEY") != "", Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+			cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, Selection: liveDocumentSelection(os.Getenv("GJ_AGENT_SELECTION_DOCUMENTS") == "true")}
 			turn := func(p gjagent.DocumentSelection, question string) gjagent.Response {
 				t.Helper()
 				req := gjagent.Request{Instruction: question, Capabilities: s.agentCapabilityProfile(ctx)}

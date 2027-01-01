@@ -361,15 +361,15 @@ func (s *graphjinService) profileHomeThread(ctx context.Context, profileID strin
 // --- REST --------------------------------------------------------------------
 
 func (s1 *HttpService) AgentProfiles(ah auth.HandlerFunc) http.Handler {
-	return apiV1Handler(s1, nil, s1.apiV1AgentProfiles(), ah)
+	return apiV1Handler(s1, nil, s1.apiV1AgentProfiles(""), ah)
 }
 
 func (s1 *HttpService) AgentProfilesWithNS(ah auth.HandlerFunc, ns string) http.Handler {
-	return apiV1Handler(s1, &ns, s1.apiV1AgentProfiles(), ah)
+	return apiV1Handler(s1, &ns, s1.apiV1AgentProfiles(ns), ah)
 }
 
 // Profile content stays on gj_artifacts. These actions use the caller's account.
-func (s1 *HttpService) apiV1AgentProfiles() http.Handler {
+func (s1 *HttpService) apiV1AgentProfiles(ns string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		w.Header().Set("Content-Type", "application/json")
@@ -385,6 +385,10 @@ func (s1 *HttpService) apiV1AgentProfiles() http.Handler {
 		ctx := s.applyIdentityContext(r.Context())
 		if _, ok := artifactUserID(ctx); !ok {
 			writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "agent profiles require a signed-in user"})
+			return
+		}
+		if strings.TrimSuffix(r.URL.Path, "/") == routeAgentProfiles+"/blueprints" {
+			s.serveBlueprints(ctx, ns, w, r)
 			return
 		}
 		if strings.TrimSuffix(r.URL.Path, "/") == routeAgentProfiles+"/extensions" {

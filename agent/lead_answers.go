@@ -85,20 +85,22 @@ func leadResultPolicy(function string) string {
 // (functionRecord says why). An answer is shown by Ax on the next
 // call; what a function that does not end the block returned is still noted
 // for a step that printed nothing (unprintedCalls).
-func leadFunctionRecords(tools []ax.Tool, returned *unprintedCalls) ax.Value {
+func (r *leadRun) leadFunctionRecords(tools []ax.Tool, returned *unprintedCalls) ax.Value {
 	records := make([]ax.Value, 0, len(tools))
 	for _, tool := range tools {
 		t := tool
 		policy := leadResultPolicy(t.Name)
-		handler := t.Handler
-		if policy == "data" {
-			handler = func(args map[string]ax.Value) (ax.Value, error) {
-				out, err := t.Handler(args)
-				if err == nil {
-					returned.record(t.Name, out)
-				}
-				return out, err
+		handler := func(args map[string]ax.Value) (ax.Value, error) {
+			// Check at invocation. The same code block may just have read
+			// a private answer, after all these tools were registered.
+			if err := r.checkPermissionDestination(t.Name, args); err != nil {
+				return nil, err
 			}
+			out, err := t.Handler(args)
+			if err == nil && policy == "data" {
+				returned.record(t.Name, out)
+			}
+			return out, err
 		}
 		records = append(records, functionRecord(t, handler, policy))
 	}

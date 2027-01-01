@@ -26,7 +26,8 @@ func assertLeadDiscovery(t *testing.T, instructions string, tools any) {
 		t.Fatalf("missing plain-language instructions: %q", instructions)
 	}
 	surface := strings.ToLower(instructions + string(raw))
-	for _, name := range []string{"graphql", "gj_catalog", "query_catalog", "execute_saved_query", "validate_where_clause", "help:data_operations"} {
+	for _, name := range []string{"graphql", "gj_catalog", "query_catalog", "execute_saved_query", "validate_where_clause", "help:data_operations",
+		"gj_access_history", "workspace_permission_events", "workspace_access_events", "inspect_permissions", "plan_permissions"} {
 		if strings.Contains(surface, name) {
 			t.Errorf("public MCP discovery exposes %q", name)
 		}
@@ -53,7 +54,7 @@ func TestMCPLeadOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertLeadDiscovery(t, session.InitializeResult().Instructions, tools.Tools)
-			for _, name := range append(CLIDataCommands(), "deeporg:execute_graphql") {
+			for _, name := range append(CLIDataCommands(), "deeporg:execute_graphql", "gj_access_history", "inspect_permissions", "plan_permissions") {
 				// A protocol error may close this SDK session. Exercise each call on a fresh connection.
 				probe := mcpSessionAs(t, svc, tc.caller)
 				got, err := probe.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: map[string]any{"query": "query { users { id } }"}})

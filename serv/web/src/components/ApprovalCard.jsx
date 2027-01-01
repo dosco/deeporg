@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { DocumentApproval } from "./DocumentApproval";
+import { PermissionEffects } from "./PermissionReview";
 import React from "react";
 import { Check, X } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -9,8 +10,12 @@ import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 // Load the current approval before resuming a goal or reviewing a repair.
 export function ApprovalCard({ approval, account, onDecided, onDecision, showReplacement = true }) {
   const goal = approval.preview?.kind === "goal" || approval.id?.startsWith("apr_goal_");
+  const permissions = approval.preview?.kind === "permissions";
+  const checkBeforeDecision = goal || permissions;
+  const shared = permissions && approval.preview.shared_profile;
+  const [confirmed, setConfirmed] = React.useState("");
   const [state, setState] = React.useState(() => ({
-    status: approval.status || (goal && !onDecision ? "loading" : "pending"),
+    status: permissions && !onDecision ? "loading" : approval.status || (checkBeforeDecision && !onDecision ? "loading" : "pending"),
     error: approval.error || "", result: approval.result || null, outcome: approval.outcome || null,
   }));
   const [deciding, setDeciding] = React.useState("");
@@ -30,12 +35,12 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
         }
       })
       .catch(() => {
-        if (!cancelled && goal) setState({ status: "unavailable" });
+        if (!cancelled && checkBeforeDecision) setState({ status: "unavailable" });
       });
     return () => {
       cancelled = true;
     };
-  }, [approval.id, account, onDecision, goal, refresh]);
+  }, [approval.id, account, onDecision, goal, checkBeforeDecision, refresh]);
 
   const resumeAfter = goal && state.status === "approved" && state.result?.resumeAfter;
   React.useEffect(() => {
@@ -56,11 +61,11 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       await onDecided?.();
     } catch (error) {
       if (decision === "repair" || decision === "check_commit") setRepairError(error.message || "Couldn’t check the approval.");
-      setState((current) => ({ ...current, status: goal && !onDecision ? "loading" : current.status,
+      setState((current) => ({ ...current, status: checkBeforeDecision && !onDecision ? "loading" : current.status,
         error: error.message || "The decision failed." }));
       // A lost response can follow a successful claim. Read the approval
       // again before offering another decision. Never retry the POST.
-      if ((goal || decision === "approve") && !onDecision) reload();
+      if ((checkBeforeDecision || decision === "approve") && !onDecision) reload();
     } finally {
       setDeciding("");
     }
@@ -68,9 +73,16 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
 
   const pending = state.status === "pending";
   const preview = approval.preview || {};
+  const effects = preview.effects || [];
+  const orderedEffects = shared ? [
+    ...effects.filter(effect => effect.label === "Standing change"),
+    ...effects.filter(effect => effect.label !== "Standing change"),
+  ] : effects;
   if (preview.kind==="document") return <DocumentApproval key={JSON.stringify([account,approval.id,approval.hash])}
     approval={approval} account={account} decide={decide} deciding={deciding} state={state} />;
   const external = preview.kind === "mcp";
+  const confirmation = JSON.stringify([account, approval.id, approval.hash]);
+  const needsConfirmation = shared && confirmation !== confirmed;
   const steps = goal && Array.isArray(preview.steps) ? preview.steps : [];
   const identity = { installation: "Shared across all accounts", account: "Shared in this account", personal: "Your own connection" }[preview.connection];
   const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];
@@ -78,24 +90,37 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
     ? preview.change_summary.filter((change) => typeof change === "string")
     : [];
   const replacement = state.repair?.replacement;
+  if (permissions && state.status === "loading") return <p role="status">Checking access request…</p>;
+  if (permissions && state.status === "unavailable") {
+    return <div className="grid justify-items-start gap-2 text-sm">
+      <p role="alert">This access request is unavailable. Check your account or try again.</p>
+      <Button type="button" variant="quiet" onClick={reload}>Check approval again</Button>
+    </div>;
+  }
   return (
     <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-raised p-4 text-sm shadow-[0_0_0_1px_var(--border),var(--soft-shadow)]">
       <div className="min-w-0">
-        <p className="font-semibold first-letter:uppercase">{goal ? preview.repair ? "Review the replacement plan" : "Review the plan" : approval.summary || "Change awaiting approval"}</p>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        <p className="break-words font-semibold first-letter:uppercase">{goal ? preview.repair ? "Review the replacement plan" : "Review the plan" : approval.summary || "Change awaiting approval"}</p>
+        {!(permissions && shared) && <p className="mt-1 text-xs leading-5 text-muted-foreground">
           {goal ? "Each step commits separately. If a later step fails, earlier changes remain. A changed plan needs a new approval."
-          : external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : preview.kind === "config"
+          : external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : permissions
+            ? "Compare the requested access with what the person needs."
+            : preview.kind === "config"
             ? "A configuration change, checked but not applied. Only an admin can approve it."
             : preview.available
               ? `A trial run found ${preview.rows ?? 0} ${preview.rows === 1 ? "row" : "rows"} this would change.`
               : `Not previewed: ${preview.reason || "this source cannot be tried safely"}.`}
-        </p>
+        </p>}
         {configChanges.length > 0 && (
           <ul className="mt-1 list-disc pl-4 text-xs leading-5 text-muted-foreground">
             {configChanges.map((change, index) => <li key={index}>{change}</li>)}
           </ul>
         )}
       </div>
+      {shared && pending && <p className="rounded-md border border-destructive/40 p-3 font-medium text-destructive">
+        This changes the whole profile.
+      </p>}
+      {permissions && <PermissionEffects effects={orderedEffects} />}
       {approval.expect && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
       )}
@@ -116,10 +141,10 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
         </dl>
         <p className="font-medium">Exact arguments</p>
         <pre dir="ltr" className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3">{preview.arguments?.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"))}</pre>
-      </div> : <GraphQLBlock value={approval.query} />}
-      {goal && state.status === "loading" ? (
+      </div> : !permissions && <GraphQLBlock value={approval.query} />}
+      {checkBeforeDecision && state.status === "loading" ? (
         <p role="status">Checking progress…</p>
-      ) : goal && state.status === "unavailable" ? (
+      ) : checkBeforeDecision && state.status === "unavailable" ? (
         <Button type="button" variant="quiet" onClick={reload}>Check approval again</Button>
       ) : resumeAfter ? (
         <GoalRecovery after={resumeAfter} expiry={approval.expires_at}
@@ -133,32 +158,48 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
         </div>
       ) : pending ? (
         <div className="flex flex-wrap items-center gap-3">
-          <div className="split-pill">
-            <Button type="button" variant="ghost" className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length)} onClick={() => decide("approve")}>
-              <Check aria-hidden="true" className="size-4" />
-              {deciding === "approve" ? "Applying…" : external ? "Approve and send" : "Approve"}
+          {shared && !needsConfirmation && <p className="font-medium">Confirm that the change should apply to everyone on this profile.</p>}
+          <div className={shared ? "flex flex-wrap gap-2" : "split-pill"}>
+            {shared && <Button type="button" variant="outline" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
+              <X aria-hidden="true" className="size-4" />
+              {deciding === "reject" ? "Rejecting…" : "Reject request"}
+            </Button>}
+            <Button type="button" variant={shared ? "outline" : "ghost"} className="font-semibold text-brand" disabled={Boolean(deciding) || (goal && !steps.length)} onClick={() => needsConfirmation ? setConfirmed(confirmation) : decide("approve")}>
+              {!needsConfirmation && <Check aria-hidden="true" className="size-4" />}
+              {deciding === "approve" ? "Applying…" : needsConfirmation ? "Review profile change" : shared ? "Approve for whole profile" : external ? "Approve and send" : "Approve"}
             </Button>
-            <Button type="button" variant="ghost" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
+            {!shared && <Button type="button" variant="ghost" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
               <X aria-hidden="true" className="size-4" />
               Reject
-            </Button>
+            </Button>}
           </div>
-          {approval.expires_at && <span className="text-xs text-muted-foreground">Expires {formatApprovalTime(approval.expires_at)}</span>}
+          {approval.expires_at && <span className="text-xs text-muted-foreground">{permissions ? "Decide by" : "Expires"} {formatApprovalTime(approval.expires_at)}</span>}
         </div>
       ) : (
         <p className={cn("text-xs", state.status === "executed" ? "text-success" : state.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
           {goal && state.status === "failed" ? state.error || "Check the committed steps before proposing another change."
           : goal && state.status === "approved" ? "Approved. Check the result before taking further action."
+          : permissions && state.status === "failed" ? state.error || "Check current access before preparing a new request."
+          : permissions && state.status === "approved" ? "The decision was recorded. Check current access before taking further action."
           : external && state.status === "failed" ? state.error || "Check the provider before retrying." : external && state.status === "approved" ? "Approved. Check the provider if the result is unknown." : approvalOutcome(state)}
         </p>
       )}
       {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}
+      {goal && state.status === "failed" && state.result?.canResume && (
+        <div className="grid justify-items-start gap-2">
+          <p className="text-sm">DeepORG checks the original conditions and skips steps that already committed.</p>
+          <Button type="button" disabled={Boolean(deciding)} onClick={() => decide("resume")}>
+            {deciding ? "Checking progress…" : Date.parse(approval.expires_at) <= Date.now() ? "Check committed steps" : "Resume reviewed steps"}
+          </Button>
+        </div>
+      )}
       {goal && state.result?.canRepair && !replacement && (
         <div className="grid justify-items-start gap-2">
           <Button type="button" variant="secondary" disabled={Boolean(deciding)} onClick={() => decide("repair")}>
             {deciding === "repair" ? "Checking the remaining steps…" : "Find a replacement plan"}
           </Button>
           {state.repair && <GoalRepairStatus status={state.repair.status} />}
+          {state.repair?.canResume && <Button type="button" disabled={Boolean(deciding)} onClick={() => decide("resume")}>Resume reviewed steps</Button>}
         </div>
       )}
       {repairError && <p role="alert" className="text-xs text-destructive">{repairError}</p>}

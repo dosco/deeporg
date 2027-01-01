@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,6 +248,7 @@ func (s *graphjinService) prepareReviewDraftForWork(ctx context.Context, req gja
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	Blueprint                                            *protocolReview     `json:"blueprint,omitempty"`
 	Knowledge                                            bool                `json:"knowledge,omitempty"`
 	LabelScope                                           string              `json:"label_scope,omitempty"`
 	Reviewer                                             *reviewRecipient    `json:",omitempty"`
@@ -293,7 +295,7 @@ func (q humanReview) owned(ctx context.Context) bool {
 	return ok && user == q.Owner && q.Account == account
 }
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
-	if q.Account != workAccountID(ctx) || !labelMatches(ctx, q.LabelScope) {
+	if q.Blueprint != nil || q.Account != workAccountID(ctx) || !labelMatches(ctx, q.LabelScope) {
 		return false
 	}
 	if q.Knowledge {
@@ -361,7 +363,12 @@ func (s *graphjinService) persistReview(ctx context.Context, q *humanReview) err
 		}
 		return nil
 	}
-	err = s.internalStoreRevision(ctx, db, kind, reviewUpdate, audience, q.Status, q.Version, string(doc), q.ID, prev)
+	args := []any{audience, q.Status, q.Version, string(doc), q.ID, prev}
+	if tx, ok := ctx.Value(internalStoreTxKey{}).(*sql.Tx); ok {
+		err = storeStatement(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, reviewUpdate).ExecRevision(ctx, tx, args...)
+	} else {
+		err = s.internalStoreRevision(ctx, db, kind, reviewUpdate, args...)
+	}
 	if errors.Is(err, core.ErrRevisionConflict) {
 		return errReviewStale
 	}

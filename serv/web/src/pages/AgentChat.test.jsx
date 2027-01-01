@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { QueryClient, QueryClientProvider } from "@/lib/query";
 import { MemoryRouter } from "@/test/MemoryRouter";
+import { Link } from "@/app/router";
 import { setActiveAccount } from "@/services/accounts";
 import AgentChat, { AgentUnavailableAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
 import { ChatTeamChoices } from "./TeamMetrics";
@@ -444,6 +445,42 @@ it("requires an explicit send to file feedback and never undoes an unchanged rul
   await user.click(screen.getByRole("button", { name: "Wrong" }));
   await user.click(screen.getByRole("button", { name: "Send feedback" }));
   expect(onRate).toHaveBeenCalledWith("m1", "down", "");
+});
+
+it("prefills a saved bot access question and preserves edits when switching shortcuts", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url) => {
+    if (url.endsWith("/agent/status")) return Response.json({ ready: true, threads_enabled: true });
+    if (url.endsWith("/agent/feedback")) return Response.json({ feedback: [] });
+    return Response.json({ data: { gj_thread: [], gj_thread_message: [], gj_artifacts: [] } });
+  });
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent?permissions=bot&for=artifact%3Aa1bc"]}>
+            <Link to="/user/agent?permissions=job">Check a job</Link>
+            <Link to="/user/agent?permissions=mine">My account</Link>
+            <AgentChat />
+          </MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    const box = await screen.findByPlaceholderText("Ask a question");
+    expect(box).toHaveValue("What can the bot with ID artifact:a1bc access in my chats?");
+    await user.click(screen.getByText("Check a job"));
+    expect(box).toHaveValue("What access would this job need? ");
+    await user.type(box, "Dispatch an order");
+    await user.click(screen.getByText("My account"));
+    expect(box).toHaveValue("What access would this job need? Dispatch an order");
+    expect(global.fetch.mock.calls.some(([url]) => url.endsWith("/agent"))).toBe(false);
+  } finally {
+    client.clear();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("starts with the fixed primary bot and can choose another bot later", async () => {

@@ -553,22 +553,33 @@ func TestSharedThreadRecheckBeforeDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant := a.Recipients[0].Grant
-	// Force a concurrent revocation on another request after the page was
-	// fetched and encoded, during the final source-scope validation.
-	checks := 0
+	rec := a.Recipients[0]
+	// Count the initial view checks separately. Revoke on the first check
+	// after those, when sharedPage has buffered the response for delivery.
+	checks, revokeAt := 0, 0
+	revoked := false
 	ctx := core.WithRequestAccess(f.scoped(t, f.reader), core.RequestAccess{
 		Role: "user", Sources: map[string]bool{"app": false},
 		Current: func(context.Context, string) bool {
 			checks++
-			if checks == 2 {
-				f.action(t, threadShareChange{Action: "revoke", Version: version, Grant: grant}, 200)
+			if checks == revokeAt {
+				f.action(t, threadShareChange{Action: "revoke", Version: version, Grant: rec.Grant}, 200)
+				revoked = true
 			}
 			return true
 		},
 	})
-	if raw, err := s.sharedPage(ctx, f.tid, grant, "", 0); err == nil || raw != nil || checks != 2 {
-		t.Fatalf("released after revocation: %s %v %d", raw, err, checks)
+	owner := s.ownerContext(ctx, a.Owner, accountRoleUser, a.Account)
+	if _, _, ok := s.sharedView(owner, ctx, rec, a.Editions[rec.Through]); !ok {
+		t.Fatal("reader could not open the original share")
+	}
+	revokeAt, checks = checks+1, 0
+	raw, err := s.sharedPage(ctx, f.tid, rec.Grant, "", 0)
+	if !revoked {
+		t.Fatal("missing final source check before delivery")
+	}
+	if err != errThreadNotFound || raw != nil {
+		t.Fatalf("expected no page after revocation, got %s %v", raw, err)
 	}
 }
 

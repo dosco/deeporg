@@ -347,7 +347,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	if msgs, err := s.threadMessages(next, thread); err != nil || len(msgs) != 0 {
 		t.Fatal("old messages visible", msgs, err)
 	}
-	if hist, err := s.threadHistoryBefore(next, &auditInputs{}, thread, 10, 0, true, nil); err != nil || len(hist) != 0 {
+	if hist, err := s.threadHistoryBefore(next, &auditInputs{}, thread, 10, threadHistoryOptions{recurring: true}); err != nil || len(hist) != 0 {
 		t.Fatal("old history", hist, err)
 	}
 	runner.resp.Answer = "Violetbay Daybrook"

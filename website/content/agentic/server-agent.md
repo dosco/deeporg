@@ -51,7 +51,7 @@ Choose the provider and model in **Admin → Setup**. You can also supply provid
 ```yaml
 agent:
   provider: openai
-  model: gpt-4.1-mini
+  model: gpt-6-luna
   api_key_env: OPENAI_API_KEY
 ```
 

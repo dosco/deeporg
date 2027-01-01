@@ -342,12 +342,17 @@ type metricExecution struct {
 	Unchanged                                  bool // A retry of a save must not offer to undo the original edit.
 }
 
+// Set only when replaying a verified single-source metric in that source's
+// reviewed mutation. Both the publication and any cutoff use this snapshot.
+type metricReadTxKey struct{}
+
 // Re-execute as the current caller. An empty result, blocked field or changed
 // result shape is not evidence of zero. Preserve integer precision for money.
 // A metric is one bounded aggregate. Allow the surrounding role lookup,
 // session setup and retries while letting Core stop unexpected fan-out.
 func (s *graphjinService) executeMetricQuery(ctx context.Context, ns, query string, vars json.RawMessage) (*core.Result, error) {
 	rc := &core.RequestConfig{}
+	rc.Tx, _ = ctx.Value(metricReadTxKey{}).(*sql.Tx)
 	if ns != "" {
 		rc.SetNamespace(ns)
 	}

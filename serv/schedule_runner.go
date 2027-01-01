@@ -120,9 +120,55 @@ func formatWatchFireTime(t time.Time) string {
 }
 
 func watchRowRunnable(row map[string]any) bool {
+	return watchRowRunnableAt(row, time.Now())
+}
+
+func watchRowRunnableAt(row map[string]any, now time.Time) bool {
 	return boolMapValue(row, "enabled") &&
 		watchStatus(stringMapValue(row, "status")) == "active" &&
-		watchApproval(stringMapValue(row, "approval")) == "approved"
+		watchApproval(stringMapValue(row, "approval")) == "approved" &&
+		watchWorkWithinLease(stringMapValue(row, "lifecycle"), stringMapValue(row, "lease_expires_at"), now)
+}
+
+func watchWorkWithinLease(lifecycle, expiry string, now time.Time) bool {
+	if watchLifecycle(lifecycle) != "ephemeral" {
+		return true
+	}
+	end, ok := parseWatchTime(expiry)
+	return ok && now.Before(end)
+}
+
+func watchNextEligibleFire(row map[string]any) (time.Time, bool) {
+	next, ok := parseWatchTime(stringMapValue(row, "next_fire_at"))
+	return next, ok && watchWorkWithinLease(stringMapValue(row, "lifecycle"), stringMapValue(row, "lease_expires_at"), next)
+}
+
+func bindWatchEventLease(def *watchRuntimeDefinition, evidence map[string]any) {
+	if def.Lifecycle == "ephemeral" {
+		evidence["lease_expires_at"] = def.LeaseExpiresAt
+		evidence["permission_revision"] = def.PermissionRevision
+	}
+}
+
+func watchPermissionRevision(row map[string]any) string {
+	return stringMapValue(mapFromAny(parseJSONValue(jsonMapString(row, "evidence_json"))), "permission_revision")
+}
+
+func watchEventLeaseMatches(row map[string]any, evidence string) bool {
+	values := mapFromAny(parseJSONValue(evidence))
+	expiry := stringMapValue(values, "lease_expires_at")
+	if expiry == "" {
+		// Events from before lease revisions were recorded are handled by
+		// the live lease check until their watch is edited.
+		return watchPermissionRevision(row) == ""
+	}
+	return watchLifecycle(stringMapValue(row, "lifecycle")) == "ephemeral" &&
+		expiry == stringMapValue(row, "lease_expires_at") && stringMapValue(values, "permission_revision") == watchPermissionRevision(row)
+}
+
+func watchEventCanRun(row map[string]any, evidence string) bool {
+	return (watchLifecycle(stringMapValue(row, "lifecycle")) != "ephemeral" || watchRowRunnable(row)) &&
+		watchEventLeaseMatches(row, evidence)
 }
 
 // watchScheduleResumeNextFire restarts the clock of a schedule watch that is
@@ -251,7 +297,7 @@ func (s *graphjinService) sweepWatchSchedules(ctx context.Context, now time.Time
 	var firstErr error
 	for _, row := range rows {
 		id := stringMapValue(row, "id")
-		if id == "" || stringMapValue(row, "schedule_cron") == "" || !watchRowRunnable(row) {
+		if id == "" || stringMapValue(row, "schedule_cron") == "" || !watchRowRunnableAt(row, now) {
 			continue
 		}
 		sched, err := parseWatchSchedule(stringMapValue(row, "schedule_cron"), stringMapValue(row, "schedule_tz"))
@@ -306,10 +352,20 @@ func (s *graphjinService) fireWatchSchedule(
 	due, now time.Time,
 ) (bool, time.Time, error) {
 	def := watchScheduleDefinition(s, row)
+	if !watchWorkWithinLease(def.Lifecycle, def.LeaseExpiresAt, now) ||
+		!watchWorkWithinLease(def.Lifecycle, def.LeaseExpiresAt, time.Now()) {
+		return false, time.Time{}, nil
+	}
 	if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 		return false, time.Time{}, nil
 	}
 	ownerCtx := s.watchOwnerContext(ctx, def)
+	if def.Lifecycle == "ephemeral" {
+		end, _ := parseWatchTime(def.LeaseExpiresAt)
+		var cancel context.CancelFunc
+		ownerCtx, cancel = context.WithDeadline(ownerCtx, end)
+		defer cancel()
+	}
 	proposal, err := s.watchActionProposal(ownerCtx, def.Query, "", def.VariablesJSON, def.EnrichJSON, def.DeliveryJSON, "")
 	if err != nil {
 		// Same treatment as a subscription watch whose action no longer
@@ -331,6 +387,9 @@ func (s *graphjinService) fireWatchSchedule(
 	var reportAccess *routineReportAccess
 	if metric, metered := parseWatchMetricJSON(jsonMapString(row, "metric_json")); metered {
 		state, crossings, evalErr := s.evaluateWatchMetricTick(ownerCtx, row, def, metric, sched, due)
+		if !watchWorkWithinLease(def.Lifecycle, def.LeaseExpiresAt, time.Now()) {
+			return false, time.Time{}, nil
+		}
 		reading = &watchMetricReading{State: state, Err: evalErr}
 		reportAccess = state.reportAccess
 		if evalErr != nil || len(crossings) == 0 {
@@ -462,18 +521,19 @@ func watchScheduleSQLTime(dbType string, t time.Time) any {
 
 func watchScheduleDefinition(s *graphjinService, row map[string]any) watchRuntimeDefinition {
 	return watchRuntimeDefinition{
-		ID:             stringMapValue(row, "id"),
-		Name:           stringMapValue(row, "name"),
-		Query:          stringMapValue(row, "query"),
-		VariablesJSON:  jsonMapString(row, "variables_json"),
-		DeliveryJSON:   jsonMapString(row, "delivery_json"),
-		EnrichJSON:     jsonMapString(row, "enrich_json"),
-		Lifecycle:      watchLifecycle(stringMapValue(row, "lifecycle")),
-		LeaseExpiresAt: stringMapValue(row, "lease_expires_at"),
-		LeaseOwnerID:   stringMapValue(row, "lease_owner_id"),
-		AccountID:      stringMapValue(row, "account_id"),
-		OwnerID:        stringMapValue(row, "owner_id"),
-		OwnerRole:      s.trustedWatchRunnerRole(stringMapValue(row, "owner_role")),
+		ID:                 stringMapValue(row, "id"),
+		Name:               stringMapValue(row, "name"),
+		Query:              stringMapValue(row, "query"),
+		VariablesJSON:      jsonMapString(row, "variables_json"),
+		DeliveryJSON:       jsonMapString(row, "delivery_json"),
+		EnrichJSON:         jsonMapString(row, "enrich_json"),
+		Lifecycle:          watchLifecycle(stringMapValue(row, "lifecycle")),
+		LeaseExpiresAt:     stringMapValue(row, "lease_expires_at"),
+		PermissionRevision: watchPermissionRevision(row),
+		LeaseOwnerID:       stringMapValue(row, "lease_owner_id"),
+		AccountID:          stringMapValue(row, "account_id"),
+		OwnerID:            stringMapValue(row, "owner_id"),
+		OwnerRole:          s.trustedWatchRunnerRole(stringMapValue(row, "owner_role")),
 	}
 }
 
@@ -516,6 +576,7 @@ func (s *graphjinService) watchScheduleEventInput(
 			"scheduled_for": dueText,
 		},
 	}
+	bindWatchEventLease(def, eventEvidence)
 	if reportAccess != nil {
 		eventEvidence["team_report"] = reportAccess
 	}

@@ -224,6 +224,16 @@ func (s1 *HttpService) apiV1Agent(ns *string, dataAgentEvaluation bool) http.Han
 			writeAgentError(w, http.StatusUnauthorized, agentSignInMessage(s.conf()))
 			return
 		}
+		if threadRef.PermissionsOnly {
+			if dataAgentEvaluation || ns != nil || threadRef.ThreadID != "" || threadRef.BotID != "" ||
+				threadRef.DocumentSelection != nil || threadRef.MetricChoiceRevision != "" || req.TaskID != "" ||
+				len(req.History) != 0 || len(req.Context) != 0 || isSSERequest(r) {
+				writeAgentError(w, http.StatusBadRequest, "Use a standalone access question.")
+				return
+			}
+			s.permissionPanel(w, r.WithContext(ctx), req.Instruction)
+			return
+		}
 		// Capabilities is server-derived and json:"-", so it is never taken from the
 		// request body; set it from the caller's identity context.
 		req.Capabilities = s.agentCapabilityProfile(ctx)
@@ -360,7 +370,7 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 	if ns != nil {
 		resp.Namespace = *ns
 	}
-	if conf.Selection.Enabled || conf.Selection.Reviews || conf.Selection.Documents {
+	if conf.Selection.Active() {
 		selection := conf.Selection
 		resp.Selection = &selection
 	}
