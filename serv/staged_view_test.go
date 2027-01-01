@@ -197,4 +197,10 @@ func TestStagedViewUsesLiveBlueprintProofKey(t *testing.T) {
 	if proof != live.blueprintProof(ctx, "ops", "install", "reviewed") || proof == live.blueprintProof(ctx, "ops", "install", "changed") {
 		t.Fatal("the preview must verify only the reviewed change on the live service")
 	}
+	// Construct another view after the live key has been initialized.
+	// An atomic key copied here would have been empty in the first view.
+	next := live.stagedView()
+	if next.blueprintProofKey.Load() != nil || next.blueprintProof(ctx, "ops", "install", "reviewed") != proof || next.blueprintProofKey.Load() != nil {
+		t.Fatal("later staged previews must keep using the original live key without copying it")
+	}
 }
