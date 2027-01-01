@@ -251,7 +251,7 @@ func (s *graphjinService) scheduleOutcomeCheck(ctx context.Context, approvalID s
 // --- the check -----------------------------------------------------------------
 
 func (s *graphjinService) startOutcomeChecker(parent context.Context) {
-	if s != nil && s.queuedBackground() {
+	if s != nil && (s.queuedBackground() || s.externalScheduler()) {
 		return
 	}
 	if s == nil || s.gj() == nil || !s.approvalsEnabled() {
