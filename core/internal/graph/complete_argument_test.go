@@ -34,3 +34,16 @@ func TestParseArgValueConsumesTerminalNames(t *testing.T) {
 		}
 	}
 }
+
+func TestUnclosedArgumentList(t *testing.T) {
+	for _, input := range []string{
+		"query @outcome { orders(",
+		"query @outcome(at_most:0",
+		"query { orders(id:1",
+		"quA o o{a(",
+	} {
+		if _, err := Parse([]byte(input)); err == nil {
+			t.Errorf("accepted truncated query %q", input)
+		}
+	}
+}

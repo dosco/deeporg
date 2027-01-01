@@ -96,6 +96,7 @@ type goalRow struct {
 	read          Document
 	vars          json.RawMessage
 	candidates    []*goalAction
+	facts         []*goalRow
 }
 
 type goalAction struct {
@@ -202,9 +203,15 @@ func (s *gstate) goalModelFor(ctx context.Context, excluded []string) (goalModel
 	if err != nil {
 		return m, err
 	}
+	if err := s.bindGoalFacts(vis, m.rows); err != nil {
+		return m, err
+	}
 	visible := s.gj.visibleActions(ctx, vis)
 	var count, columns int
 	var evidence []any
+	if p := goalPolicyFrom(ctx); p != nil {
+		evidence = append(evidence, p.digest)
+	}
 	identities := map[string]bool{}
 	for _, r := range m.rows {
 		if err := ctx.Err(); err != nil {

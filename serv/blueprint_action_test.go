@@ -238,12 +238,26 @@ func TestBlueprintGoalRecovery(t *testing.T) {
 				if _, err := f.s.decideApproval(f.finance, id, "approve", hash); !errors.Is(err, errApprovalNotFound) {
 					t.Fatal("another owner could see the approval", err)
 				}
-				ch := make(chan error, 2)
-				for range 2 {
-					go func() { _, err := f.decide(row); ch <- err }()
+				type decision struct {
+					result map[string]any
+					err    error
 				}
-				if (<-ch == nil) == (<-ch == nil) {
-					t.Fatal("expected exactly one claim")
+				ch := make(chan decision, 2)
+				start := make(chan struct{})
+				for range 2 {
+					go func() {
+						<-start
+						result, err := f.decide(row)
+						ch <- decision{result, err}
+					}()
+				}
+				close(start)
+				win, lose := <-ch, <-ch
+				if win.err != nil {
+					win, lose = lose, win
+				}
+				if win.err != nil || lose.err == nil || win.result["status"] != approvalStatusExecuted {
+					t.Fatalf("expected one executed claim, got status %v, error %v, competing error %v", win.result["status"], win.err, lose.err)
 				}
 			case "crash", "crash then revoke":
 				exec(`CREATE TRIGGER stop_settlement BEFORE UPDATE ON _graphjin_approvals WHEN NEW.status='executed' BEGIN SELECT RAISE(ABORT,'lost settlement'); END`)

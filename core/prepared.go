@@ -56,6 +56,17 @@ func (g *GraphJin) Prepare(ctx context.Context, doc Document) (*PreparedQuery, e
 	if err != nil {
 		return nil, err
 	}
+	if d.outcome {
+		scoped, cancel, err := d.goalContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer cancel()
+		if _, err = s.resolveOutcome(scoped, true, d); err != nil {
+			return nil, err
+		}
+		return p, nil
+	}
 	if d.goal {
 		if _, err := s.prepareGoal(ctx, d); err != nil {
 			return nil, err

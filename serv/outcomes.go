@@ -54,12 +54,13 @@ var outcomeOps = map[string]string{
 
 // approvalExpectation is what a change should achieve.
 type approvalExpectation struct {
-	Query       string   `json:"query"`
-	Path        string   `json:"path"`
-	Op          string   `json:"op"`
-	Value       float64  `json:"value"`
-	WithinHours float64  `json:"within_hours"`
-	Baseline    *float64 `json:"baseline,omitempty"`
+	Metric      *approvalMetric `json:"metric,omitempty"`
+	Query       string          `json:"query"`
+	Path        string          `json:"path"`
+	Op          string          `json:"op"`
+	Value       float64         `json:"value"`
+	WithinHours float64         `json:"within_hours"`
+	Baseline    *float64        `json:"baseline,omitempty"`
 }
 
 // parseApprovalExpectation reads execute_graphql's expect argument; nil when
@@ -147,6 +148,9 @@ func (exp *approvalExpectation) holds(observed float64) bool {
 // describe says the expectation in words: "invoices.0.count_id up by at least
 // 3 within 72h".
 func (exp *approvalExpectation) describe() string {
+	if exp.Metric != nil {
+		return exp.metricDescription()
+	}
 	return fmt.Sprintf("%s %s %s within %sh", exp.Path, outcomeOps[exp.Op], formatOutcomeNumber(exp.Value), formatOutcomeNumber(exp.WithinHours))
 }
 
@@ -158,12 +162,12 @@ func formatOutcomeNumber(v float64) string {
 }
 
 func expectationFromRow(row map[string]any) *approvalExpectation {
-	text := stringMapValue(row, "expect_json")
+	text := approvalExpectationText(row)
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
 	var exp approvalExpectation
-	if err := json.Unmarshal([]byte(text), &exp); err != nil || exp.Query == "" {
+	if err := json.Unmarshal([]byte(text), &exp); err != nil || exp.Query == "" && exp.Metric == nil {
 		return nil
 	}
 	return &exp
@@ -222,30 +226,13 @@ func (s *graphjinService) prepareExpectation(ctx context.Context, raw any) (*app
 
 // outcomeSchedule is the outcome columns for a change that just ran: checked
 // within_hours from now.
-func outcomeSchedule(expectJSON string, now time.Time) map[string]any {
-	exp := expectationFromRow(map[string]any{"expect_json": expectJSON})
+func outcomeSchedule(row map[string]any, now time.Time) map[string]any {
+	exp := expectationFromRow(row)
 	if exp == nil {
 		return nil
 	}
 	due := now.Add(time.Duration(exp.WithinHours * float64(time.Hour)))
 	return map[string]any{"outcome_status": outcomePending, "outcome_due_at": notificationTime(due)}
-}
-
-// scheduleOutcomeCheck starts the clock on an approved change that ran.
-func (s *graphjinService) scheduleOutcomeCheck(ctx context.Context, approvalID string) {
-	row, err := s.approvalRow(ctx, approvalID)
-	if err != nil || row == nil || stringMapValue(row, "status") != approvalStatusExecuted {
-		return
-	}
-	input := outcomeSchedule(stringMapValue(row, "expect_json"), time.Now())
-	if input == nil {
-		return
-	}
-	if _, err := s.internalStoreRows(context.WithoutCancel(ctx), s.storeQuery("approvals", "id").
-		Where(gql.Eq("id", approvalID)).
-		Update(input)); err != nil && s.log != nil {
-		s.log.Warnf("approval %s: schedule outcome check: %v", approvalID, err)
-	}
 }
 
 // --- the check -----------------------------------------------------------------
@@ -355,6 +342,8 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 		observedText = errApprovalWatchLease.Error()
 	} else if exp == nil {
 		observedText = "the expectation could not be read"
+	} else if exp.Metric != nil {
+		status, observedText = s.observeApprovedMetric(measureCtx, row, exp)
 	} else if n, err := s.measureExpectation(measureCtx, exp); err != nil {
 		observedText = truncateUTF8(err.Error(), 500)
 	} else {
@@ -378,12 +367,17 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return
 	}
-	s.reportOutcome(checkCtx, row, exp, status, observed, observedText)
+	var value any = observed
+	if exp != nil && exp.Metric != nil {
+		value = observedText
+	}
+	s.reportOutcome(checkCtx, row, exp, status, value, observedText)
 }
 
-func (s *graphjinService) reportOutcome(ctx context.Context, row map[string]any, exp *approvalExpectation, status string, observed float64, observedText string) {
+func (s *graphjinService) reportOutcome(ctx context.Context, row map[string]any, exp *approvalExpectation, status string, observed any, observedText string) {
 	id := stringMapValue(row, "id")
 	summary := approvalSummaryText(row)
+	var evidence any = exp
 	expected := "its expectation"
 	if exp != nil {
 		expected = exp.describe()
@@ -408,6 +402,15 @@ func (s *graphjinService) reportOutcome(ctx context.Context, row map[string]any,
 		n.Kind, n.Severity, n.Title = notificationOutcomeMiss, notificationSeverityWarning, "A change's outcome could not be checked"
 		n.Body = fmt.Sprintf("%s: expected %s; the check failed: %s.", summary, expected, observedText)
 	}
+	if exp != nil && exp.Metric != nil {
+		evidence = approvalExpectAPI(row)
+		if status == outcomeError {
+			n.Body = "The saved metric or access changed. Open the approval to review it."
+		}
+		if status == outcomeHit {
+			n.Title = "The saved metric met its target at the follow-up check"
+		}
+	}
 	s.notify(ctx, n)
 	if status != outcomeMiss {
 		return
@@ -420,7 +423,7 @@ func (s *graphjinService) reportOutcome(ctx context.Context, row map[string]any,
 			"Check current data, explain what the evidence supports, and only propose a new, measurable correction or undo for approval if justified. Do not repeat the original change. "+
 			"If nothing should be done, say so.", summary, expected, measured),
 		fallback:    "Outcome check: " + summary + " missed: expected " + expected + "; " + measured + ".",
-		context:     map[string]any{"_outcome": map[string]any{"expected": exp, "observed": observed, "status": status}},
+		context:     map[string]any{"_outcome": map[string]any{"expected": evidence, "observed": observed, "status": status}},
 		notifyTitle: "The agent looked into a change that missed", notifyKey: "outcome-turn:" + id, notifyAlways: true,
 	})
 }

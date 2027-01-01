@@ -44,6 +44,7 @@ type reviewProof struct {
 	scope      string
 	source     string
 	digest     string
+	after      string // optional exact outcome after the write
 }
 
 type reviewedMutationPointKey struct{}
@@ -162,8 +163,19 @@ func (g *GraphJin) ApplyReviewedMutation(ctx context.Context, preview MutationPr
 				return err
 			}
 			return applyIfReviewed(ctx, receiptHash(observed), proof.digest, func(context.Context) error {
-				_, err := run(db.db, tx)
-				return err
+				if _, err := run(db.db, tx); err != nil {
+					return err
+				}
+				if proof.after != "" {
+					resulting, err := engine.readReviewedData(ctx, db, tx, proof)
+					if err != nil {
+						return err
+					}
+					if receiptHash(resulting) != proof.after || g.Load() != engine || !SourceAccessStillCurrent(ctx) {
+						return ErrReviewedDataChanged
+					}
+				}
+				return nil
 			})
 		})
 		return err

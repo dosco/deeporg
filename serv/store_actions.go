@@ -128,12 +128,17 @@ func (s *graphjinService) approvalAction(source string, move approvalMove, activ
 		params = append(params, "prior")
 		terms = append(terms, gql.Eq("decided_at", gql.Param("prior")))
 	}
+	values := gql.Values{
+		"status": move.to, "decided_at": gql.Param("decided"), "result_json": gql.Param("result"),
+		"error": gql.Param("message"), "continuation_pending": gql.Param("pending"),
+	}
+	if move.to == approvalStatusExecuted && !activity {
+		params = append(params, "outcome_status", "outcome_due_at")
+		values["outcome_status"] = gql.Param("outcome_status")
+		values["outcome_due_at"] = gql.Param("outcome_due_at")
+	}
 	write := s.storeQuery("approvals", "id").Database(source).ByID(gql.Param("id")).
-		Require(terms...).
-		Update(gql.Values{
-			"status": move.to, "decided_at": gql.Param("decided"), "result_json": gql.Param("result"),
-			"error": gql.Param("message"), "continuation_pending": gql.Param("pending"),
-		})
+		Require(terms...).Update(values)
 	var checks []core.MutationCheck
 	if activity {
 		input := gql.Bindings{}

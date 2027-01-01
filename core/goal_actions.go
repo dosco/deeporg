@@ -17,7 +17,11 @@ import (
 func (s *gstate) discoverGoalActions(ctx context.Context, r *goalRow, vis metadataVisibility, visible []ActionInfo) error {
 	fields := maps.Clone(r.want)
 	fields[r.table.PrimaryCols[0].Name] = nil
+	policy := goalPolicyFrom(ctx)
 	for _, info := range visible {
+		if !policy.permits(info.Name) {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -38,19 +42,10 @@ func (s *gstate) discoverGoalActions(ctx context.Context, r *goalRow, vis metada
 			return errGoalSize
 		}
 	}
-	// Construct a fresh flat projection using only validated physical names.
-	// No user selection, expression, relationship or arbitrary predicate is
-	// forwarded into a planning read. The ID always remains a variable.
-	dirs := " @database(name:" + jsonLiteral(r.db.name) + ")"
-	if r.table.Schema != "" {
-		dirs += " @schema(name:" + jsonLiteral(r.table.Schema) + ")"
+	if err := r.buildGoalRead(fields); err != nil {
+		return err
 	}
-	doc, err := ParseDocument("query { target: " + r.table.Name + "(id:$goal_id)" + dirs + " { " + strings.Join(slices.Sorted(maps.Keys(fields)), " ") + " } }")
-	if err != nil {
-		return errGoalRow
-	}
-	r.read = doc
-	r.vars, _ = json.Marshal(goalValues{"goal_id": r.id})
+	var err error
 	r.current, err = s.readGoalRow(ctx, r, nil)
 	if err != nil {
 		return err
@@ -76,7 +71,7 @@ func (s *gstate) discoverGoalActions(ctx context.Context, r *goalRow, vis metada
 		return err
 	}
 	r.candidates = slices.DeleteFunc(r.candidates, func(a *goalAction) bool {
-		if !permission.Update {
+		if !permission.Update || r.violatesFact(a) {
 			return true
 		}
 		for field := range a.effects {
@@ -86,6 +81,20 @@ func (s *gstate) discoverGoalActions(ctx context.Context, r *goalRow, vis metada
 		}
 		return false
 	})
+	return nil
+}
+
+func (r *goalRow) buildGoalRead(fields goalValues) error {
+	// Construct a fresh flat projection using only validated physical names.
+	// No user selection, expression, relationship or arbitrary predicate is
+	// forwarded into a planning read. The ID always remains a variable.
+	dirs := dataTableLocation(r.db.name, r.table.Schema)
+	doc, err := ParseDocument("query { target: " + r.table.Name + "(id:$goal_id)" + dirs + " { " + strings.Join(slices.Sorted(maps.Keys(fields)), " ") + " } }")
+	if err != nil {
+		return errGoalRow
+	}
+	r.read = doc
+	r.vars, _ = json.Marshal(goalValues{"goal_id": r.id})
 	return nil
 }
 

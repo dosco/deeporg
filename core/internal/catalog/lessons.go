@@ -8,6 +8,11 @@ type lesson struct {
 }
 
 var languageLessons = map[string]lesson{
+	"directive.outcome": {
+		"Explain a metric, reconcile two totals or identify actionable records and blockers.",
+		"Read data.outcome.current.total and contributions. With two roots the delta is the second total minus the first. An optional threshold returns check.met and check.gap. With want, read routes for totals grouped by reachability. Each row lists the modeled measure inputs changed by its route.",
+		"Read totals as integer strings. Keep membership, units and windows explicit. Use a fresh @goal for a selected row before requesting a decision. In DeepORG, use a verified active metric_id in execute_graphql expect with op gte or lte, value in stored units and within_hours. A reviewed update or delete must meet its projected target. A goal checks the metric later. For ongoing checks use gj_watch with schedule and metric {metric_id, op, threshold}, omitting query.",
+		"directive.goal directive.budget pattern.aggregate", "metric explanation reconciliation threshold remaining gap contributors attribution change breakdown compare measures actionable records blockers saved metric_id approval watch follow-up"},
 	"directive.goal": {
 		"Move an order to shipped or coordinate desired states across several tables or sources.",
 		"Read data.goal.status, steps and cost. A found route with zero steps is already satisfied. The worker can submit the same query with propose_goal set to true in execute_graphql for human approval.",
