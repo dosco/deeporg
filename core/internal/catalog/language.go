@@ -85,7 +85,7 @@ var languageBindings = map[string][]string{
 var languageFeatures = []Feature{
 	{
 		ID: "directive.outcome", Kind: "directive", Name: "@outcome", Scope: "query",
-		Summary: "Explain a count or integer sum using its visible contributing rows. Compare two selections or investigate which rows can reach a desired state without performing writes.",
+		Summary: "Explain a count or integer sum using its visible contributing rows. Compare two selections or investigate which rows can reach a desired state without performing writes. For rollback-only comparisons of alternative updates see go:scenarios.",
 		Arguments: []FeatureArg{
 			{Name: "at_least", Type: "integer", Summary: "Optional inclusive minimum for the current total. Use at most one bound on the directive."},
 			{Name: "at_most", Type: "integer", Summary: "Optional inclusive maximum for the current total. The check reports met and the remaining gap."},

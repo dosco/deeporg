@@ -104,6 +104,13 @@ func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string
 	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(query), vars)
 	if review != nil && review.rows != nil {
 		rows := *review.rows
+		if rows.impact != nil && rows.impact.scenarios != nil {
+			expected, err := canonicalBindings(rows.Variables)
+			actual, bindErr := canonicalBindings(vars)
+			if rows.impact.scenarios.plan.Mutation != query || err != nil || bindErr != nil || !bytes.Equal(expected, actual) {
+				return nil, MutationReceipt{}, ErrReviewedDataChanged
+			}
+		}
 		namespace := rows.Namespace
 		if namespace == "" {
 			namespace = engine.namespace

@@ -17,6 +17,8 @@ func TestGuideSearch(t *testing.T) {
 		"retry a lost write":         "language:directive.receipt",
 		"@outcome":                   "language:directive.outcome",
 		"explain a metric":           "language:directive.outcome",
+		"CompareScenarios":           "go:scenarios",
+		"optimize scenarios":         "go:scenarios",
 		"PreviewImpact":              "go:impact",
 		"WithGoalPolicy":             "go:goal_policy",
 		"@goal":                      "language:directive.goal",

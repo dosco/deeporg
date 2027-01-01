@@ -1,0 +1,87 @@
+package revision_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+)
+
+func testScenariosSQL(t *testing.T, ctx context.Context, g *core.GraphJin, db *sql.DB) {
+	t.Helper()
+	q := gql.From("outcome_cases")
+	update := q.Where(gql.In("id", gql.Param("ids"))).Update(gql.Values{"amount": 450}).Returning("id")
+	write, _, err := update.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := core.ParseDocument(`mutation {outcome_cases(where:{id:{in:$ids}},update:{amount:450}){id}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first core.ScenarioReport
+	for i, doc := range []core.Document{raw, write} {
+		r, err := gql.ScenarioTargets(doc, "app", "", []string{"id"}, []string{"id", "amount"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := core.ScenarioPlan{Mutation: doc.String(), Measures: []core.ScenarioMeasure{
+			{Name: "sum", Outcome: core.ReviewQuery{Query: `query @outcome(at_least:550){outcome_cases {sum_amount}}`}, Prefer: "max"},
+			{Name: "open", Outcome: core.ReviewQuery{Query: `query @outcome(at_most:450){outcome_cases(where:{phase:{eq:"open"}}) {sum_amount}}`}},
+		}, Options: []core.ScenarioOption{
+			{Name: "one", Variables: json.RawMessage(`{"ids":[1]}`)},
+			{Name: "two", Variables: json.RawMessage(`{"ids":[2]}`)},
+			{Name: "three", Variables: json.RawMessage(`{"ids":[3]}`)},
+		}, Search: &core.ScenarioSearch{Combine: "ids", MaxPicks: 2, MaxTrials: 6, RequireBest: true}}
+		if i == 1 {
+			for j := range p.Options {
+				_, p.Options[j].Variables, err = update.Build(gql.Vars{"ids": []int{j + 1}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		report, err := g.CompareScenarios(ctx, r, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !report.Complete || report.Trials != 6 || report.Total != 6 || report.Baseline.Metrics[0].Total != "500" || report.Best != "one+three" || report.Options[3].Metrics[0].Total != "900" || report.Options[2].Eligible || report.Options[4].Eligible || report.Options[5].Eligible {
+			t.Fatalf("comparison %+v", report)
+		}
+		if i == 0 {
+			first = report
+		} else if !reflect.DeepEqual(report, first) {
+			t.Fatal("fluent/raw differ", first, report)
+		}
+		if i == 1 {
+			_, r.Variables, err = update.Build(gql.Vars{"ids": []int{1, 3}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var projected core.ScenarioReport
+			review := r.WithScenarios(p, report.Best, &projected)
+			tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := g.PreviewRowsTx(ctx, tx, review, func(c context.Context, rows []map[string]any) error {
+				if len(rows) != 2 {
+					t.Errorf("wrong selected rows %v", rows)
+				}
+				_, err := g.GraphQLTx(c, tx, p.Mutation, r.Variables, nil)
+				return err
+			})
+			if err != nil || digest == "" || !reflect.DeepEqual(projected, report) {
+				t.Fatal(digest, projected, err)
+			}
+		}
+		var total int
+		if err := db.QueryRowContext(ctx, "SELECT SUM(amount) FROM outcome_cases").Scan(&total); err != nil || total != 1300 {
+			t.Fatal(total, err)
+		}
+	}
+}

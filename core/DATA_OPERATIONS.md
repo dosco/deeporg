@@ -19,6 +19,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
 | [Explain a metric and check a target](#explain-a-metric-and-verify-a-change) | `query @outcome` | `gql.Outcome`, `.AtLeast`, `.AtMost` |
+| [Compare and optimize alternative updates](#compare-scenarios) | Supply a filtered update and one to four outcome queries to the host | `CompareScenarios`, `ScenarioSearch`, `WithScenarios`, `ScenarioReport.History` |
 | [Preview an edit against a metric](#preview-and-confirm-an-impact) | Supply one outcome and a mutation to the host | `PreviewImpact`, `ApplyReviewedImpact` |
 | [Protect evidence and restrict actions](#restrict-a-goal-to-a-task-and-protect-evidence) | Host policy on a goal or investigation | `core.WithGoalPolicy` |
 | Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
@@ -198,6 +199,40 @@ Use the same scoped context with `gql.Goal(...).Run`, a prepared query or an out
 Core copies the policy, binds it to the review fingerprint and durable run, and checks visible evidence on the same source as the targets. Use the stored scalar type for each key and value. Up to 128 allowed action names, 16 evidence rows and 128 expected fields are supported. Facts test current values. Include a revision if an intervening change and reversal must invalidate review.
 
 Rebuild the same policy from trusted stored inputs in the same fact order for confirmation, inspection, resume and repair. Each serializable step checks evidence before writing and after the action, including changes made by triggers. A failed check rolls back that step. Earlier committed steps remain committed. Changed or unreadable evidence can also block recovery inspection. Keep the original run and receipts, reconcile committed work and obtain a new review before continuing. Never retry an uncertain external effect.
+
+## Compare scenarios
+
+A team can clear the same overdue balance by making two different corrections. One may reduce revenue below an agreed minimum. Compare the current state with both changes, require both limits and rank only the options that pass. Use real, authorized alternatives. A projected balance cannot prove that money arrived.
+
+The Go host supplies one filtered update, named bindings and one to four single-root `@outcome` measures. Derive the reviewed count and rows with `gql.ScenarioTargets`. Call `engine.CompareScenarios(ctx, targets, plan)` for a rollback-only evaluation. Look up `go:scenarios` for a builder example. SQL sources must support serializable transactions and savepoints. Use only tables with fully transactional effects. Keep external calls and side-effecting functions out of the trial.
+
+An internal data worker can use this `execute_graphql` argument object with approvals enabled. Obtain the active saved metric revision IDs from the authorized account first. The table needs the operator's `scenario_safe` declaration. Read the affected keys and values before proposing a change.
+
+```json
+{
+  "query": "mutation { subscriptions(where:{id:{eq:$id}}, update:{mrr_cents:$amount}) {id status mrr_cents} }",
+  "variables": {"id":2,"amount":290000},
+  "expect": {
+    "metric_id":"OVERDUE_REVISION", "op":"lte", "value":"300000", "within_hours":2,
+    "scenarios": {
+      "options":[
+        {"name":"partial","variables":{"id":2,"amount":290000}},
+        {"name":"full","variables":{"id":2,"amount":100000}}
+      ],
+      "prefer":"min",
+      "constraints":[{"metric_id":"REVENUE_REVISION","op":"gte","value":"1700000"}],
+      "search":{"require_best":true}
+    }
+  }
+}
+```
+
+* Without `select` this returns a comparison with `executed:false` and `approval_created:false`. Use the baseline, totals, deltas, gaps and eligibility. Never submit the update alone to inspect an option.
+* Only for an explicit change request, keep the constraints, set `expect.scenarios.select` to a passing name and add `expect.scenarios.rationale`. Pass its exact variables at the top level. This creates a pending owner review after another preview. A baseline win needs no write.
+* To test subsets, use a single primary key predicate such as `where:{id:{in:$ids}}`, identical assignments and one distinct key in each option's `ids` list. Set `search` to `{"combine":"ids","max_picks":2,"max_trials":10,"require_best":true}`. A result such as `a+c` combines keys in member order. If `complete` is false, identify the best among the tested options and disclose the limit. A required optimum needs a complete search.
+* The host uses `RowReview.WithScenarios` and the reviewed mutation receipt. Changes to losing options can invalidate the choice. The worker can read `query { gj_approval { id status decision_history } }` with current owner access. Distinguish the proposal, the owner's decision, a confirmed commit and the later observation. Never approve, retry a write or infer causality from a follow-up.
+
+See [Scenarios, decision history and optimization](../docs/SCENARIOS.md) for the full contract, opt-in and examples.
 
 ## Plan from registered actions
 

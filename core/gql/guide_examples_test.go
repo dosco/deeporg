@@ -62,6 +62,37 @@ INSERT INTO orders VALUES (1,1,1,30,'new'),(2,1,2,40,'new'),(481,1,3,50,'new');`
 		"directive.not_related", "directive.cache_control", "directive.object", "directive.include", "directive.skip", "directive.permissions", "directive.contract", "directive.budget", "directive.explain"} {
 		t.Run(id, func(t *testing.T) { run(t, id) })
 	}
+	t.Run("go:scenarios", func(t *testing.T) {
+		guide, ok := core.LookupGuide("go:scenarios")
+		if !ok {
+			t.Fatal("scenario guide")
+		}
+		update := gql.From("orders").Where(gql.In("id", gql.Param("ids"))).Update(gql.Values{"status": "paid"}).Returning("id")
+		doc, a, err := update.Build(gql.Vars{"ids": []int{1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, b, err := update.Build(gql.Vars{"ids": []int{2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		targets, err := gql.ScenarioTargets(doc, "main", "", []string{"id"}, []string{"id", "status", "total"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, line, found := strings.Cut(guide.Examples[0].Code, "Query:\"")
+		query, _, _ := strings.Cut(line, "\"")
+		if !found {
+			t.Fatal("missing example outcome")
+		}
+		plan := core.ScenarioPlan{Mutation: doc.String(), Options: []core.ScenarioOption{{Name: "a", Variables: a}, {Name: "b", Variables: b}},
+			Measures: []core.ScenarioMeasure{{Name: "paid", Prefer: "max", Outcome: core.ReviewQuery{Query: query}}},
+			Search:   &core.ScenarioSearch{Combine: "ids", MaxPicks: 2, MaxTrials: 3, RequireBest: true}}
+		got, err := engine.CompareScenarios(ctx, targets, plan)
+		if err != nil || got.Best != "a+b" || got.Options[2].Metrics[0].Total != "70" {
+			t.Fatal(got, err)
+		}
+	})
 	outcome, ok := core.LookupGuide("language:directive.outcome")
 	if !ok || len(outcome.Examples) != 3 {
 		t.Fatal("missing outcome examples")

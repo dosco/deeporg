@@ -1974,6 +1974,10 @@
 					"type": "boolean",
 					"title": "Read Only"
 				},
+				"scenario_safe": {
+					"type": "boolean",
+					"description": "ScenarioSafe attests that trial updates and all their triggers are rollback-safe."
+				},
 				"revision": {
 					"$ref": "#/$defs/RevisionPolicy"
 				},

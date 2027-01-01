@@ -54,6 +54,7 @@ func TestOutcomeSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	t.Run("Scenarios", func(t *testing.T) { testScenariosSQL(t, ctx, g, db) })
 	verify := func(res *core.Result, err error) core.OutcomeReport {
 		t.Helper()
 		if err != nil || res == nil || res.CacheHit() || len(res.Errors) != 0 {
