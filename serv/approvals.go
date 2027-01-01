@@ -797,9 +797,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, fmt.Errorf("deciding an approval needs a signed-in user")
 	}
 	decision = strings.ToLower(strings.TrimSpace(decision))
-	resume, repair := decision == "resume", decision == "repair"
-	if decision != "approve" && decision != "reject" && !resume && !repair {
-		return nil, fmt.Errorf("gj_approval requires approve, reject, resume or repair")
+	resume, repair, check := decision == "resume", decision == "repair", decision == "check_commit"
+	if decision != "approve" && decision != "reject" && !resume && !repair && !check {
+		return nil, fmt.Errorf("gj_approval requires approve, reject, resume, repair or check_commit")
 	}
 	row, err := s.approvalRow(ctx, id)
 	if err != nil {
@@ -809,7 +809,12 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, errApprovalNotFound
 	}
 	goal := isGoalApproval(row)
-	if repair {
+	if check {
+		if !approvalCanCheckCommit(row) || !s.approvalsEnabled() || isAgentCaller(ctx) ||
+			!s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate) {
+			return nil, errApprovalNotFound
+		}
+	} else if repair {
 		if _, ok := repairableGoal(row); !ok {
 			return nil, errApprovalDecided
 		}
@@ -892,6 +897,12 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if goal {
 		return s.decideGoalApproval(ctx, execCtx, row, resume)
+	}
+	if check {
+		return s.checkApprovalCommit(ctx, execCtx, row)
+	}
+	if s.canReceiptApproval(execCtx, row) {
+		return s.runReceiptedApproval(ctx, execCtx, row)
 	}
 	if err := s.claimApproval(ctx, row); err != nil {
 		return nil, err
@@ -1458,7 +1469,7 @@ func (h approvalControlPlane) ExecuteManagedMutation(ctx context.Context, req co
 //
 //	GET  /api/v1/agent/approvals       the caller's approvals, newest first
 //	GET  /api/v1/agent/approvals/{id}  one approval
-//	POST /api/v1/agent/approvals/{id}  decide it: {"decision": "approve"|"reject"|"resume"|"repair", "hash": "..."}
+//	POST /api/v1/agent/approvals/{id}  decide it: {"decision": "approve"|"reject"|"resume"|"repair"|"check_commit", "hash": "..."}
 func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Handler {
 	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
@@ -1497,7 +1508,7 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 				Hash     string `json:"hash"`
 			}
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\"|\"repair\", \"hash\": \"...\"}"})
+				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\"|\"repair\"|\"check_commit\", \"hash\": \"...\"}"})
 				return
 			}
 			row, err := s.decideApproval(ctx, id, body.Decision, body.Hash)
@@ -1514,7 +1525,7 @@ func writeApprovalResult(w http.ResponseWriter, data any, err error) {
 		writeJSONStatus(w, http.StatusOK, data)
 	case errors.Is(err, errApprovalNotFound):
 		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": err.Error()})
-	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, core.ErrGoalRecovery), errors.Is(err, core.ErrReviewedDataChanged):
+	case errors.Is(err, errApprovalStale), errors.Is(err, errApprovalDecided), errors.Is(err, core.ErrGoalRecovery), errors.Is(err, core.ErrReviewedDataChanged), errors.Is(err, errApprovalCommitUnconfirmed):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": err.Error()})
 	default:
 		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})

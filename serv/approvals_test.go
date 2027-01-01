@@ -637,3 +637,82 @@ func TestAgentWatchChangeIsHeldAndRunsWhenApproved(t *testing.T) {
 		t.Fatalf("a failing watch change was held: out=%v held=%+v err=%v", out, held, err)
 	}
 }
+
+func TestApprovalInsertReceiptSettlesLostCommit(t *testing.T) {
+	db, svc, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	ddl, err := core.MutationReceiptDDL("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.gj().ReloadDatabase("app"); err != nil {
+		t.Fatal(err)
+	}
+	hold := func(query string) *gjagent.Approval {
+		t.Helper()
+		_, approval, err := rt.ProposeWrite(withAgentCaller(ctx), map[string]any{"query": query})
+		if err != nil || approval == nil {
+			t.Fatalf("hold %+v: %v", approval, err)
+		}
+		return approval
+	}
+	approval := hold(`mutation { orders(insert: { id: 3, status: "open" }) { id status } }`)
+	row, err := svc.approvalRow(ctx, approval.ID)
+	if err != nil || !svc.canReceiptApproval(withAgentCaller(ctx), row) {
+		t.Fatalf("receipt capability for %+v: %v", row, err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER lose_approval_settlement BEFORE UPDATE ON _graphjin_approvals
+		WHEN NEW.status='executed' BEGIN SELECT RAISE(ABORT,'interrupted settlement'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.decideApproval(ctx, approval.ID, "approve", approval.Hash); err == nil {
+		t.Fatal("settlement unexpectedly succeeded")
+	}
+	row, err = svc.approvalRow(ctx, approval.ID)
+	if err != nil || !approvalCanCheckCommit(row) || orderStatus(t, db, 3) != "open" {
+		t.Fatalf("commit not recoverable: %+v %v", row, err)
+	}
+	if _, err := db.Exec(`DROP TRIGGER lose_approval_settlement`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE _graphjin_approvals SET expires_at=? WHERE id=?`, storeNow(), approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.decideApproval(approvalUserCtx("user_2"), approval.ID, "check_commit", approval.Hash); !errors.Is(err, errApprovalNotFound) {
+		t.Fatalf("another user inspected the commit: %v", err)
+	}
+	settled, err := svc.decideApproval(ctx, approval.ID, "check_commit", approval.Hash)
+	if err != nil || settled["status"] != approvalStatusExecuted {
+		t.Fatalf("reconciliation %+v: %v", settled, err)
+	}
+	receipt := mapFromAny(mapFromAny(settled["result"])["receipt"])
+	if receipt["replay"] != true {
+		t.Fatalf("missing receipt: %+v", settled)
+	}
+	key, _, vars, rc := approvalReceiptRequest(row)
+	modified := `mutation { orders(insert: { id: 3, status: "closed" }) { id status } }`
+	if _, err := svc.gj().InspectMutationReceipt(withAgentCaller(ctx), key, modified, vars, rc); !errors.Is(err, core.ErrIdempotencyConflict) {
+		t.Fatalf("different inputs matched the receipt: %v", err)
+	}
+
+	missing := hold(`mutation { orders(insert: { id: 4, status: "open" }) { id } }`)
+	row, err = svc.approvalRow(ctx, missing.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.transitionApproval(ctx, row, approvalChange{
+		from: approvalStatusPending, status: approvalStatusApproved, result: approvalReceiptPending,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.decideApproval(ctx, missing.ID, "check_commit", missing.Hash); !errors.Is(err, errApprovalCommitUnconfirmed) {
+		t.Fatalf("missing proof was confirmed: %v", err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM orders WHERE id=4`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("read-only receipt check created the record: %d %v", count, err)
+	}
+}

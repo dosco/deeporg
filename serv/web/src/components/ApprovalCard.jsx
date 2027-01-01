@@ -55,12 +55,12 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null, repair: row?.repair });
       await onDecided?.();
     } catch (error) {
-      if (decision === "repair") setRepairError(error.message || "Couldn’t check the remaining steps.");
+      if (decision === "repair" || decision === "check_commit") setRepairError(error.message || "Couldn’t check the approval.");
       setState((current) => ({ ...current, status: goal && !onDecision ? "loading" : current.status,
         error: error.message || "The decision failed." }));
       // A lost response can follow a successful claim. Read the approval
       // again before offering another decision. Never retry the POST.
-      if (goal && !onDecision) reload();
+      if ((goal || decision === "approve") && !onDecision) reload();
     } finally {
       setDeciding("");
     }
@@ -124,6 +124,13 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       ) : resumeAfter ? (
         <GoalRecovery after={resumeAfter} expiry={approval.expires_at}
           busy={Boolean(deciding)} error={state.error} resume={() => decide("resume")} />
+      ) : state.status === "approved" && state.result?.canCheckCommit ? (
+        <div className="grid justify-items-start gap-2">
+          <p className="text-xs text-muted-foreground">The approval was recorded. Check the database receipt to confirm the change.</p>
+          <Button type="button" disabled={Boolean(deciding)} onClick={() => decide("check_commit")}>
+            {deciding === "check_commit" ? "Checking commit…" : "Check if the change committed"}
+          </Button>
+        </div>
       ) : pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="split-pill">

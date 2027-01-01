@@ -198,7 +198,9 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 				if isAgentCaller(ctx) {
 					continue
 				}
-				if _, ok := repairableGoal(r); ok {
+				if approvalCanCheckCommit(r) {
+					actions = []string{"check_commit"}
+				} else if _, ok := repairableGoal(r); ok {
 					actions = []string{"repair"}
 				} else if after, ok := goalResumeAfter(r); ok && !now.Before(after) {
 					actions = []string{"resume"}
@@ -317,6 +319,9 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 		out := map[string]any{"status": row["status"], "outcome": row["outcome"]}
 		if strings.HasPrefix(stringMapValue(row, "id"), connectorApprovalPrefix) {
 			out["error"] = row["error"]
+		}
+		if cmd.Action == "check_commit" {
+			out["result"] = row["result"]
 		}
 		if isGoalApproval(row) {
 			out["error"], out["result"] = row["error"], row["result"]
