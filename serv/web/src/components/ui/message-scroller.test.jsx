@@ -47,8 +47,9 @@ it("follows a growing reply until the reader scrolls away and resumes on request
   view.scrollHeight = 850;
   resize();
   expect(view.scrollTop).toBe(160);
-  fireEvent.click(screen.getByRole("button", { name: "Scroll to latest message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
   expect(view.scrollTop).toBe(650);
+  expect(view).toHaveFocus();
   expect(screen.queryByRole("button")).toBeNull();
   unmount();
   expect(disconnect).toHaveBeenCalledOnce();
@@ -83,4 +84,28 @@ it("keeps the same row in view when older history is prepended", () => {
   expect(view.scrollTop).toBe(460);
   rerender(transcript([1, 2, 3, 4, 5], true));
   expect(view.scrollTop).toBe(850);
+});
+
+it("restores a saved row and offset, then clears the position on jumping to latest", () => {
+  const key = "test-thread-scroll";
+  const { view, resize, rerender, unmount } = setup();
+  const row = screen.getByText("Message 3");
+  Object.defineProperties(row, {
+    offsetTop: { value: 60 },
+    offsetHeight: { value: 132 },
+  });
+  rerender(
+    <MessageScroller positionKey={key} restore={{ seq: 3, offset: 19 }}>
+      {[3, 4].map(id => <MessageScrollerItem id={id} seq={id} key={id}>Message {id}</MessageScrollerItem>)}
+    </MessageScroller>,
+  );
+  expect(view.scrollTop).toBe(79);
+  fireEvent.scroll(view, { target: { scrollTop: 95 } });
+  resize();
+  fireEvent(window, new Event("pagehide"));
+  expect(JSON.parse(localStorage.getItem(key))).toEqual({ seq: 3, offset: 35 });
+  fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+  expect(view.scrollTop).toBe(400);
+  unmount();
+  expect(localStorage.getItem(key)).toBeNull();
 });

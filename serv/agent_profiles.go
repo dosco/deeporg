@@ -332,27 +332,53 @@ func profileHomeThreadID(ownerID, profileID string) string {
 // profileHomeThread finds or creates the caller's home thread for a profile
 // they can see. Watches that post to an agent target this thread.
 func (s *graphjinService) profileHomeThread(ctx context.Context, profileID string) (map[string]any, error) {
-	profile, err := s.visibleProfileRow(ctx, profileID)
-	if err != nil {
-		return nil, err
-	}
-	if profile == nil || stringMapValue(profile, "target_ref") != "" || s.botInstructions(ctx, profile) == nil {
+	ownerID, ok := artifactUserID(ctx)
+	if !ok {
 		return nil, errProfileNotFound
 	}
-	ownerID, _ := artifactUserID(ctx)
-	id := profileHomeThreadID(ownerID, stringMapValue(profile, "id"))
+	spec := threadSpec{Title: "Home", ID: primaryHomeThreadID(workAccountID(ctx), ownerID)}
+	if profileID != "default" {
+		profile, err := s.visibleProfileRow(ctx, profileID)
+		if err != nil {
+			return nil, err
+		}
+		if profile == nil || stringMapValue(profile, "target_ref") != "" || s.botInstructions(ctx, profile) == nil {
+			return nil, errProfileNotFound
+		}
+		spec.Profile = stringMapValue(profile, "id")
+		spec.ID = profileHomeThreadID(ownerID, spec.Profile)
+		spec.Title = stringMapValue(profile, "name")
+	}
+	id := spec.ID
+	if spec.Profile == "" {
+		if !s.threadsEnabled() || !s.canReadThreadSource(ctx) {
+			return nil, errThreadNotFound
+		}
+		if row, err := s.threadForCaller(ctx, id); !errors.Is(err, errThreadNotFound) {
+			return row, err
+		}
+		if !s.nativeSystemRootAccess(ctx, threadsRootTable, systemActionInsert) {
+			return nil, errThreadNotFound
+		}
+	}
 	if row, err := s.threadStoreRow(ctx, id); err != nil || row != nil {
 		if err != nil {
 			return nil, err
 		}
+		if !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
+			return nil, errThreadNotFound
+		}
 		return threadAPIRow(row), nil
 	}
-	created, err := s.createThread(ctx, threadSpec{ID: id, Title: stringMapValue(profile, "name"), Profile: stringMapValue(profile, "id")})
+	created, err := s.createThread(ctx, spec)
 	if err == nil {
 		return created, nil
 	}
 	// A concurrent caller inserted it first: the primary key rejected ours.
 	if row, rerr := s.threadStoreRow(ctx, id); rerr == nil && row != nil {
+		if !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
+			return nil, errThreadNotFound
+		}
 		return threadAPIRow(row), nil
 	}
 	return nil, err

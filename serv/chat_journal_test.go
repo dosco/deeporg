@@ -419,6 +419,13 @@ func testChatTurnBot(t *testing.T, edit, disableMemory bool) {
 	} else if runner.req.Profile == nil || runner.req.Profile.Name != "Sales" || runner.ctx.Value(botMemoryKey{}) != botID || runThreadProfile(runner.ctx) != botID {
 		t.Fatalf("takeover lost the selected bot or its private memory scope: %+v", runner.req.Profile)
 	}
+	if !edit && !disableMemory {
+		messages, err := other.internalStoreRows(owner, other.storeQuery("messages", "role speaker_id").
+			Where(gql.Eq("thread_id", run.threadID), gql.Eq("role", "assistant")))
+		if err != nil || len(messages) != 1 || messages[0]["speaker_id"] != botID {
+			t.Fatalf("takeover lost the reply's speaker: %v %v", messages, err)
+		}
+	}
 	after, err := other.threadStoreRow(owner, run.threadID)
 	if err != nil || after == nil || stringMapValue(after, "profile") != "" || stringMapValue(after, "active_run_id") != "" {
 		t.Fatalf("turn-only bot changed the saved thread: %v %v", after, err)

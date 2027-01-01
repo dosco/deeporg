@@ -26,6 +26,7 @@ var threads = []ddl.TableBuilder{
 		Column("thread_id", ddl.Text().NotNull().MySQLVarchar(191)).
 		Column("label_scope", ddl.Varchar(64).NotNull().Default("")).
 		Column("seq", ddl.Bigint().NotNull()).
+		Column("speaker_id", emptyText191).
 		Column("role", ddl.Text().NotNull().MySQLVarchar(32)).
 		Column("content", emptyLongText).
 		Column("status", ddl.Text().NotNull().MySQLVarchar(64).Default("")).

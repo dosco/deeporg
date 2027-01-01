@@ -39,11 +39,12 @@ func main() {
 }
 
 func consoleOperations() map[string]gql.Query {
-	threadFields := strings.Fields("id title profile status channel owner_ref active_run_id unread last_message_at last_seen_at created_at updated_at")
+	threadFields := strings.Fields("id title profile status channel owner_ref active_run_id unread is_home last_message_at last_seen_at created_at updated_at")
 	thread := gql.From("gj_thread").Select(threadFields)
 	threadHead := thread.Where(gql.Eq("id", gql.Param("id"))).Select("source_available")
-	messages := gql.From("gj_thread_message").Where(gql.Eq("thread_id", gql.Param("id"))).
-		OrderBy(gql.Desc("seq")).Limit(50).Select(strings.Fields("id thread_id seq role content status run_id response created_at"))
+	messageRows := gql.From("gj_thread_message").Where(gql.Eq("thread_id", gql.Param("id"))).
+		Select(strings.Fields("id thread_id seq role speaker_id content status run_id response created_at"))
+	messages := messageRows.OrderBy(gql.Desc("seq")).Limit(50)
 	runs := gql.From("gj_thread_run")
 	artifacts := gql.From("gj_artifacts")
 	artifactFields := strings.Fields("id name kind content description icon tier author_ref created_at updated_at")
@@ -67,6 +68,7 @@ func consoleOperations() map[string]gql.Query {
 		"createThread":      thread.Insert(input),
 		"fetchThread":       gql.Roots(threadHead, messages),
 		"fetchThreadBefore": gql.Roots(threadHead, messages.Where(gql.Lt("seq", gql.Param("before")))),
+		"fetchThreadAfter":  gql.Roots(threadHead, messageRows.Where(gql.Gt("seq", gql.Param("after"))).OrderBy(gql.Asc("seq")).Limit(51)),
 		"updateThread":      thread.Where(byID).Update(input),
 		"fetchRunAudit": runs.Where(gql.Eq("thread_id", gql.Param("thread")), gql.Eq("id", gql.Param("run"))).
 			Select("id", "status", "total_tokens", "execution_audit").Named("RunSources"),

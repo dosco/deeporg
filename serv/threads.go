@@ -26,7 +26,7 @@ import (
 
 const (
 	threadStoreFields   = `id title profile status channel channel_ref active_run_id account_id owner_id owner_role last_message_at last_seen_at created_at updated_at`
-	messageStoreFields  = `id thread_id seq role content status run_id response_json account_id owner_id created_at`
+	messageStoreFields  = `id thread_id seq role speaker_id content status run_id response_json account_id owner_id created_at`
 	runStoreFields      = `id thread_id label_scope status lease_until_ms replica tokens_in tokens_out total_tokens llm_calls used_skills used_memories unverified_figures error account_id owner_id delegated_by run_as_id created_at updated_at finished_at`
 	runEventStoreFields = `id run_id seq kind payload created_at`
 
@@ -95,6 +95,15 @@ func truncateUTF8(value string, maxBytes int) string {
 
 // --- threads -----------------------------------------------------------------
 
+func primaryHomeThreadID(account, owner string) string {
+	return "th_home_primary_" + reviewKey(account, owner)[:32]
+}
+
+func isPrimaryHome(thread map[string]any) bool {
+	owner := stringMapValue(thread, "owner_id")
+	return owner != "" && stringMapValue(thread, "id") == primaryHomeThreadID(stringMapValue(thread, "account_id"), owner)
+}
+
 type threadSpec struct {
 	// ID is set for threads with a derived id (a profile's home thread);
 	// empty means a new random id.
@@ -113,10 +122,12 @@ func (s *graphjinService) createThread(ctx context.Context, spec threadSpec) (ma
 	if !ok {
 		return nil, fmt.Errorf("threads require a user identity")
 	}
-	if err := s.enforceThreadLimit(ctx, ownerID); err != nil {
-		return nil, err
-	}
 	accountID := workAccountID(ctx)
+	if spec.ID != primaryHomeThreadID(accountID, ownerID) {
+		if err := s.enforceThreadLimit(ctx, ownerID); err != nil {
+			return nil, err
+		}
+	}
 	channel := strings.TrimSpace(spec.Channel)
 	if channel == "" {
 		channel = "web"
@@ -160,7 +171,7 @@ func (s *graphjinService) enforceThreadLimit(ctx context.Context, ownerID string
 		return nil
 	}
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").
-		Where(gql.Eq("owner_id", ownerID), gql.Eq("status", "open")).
+		Where(workOwnerScope(ctx, ownerID), gql.Eq("status", "open"), gql.Neq("id", primaryHomeThreadID(workAccountID(ctx), ownerID))).
 		Limit(limit))
 	if err != nil {
 		return err
@@ -229,7 +240,11 @@ func (s *graphjinService) updateThread(ctx context.Context, id string, input map
 		return nil, err
 	}
 	update := map[string]any{"updated_at": storeNow()}
+	home := isPrimaryHome(thread)
 	for field := range input {
+		if home && field != "seen" {
+			return nil, fmt.Errorf("Home has a fixed title and primary agent and stays open")
+		}
 		switch field {
 		case "title", "profile":
 			if threadHasSource(thread) {
@@ -290,6 +305,9 @@ func (s *graphjinService) deleteThread(ctx context.Context, id string) error {
 	thread, err := s.ownedThreadStoreRow(ctx, id)
 	if err != nil {
 		return err
+	}
+	if isPrimaryHome(thread) {
+		return fmt.Errorf("Home cannot be deleted")
 	}
 	if stringMapValue(thread, "active_run_id") != "" {
 		return errThreadBusy
@@ -358,6 +376,7 @@ func (s *graphjinService) deleteThread(ctx context.Context, id string) error {
 func threadAPIRow(row map[string]any) map[string]any {
 	return map[string]any{
 		"id":              stringMapValue(row, "id"),
+		"is_home":         isPrimaryHome(row),
 		"title":           stringMapValue(row, "title"),
 		"profile":         stringMapValue(row, "profile"),
 		"status":          stringMapValue(row, "status"),
@@ -392,6 +411,7 @@ func messageAPIRow(row map[string]any) map[string]any {
 		"thread_id":  stringMapValue(row, "thread_id"),
 		"seq":        int64MapValue(row, "seq"),
 		"role":       stringMapValue(row, "role"),
+		"speaker_id": stringMapValue(row, "speaker_id"),
 		"content":    stringMapValue(row, "content"),
 		"status":     stringMapValue(row, "status"),
 		"run_id":     stringMapValue(row, "run_id"),
@@ -484,6 +504,7 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *audit
 }
 
 type messageSpec struct {
+	SpeakerID    string
 	ThreadID     string
 	Role         string
 	Content      string
@@ -515,6 +536,7 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 		"thread_id":   spec.ThreadID,
 		"seq":         seq,
 		"role":        spec.Role,
+		"speaker_id":  spec.SpeakerID,
 		"content":     truncateUTF8(spec.Content, maxMessageBytes),
 		"status":      spec.Status,
 		"run_id":      spec.RunID,

@@ -4509,6 +4509,10 @@
             "description": "Thread id.",
             "type": "string"
           },
+          "is_home": {
+            "description": "This is the owner's permanent primary-agent conversation.",
+            "type": "boolean"
+          },
           "last_message_at": {
             "description": "RFC 3339.",
             "type": "string"
@@ -7589,11 +7593,11 @@
     },
     "/api/v1/agent/profiles/{profile_id}/thread": {
       "get": {
-        "description": "Finds or creates the thread. Bots are gj_artifacts rows of kind agent_profile.",
+        "description": "Finds or creates the caller's thread in this account. Use default for the permanent Home conversation with the primary bot.",
         "operationId": "getAgentProfileThread",
         "parameters": [
           {
-            "description": "The agent_profile artifact id.",
+            "description": "default or an agent_profile artifact ID.",
             "in": "path",
             "name": "profile_id",
             "required": true,

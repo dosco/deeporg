@@ -16,6 +16,8 @@ import (
 const maxRunAuditBytes = 32 << 10
 
 type auditInputs struct {
+	Bot               string         `json:"bot,omitempty"`
+	Initiator         string         `json:"initiator,omitempty"`
 	PermissionHistory bool           `json:"permission_history,omitempty"`
 	LabelKey          string         `json:"label_scope,omitempty"`
 	Operating         map[string]any `json:"operating,omitempty"`

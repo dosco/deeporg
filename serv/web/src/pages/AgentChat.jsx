@@ -41,8 +41,9 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { MarkdownContent } from "@/components/ui/markdown-content";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 import { Marker } from "@/components/ui/marker";
-import { Message, MessageContent } from "@/components/ui/message";
+import { Message, MessageAvatar, MessageContent, MessageHeader } from "@/components/ui/message";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
+import { readThreadPosition, threadPositionKey } from "@/lib/thread-position";
 import { InspectorSplit } from "@/components/ui/resizable";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -60,6 +61,15 @@ import { ContextInspector } from "./ContextTools";
 import { ApprovalCard } from "@/components/ApprovalCard";
 
 const initialMessages = [];
+const transcriptDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const transcriptTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+// Limit prose width while leaving room for tables, code and result cards.
+const transcriptProse = "[&>:is(p,ol,ul,blockquote)]:max-w-[68ch]";
+// Keep only two pages of rich messages mounted. Either edge can fetch more.
+const threadWindowSize = 100;
+const initialTimeline = { messages: initialMessages, hasNewer: false, atStart: false, restore: null };
+const primarySpeaker = { name: "Primary agent" };
+const unknownSpeaker = { name: "Agent" };
 
 const promptStarters = [
   {
@@ -92,7 +102,7 @@ const OperatorChat = ({ identityKey }) => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedTaskID = searchParams.get("task_id") || "";
-  const threadID = searchParams.get("thread") || "";
+  const linkedThreadID = searchParams.get("thread") || "";
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     queryKey: ["agent-status", identityKey],
@@ -101,6 +111,20 @@ const OperatorChat = ({ identityKey }) => {
   const [documentRef, setDocumentRef] = React.useState(null);
   const status = statusQuery.data;
   const threadsEnabled = status?.threads_enabled === true;
+  // An explicit bot (including ?bot= for a fresh primary chat) or task
+  // starts a separate draft. Only the bare Agent route defaults to Home.
+  const defaultHome = threadsEnabled && !linkedThreadID && !linkedTaskID && !searchParams.has("bot") && !searchParams.has("permissions");
+  const homeQuery = useQuery({
+    queryKey: ["agent-home", identityKey],
+    queryFn: async () => {
+      const home = await profileHomeThread("default");
+      if (!home?.id) throw new Error("Couldn't open Home.");
+      return home.id;
+    },
+    enabled: defaultHome,
+    staleTime: Infinity,
+  });
+  const threadID = linkedThreadID || (defaultHome && homeQuery.data) || "";
   const feedbackQuery = useQuery({
     queryKey: ["agent-feedback", identityKey],
     queryFn: listFeedback,
@@ -136,9 +160,14 @@ const OperatorChat = ({ identityKey }) => {
     enabled: threadsEnabled,
   });
   const profiles = React.useMemo(() => profilesQuery.data || [], [profilesQuery.data]);
+  const profilesByID = React.useMemo(() => new Map(profiles.map(profile => [profile.id, profile])), [profiles]);
   const threads = React.useMemo(() => threadsQuery.data || [], [threadsQuery.data]);
   const [openedThread, setOpenedThread] = React.useState(null);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [loadAttempt, retryLoad] = React.useReducer((n) => n + 1, 0);
   const activeThread = openedThread?.id === threadID ? openedThread : threads.find((thread) => thread.id === threadID);
+  const atHome = defaultHome || activeThread?.is_home === true || Boolean(threadID && threadID === homeQuery.data);
+  const openingHome = atHome && (!threadID || openedThread?.id !== threadID);
   const draftProfile = searchParams.get("bot") ?? undefined;
   const [mention, setMention] = React.useState(null);
   const [showMentions, setShowMentions] = React.useState(false);
@@ -166,13 +195,18 @@ const OperatorChat = ({ identityKey }) => {
       if (selectedThread.current === id) setThreadError(error.message);
     },
   });
-  const [messages, setMessages] = React.useState(initialMessages);
+  const [timeline, setTimeline] = React.useState(initialTimeline);
+  const pageRequest = React.useRef(null);
+  const [page, setPage] = React.useState(null);
+  const { messages, hasNewer, atStart, restore } = timeline;
+  const positionKey = threadPositionKey(identityKey, threadID);
+  const setMessages = (update) => setTimeline((current) => ({ ...current, messages: update(current.messages) }));
   const [inboxThread, setInboxThread] = React.useState(null);
   const fromInbox = activeThread?.channel === "notification" || inboxThread?.id === threadID;
   const inboxUnavailable = inboxThread?.id === threadID && inboxThread.available === false;
   // A correction typed into chat can supersede a suggestion in an older
   // message. This also covers a run that finished while the tab was away.
-  const metric = messages.at(-1)?.response?.evidence?.personal_metric;
+  const metric = !hasNewer && messages.at(-1)?.response?.evidence?.personal_metric;
   const savedRevision = metric?.saved ? metric.revision : undefined;
   React.useEffect(() => {
     if (savedRevision) void queryClient.invalidateQueries({ queryKey: ["personal-metrics", identityKey] });
@@ -182,10 +216,10 @@ const OperatorChat = ({ identityKey }) => {
   const selectedThread = React.useRef(threadID);
   const hideInboxThread = React.useCallback((id) => {
     setInboxThread({ id, available: false });
-    setMessages(initialMessages);
+    setTimeline(initialTimeline);
     setInspection(null);
   }, []);
-  const showThread = React.useCallback((thread) => {
+  const showThread = React.useCallback((thread, position) => {
     if (thread.source_available === false) {
       hideInboxThread(thread.id);
       return;
@@ -193,7 +227,13 @@ const OperatorChat = ({ identityKey }) => {
     setOpenedThread(thread);
     const sourced = thread.channel === "notification";
     setInboxThread(sourced ? { id: thread.id, available: thread.source_available } : null);
-    setMessages(messagesFromThread(thread));
+    const fresh = messagesFromThread(thread);
+    setTimeline((current) => {
+      if (position || current.messages[0]?.threadID !== thread.id || !fresh.length) {
+        return { ...initialTimeline, messages: fresh, hasNewer: thread.hasNewer, restore: position };
+      }
+      return mergeLatest(current, fresh);
+    });
   }, [hideInboxThread]);
   const reloadThread = React.useCallback(async () => {
     if (!threadID) {
@@ -241,6 +281,7 @@ const OperatorChat = ({ identityKey }) => {
   const [pendingActions, setPendingActions] = React.useState([]);
   // The reply as it streams in; replaced by the final answer when it lands.
   const [streamingText, setStreamingText] = React.useState("");
+  const [pendingSpeaker, setPendingSpeaker] = React.useState(null);
   const [inspection, setInspection] = React.useState(null);
   const [pinnedTaskID, setPinnedTaskID] = React.useState(linkedTaskID);
   const ownedThread = threadsEnabled && activeThread?.owner_ref &&
@@ -292,9 +333,15 @@ const OperatorChat = ({ identityKey }) => {
   React.useLayoutEffect(() => {
     if (selectedThread.current === threadID) return;
     selectedThread.current = threadID;
-    setMessages(initialMessages);
+    pageRequest.current = null;
+    setPage(null);
+    setOpenedThread(null);
+    setInspection(null);
+    setLoadFailed(false);
+    setTimeline(initialTimeline);
     setPendingActions([]);
     setStreamingText("");
+    setPendingSpeaker(null);
     setActiveRunID("");
     setResuming(false);
   }, [threadID]);
@@ -307,13 +354,30 @@ const OperatorChat = ({ identityKey }) => {
       return undefined;
     }
     let cancelled = false;
+    setLoadFailed(false);
     async function load() {
-      const thread = await fetchThread(threadID);
-      if (cancelled || !thread) {
-        return;
+      const saved = readThreadPosition(positionKey);
+      let thread;
+      if (saved) {
+        const [older, newer] = await Promise.all([
+          fetchThread(threadID, saved.seq).catch(() => null),
+          fetchThread(threadID, undefined, saved.seq - 1),
+        ]);
+        if (cancelled) return;
+        if (newer?.source_available === false || older?.source_available === false) {
+          hideInboxThread(threadID);
+          return;
+        }
+        if (newer?.messages.some((row) => row.seq === saved.seq)) {
+          thread = { ...newer, messages: [...(older?.messages ?? []), ...newer.messages] };
+        }
       }
-      showThread(thread);
-      if (thread.unread) {
+      thread ??= await fetchThread(threadID);
+      if (cancelled) return;
+      if (!thread) throw new Error("Conversation unavailable");
+      const position = saved && thread.messages.some((row) => row.seq === saved.seq) ? saved : { latest: true };
+      showThread(thread, position);
+      if (thread.unread && !position.seq) {
         void markSeen(threadID);
       }
       if (thread.active_run_id && thread.source_available !== false) {
@@ -337,14 +401,14 @@ const OperatorChat = ({ identityKey }) => {
         if (!cancelled && finished) {
           showThread(finished);
         }
-        await markSeen(threadID);
+        if (!position.seq) await markSeen(threadID);
       }
     }
-    void load().catch(() => {});
+    void load().catch(() => { if (!cancelled) setLoadFailed(true); });
     return () => {
       cancelled = true;
     };
-  }, [threadID, threadsEnabled, queryClient, markSeen, showThread]);
+  }, [threadID, threadsEnabled, queryClient, markSeen, showThread, hideInboxThread, loadAttempt, positionKey]);
 
   const mutation = useMutation({
     mutationFn: (vars) =>
@@ -357,14 +421,14 @@ const OperatorChat = ({ identityKey }) => {
 
   const ready = status?.ready === true;
   const pending = mutation.isPending || resuming || startingThread;
-  const canChooseBot = threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (
+  const canChooseBot = threadsEnabled && !atHome && !pinnedTaskID && !fromInbox && (!threadID || (
     ownedThread && activeThread.channel === "web" && !threadID.startsWith("th_home_")
   ));
   const botChoice = threadID ? activeThread?.profile || "" : draftProfile ?? "";
 
   // A different tab can win the continuation, or its HTTP response can
   // be lost. Refresh from the saved thread when a result is missing here.
-  const missingReviewRuns = (canReview ? reviewQuery.data ?? [] : [])
+  const missingReviewRuns = (canReview && !hasNewer ? reviewQuery.data ?? [] : [])
     .filter((row) => row.thread_id === threadID && ["completed", "failed"].includes(row.status))
     .map((row) => row.detail.result_run_id)
     .filter((id) => id && !messages.some((msg) => msg.role === "assistant" && msg.runID === id))
@@ -374,32 +438,83 @@ const OperatorChat = ({ identityKey }) => {
     let cancelled = false;
     void fetchThread(threadID).then((thread) => {
       if (cancelled || !thread) return;
-      setMessages(messagesFromThread(thread));
+      showThread(thread);
       if (thread.unread) void markSeen(threadID);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [missingReviewRuns, pending, threadID, markSeen]);
+  }, [missingReviewRuns, pending, threadID, markSeen, showThread]);
 
-  const older = useMutation({
-    mutationFn: ({ id, before }) => fetchThread(id, before),
-    onSuccess(thread, { id, before }) {
-      if (selectedThread.current !== id || !thread) return;
-      if (thread.source_available === false) return hideInboxThread(id);
-      setMessages((current) => current[0]?.threadID === id && current[0]?.seq === before
-        ? [...messagesFromThread(thread), ...current] : current);
-    },
-  });
+  const first = messages[0];
+  const last = messages.at(-1);
+  const hasEarlier = !atStart && first?.threadID === threadID && first.seq > 1;
+  const pageState = page?.thread === threadID ? page : null;
+
+  async function loadPage(direction, manual = false) {
+    if (!threadID || inboxUnavailable || (pending && direction !== "latest")) return;
+    if ((direction === "earlier" && !hasEarlier) || (direction === "newer" && !hasNewer)) return;
+    const inflight = pageRequest.current;
+    if (inflight?.thread === threadID && (direction !== "latest" || inflight.direction === "latest")) return;
+    if (pageState?.error && pageState.direction === direction && !manual) return;
+    const request = { thread: threadID, direction };
+    pageRequest.current = request;
+    setPage(request);
+    try {
+      const before = direction === "earlier" ? first.seq : undefined;
+      const after = direction === "newer" ? last.seq : undefined;
+      const thread = await fetchThread(threadID, before, after);
+      if (pageRequest.current !== request || selectedThread.current !== threadID) return;
+      if (!thread) throw new Error("Conversation unavailable");
+      if (thread.source_available === false) {
+        setPage(null);
+        hideInboxThread(threadID);
+        return;
+      }
+      if (direction === "latest") {
+        showThread(thread, { latest: true });
+        if (thread.unread) void markSeen(threadID);
+      } else {
+        const next = messagesFromThread(thread);
+        setTimeline((current) => {
+          if (direction === "earlier" && current.messages[0]?.seq === before) {
+            const combined = [...next, ...current.messages];
+            return { ...current, atStart: next.length === 0, hasNewer: current.hasNewer || combined.length > threadWindowSize,
+              messages: combined.slice(0, threadWindowSize) };
+          }
+          if (direction === "newer" && current.messages.at(-1)?.seq === after) {
+            const combined = [...current.messages, ...next];
+            return { ...current, hasNewer: thread.hasNewer, atStart: current.atStart && combined.length <= threadWindowSize,
+              messages: combined.slice(-threadWindowSize) };
+          }
+          return current;
+        });
+      }
+      setPage(null);
+    } catch {
+      if (pageRequest.current === request && selectedThread.current === threadID) setPage({ ...request, error: true });
+    } finally {
+      if (pageRequest.current === request) pageRequest.current = null;
+    }
+  }
+
+  function jumpToLatest() {
+    if (hasNewer) {
+      void loadPage("latest", true);
+      return;
+    }
+    // A pending prepend could evict the latest page after the jump.
+    pageRequest.current = null;
+    setPage(null);
+  }
 
   const canMention = !attached && threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
   const connection = useChatConnection(identityKey, threadID, canMention && ready, !!instruction);
   function addressedBot(text) {
     if (!canMention || !text.startsWith("@")) return null;
     if (mention && text.startsWith("@" + mention.name + " ")) return mention;
-    const matches = profiles.filter(bot => text.toLowerCase().startsWith("@" + bot.name.toLowerCase() + " "));
-    return matches.length === 1 ? matches[0] : null;
+    return matchBotMention(text, profiles);
   }
   const composerBot = addressedBot(instruction.trimStart()) || activeProfile;
-  const request = messages.at(-1)?.response?.connection_request;
+  const request = !hasNewer && messages.at(-1)?.response?.connection_request;
   const requestedBot = profiles.find(bot => bot.id === request?.bot);
   const previous = messages.at(-2);
   function continueQuestion() {
@@ -418,10 +533,10 @@ const OperatorChat = ({ identityKey }) => {
     composer.current?.focus();
   }
 
-  const inputDisabled = !ready || pending || inboxUnavailable || changeProfile.isPending;
+  const inputDisabled = !ready || pending || openingHome || inboxUnavailable || changeProfile.isPending;
   const canSubmit = !inputDisabled && instruction.trim().length > 0;
 
-  function selectThread(nextID) {
+  function selectThread(nextID, { home = false } = {}) {
     setThreadError("");
     setMention(null);
     setShowMentions(false);
@@ -429,14 +544,16 @@ const OperatorChat = ({ identityKey }) => {
     next.delete("bot");
     next.delete("permissions");
     next.delete("for");
+    if (home) next.delete("task_id");
     if (nextID) {
       next.set("thread", nextID);
     } else {
       next.delete("thread");
+      if (!home) next.set("bot", "");
     }
     setSearchParams(next, { replace: false });
-    if (nextID !== threadID) {
-      setMessages(initialMessages);
+    if (home ? !atHome : nextID !== threadID) {
+      setTimeline(initialTimeline);
       setInspection(null);
     }
   }
@@ -490,6 +607,7 @@ const OperatorChat = ({ identityKey }) => {
       }
       question = text.slice(addressed.name.length + 1).trim();
     }
+    const turnSpeaker = addressed || activeProfile || primarySpeaker;
     setThreadError("");
     if (!choiceRevision) setInstruction("");
     // Prior turns become the request history so follow-ups and clarification
@@ -529,9 +647,23 @@ const OperatorChat = ({ identityKey }) => {
       threadID: currentThreadID,
       content: text,
     };
-    setMessages((current) => [...current, userMessage]);
+    // Sending from an older page returns to the live end. Cancel a
+    // pending page request before showing the optimistic message.
+    pageRequest.current = null;
+    setPage(null);
+    setTimeline((current) => {
+      const appended = [...(current.hasNewer ? [] : current.messages), userMessage];
+      return {
+        ...current,
+        messages: currentThreadID ? appended.slice(-threadWindowSize) : appended,
+        atStart: current.atStart && !current.hasNewer && appended.length <= threadWindowSize,
+        hasNewer: false,
+        restore: { latest: true },
+      };
+    });
     setPendingActions([]);
     setStreamingText("");
+    setPendingSpeaker(turnSpeaker);
 
     try {
       const response = await mutation.mutateAsync({
@@ -551,6 +683,7 @@ const OperatorChat = ({ identityKey }) => {
           id: messageID(),
           threadID: currentThreadID,
           role: "assistant",
+          speaker: turnSpeaker,
           content: displayAnswer(response),
           response,
           status: response.status || "answered",
@@ -582,6 +715,7 @@ const OperatorChat = ({ identityKey }) => {
       if (selectedThread.current === currentThreadID) {
         setPendingActions([]);
         setStreamingText("");
+        setPendingSpeaker(null);
         setActiveRunID("");
       }
       if (threadsEnabled && currentThreadID && selectedThread.current === currentThreadID) {
@@ -627,6 +761,7 @@ const OperatorChat = ({ identityKey }) => {
     }
     setPinnedTaskID(taskID);
     const next = new URLSearchParams(searchParams);
+    if (threadID) next.set("thread", threadID);
     next.set("task_id", taskID);
     setSearchParams(next, { replace: true });
   }
@@ -635,6 +770,7 @@ const OperatorChat = ({ identityKey }) => {
     setPinnedTaskID("");
     const next = new URLSearchParams(searchParams);
     next.delete("task_id");
+    if (!threadID && !next.has("bot")) next.set("bot", "");
     setSearchParams(next, { replace: true });
   }
 
@@ -645,6 +781,9 @@ const OperatorChat = ({ identityKey }) => {
       threads={threads}
       profiles={profiles}
       activeID={threadID}
+      ownerRef={bootstrap?.identity?.user_ref}
+      atHome={atHome}
+      onHome={() => { selectThread("", { home: true }); setChatsOpen(false); }}
       onSelect={(id) => { selectThread(id); setChatsOpen(false); }}
       onSelectProfile={(profile) => { void selectProfile(profile); setChatsOpen(false); }}
       onNewBot={() => { setChatsOpen(false); navigate("/user/bots?new=1"); }}
@@ -658,16 +797,29 @@ const OperatorChat = ({ identityKey }) => {
   const emptyChat = !messages.length && !pending && !inboxUnavailable;
   const chatSurface = (
     <div className="relative grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
-      <MessageScroller key={threadID} pending={pending} empty={emptyChat}>
-        {messages[0]?.threadID === threadID && messages[0]?.seq > 1 && (
+      <MessageScroller key={threadID} pending={pending} empty={emptyChat} followOnPending={false}
+        positionKey={positionKey} restore={restore} hasNewer={hasNewer}
+        onEarlier={hasEarlier ? () => void loadPage("earlier") : undefined}
+        onNewer={hasNewer ? () => void loadPage("newer") : undefined}
+        onJumpToLatest={jumpToLatest}
+        onReachedLatest={() => { if (activeThread?.unread) void markSeen(threadID); }}>
+        {hasEarlier && (
           <MessageScrollerItem>
-            <Button variant="outline" size="sm" disabled={pending || older.isPending}
-              onClick={() => older.mutate({ id: threadID, before: messages[0].seq })}>
-              {older.isError ? "Retry earlier messages" : "Show earlier messages"}
+            <Button variant="outline" size="sm" disabled={pending || Boolean(pageState && !pageState.error)}
+              onClick={() => void loadPage("earlier", true)}>
+              {pageState?.direction === "earlier" && pageState.error ? "Retry earlier messages"
+                : pageState?.direction === "earlier" ? "Loading earlier messages…" : "Show earlier messages"}
             </Button>
           </MessageScrollerItem>
         )}
-        {inboxUnavailable ? (
+        {openingHome && !inboxUnavailable ? (
+          (homeQuery.isError && !threadID) || loadFailed ? (
+            <div className="my-auto grid justify-items-center gap-2">
+              <p role="alert">Couldn't open Home.</p>
+              <Button variant="outline" onClick={() => threadID ? retryLoad() : homeQuery.refetch()}>Try again</Button>
+            </div>
+          ) : <LoadingState label="Opening Home" />
+        ) : inboxUnavailable ? (
           <MessageScrollerItem>
             <p role="alert" className="text-sm">The source for this conversation is no longer available to you.</p>
           </MessageScrollerItem>
@@ -679,26 +831,46 @@ const OperatorChat = ({ identityKey }) => {
           </div>
         ) : (
           messages.map((message, index) => (
-            <MessageScrollerItem key={message.id} id={message.id}>
-              <ChatMessage message={message}
-                connectionCard={index === messages.length - 1 && request && canMention && ready && !pending &&
-                  (!request.bot ? !botChoice : requestedBot) && threadID && message.threadID === threadID &&
-                  <ConnectionCard request={request} name={requestedBot?.name} onOpen={connection.open}
-                    onContinue={!instruction && previous?.role === "user" && previous.threadID === threadID && previous.content ? continueQuestion : undefined} />} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
-                onDocument={status?.documents_enabled ? setDocumentRef : undefined}
-                onSelection={canAttach && ready && !pending && status?.documents_enabled ? attachSelection : undefined}
-                onSaveDocument={status?.documents_writable && ready && privateMetricThread && !pending && index === messages.length - 1
-                  ? () => void submitInstruction("Create a private document from your last answer. Check the data again and include a chart and table if appropriate.") : undefined}
-                onMetric={canRememberMetric ? changeMetric : undefined}
-                onChooseTeam={index === messages.length - 1 && !pending && ready && privateMetricThread
-                  ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
-                rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled && !fromInbox ? rateAnswer : undefined} />
-            </MessageScrollerItem>
+            <React.Fragment key={message.id}>
+              {message.day && message.day !== messages[index - 1]?.day && (
+                <div className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
+                  <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                  <time data-slot="transcript-date" dateTime={message.createdAt}>{message.day}</time>
+                  <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                </div>
+              )}
+              <MessageScrollerItem id={message.id} seq={message.seq}>
+                <ChatMessage message={message} speaker={messageSpeaker(message, profilesByID)}
+                  mention={message.role === "user" ? matchBotMention(message.content, profiles) : null}
+                  connectionCard={index === messages.length - 1 && request && canMention && ready && !pending &&
+                    (!request.bot ? !botChoice : requestedBot) && threadID && message.threadID === threadID &&
+                    <ConnectionCard request={request} name={requestedBot?.name} onOpen={connection.open}
+                      onContinue={!instruction && previous?.role === "user" && previous.threadID === threadID && previous.content ? continueQuestion : undefined} />} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+                  onDocument={status?.documents_enabled ? setDocumentRef : undefined}
+                  onSelection={canAttach && ready && !pending && status?.documents_enabled ? attachSelection : undefined}
+                  onSaveDocument={!hasNewer && status?.documents_writable && ready && privateMetricThread && !pending && index === messages.length - 1
+                    ? () => void submitInstruction("Create a private document from your last answer. Check the data again and include a chart and table if appropriate.") : undefined}
+                  onMetric={canRememberMetric ? changeMetric : undefined}
+                  onChooseTeam={!hasNewer && index === messages.length - 1 && !pending && ready && privateMetricThread
+                    ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
+                  rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled && !fromInbox ? rateAnswer : undefined} />
+              </MessageScrollerItem>
+            </React.Fragment>
           ))
         )}
-        {pending && (
+        {hasNewer && (
           <MessageScrollerItem>
-            <ThinkingMessage actions={pendingActions} text={streamingText} />
+            <Button variant="outline" size="sm" disabled={pending || Boolean(pageState && !pageState.error)}
+              onClick={() => void loadPage("newer", true)}>
+              {pageState?.direction === "newer" && pageState.error ? "Retry newer messages"
+                : pageState?.direction === "newer" ? "Loading newer messages…" : "Show newer messages"}
+            </Button>
+            {pageState?.direction === "latest" && pageState.error && <p role="alert">Couldn't open the latest messages. Try again.</p>}
+          </MessageScrollerItem>
+        )}
+        {pending && !hasNewer && (
+          <MessageScrollerItem>
+            <ThinkingMessage actions={pendingActions} text={streamingText} speaker={pendingSpeaker || unknownSpeaker} />
           </MessageScrollerItem>
         )}
       </MessageScroller>
@@ -794,9 +966,12 @@ const OperatorChat = ({ identityKey }) => {
           <div className="flex min-h-16 min-w-0 items-center justify-between gap-2 px-(--gutter) py-2">
             <div className="flex min-w-0 items-center gap-3">
               <span aria-hidden="true" className="tone-tile">{activeProfile?.icon || (activeProfile ? <Users className="size-[1.125rem]" /> : <Bot className="size-[1.125rem]" />)}</span>
-              <div className="flex min-w-0 items-center gap-2">
-                <h1 className="truncate text-[0.9375rem] font-bold tracking-tight">{activeProfile?.name || "Agent"}</h1>
-                {(ready || !emptyChat) && <span className="max-sm:sr-only"><StatusPill status={ready ? "ready" : "off"} /></span>}
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h1 className="truncate text-[0.9375rem] font-bold tracking-tight">{atHome ? "Home" : activeProfile?.name || "Agent"}</h1>
+                  {(ready || !emptyChat) && <span className="max-sm:sr-only"><StatusPill status={ready ? "ready" : "off"} /></span>}
+                </div>
+                {atHome && <p className="text-xs text-muted-foreground">Private chat</p>}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -810,8 +985,7 @@ const OperatorChat = ({ identityKey }) => {
                     if (threadID) changeProfile.mutate({ id: threadID, profile });
                     else {
                       const next = new URLSearchParams(searchParams);
-                      if (!profile) next.delete("bot");
-                      else next.set("bot", profile);
+                      next.set("bot", profile);
                       setSearchParams(next, { replace: true });
                     }
                   }}>
@@ -835,7 +1009,7 @@ const OperatorChat = ({ identityKey }) => {
                   </SheetContent>
                 </Sheet>
               )}
-              {status?.thread_sharing_enabled && threadID && activeThread?.channel === "web" && !activeThread.profile && (
+              {status?.thread_sharing_enabled && !atHome && threadID && activeThread?.channel === "web" && !activeThread.profile && (
                 <ShareThread key={threadID} thread={threadID} messages={messages} pending={pending} />
               )}
               {threadsEnabled && (ready || threadID || !emptyChat) && (
@@ -904,8 +1078,9 @@ function isRoutineThread(thread) {
 
 const ROUTINE_PREVIEW = 4;
 
-export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelectProfile, onNewBot, disabled }) {
-  const groups = groupThreadsByAgent(threads, profiles);
+export function ThreadList({ threads, profiles = [], activeID, ownerRef, atHome, onHome, onSelect, onSelectProfile, onNewBot, disabled }) {
+  const home = threads.find((thread) => thread.is_home && thread.owner_ref === ownerRef);
+  const groups = groupThreadsByAgent(threads.filter((thread) => !thread.is_home), profiles);
   const [chats, ...agents] = groups;
   const personal = chats.threads.filter((thread) => !isRoutineThread(thread));
   const routines = chats.threads.filter(isRoutineThread);
@@ -920,9 +1095,17 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
     <nav aria-label="Conversations" className="grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto overflow-x-hidden">
       <section aria-label="Chats" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
         <h2 className="hud-label px-2.5 pb-1 pt-1">Chats</h2>
-        {personal.length === 0 ? (
-          <p className="px-2.5 py-1 text-xs text-muted-foreground">None yet</p>
-        ) : (
+        {onHome && (
+          <RowButton onClick={onHome} disabled={disabled} aria-current={atHome ? "page" : undefined}
+            title="Your ongoing conversation with the primary bot"
+            className="flex rounded-full px-2.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground disabled:opacity-60 aria-[current=page]:bg-accent aria-[current=page]:text-heading">
+            <Bot aria-hidden="true" className="size-4" />
+            <span className="flex-1">Home</span>
+            {home?.active_run_id && <Spinner aria-label="Running" role="img" className="size-3.5 text-amber" />}
+            {home?.unread && <UnreadDot />}
+          </RowButton>
+        )}
+        {personal.length > 0 && (
           <ThreadItems threads={personal} activeID={activeID} onSelect={onSelect} disabled={disabled} />
         )}
       </section>
@@ -1015,20 +1198,76 @@ function UnreadDot() {
   return <span role="status" aria-label="Unread" className="size-2 shrink-0 rounded-full bg-brand shadow-[0_0_8px_var(--glow-edge)]" />;
 }
 
+// A reload can add recent replies while the reader is looking at older
+// pages. Keep a contiguous window and leave any gap to the page cursors.
+function mergeLatest(current, fresh) {
+  const olderWindow = current.hasNewer || current.messages.at(-1)?.seq < fresh[0].seq - 1;
+  const bySequence = new Map(fresh.map((row) => [row.seq, row]));
+  const previous = current.messages.filter((row) => row.seq);
+  if (olderWindow) {
+    return { ...current, hasNewer: true, messages: previous.map((row) => bySequence.get(row.seq) ?? row) };
+  }
+  const combined = [...previous.filter((row) => row.seq < fresh[0].seq), ...fresh];
+  return { ...current, atStart: current.atStart && combined.length <= threadWindowSize, messages: combined.slice(-threadWindowSize) };
+}
+
 // messagesFromThread maps stored thread messages onto chat messages.
 function messagesFromThread(thread) {
-  return (thread?.messages || []).map((message) => ({
-    id: message.id,
-    // Only stored messages can be rated: feedback names the server's id.
-    serverID: message.id,
-    seq: message.seq,
-    runID: message.run_id,
-    threadID: thread.id,
-    role: message.role,
-    content: message.role === "assistant" && message.response ? displayAnswer(message.response) || message.content : message.content,
-    status: message.status || undefined,
-    response: message.response,
-  }));
+  return (thread?.messages || []).map((message) => {
+    const date = new Date(message.created_at ?? "");
+    const knownDate = Number.isFinite(date.getTime());
+    return {
+      id: message.id,
+      day: knownDate ? transcriptDate.format(date) : undefined,
+      time: knownDate ? transcriptTime.format(date) : undefined,
+      createdAt: knownDate ? date.toISOString() : undefined,
+      // Only stored messages can be rated: feedback names the server's id.
+      serverID: message.id,
+      seq: message.seq,
+      runID: message.run_id,
+      threadID: thread.id,
+      role: message.role,
+      speakerID: message.speaker_id,
+      content: message.role === "assistant" && message.response ? displayAnswer(message.response) || message.content : message.content,
+      status: message.status || undefined,
+      response: message.response,
+    };
+  });
+}
+
+function matchBotMention(text, profiles) {
+  if (!text?.startsWith("@")) return null;
+  const prefix = text.toLowerCase();
+  const matches = profiles.filter(profile => prefix.startsWith("@" + profile.name.toLowerCase() + " "));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function messageSpeaker(message, profilesByID) {
+  if (message.role === "user") {
+    return message.speakerID === "event"
+      ? { name: "Automation" }
+      : { name: "You", icon: "Y", user: true };
+  }
+  if (message.speakerID?.startsWith("primary_")) return primarySpeaker;
+  if (message.speakerID) return profilesByID.get(message.speakerID) || { name: "Unavailable agent" };
+  return message.speaker || unknownSpeaker;
+}
+
+function SpeakerAvatar({ speaker }) {
+  return (
+    <MessageAvatar aria-hidden="true" className={cn("size-7 rounded-lg sm:size-8", speaker.user ? "bg-secondary" : "bg-accent")}>
+      {speaker.icon || <Bot className="size-4" />}
+    </MessageAvatar>
+  );
+}
+
+function SpeakerName({ speaker, time, createdAt }) {
+  return (
+    <MessageHeader className="flex-wrap gap-x-2 gap-y-0.5">
+      <span>{speaker.name}</span>
+      {time && <time className="whitespace-nowrap text-xs font-normal text-muted-foreground" dateTime={createdAt}>{time}</time>}
+    </MessageHeader>
+  );
 }
 
 
@@ -1261,11 +1500,13 @@ function EmptyAgentState({ status, bot, onSelectPrompt }) {
   );
 }
 
-export function ThinkingMessage({ actions = [], text = "" }) {
+export function ThinkingMessage({ actions = [], text = "", speaker = unknownSpeaker }) {
   const entries = groupActionsByDelegate(actions);
   return (
-    <Message role="assistant">
+    <Message role="assistant" align="start" className="gap-2 sm:gap-3">
+      <SpeakerAvatar speaker={speaker} />
       <MessageContent>
+        <SpeakerName speaker={speaker} />
         <Marker status="loading" label={text ? "writing" : "working"} />
         {entries.length > 0 && (
         <Bubble variant="muted" className="w-fit max-w-full">
@@ -1296,7 +1537,7 @@ export function ThinkingMessage({ actions = [], text = "" }) {
         {text && (
           <Bubble variant="ghost" align="start" className="max-w-full overflow-hidden" aria-label="Reply so far">
             <BubbleContent>
-              <MarkdownContent value={text} />
+              <MarkdownContent value={text} className={transcriptProse} />
             </BubbleContent>
           </Bubble>
         )}
@@ -1504,16 +1745,29 @@ export function AgentUnavailableAlert({ status }) {
   );
 }
 
-function ChatMessage({ message, connectionCard, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
+function ChatMessage({ message, speaker, mention, connectionCard, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
   const isUser = message.role === "user";
   const response = message.response;
   const hasRun = !isUser && message.runID && message.threadID;
+  const mentionEnd = mention ? mention.name.length + 1 : 0;
   const inspect = (item) => onInspect({ ...item, runID: message.runID, threadID: message.threadID });
   return (
-    <Message role={message.role}>
-      <MessageContent className={cn(isUser && "items-end")}>
+    <Message role={message.role} align="start" className="gap-2 sm:gap-3">
+      <SpeakerAvatar speaker={speaker} />
+      <MessageContent className="gap-1.5">
+        <SpeakerName speaker={speaker} time={message.time} createdAt={message.createdAt} />
+        <Bubble variant={isUser ? "secondary" : "ghost"} className={cn("max-w-full overflow-hidden", isUser ? "w-fit self-start" : "w-full")}>
+          <BubbleContent className={!isUser ? "w-full" : undefined}>
+            {isUser ? (
+              <div className="max-w-[68ch] whitespace-pre-wrap break-words">
+                {mentionEnd > 0 && <span className="font-semibold underline decoration-muted-foreground/50 underline-offset-2">{message.content.slice(0, mentionEnd)}</span>}
+                {message.content.slice(mentionEnd)}
+              </div>
+            ) : <MarkdownContent value={message.content} className={transcriptProse} />}
+          </BubbleContent>
+        </Bubble>
         {(response || hasRun) && (
-          <div className={cn("flex flex-wrap items-center gap-2", isUser ? "justify-end" : "justify-between")}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <Marker status={response?.status || message.status || "answered"} />
               {hasRun && <Button type="button" variant="ghost" size="sm" onClick={() => inspect({ response, tab: "sources", title: "Run details" })}>Sources queried</Button>}
@@ -1522,11 +1776,6 @@ function ChatMessage({ message, connectionCard, onDocument, onSelection, onSaveD
             {!isUser && <CopyButton text={message.content} label="Copy answer" copiedLabel="Copied answer" />}
           </div>
         )}
-        <Bubble variant={isUser ? "secondary" : "ghost"} align={isUser ? "end" : "start"} className={cn("max-w-full overflow-hidden", !isUser && "w-full")}>
-          <BubbleContent className={!isUser ? "w-full" : undefined}>
-            {isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownContent value={message.content} />}
-          </BubbleContent>
-        </Bubble>
         {!isUser && response && <CapabilitySummary response={response} />}
         {!isUser && connectionCard}
         {!isUser && response?.permission_reviews?.map((review, index) => (

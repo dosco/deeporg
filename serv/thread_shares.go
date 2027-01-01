@@ -91,7 +91,7 @@ func (s *graphjinService) loadThreadShares(ctx context.Context, id string) (thre
 }
 
 func (a *threadShares) matches(parent map[string]any) bool {
-	return a.Owner != "" && a.Account != "" && a.Created != "" && matchesThreadOwner(parent, a.Owner, a.Account) &&
+	return !isPrimaryHome(parent) && a.Owner != "" && a.Account != "" && a.Created != "" && matchesThreadOwner(parent, a.Owner, a.Account) &&
 		stringMapValue(parent, "created_at") == a.Created && stringMapValue(parent, "channel") == "web" && stringMapValue(parent, "profile") == ""
 }
 

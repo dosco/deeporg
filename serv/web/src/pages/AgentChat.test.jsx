@@ -483,7 +483,98 @@ it("prefills a saved bot access question and preserves edits when switching shor
   }
 });
 
-it("starts with the fixed primary bot and can choose another bot later", async () => {
+it("reopens Home, mentions a bot for one turn and keeps new chats separate", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  const home = { id: "th_home_alice", title: "Home", channel: "web", owner_ref: "alice", profile: "", is_home: true };
+  const separate = { ...home, id: "th_other", title: "Separate", is_home: false };
+  const turns = [];
+  const saved = [{ id: "m1", seq: 1, role: "user", content: "Yesterday's question" }];
+  let inserts = 0;
+  let unavailable = true;
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url, options) => {
+    if (url.endsWith("/agent/status")) return Response.json({ ready: true, threads_enabled: true, thread_sharing_enabled: true });
+    if (url.endsWith("/agent/feedback")) return Response.json({ feedback: [] });
+    if (url.endsWith("/profiles/default/thread")) {
+      if (unavailable) return Response.json({ error: "offline" }, { status: 503 });
+      return Response.json({ data: home });
+    }
+    if (url.endsWith("/agent")) {
+      const turn = JSON.parse(options.body);
+      turns.push(turn);
+      const answer = "Reply " + turns.length;
+      if (turn.thread_id === home.id) saved.push({
+        id: "a" + turns.length,
+        seq: saved.length + 1,
+        role: "assistant",
+        speaker_id: turn.bot_id || "primary_alice",
+        content: answer,
+      });
+      return Response.json({ status: "answered", answer });
+    }
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes("gj_artifacts")) return Response.json({ data: { gj_artifacts: profiles } });
+    if (query.includes("insert:")) {
+      inserts++;
+      return Response.json({ data: { gj_thread: separate } });
+    }
+    if (variables.id) {
+      const row = variables.id === home.id ? home : separate;
+      return Response.json({ data: { gj_thread: [row], gj_thread_message: row === home ? saved : [] } });
+    }
+    return Response.json({ data: { gj_thread: inserts ? [separate, home] : [] } });
+  });
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent"]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Couldn't open Home.")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Ask a question")).toBeDisabled();
+    unavailable = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const prompt = (await screen.findByText("Yesterday's question")).closest("article");
+    expect(prompt).toHaveAttribute("data-align", "start");
+    expect(within(prompt).getByText("You")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Conversation bot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share chat" })).toBeNull();
+    await user.type(screen.getByPlaceholderText("Ask a question"), "@Finance Revenue?{Enter}");
+    const financeReply = (await screen.findByText("Reply 1")).closest("article");
+    expect(financeReply).toHaveAttribute("data-align", "start");
+    expect(within(financeReply).getByText("Finance")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("Ask a question"), "How about May?{Enter}");
+    expect(await screen.findByText("Reply 2")).toBeInTheDocument();
+    expect(turns[0]).toMatchObject({ thread_id: home.id, bot_id: profiles[0].id, instruction: "Revenue?" });
+    expect(turns[1]).toEqual({ thread_id: home.id, instruction: "How about May?" });
+    expect(inserts).toBe(0);
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.queryByText("Yesterday's question")).toBeNull();
+    await user.type(screen.getByPlaceholderText("Ask a question"), "Separate question{Enter}");
+    const separateReply = (await screen.findByText("Reply 3")).closest("article");
+    expect(separateReply).toHaveAttribute("data-align", "start");
+    expect(within(separateReply).getByText("Primary agent")).toBeInTheDocument();
+    expect(turns[2].thread_id).toBe(separate.id);
+    expect(screen.getByRole("button", { name: "Share chat" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Chats" }));
+    await user.click(screen.getByRole("button", { name: "Home" }));
+    expect(await screen.findByText("Yesterday's question")).toBeInTheDocument();
+    expect(within(screen.getByText("Reply 1").closest("article")).getByText("Finance")).toBeInTheDocument();
+    expect(within(screen.getByText("Reply 2").closest("article")).getByText("Primary agent")).toBeInTheDocument();
+    expect(screen.queryByText("Separate question")).toBeNull();
+    expect(inserts).toBe(1);
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("starts a separate chat with the primary bot and can choose another bot later", async () => {
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const thread = { id: "th_bot", profile: "", channel: "web", owner_ref: "alice" };
@@ -513,7 +604,7 @@ it("starts with the fixed primary bot and can choose another bot later", async (
     render(
       <QueryClientProvider client={client}>
         <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
-          <MemoryRouter initialEntries={["/user/agent"]}><AgentChat /></MemoryRouter>
+          <MemoryRouter initialEntries={["/user/agent?bot="]}><AgentChat /></MemoryRouter>
         </ConsoleProvider>
       </QueryClientProvider>,
     );
@@ -899,4 +990,87 @@ it("shows one readable outcome for a live connector step", () => {
   render(<ThinkingMessage actions={[{ ...action, index: 1, status: "running" }, { ...action, index: 2, status: "needs_approval" }]} />);
   expect(screen.getByText("Awaiting approval · Tickets · add note · Shared in this account")).toBeVisible();
   expect(screen.queryByText(/mcp_opaque|Checking · Tickets/)).toBeNull();
+});
+
+it("pages a long thread in both directions, restores its position, and jumps to latest", async () => {
+  const client = new QueryClient();
+  const user = userEvent.setup();
+  const thread = { id: "th_long", title: "Long chat", channel: "web", owner_ref: "alice", profile: "" };
+  const rows = Array.from({ length: 8000 }, (_, i) => ({
+    id: "m" + (i + 1), seq: i + 1, role: "user", content: "Transcript " + (i + 1),
+    created_at: i < 7975 ? "2026-12-30T12:00:00Z" : "2027-01-01T12:00:00Z",
+  }));
+  const reads = [];
+  const seen = [];
+  const key = 'graphjin-thread-position:' + JSON.stringify([JSON.stringify(["alice", "", "", ""]), thread.id]);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  global.fetch = vi.fn(async (url, options) => {
+    if (url.endsWith("/agent/status")) return Response.json({ ready: true, threads_enabled: true });
+    if (url.endsWith("/agent/feedback")) return Response.json({ feedback: [] });
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes("gj_thread_message")) {
+      reads.push(variables);
+      const { before, after } = variables;
+      const page = after != null ? rows.slice(after, after + 51) : rows.slice(0, before != null ? before - 1 : rows.length).slice(-50).reverse();
+      return Response.json({ data: { gj_thread: [thread], gj_thread_message: page } });
+    }
+    if (query.includes("gj_artifacts")) return Response.json({ data: { gj_artifacts: [] } });
+    if (query.includes("update:")) {
+      seen.push(variables.id);
+      return Response.json({ data: { gj_thread: { ...thread, unread: false } } });
+    }
+    return Response.json({ data: { gj_thread: [thread] } });
+  });
+
+  function open() {
+    return render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent?thread=" + thread.id]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+  }
+  try {
+    const first = open();
+    await screen.findByText("Transcript 8000");
+    const viewport = screen.getByRole("region", { name: "Messages" });
+    expect(viewport.querySelectorAll("[data-message-seq]")).toHaveLength(50);
+    expect([...viewport.querySelectorAll('[data-slot="transcript-date"]')].map(time => time.dateTime)).toEqual([
+      "2026-12-30T12:00:00.000Z", "2027-01-01T12:00:00.000Z",
+    ]);
+    fireEvent.wheel(viewport, { deltaY: -100 });
+    await screen.findByText("Transcript 7901");
+    expect(viewport.querySelectorAll('[data-slot="transcript-date"]')).toHaveLength(2);
+    fireEvent.wheel(viewport, { deltaY: -100 });
+    await screen.findByText("Transcript 7851");
+    expect(viewport.querySelectorAll("[data-message-seq]")).toHaveLength(100);
+    expect(screen.queryByText("Transcript 8000")).toBeNull();
+    fireEvent.wheel(viewport, { deltaY: 100 });
+    await screen.findByText("Transcript 8000");
+    expect(viewport.querySelectorAll("[data-message-seq]")).toHaveLength(100);
+    expect(reads.slice(0, 4)).toEqual([
+      { id: thread.id }, { id: thread.id, before: 7951 },
+      { id: thread.id, before: 7901 }, { id: thread.id, after: 7950 },
+    ]);
+
+    first.unmount();
+    thread.unread = true;
+    localStorage.setItem(key, JSON.stringify({ seq: 3250, offset: 20 }));
+    const count = reads.length;
+    open();
+    await screen.findByText("Transcript 3250");
+    expect(screen.queryByText("Transcript 8000")).toBeNull();
+    expect(reads.slice(count)).toEqual([{ id: thread.id, before: 3250 }, { id: thread.id, after: 3249 }]);
+    expect(seen).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+    await screen.findByText("Transcript 8000");
+    expect(screen.queryByText("Transcript 3250")).toBeNull();
+    expect(seen).toEqual([thread.id]);
+  } finally {
+    cleanup();
+    localStorage.removeItem(key);
+    client.clear();
+    vi.unstubAllGlobals();
+  }
 });

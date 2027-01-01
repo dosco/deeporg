@@ -373,7 +373,7 @@ func (j *chatJournal) start(ctx context.Context, r *threadRun, in chatInput, sho
 		if err != nil {
 			return err
 		}
-		return j.appendMessage(ctx, tx, messageSpec{ThreadID: r.threadID, Role: "user", Content: shown, AccountID: stringMapValue(r.thread, "account_id"), OwnerID: stringMapValue(r.thread, "owner_id")})
+		return j.appendMessage(ctx, tx, messageSpec{ThreadID: r.threadID, Role: "user", SpeakerID: r.inputs.Initiator, Content: shown, AccountID: stringMapValue(r.thread, "account_id"), OwnerID: stringMapValue(r.thread, "owner_id")})
 	})
 }
 
@@ -477,7 +477,7 @@ func (j *chatJournal) finish(ctx context.Context, r *threadRun, state, reason st
 			messageStatus = state
 		}
 		content := documentMessageContent(resp)
-		if err := j.appendMessage(ctx, tx, messageSpec{ThreadID: r.threadID, Role: "assistant", Status: messageStatus, Content: content, ResponseJSON: j.s.storedResponseJSON(resp), OwnerID: stringMapValue(r.thread, "owner_id"), AccountID: stringMapValue(r.thread, "account_id")}); err != nil {
+		if err := j.appendMessage(ctx, tx, messageSpec{ThreadID: r.threadID, Role: "assistant", SpeakerID: r.inputs.Bot, Status: messageStatus, Content: content, ResponseJSON: j.s.storedResponseJSON(resp), OwnerID: stringMapValue(r.thread, "owner_id"), AccountID: stringMapValue(r.thread, "account_id")}); err != nil {
 			return err
 		}
 		safe := gjagent.SanitizeValue(resp, configuredAgentSecret(agentConfigFromService(j.s.conf())))

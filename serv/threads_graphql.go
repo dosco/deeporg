@@ -42,14 +42,14 @@ func (h threadControlPlane) ManagedQueryTables() []core.ManagedTable {
 		managedTable(threadsRootTable, []core.ManagedColumn{
 			cpCol("id", "text", true), cpCol("title", "text", false), cpCol("profile", "text", false),
 			cpCol("status", "text", false), cpCol("channel", "text", false), cpCol("active_run_id", "text", false),
-			cpCol("unread", "boolean", false), cpCol("owner_ref", "text", false),
+			cpCol("unread", "boolean", false), cpCol("is_home", "boolean", false), cpCol("owner_ref", "text", false),
 			cpCol("source_available", "boolean", false),
 			cpCol("last_message_at", "text", false), cpCol("last_seen_at", "text", false),
 			cpCol("created_at", "text", false), cpCol("updated_at", "text", false), cpCol("deleted", "boolean", false),
 		}),
 		managedTable(threadMessagesRootTable, []core.ManagedColumn{
 			cpCol("id", "text", true), cpCol("thread_id", "text", false), cpCol("seq", "integer", false),
-			cpCol("role", "text", false), cpCol("content", "text", false), cpCol("status", "text", false),
+			cpCol("role", "text", false), cpCol("speaker_id", "text", false), cpCol("content", "text", false), cpCol("status", "text", false),
 			cpCol("run_id", "text", false), cpCol("response", "json", false),
 			cpCol("created_at", "text", false),
 		}),
@@ -101,7 +101,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	}
 	threadID := stringWhere(root.Where, "thread_id")
 	var runID string
-	var before any
+	var pageCursor any
 	var messagePage bool
 	var (
 		table, fields, order string
@@ -125,7 +125,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	case threadMessagesRootTable:
 		table, fields, order, shape = "messages", messageStoreFields, "seq", func(row map[string]any) map[string]any { return s.documentMessageRow(ctx, row) }
 		if id, cursor := privateMessagePage(root); id != "" {
-			threadID, before, messagePage = id, cursor, true
+			threadID, pageCursor, messagePage = id, cursor, true
 		}
 	case threadRunsRootTable:
 		table, fields, shape = "runs", runStoreFields, runGraphRow
@@ -154,14 +154,18 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	if threadID != "" && root.Table != threadsRootTable {
 		filters = append(filters, gql.Eq("thread_id", threadID))
 	}
-	if before != nil {
-		filters = append(filters, gql.Lt("seq", before))
-	}
 	query := s.storeQuery(table, fields).Where(filters...)
 	var rows []map[string]any
 	var err error
 	if messagePage {
-		rows, err = s.internalStoreRows(ctx, query.OrderBy(gql.Desc("seq")).Limit(root.Limit))
+		pageOrder := gql.Desc("seq")
+		if root.OrderBy[0].Order == "ASC" {
+			pageOrder = gql.Asc("seq")
+			query = query.Where(gql.Gt("seq", pageCursor))
+		} else if pageCursor != nil {
+			query = query.Where(gql.Lt("seq", pageCursor))
+		}
+		rows, err = s.internalStoreRows(ctx, query.OrderBy(pageOrder).Limit(root.Limit))
 	} else if order != "" {
 		rows, err = s.internalStoreAllRowsOrdered(ctx, query, order)
 	} else {
@@ -210,9 +214,17 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 // Push down the console's exact message window. All rows in this window
 // share the same parent and access check. Any other filter or ordering has
 // to run before limiting, so leave those queries on the general path.
-func privateMessagePage(root core.ManagedQueryRoot) (id string, before any) {
+func privateMessagePage(root core.ManagedQueryRoot) (id string, cursor any) {
 	if root.Limit <= 0 || root.Limit > internalStorePageSize || root.Offset != 0 ||
-		len(root.OrderBy) != 1 || root.OrderBy[0].Column != "seq" || root.OrderBy[0].Order != "DESC" {
+		len(root.OrderBy) != 1 || root.OrderBy[0].Column != "seq" {
+		return "", nil
+	}
+	operator := "lt"
+	switch root.OrderBy[0].Order {
+	case "ASC":
+		operator = "gt"
+	case "DESC":
+	default:
 		return "", nil
 	}
 	where := root.Where
@@ -227,16 +239,19 @@ func privateMessagePage(root core.ManagedQueryRoot) (id string, before any) {
 			first, second = second, first
 		}
 		seq, _ := second["seq"].(map[string]any)
-		if len(second) != 1 || len(seq) != 1 || seq["lt"] == nil {
+		if len(second) != 1 || len(seq) != 1 || seq[operator] == nil {
 			return "", nil
 		}
-		where, before = first, seq["lt"]
+		where, cursor = first, seq[operator]
+	}
+	if operator == "gt" && cursor == nil {
+		return "", nil
 	}
 	match, _ := where["thread_id"].(map[string]any)
 	if len(where) != 1 || len(match) != 1 {
 		return "", nil
 	}
-	return stringWhere(where, "thread_id"), before
+	return stringWhere(where, "thread_id"), cursor
 }
 
 func runGraphRow(row map[string]any) map[string]any {

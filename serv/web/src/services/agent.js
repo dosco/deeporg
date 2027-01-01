@@ -118,14 +118,14 @@ export async function createThread({ title = "", profile } = {}) {
 
 // The default query limit can hide the latest answer. Read backwards from
 // the latest reply, then present each page in conversation order.
-export async function fetchThread(threadID, before) {
-  const data = await gql(
-    before ? operations.fetchThreadBefore : operations.fetchThread,
-    { id: threadID, before },
-  );
+export async function fetchThread(threadID, before, after) {
+  const forward = after != null;
+  const query = forward ? operations.fetchThreadAfter : before != null ? operations.fetchThreadBefore : operations.fetchThread;
+  const data = await gql(query, { id: threadID, before, after });
   const thread = (data.gj_thread || [])[0];
-  const messages = (data.gj_thread_message || []).slice().sort((a, b) => a.seq - b.seq);
-  return thread ? { ...thread, messages } : undefined;
+  const rows = data.gj_thread_message || [];
+  const messages = rows.slice(0, 50).sort((a, b) => a.seq - b.seq);
+  return thread ? { ...thread, messages, hasNewer: forward && rows.length > 50 } : undefined;
 }
 
 export async function updateThread(threadID, patch) {

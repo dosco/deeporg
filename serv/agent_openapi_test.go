@@ -585,8 +585,8 @@ func agentOpenAPIPaths() map[string]any {
 				"operationId": "getAgentProfileThread",
 				"tags":        agentTag,
 				"summary":     "The caller's home thread with a bot",
-				"description": "Finds or creates the thread. Bots are gj_artifacts rows of kind agent_profile.",
-				"parameters":  []any{pathParam("profile_id", "The agent_profile artifact id.")},
+				"description": "Finds or creates the caller's thread in this account. Use default for the permanent Home conversation with the primary bot.",
+				"parameters":  []any{pathParam("profile_id", "default or an agent_profile artifact ID.")},
 				"responses": map[string]any{
 					"200": jsonResponse("The home thread.", objectOf(map[string]any{"data": ref("AgentThread")}, "data")),
 					"404": jsonResponse("No such profile visible to the caller.", errorBody()),
@@ -864,6 +864,7 @@ func agentOpenAPIRowSchemas() map[string]any {
 			"last_message_at": str("RFC 3339."),
 			"last_seen_at":    str("RFC 3339."),
 			"unread":          prop("boolean", "An answer arrived after the owner last looked."),
+			"is_home":         prop("boolean", "This is the owner's permanent primary-agent conversation."),
 			"created_at":      str("RFC 3339."),
 			"updated_at":      str("RFC 3339."),
 			"owner_ref":       str("An opaque reference to the owner."),

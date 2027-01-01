@@ -177,6 +177,16 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 			}
 		}
 	}
+	// Pin the speaker after resolving the authorized bot for this turn.
+	if req.Profile != nil {
+		inputs.Bot = stringMapValue(thread, "profile")
+	} else {
+		inputs.Bot = "primary_" + reviewKey("bot", stringMapValue(thread, "account_id"), stringMapValue(thread, "owner_id"))[:32]
+	}
+	if opts.Background != nil || opts.Recurring || opts.RunAs != nil {
+		inputs.Initiator = "event"
+	}
+	run.inputs = inputs
 	if in := opts.Chat; in != nil {
 		if in.Background == nil {
 			run.runID = chatRunPrefix + taskRandomHex()
@@ -221,7 +231,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 		shown = opts.Display
 	}
 	if _, err := s.appendMessage(ctx, messageSpec{
-		ThreadID: threadID, Role: "user", Content: shown, RunID: run.runID,
+		ThreadID: threadID, Role: "user", SpeakerID: inputs.Initiator, Content: shown, RunID: run.runID,
 		AccountID: stringMapValue(thread, "account_id"), OwnerID: stringMapValue(thread, "owner_id"),
 	}); err != nil {
 		_ = s.finishRun(context.WithoutCancel(ctx), run.runID, runStatusFailed, err.Error(), gjagent.Response{})
@@ -497,7 +507,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		messageStatus = status
 	}
 	if _, merr := s.appendMessage(base, messageSpec{
-		ThreadID: r.threadID, Role: "assistant", Content: content, Status: messageStatus, RunID: r.runID,
+		ThreadID: r.threadID, Role: "assistant", SpeakerID: r.inputs.Bot, Content: content, Status: messageStatus, RunID: r.runID,
 		ResponseJSON: s.storedResponseJSON(resp),
 		AccountID:    stringMapValue(r.thread, "account_id"), OwnerID: stringMapValue(r.thread, "owner_id"),
 	}); merr != nil && s.log != nil {

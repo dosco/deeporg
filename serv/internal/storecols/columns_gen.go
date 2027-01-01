@@ -1020,6 +1020,7 @@ var Messages = struct {
 	ThreadID     gql.Column[string]
 	LabelScope   gql.Column[string]
 	Seq          gql.Column[int64]
+	SpeakerID    gql.Column[string]
 	Role         gql.Column[string]
 	Content      gql.Column[string]
 	Status       gql.Column[string]
@@ -1035,6 +1036,7 @@ var Messages = struct {
 	ThreadID:     "thread_id",
 	LabelScope:   "label_scope",
 	Seq:          "seq",
+	SpeakerID:    "speaker_id",
 	Role:         "role",
 	Content:      "content",
 	Status:       "status",
