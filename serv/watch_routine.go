@@ -182,10 +182,12 @@ func watchRoutineThreadID(ownerID, watchID string) string {
 	return "th_w" + hashString(ownerID + ":routine:" + watchID)[:24]
 }
 
+const watchRoutineRunPrefix = "run_w"
+
 // watchRoutineRunID is fixed per event, so a delivery that is attempted again
 // cannot start a second run.
 func watchRoutineRunID(eventID string) string {
-	return "run_w" + hashString("routine:" + eventID)[:24]
+	return watchRoutineRunPrefix + hashString("routine:" + eventID)[:24]
 }
 
 func (s *graphjinService) watchRoutineThread(ownerCtx context.Context, def watchRuntimeDefinition, cfg watchAgentConfig) (string, error) {

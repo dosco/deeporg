@@ -65,6 +65,7 @@ func newRootCmd() *cobra.Command {
 		"path", ".", "path to demo data or evaluation assets")
 
 	rootCmd.AddCommand(servCmd())
+	rootCmd.AddCommand(tickCmd())
 	rootCmd.AddCommand(mcpCmd())
 	rootCmd.AddCommand(cliCmd())
 	rootCmd.AddCommand(configCmd())

@@ -145,6 +145,7 @@ type graphjinService struct {
 	workflowCache            *workflowRegistrySnapshot
 	mcpHTTPMu                sync.Mutex
 	mcpHTTP                  *mcpHTTPTransportCache
+	scheduler                schedulerRuntime
 	watchCoordMu             sync.Mutex
 	watchCoord               watchCoordinator
 	watchSnoozeMu            sync.Mutex
@@ -743,6 +744,10 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		}
 	}
 
+	s.scheduler.config, err = configureScheduler(s.scheduler.config.oneShot)
+	if err != nil {
+		return nil, err
+	}
 	s.dispatch, err = configuredTaskDispatch(s.conf())
 	if err != nil {
 		return nil, err
@@ -838,6 +843,10 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 			ErrorCode:  "graphjin_init_failed",
 			Details:    map[string]any{"error": err.Error()},
 		})
+		if s.scheduler.config.oneShot {
+			s.closeServResources()
+			return nil, err
+		}
 		if isNonRecoverableStartupError(err) {
 			return nil, err
 		}
@@ -853,6 +862,10 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 			NextAction:  "Use gj_runtime after errors or before guarded workflow, config, or schema actions.",
 			SchemaReady: s.gj() != nil && s.gj().SchemaReady(),
 		})
+		if s.scheduler.config.oneShot {
+			s.state = servStarted
+			return s, nil
+		}
 		s.registerRuntimeSchemaCallbacks()
 		if werr := s.startLocalFilesystemCacheWatchers(); werr != nil {
 			s.log.Warnf("filesystem cache watcher init error: %s", werr)

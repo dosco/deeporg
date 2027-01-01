@@ -867,9 +867,11 @@ func (s *graphjinService) startThreadSweeper(parent context.Context) {
 
 // sweepExpiredRuns settles runs whose replica stopped renewing their lease.
 // Durable chats are dispatched by attempt token. Legacy runs settle against their old lease.
-func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (int, error) {
-	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", runStoreFields).
-		Where(gql.In("status", []string{"running", "cancel_requested"}), gql.Lt("lease_until_ms", now.UnixMilli())))
+func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time, filters ...gql.Predicate) (int, error) {
+	stale := s.storeQuery("runs", runStoreFields).
+		Where(gql.In("status", []string{"running", "cancel_requested"}), gql.Lt("lease_until_ms", now.UnixMilli())).
+		Where(filters...)
+	rows, err := s.internalStoreAllRows(ctx, stale)
 	if err != nil {
 		return 0, err
 	}
@@ -897,12 +899,16 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 			}
 		}
 		ts := storeNow()
-		if _, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").
-			Where(gql.Eq("id", runID), gql.Eq("lease_until_ms", lease), gql.In("status", []string{"running", "cancel_requested"})).
+		_, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").Where(gql.Eq("id", runID)).
+			Require(gql.Eq("lease_until_ms", lease), gql.In("status", []string{"running", "cancel_requested"})).
 			Update(map[string]any{
 				"status": status, "error": reason,
 				"updated_at": ts, "finished_at": ts,
-			})); err != nil {
+			}))
+		if errors.Is(err, core.ErrMatchCount) {
+			continue
+		}
+		if err != nil {
 			return failed, err
 		}
 		current, err := s.runStoreRow(ctx, runID)

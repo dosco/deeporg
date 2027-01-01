@@ -110,6 +110,9 @@ func (s *graphjinService) watchDeliveryLoopWithIntervals(
 		digestInterval = watchDigestCheckInterval
 	}
 	processPending := func() {
+		if s.externalScheduler() {
+			return
+		}
 		if err := s.processPendingWatchDeliveries(ctx); err != nil {
 			s.recordWatchRunnerError("deliver watch events", err, nil)
 		}
@@ -118,9 +121,7 @@ func (s *graphjinService) watchDeliveryLoopWithIntervals(
 		if _, err := s.sweepWatchEvents(ctx); err != nil {
 			s.recordWatchRunnerError("sweep watch events", err, nil)
 		}
-		if err := s.processPendingWatchDeliveries(ctx); err != nil {
-			s.recordWatchRunnerError("recover pending watch deliveries", err, nil)
-		}
+		processPending()
 	}
 	if _, err := s.sweepWatchEvents(ctx); err != nil {
 		s.recordWatchRunnerError("sweep watch events", err, nil)
@@ -142,8 +143,10 @@ func (s *graphjinService) watchDeliveryLoopWithIntervals(
 		case <-sweepTicker.C:
 			sweepAndRecover()
 		case now := <-digestTicker.C:
-			if _, err := s.sweepWatchDigests(ctx, now.UTC()); err != nil {
-				s.recordWatchRunnerError("drain watch digests", err, nil)
+			if !s.externalScheduler() {
+				if _, err := s.sweepWatchDigests(ctx, now.UTC()); err != nil {
+					s.recordWatchRunnerError("drain watch digests", err, nil)
+				}
 			}
 			s.notifyLapsedWatchSnoozes(ctx, now.UTC())
 		}

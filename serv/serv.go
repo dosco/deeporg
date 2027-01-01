@@ -90,6 +90,7 @@ func startHTTP(s1 *HttpService) {
 	printServerInfo(s)
 	printMCPInfo(s)
 	logSetupLink(s)
+	s.logSchedulerSetup()
 
 	l, err := net.Listen("tcp", s.conf().hostPort)
 	if err != nil {

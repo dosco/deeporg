@@ -474,7 +474,7 @@ func (h taskControlPlane) writeVerifiedTask(ctx context.Context, update gql.Quer
 }
 
 func (s *graphjinService) startTaskVerifier(parent context.Context) {
-	if s != nil && s.queuedBackground() {
+	if s != nil && (s.queuedBackground() || s.externalScheduler()) {
 		return
 	}
 	if s == nil || s.gj() == nil || !s.tasksEnabled() {

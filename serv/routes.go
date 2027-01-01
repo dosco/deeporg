@@ -55,6 +55,10 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		mux.Handle(taskDispatchPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s1.Load().(*graphjinService).taskDispatchHTTP(w, r) }))
 	}
 
+	if ns == nil && s.scheduler.config.http {
+		mux.Handle(schedulerTickPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s1.Load().(*graphjinService).schedulerTickHTTP(w, r) }))
+	}
+
 	// Skip GraphQL/REST/OpenAPI/WebUI in MCP-only mode.
 	if !s.conf().MCP.Only {
 		ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)

@@ -197,7 +197,7 @@ func watchScheduleEventID(watchID string, due time.Time) (eventID, dataHash stri
 // replica that runs watches; the event's primary key decides which replica
 // fires each tick, so no leader, lock, or Redis is required.
 func (s *graphjinService) startWatchScheduleRunner(parent context.Context) {
-	if s != nil && s.queuedBackground() {
+	if s != nil && (s.queuedBackground() || s.externalScheduler()) {
 		return
 	}
 	if s == nil || s.conf() == nil || !s.watchesEnabled() || s.gj() == nil {
@@ -440,7 +440,9 @@ func (s *graphjinService) fireWatchSchedule(
 	if !claimed {
 		return false, next, nil
 	}
-	ctx = context.WithoutCancel(ctx)
+	if !s.externalScheduler() {
+		ctx = context.WithoutCancel(ctx)
+	}
 	if err := s.publishScheduledWatchEvent(ctx, &def, input, inserted); err != nil {
 		return inserted, next, err
 	}
