@@ -1,6 +1,7 @@
+// @graphjin-workflow {"description":"Sequence the supplied orders and runs.","variables":[{"name":"orders","type":"array","required":true},{"name":"runs","type":"array","required":true}]}
 function main(input) {
-  const orders = input.orders || [];
-  const runs = input.runs || [];
+  const orders = input.orders;
+  const runs = input.runs;
 
   const plannedByOrder = {};
   runs.forEach((run) => {

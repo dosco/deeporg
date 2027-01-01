@@ -127,6 +127,14 @@ downtime_out="$(rest_saved_query downtime_quality_context)"
 assert_jq "$downtime_out" '[.data.downtime_events[] | select(.severity == "high" and .status == "open")] | length >= 1' "downtime_quality_context includes high severity downtime"
 
 log "checking workflow execution"
+live_check="$(graphql workflow-live 'mutation {
+  gj_workflow_execution(insert: {workflow_name: "downtime_triage"}) { status result_json error }
+}')"
+assert_jq "$live_check" '
+  .data.gj_workflow_execution | .status == "ok" and
+    (.result_json | fromjson | .scope == "database" and .severe_open_downtime == 2 and .open_quality_holds == 1)
+' "plant counts unresolved downtime and holds"
+
 schedule_workflow_out="$(graphql workflow-schedule 'mutation {
   gj_workflow_execution(insert: {
     workflow_name: "corrugator_schedule_check"

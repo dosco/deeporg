@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -143,7 +144,7 @@ func TestSavedWorldPackRoundTrips(t *testing.T) {
 	}
 	first := buildWorld(pack, 7, 0, nil, "")
 	second := buildWorld(pack, 7, 0, nil, "")
-	if renderWorldSeed(first) != renderWorldSeed(second) || renderWorldDDL(first) != renderWorldDDL(second) {
+	if !reflect.DeepEqual(worldSeed(first), worldSeed(second)) || renderWorldDDL(first) != renderWorldDDL(second) {
 		t.Fatal("the same description produced two different worlds")
 	}
 }

@@ -70,7 +70,7 @@ this customization belongs here rather than in the base image.
 
 ### Where the demo stores its data
 
-A world supplies schema and seed files for each named source. For example, `schema-ddl/app.ddl` and `seed/app.js` belong to the `app` database. When you build an image, keep those paths together under the world directory. Use absolute paths for SQLite databases if the process starts in another directory.
+A world supplies schema and seed files for each named source. For example, `schema-ddl/app.ddl` and `seed/app.json` belong to the `app` database. When you build an image, keep those paths together under the world directory. Use absolute paths for SQLite databases if the process starts in another directory.
 
 ### Pin the day
 

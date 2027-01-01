@@ -26,7 +26,7 @@ func TestProjectSkeletonCopiesConfigButNoRuntimeState(t *testing.T) {
 	}
 	write("dev.yml", "app_name: test")
 	write("queries/total.graphql", "query total { accounts { count_id } }")
-	write("seed/app.js", "// seed")
+	write("seed/app.json", `{"batches":[{"table":"items","rows":[{"id":1}]}]}`)
 	write("demo/manifest.json", `{"data_anchor":"2026-08-01"}`)
 	write("demo/databases/app/graphjin_demo.db", "not really sqlite")
 	write(".graphjin/artifacts.sqlite3", "not really sqlite")
@@ -37,7 +37,7 @@ func TestProjectSkeletonCopiesConfigButNoRuntimeState(t *testing.T) {
 	if err := copyEvalProjectSkeleton(source, destination); err != nil {
 		t.Fatal(err)
 	}
-	for _, relative := range []string{"dev.yml", "queries/total.graphql", "seed/app.js"} {
+	for _, relative := range []string{"dev.yml", "queries/total.graphql", "seed/app.json"} {
 		if _, err := os.Stat(filepath.Join(destination, relative)); err != nil {
 			t.Fatalf("configuration file %s was not copied: %v", relative, err)
 		}

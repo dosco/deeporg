@@ -13,7 +13,7 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 )
 
-// Demo seed data is date-anchored to the day the seed scripts ran ("what
+// Demo seed data is date-anchored to the day the seed data was loaded ("what
 // should we roast today?" needs roasts scheduled today). The manifest records
 // that day as data_anchor; when a persisted demo state is reused later, every
 // date and timestamp column is shifted forward by the elapsed whole days so
@@ -24,7 +24,7 @@ const demoDataAnchorLayout = "2006-01-02"
 
 // demoDataShiftDays reports how many whole days the demo data lags behind
 // now (UTC). Manifests written before data anchors existed fall back to the
-// manifest creation date, which is when their seed scripts ran.
+// manifest creation date, which is when their seed data was loaded.
 func demoDataShiftDays(m demoManifest, now time.Time) int {
 	anchor := strings.TrimSpace(m.DataAnchor)
 	if anchor == "" && strings.TrimSpace(m.CreatedAt) != "" {

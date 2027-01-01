@@ -28,7 +28,7 @@ Export a model API key in the shell that starts the demo (`GOOGLE_API_KEY`, `GEM
 [Mission Control](/agentic/mission-control/) is available at `/mission` for
 task trails, the watch-event inbox, and annotation review.
 
-Only run trusted demo projects on an isolated machine. Demo credentials are public, and startup runs the project’s schema and seed scripts.
+Only run trusted demo projects on an isolated machine. Demo credentials are public, and startup applies the project’s schema and loads its JSON seed data.
 
 ## Pick a demo {#pick-a-demo}
 
@@ -94,7 +94,7 @@ deeporg serve --demo --path examples/saas-ops    # from a repo clone
 ```
 
 - **Sources:** `app` (SQLite), workflows, control plane. Port 8083.
-- **Shows off:** zero-dependency onboarding, saved queries (`churn_risk_context`, `mrr_summary_context`, `ticket_sla_context`), workflows (`sla_breach_check`, `dunning_retry_check`), and fail-closed agent behavior when server model credentials are missing.
+- **Shows off:** zero-dependency onboarding, saved queries (`churn_risk_context`, `mrr_summary_context`, `ticket_sla_context`, `failed_payment_actions`, `overdue_tickets`), workflows (`sla_breach_check`, `dunning_retry_check`), and fail-closed agent behavior when server model credentials are missing.
 
 **Ask it:**
 

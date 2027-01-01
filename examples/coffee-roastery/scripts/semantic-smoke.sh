@@ -41,10 +41,12 @@ Live-provider environment:
   GRAPHJIN_SEMANTIC_BASE_URL       Optional provider base URL.
   GRAPHJIN_SEMANTIC_API_KEY_ENV    Name of the provider key variable.
 
-The deterministic mode proves the Ax HTTP adapter, cold and warm filesystem
+For restart coverage, point DEEPORG_TASK_QUEUE_URL at a disposable Redis
+or Valkey instance and set DEEPORG_TASK_QUEUE=coffee-smoke.
+The deterministic mode proves the Ax HTTP adapter, cold and warm cache
 generations, hybrid ranking, explanations, exact-match bypass, relationship
-paths, and low-confidence fallback. --agent additionally drives the real REST
-agent through one adaptive coverage batch and detail inspection. --live
+paths, and low-confidence fallback. --agent runs the isolated data worker
+through one adaptive coverage batch and detail inspection. --live
 measures the quality of the configured production embedding model.'
 }
 
@@ -208,6 +210,16 @@ fi
 start_graphjin() {
   local semantic_enabled="$1"
   local label="$2"
+  local server_args=(serve --demo --path "$DEMO_DIR")
+  local eval_token=""
+  # The scripted model calls data-worker tools. The public lead delegates
+  # those calls, so use the isolated loopback worker for this fixture only.
+  if [ "$RUN_AGENT" = true ] && [ "$label" = semantic-cold ]; then
+    local bearer
+    bearer="$(smoke_bearer_header "$SEMANTIC_USER_ID" user "$SEMANTIC_ACCOUNT_ID")"
+    eval_token="${bearer#Authorization: Bearer }"
+    server_args=(eval serve-data-agent --path "$DEMO_DIR" --port "$PORT")
+  fi
   SERVER_LOG="$TMP_DIR/graphjin-$label.log"
   log "starting coffee-roastery demo ($label)"
   env \
@@ -227,7 +239,8 @@ start_graphjin() {
     GJ_CATALOG_SEARCH_SEMANTIC_API_KEY_ENV="$SEMANTIC_API_KEY_ENV" \
     GJ_CATALOG_SEARCH_SEMANTIC_BASE_URL="$SEMANTIC_BASE_URL" \
     GJ_CATALOG_SEARCH_SEMANTIC_DIMENSIONS=tiny \
-    "$GRAPHJIN_BIN" serve --demo --path "$DEMO_DIR" >"$SERVER_LOG" 2>&1 &
+    GRAPHJIN_EVAL_TOKEN="$eval_token" \
+    "$GRAPHJIN_BIN" "${server_args[@]}" >"$SERVER_LOG" 2>&1 &
   SERVER_PID=$!
 
   local deadline=$((SECONDS + TIMEOUT))
@@ -753,10 +766,14 @@ if [ "$MODE" = "fixture" ]; then
 fi
 
 if [ "$RUN_AGENT" = true ]; then
-  log "checking the semantic-aware REST agent"
+  log "checking the data worker on the local evaluation endpoint"
   run_semantic_agent_smoke
   run_agent_state_notice_smoke
   run_annotation_agent_guard_smoke
+  # Evaluation keeps background watches off. Exercise real delivery with
+  # the regular service and the same seeded database.
+  stop_graphjin
+  start_graphjin true semantic-watches
 fi
 
 baseline_ids="$(jq -c '[.cards[]?.id]' "$TMP_DIR/baseline-unrelated.json")"

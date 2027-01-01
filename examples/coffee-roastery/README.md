@@ -41,11 +41,11 @@ These folders are ignored by git.
 Schema and seed layout:
 
 - `schema-ddl/ops.ddl` initializes the writable Postgres `ops` source.
-- `seed/ops.js` loads first-run data through `graphql(..., { source: "ops" })`.
+- `seed/ops.json` contains [ordered JSON batches](../README.md#json-seeds) for Core to insert into `ops`.
 - `schema-ddl/roast_warehouse.ddl` initializes the read-only BigQuery simulator.
-- `seed/roast_warehouse.js` loads simulator fixture data through `seed.insert(..., { source: "roast_warehouse" })`. Live BigQuery DDL migration is not part of this demo.
+- `seed/roast_warehouse.json` supplies the simulator rows and the date layout for roast batch codes. Live BigQuery DDL migration is not part of this demo.
 
-DDL and seed scripts run only on first setup. If the demo state is reused, GraphJin verifies the manifest and source health checks, then skips DDL application and seeding.
+Startup applies DDL and loads seed data on first setup. If the demo state is reused, GraphJin verifies the manifest and source health checks, then skips DDL application and seeding.
 
 ## Sources
 
@@ -154,24 +154,26 @@ Go tests provide stronger proof than duplicating those internals in Bash.
 
 ### Semantic discovery comparison
 
-Run the dedicated discovery smoke test from the repository root to compare the
-same coffee catalog and CLI queries with semantic search disabled and enabled:
+Run the discovery smoke test from the repository root. The restart check
+needs a fresh Redis or Valkey instance to share embeddings between processes.
+With a disposable instance listening on loopback port 19479, use these settings.
 
 ```bash
+export DEEPORG_TASK_QUEUE=coffee-smoke
+export DEEPORG_TASK_QUEUE_URL=redis://127.0.0.1:19479/0
 examples/coffee-roastery/scripts/semantic-smoke.sh
 ```
 
-Add `--agent` to run the deterministic end-to-end REST agent path as well. It
-uses the same local fixture for OpenAI-compatible chat responses, so no model
-key is required:
+Add `--agent` to exercise the data worker on the loopback evaluation server.
+The same local fixture supplies the chat responses, so no model key is required.
 
 ```bash
 examples/coffee-roastery/scripts/semantic-smoke.sh --agent
 ```
 
-This command manages its own demo processes on port `18080`, uses an isolated
-temporary discovery cache, and starts a deterministic OpenAI-compatible
-embedding fixture on port `18081`. It verifies that:
+The command manages its own demo processes on port `18080` and starts a
+deterministic OpenAI-compatible embedding fixture on port `18081`. It checks
+the following behavior.
 
 - Business terms such as `clients`, `purchases`, `raw coffee inventory`, and
   `quality failures from recent roasting` discover the physical tables
@@ -189,7 +191,8 @@ embedding fixture on port `18081`. It verifies that:
   path results.
 - The service-owned agent's private adaptive coverage path preserves
   per-phrase provenance and returns only real catalog relationship paths.
-  `--agent` drives the actual REST agent and Ax/Goja runtime: it makes one
+  `--agent` runs the data worker through the local evaluation server and
+  the Ax/Goja runtime. It makes one
   three-phrase coverage call, reuses cached query vectors, embeds all misses in
   one Ax request, follows the returned `next.args.ids` endpoint/path handoff,
   and inspects those card ids before answering.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -133,13 +134,15 @@ func TestCloneEmitsKeysRelationsAndClosedSets(t *testing.T) {
 	}
 	// The closed set the catalog published has to reach the synthetic rows, or
 	// filters would ask about states the clone does not contain.
-	seed := renderWorldSeed(world)
-	if !strings.Contains(seed, `status: "paid"`) && !strings.Contains(seed, `status: "failed"`) {
-		t.Fatalf("observed values did not reach the seed:\n%s", seed)
-	}
-	// Foreign keys must land inside the parent's row range.
-	if !strings.Contains(seed, "account_id:") {
-		t.Fatal("the foreign key was not seeded")
+	rows := worldFixtureRows(t, world)
+	for _, invoice := range rows["invoices"] {
+		if status := invoice["status"]; status != "paid" && status != "failed" {
+			t.Fatalf("unexpected invoice status %v", status)
+		}
+		id, ok := invoice["account_id"].(int)
+		if !ok || id < 1 || id > len(rows["accounts"]) {
+			t.Fatalf("invalid account_id %v", invoice["account_id"])
+		}
 	}
 }
 
@@ -147,15 +150,12 @@ func TestCloneEmitsKeysRelationsAndClosedSets(t *testing.T) {
 // collision fails the seed and the whole clone never boots.
 func TestCloneGivesUniqueColumnsDistinctValues(t *testing.T) {
 	world, _ := cloneWorldSpec(cloneTestSchema(), cloneOptions{Rows: 20, Seed: 11}, "Clone")
-	seed := renderWorldSeed(world)
 	seen := map[string]bool{}
-	for _, line := range strings.Split(seed, "\n") {
-		index := strings.Index(line, `name: "`)
-		if index < 0 {
-			continue
+	for _, row := range worldFixtureRows(t, world)["accounts"] {
+		value, ok := row["name"].(string)
+		if !ok || value == "" {
+			t.Fatal("missing account name")
 		}
-		rest := line[index+len(`name: "`):]
-		value := rest[:strings.IndexByte(rest, '"')]
 		if seen[value] {
 			t.Fatalf("duplicate value %q in a unique column", value)
 		}
@@ -169,11 +169,11 @@ func TestCloneGivesUniqueColumnsDistinctValues(t *testing.T) {
 func TestCloneIsReproducibleFromItsSeed(t *testing.T) {
 	first, _ := cloneWorldSpec(cloneTestSchema(), cloneOptions{Rows: 8, Seed: 5}, "Clone")
 	second, _ := cloneWorldSpec(cloneTestSchema(), cloneOptions{Rows: 8, Seed: 5}, "Clone")
-	if renderWorldSeed(first) != renderWorldSeed(second) {
+	if !reflect.DeepEqual(worldSeed(first), worldSeed(second)) {
 		t.Fatal("the same seed produced different synthetic data")
 	}
 	other, _ := cloneWorldSpec(cloneTestSchema(), cloneOptions{Rows: 8, Seed: 6}, "Clone")
-	if renderWorldSeed(first) == renderWorldSeed(other) {
+	if reflect.DeepEqual(worldSeed(first), worldSeed(other)) {
 		t.Fatal("two seeds produced the same data")
 	}
 }

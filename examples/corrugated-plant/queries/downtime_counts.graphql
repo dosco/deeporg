@@ -1,0 +1,6 @@
+query downtime_counts {
+  events: downtime_events { count_id }
+  holds: quality_holds { count_id }
+  severe: downtime_events(where: { status: { neq: "closed" }, severity: { neq: "normal" } }) { count_id }
+  unreleased: quality_holds(where: { status: { neq: "released" } }) { count_id }
+}

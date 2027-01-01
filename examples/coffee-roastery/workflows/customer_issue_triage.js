@@ -1,5 +1,6 @@
+// @graphjin-workflow {"description":"Route a supplied customer ticket.","variables":[{"name":"ticket","type":"object","required":true}]}
 function main(input) {
-  const ticket = input.ticket || {};
+  const ticket = input.ticket;
   const body = String(ticket.body || "").toLowerCase();
   const severity = ticket.severity || "normal";
 

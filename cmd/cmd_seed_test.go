@@ -1,11 +1,11 @@
 package main
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/serv/v4"
@@ -20,8 +20,8 @@ func TestSourceSeedFilesSortedBySource(t *testing.T) {
 	if err := os.MkdirAll(seedDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"warehouse.sql", "ops.js", "alpha.js", "README.md"} {
-		if err := os.WriteFile(filepath.Join(seedDir, name), []byte("// seed"), 0o644); err != nil {
+	for _, name := range []string{"warehouse.sql", "ops.json", "alpha.json", "README.md"} {
+		if err := os.WriteFile(filepath.Join(seedDir, name), []byte("{}"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -72,56 +72,19 @@ func TestSeedCoreConfigScopesAllBindings(t *testing.T) {
 }
 
 func TestSeedFileCannotSwitchSources(t *testing.T) {
-	ctx := seedJSContext{Source: "app", DB: new(sql.DB)}
-	dir := t.TempDir()
-	if err := compileAndRunJSWithContext(filepath.Join(dir, "other.js"), ctx); err == nil || !strings.Contains(err.Error(), "does not match source") {
-		t.Fatal("accepted a file for another source")
+	file := sourceSeedFile{Source: "app", Path: "other.json"}
+	if err := file.load(t.Context(), nil, time.Now()); err == nil || !strings.Contains(err.Error(), "does not match source") {
+		t.Fatalf("wrong file: %v", err)
 	}
-	for _, script := range []string{
-		`seed.insert("users", [{id:1}], {source:"other"})`,
-		`graphql("query { users { id } }", {}, {source:"other"})`,
+	for _, bad := range []string{
+		`{"source":"other","batches":[{"table":"users","rows":[{"id":1}]}]}`,
+		`{"batches":[{"source":"other","table":"users","rows":[{"id":1}]}]}`,
+		`{"batches":[{"table":"users","rows":[{"id":1}]}]} {}`,
+		`{"batches":[{"table":"users","rows":[null]}]}`,
+		`{}`,
 	} {
-		path := filepath.Join(dir, "app.js")
-		if err := os.WriteFile(path, []byte(script), 0600); err != nil {
-			t.Fatal(err)
+		if _, err := readSeedFixture(strings.NewReader(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
 		}
-		if err := compileAndRunJSWithContext(path, ctx); err == nil || !strings.Contains(err.Error(), "may only use source") {
-			t.Fatalf("expected source mismatch, got %v", err)
-		}
-	}
-}
-
-func TestFluentSeedInsertUsesExistingSchema(t *testing.T) {
-	oldConf := conf
-	t.Cleanup(func() { conf = oldConf })
-	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{
-		Databases: map[string]core.DatabaseConfig{"app": {Type: "sqlite"}},
-	}}}
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "seed.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE entries (id INTEGER PRIMARY KEY, label TEXT)"); err != nil {
-		t.Fatal(err)
-	}
-	ctx := seedJSContext{DB: db, Source: "app"}
-	rows := []map[string]any{{"id": 1, "label": "first"}, {"id": 2}}
-	if n, err := seedInsertRows(&ctx, "entries", rows, nil); err != nil || n != 2 {
-		t.Fatalf("seeded %d rows: %v", n, err)
-	}
-	if ctx.store == nil {
-		t.Fatal("fixture should use the inspected row compiler")
-	}
-	var label sql.NullString
-	if err := db.QueryRow("SELECT label FROM entries WHERE id = 2").Scan(&label); err != nil || label.Valid {
-		t.Fatalf("expected omitted field to be NULL, got %v: %v", label, err)
-	}
-	if _, err := seedInsertRows(&ctx, "entries", []map[string]any{{"id": 3}, {"id": 1}}, nil); err == nil {
-		t.Fatal("expected a duplicate key error")
-	}
-	var count int
-	if err := db.QueryRow("SELECT COUNT(*) FROM entries").Scan(&count); err != nil || count != 3 {
-		t.Fatalf("expected the earlier insert to stay committed, got %d: %v", count, err)
 	}
 }

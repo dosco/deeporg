@@ -1,17 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
-	"github.com/dop251/goja"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
@@ -19,6 +19,22 @@ import (
 type sourceSeedFile struct {
 	Source string
 	Path   string
+}
+
+// The filename alone selects the connection. Only demo provisioning accepts
+// these trusted fixtures. A fixture cannot opt into a privileged writer.
+type seedFixture struct {
+	UserID  string      `json:"user_id,omitempty"`
+	Role    string      `json:"role,omitempty"`
+	Anchor  string      `json:"anchor,omitempty"`
+	Batches []seedBatch `json:"batches"`
+}
+
+type seedBatch struct {
+	Table        string            `json:"table"`
+	DatePrefixes map[string]string `json:"date_prefixes,omitempty"`
+	WeekStart    string            `json:"week_start,omitempty"`
+	Rows         []map[string]any  `json:"rows"`
 }
 
 func sourceSeedFiles() ([]sourceSeedFile, error) {
@@ -30,231 +46,224 @@ func sourceSeedFiles() ([]sourceSeedFile, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	var files []sourceSeedFile
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".js" {
+		name := entry.Name()
+		if filepath.Ext(name) == ".js" {
+			return nil, fmt.Errorf("seed/%s: convert JavaScript to seed/%s.json with ordered table batches", name, strings.TrimSuffix(name, ".js"))
+		}
+		if filepath.Ext(name) != ".json" {
 			continue
 		}
-		source := strings.TrimSuffix(entry.Name(), ".js")
-		files = append(files, sourceSeedFile{
-			Source: source,
-			Path:   filepath.Join(dir, entry.Name()),
-		})
+		source := strings.TrimSuffix(name, ".json")
+		if source == "" || !entry.Type().IsRegular() {
+			return nil, fmt.Errorf("expected a regular seed/<source>.json file, got %s", name)
+		}
+		files = append(files, sourceSeedFile{Source: source, Path: filepath.Join(dir, name)})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Source < files[j].Source })
 	return files, nil
 }
 
-type seedJSContext struct {
-	DB         *sql.DB
-	Source     string
-	ConfigPath string
-	store      *core.StoreCompiler
-	inspected  bool
+func readSeedFixture(r io.Reader) (seedFixture, error) {
+	var f seedFixture
+	dec := json.NewDecoder(r)
+	dec.UseNumber()
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		return f, err
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return f, fmt.Errorf("expected a single JSON fixture")
+	}
+	if len(f.Batches) == 0 {
+		return f, fmt.Errorf("no seed batches")
+	}
+	for i, b := range f.Batches {
+		if !fixtureName.MatchString(b.Table) || len(b.Rows) == 0 {
+			return f, fmt.Errorf("batch %d requires a table and rows", i+1)
+		}
+		if f.Anchor == "" && (b.WeekStart != "" || len(b.DatePrefixes) > 0) {
+			return f, fmt.Errorf("%s: date options require an anchor", b.Table)
+		}
+		for j, row := range b.Rows {
+			if len(row) == 0 {
+				return f, fmt.Errorf("%s: empty row %d", b.Table, j+1)
+			}
+		}
+	}
+	return f, nil
 }
 
-// The file selects the only connection. An option may confirm that name,
-// but cannot select another source.
-func (ctx seedJSContext) checkSource(opt map[string]string) error {
-	if source := opt["source"]; source != "" && source != ctx.Source {
-		return fmt.Errorf("seed file may only use source %q", ctx.Source)
+// Shift ISO date prefixes on DDL temporal columns. Explicit layouts also
+// support dates embedded in text identifiers and schemaless documents.
+// Calendar weeks move by the distance between the two weeks' Mondays.
+func (f seedFixture) shiftDates(today time.Time, cols map[string][]core.TemporalColumn) error {
+	if f.Anchor == "" {
+		return nil
+	}
+	anchor, err := time.Parse(time.DateOnly, f.Anchor)
+	if err != nil {
+		return fmt.Errorf("anchor: %w", err)
+	}
+	today = today.UTC()
+	days, err := demoAnchorDelta(f.Anchor, today.Format(time.DateOnly))
+	if err != nil {
+		return err
+	}
+	mondayOffset := func(t time.Time) int { return (int(t.Weekday()) + 6) % 7 }
+	weekDays := days + mondayOffset(anchor) - mondayOffset(today)
+	for _, b := range f.Batches {
+		formats := map[string]string{}
+		for _, c := range cols[b.Table] {
+			formats[c.Name] = time.DateOnly
+		}
+		for name, layout := range b.DatePrefixes {
+			formats[name] = layout
+		}
+		if b.WeekStart != "" {
+			formats[b.WeekStart] = time.DateOnly
+		}
+		for i, row := range b.Rows {
+			for name, layout := range formats {
+				if row[name] == nil {
+					continue
+				}
+				s, ok := row[name].(string)
+				if !ok || len(layout) == 0 || len(s) < len(layout) {
+					return fmt.Errorf("%s.%s row %d: expected date prefix %q", b.Table, name, i+1, layout)
+				}
+				t, err := time.Parse(layout, s[:len(layout)])
+				if err != nil {
+					return fmt.Errorf("%s.%s row %d: %w", b.Table, name, i+1, err)
+				}
+				delta := days
+				if name == b.WeekStart {
+					if t.Weekday() != time.Monday {
+						return fmt.Errorf("%s.%s row %d: week must begin on Monday", b.Table, name, i+1)
+					}
+					delta = weekDays
+				}
+				row[name] = t.AddDate(0, 0, delta).Format(layout) + s[len(layout):]
+			}
+		}
 	}
 	return nil
 }
 
-func compileAndRunJSWithContext(seed string, seedCtx seedJSContext) error {
-	if filepath.Base(seed) != seedCtx.Source+".js" {
-		return fmt.Errorf("seed file does not match source %q", seedCtx.Source)
+func (file sourceSeedFile) load(ctx context.Context, db *sql.DB, today time.Time) error {
+	if file.Source == "" || filepath.Base(file.Path) != file.Source+".json" {
+		return fmt.Errorf("seed file does not match source %q", file.Source)
 	}
-	if seedCtx.DB == nil || seedCtx.Source == "" {
-		return fmt.Errorf("seed file has no open database for source %q", seedCtx.Source)
+	cfg, ok := conf.Resolved.Databases[file.Source]
+	if !ok || db == nil {
+		return fmt.Errorf("no database for source %q", file.Source)
 	}
-	b, err := os.ReadFile(seed)
+	mongo := strings.EqualFold(cfg.Type, "mongodb")
+	warehouse := cfg.ReadOnly && demoWarehouseSimType(cfg.Type)
+	if !mongo && !warehouse && !demoDBWritable(file.Source) {
+		return fmt.Errorf("source %q is not writable", file.Source)
+	}
+	in, err := os.Open(file.Path)
 	if err != nil {
-		return fmt.Errorf("failed to read seed file %s: %s", seed, err)
+		return err
 	}
-
-	var gj *core.GraphJin
-	defer func() {
-		if gj != nil {
-			gj.Close()
-		}
-	}()
-
-	graphQLFn := func(query string, data interface{}, opt map[string]string) (map[string]interface{}, error) {
-		if err := seedCtx.checkSource(opt); err != nil {
-			return nil, err
-		}
-		if gj == nil {
-			cfg, err := seedCoreConfig(seedCtx.Source)
+	defer in.Close()
+	f, err := readSeedFixture(in)
+	if err != nil {
+		return err
+	}
+	if f.Anchor != "" {
+		var columns map[string][]core.TemporalColumn
+		if !mongo {
+			columns, err = demoTemporalColumns(file.Source)
 			if err != nil {
-				return nil, err
-			}
-			gj, err = core.NewGraphJin(&cfg, nil, core.OptionSetDataDir(seedCtx.ConfigPath), core.OptionSetDatabases(map[string]*sql.DB{seedCtx.Source: seedCtx.DB}))
-			if err != nil {
-				return nil, fmt.Errorf("initialize seed compiler: %w", err)
+				return err
 			}
 		}
-		return graphQLFunc(gj, query, data, opt)
+		if err = f.shiftDates(today, columns); err != nil {
+			return err
+		}
 	}
-
-	seedInsertFn := func(table string, rows interface{}, opt map[string]string) (int64, error) {
-		return seedInsertRows(&seedCtx, table, rows, opt)
+	if mongo || warehouse {
+		if f.UserID != "" || f.Role != "" {
+			return fmt.Errorf("direct demo fixture cannot specify a GraphQL identity")
+		}
+		for _, b := range f.Batches {
+			if mongo {
+				err = seedInsertMongoRows(ctx, db, b)
+			} else {
+				err = seedWarehouseRows(ctx, db, cfg.Type, b)
+			}
+			if err != nil {
+				return fmt.Errorf("insert %s: %w", b.Table, err)
+			}
+		}
+		return nil
 	}
-
-	vm := goja.New()
-	if err := vm.Set("graphql", graphQLFn); err != nil {
+	c, err := seedCoreConfig(file.Source)
+	if err != nil {
 		return err
 	}
-
-	seedObj := vm.NewObject()
-	if err := seedObj.Set("insert", seedInsertFn); err != nil {
-		return err
+	gj, err := core.NewGraphJin(&c, nil, core.OptionSetDataDir(cpath), core.OptionSetDatabases(map[string]*sql.DB{file.Source: db}))
+	if err != nil {
+		return fmt.Errorf("initialize seed compiler: %w", err)
 	}
-	if err := vm.Set("seed", seedObj); err != nil {
-		return err
+	defer gj.Close()
+	if f.UserID != "" {
+		ctx = context.WithValue(ctx, core.UserIDKey, f.UserID)
 	}
-
-	_, err = vm.RunScript(filepath.Base(seed), string(b))
-	return err
+	if f.Role != "" {
+		ctx = context.WithValue(ctx, core.UserRoleKey, f.Role)
+	}
+	for _, b := range f.Batches {
+		res, err := gql.From(b.Table).Insert(gql.Bind(b.Rows)).Returning("id").Run(ctx, gj)
+		if err != nil {
+			return fmt.Errorf("insert %s: %w", b.Table, err)
+		}
+		if len(res.Errors) > 0 {
+			return fmt.Errorf("insert %s: %v", b.Table, res.Errors)
+		}
+	}
+	return nil
 }
 
-func seedInsertRows(seedCtx *seedJSContext, table string, rows interface{}, opt map[string]string) (int64, error) {
-	if err := seedCtx.checkSource(opt); err != nil {
-		return 0, err
-	}
-	insertDB := seedCtx.DB
-	normalized, err := normalizeSeedRows(rows)
-	if err != nil {
-		return 0, fmt.Errorf("seed insert: %w", err)
-	}
-	if len(normalized) == 0 {
-		return 0, nil
-	}
-
-	dbType := strings.ToLower(strings.TrimSpace(conf.Resolved.Databases[seedCtx.Source].Type))
-	if dbType == "mongodb" {
-		return seedInsertMongoRows(insertDB, table, normalized)
-	}
-
-	cols := seedInsertColumns(normalized)
-	if len(cols) == 0 {
-		return 0, nil
-	}
-
-	switch dbType {
-	case "postgres", "postgresql", "sqlite", "sqlite3", "mysql", "mariadb":
-		ctx := context.Background()
-		if !seedCtx.inspected {
-			seedCtx.inspected = true
-			kind := dbType
-			switch kind {
-			case "postgresql":
-				kind = "postgres"
-			case "sqlite3":
-				kind = "sqlite"
-			}
-			seedCtx.store, _ = core.InspectStoreCompiler(ctx, seedCtx.DB, kind, "")
-		}
-		if seedCtx.store != nil {
-			columns := make([]any, len(cols))
-			for i, col := range cols {
-				columns[i] = col
-			}
-			document, err := gql.Rows(table).InsertBatch(1, columns...).Build()
-			if err == nil {
-				stmt := seedCtx.store.PrepareDocument(document)
-				if stmt.Err() == nil {
-					return executeSeedRows(normalized, cols, func(args ...any) (sql.Result, error) {
-						return stmt.Exec(ctx, seedCtx.DB, args...)
-					})
-				}
-			}
-		}
-	}
-
-	// Drivers outside row mode, write-only connections and identifiers outside
-	// GraphQL's name grammar still use the source's existing insert path.
+// The read-only warehouse simulators expose their fixture writer only
+// during provisioning. Core has no mutation dialect for these sources.
+func seedWarehouseRows(ctx context.Context, db *sql.DB, dbType string, b seedBatch) error {
+	cols := seedInsertColumns(b.Rows)
 	quotedCols := make([]string, len(cols))
 	placeholders := make([]string, len(cols))
 	for i, col := range cols {
 		quotedCols[i] = seedQuoteIdent(dbType, col)
 		placeholders[i] = "?"
 	}
-	stmt := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
-		seedQuoteIdent(dbType, table),
-		strings.Join(quotedCols, ", "),
-		strings.Join(placeholders, ", "))
-
-	return executeSeedRows(normalized, cols, func(args ...any) (sql.Result, error) {
-		return insertDB.ExecContext(context.Background(), stmt, args...)
-	})
-}
-
-func executeSeedRows(rows []map[string]interface{}, columns []string, insert func(...any) (sql.Result, error)) (int64, error) {
-	var total int64
-	for _, row := range rows {
-		args := make([]any, len(columns))
-		for i, col := range columns {
+	stmt := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", seedQuoteIdent(dbType, b.Table), strings.Join(quotedCols, ", "), strings.Join(placeholders, ", "))
+	for _, row := range b.Rows {
+		args := make([]any, len(cols))
+		for i, col := range cols {
 			args[i] = row[col]
 		}
-		res, err := insert(args...)
-		if err != nil {
-			return 0, fmt.Errorf("seed insert: %w", err)
-		}
-		if n, err := res.RowsAffected(); err == nil {
-			total += n
+		if _, err := db.ExecContext(ctx, stmt, args...); err != nil {
+			return err
 		}
 	}
-	return total, nil
+	return nil
 }
 
-func seedInsertMongoRows(db *sql.DB, collection string, rows []map[string]interface{}) (int64, error) {
-	payload := map[string]interface{}{
-		"operation":  "insertMany",
-		"collection": collection,
-		"documents":  rows,
-	}
+// Mongo demo collections are created by their first insert, before Core
+// has a discovered schema. Use the driver's existing insertMany envelope.
+func seedInsertMongoRows(ctx context.Context, db *sql.DB, b seedBatch) error {
+	payload := map[string]any{"operation": "insertMany", "collection": b.Table, "documents": b.Rows}
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return 0, fmt.Errorf("seed insert: %w", err)
+		return err
 	}
-	res, err := db.ExecContext(context.Background(), string(data))
-	if err != nil {
-		return 0, fmt.Errorf("seed insert: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return int64(len(rows)), nil
-	}
-	return n, nil
+	_, err = db.ExecContext(ctx, string(data))
+	return err
 }
 
-func normalizeSeedRows(rows interface{}) ([]map[string]interface{}, error) {
-	data, err := json.Marshal(rows)
-	if err != nil {
-		return nil, err
-	}
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
-		return nil, nil
-	}
-	if data[0] == '[' {
-		var out []map[string]interface{}
-		if err := json.Unmarshal(data, &out); err != nil {
-			return nil, err
-		}
-		return out, nil
-	}
-	var row map[string]interface{}
-	if err := json.Unmarshal(data, &row); err != nil {
-		return nil, err
-	}
-	return []map[string]interface{}{row}, nil
-}
-
-func seedInsertColumns(rows []map[string]interface{}) []string {
+func seedInsertColumns(rows []map[string]any) []string {
 	seen := make(map[string]bool)
 	for _, row := range rows {
 		for col := range row {
@@ -277,38 +286,6 @@ func seedQuoteIdent(dbType, ident string) string {
 	default:
 		return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
 	}
-}
-
-// graphQLFunc is a helper function to run a GraphQL query
-func graphQLFunc(gj *core.GraphJin, query string, data interface{}, opt map[string]string) (map[string]interface{}, error) {
-	ct := context.Background()
-
-	if v, ok := opt["user_id"]; ok && v != "" {
-		ct = context.WithValue(ct, core.UserIDKey, v)
-	}
-
-	if v, ok := opt["role"]; ok && v != "" {
-		ct = context.WithValue(ct, core.UserRoleKey, v)
-	}
-	var vars []byte
-	var err error
-
-	if vars, err = json.Marshal(data); err != nil {
-		return nil, fmt.Errorf("seed query: %w", err)
-	}
-
-	res, err := gj.GraphQL(ct, query, vars, nil)
-	if err != nil {
-		return nil, fmt.Errorf("seed query: %w", err)
-	}
-
-	val := make(map[string]interface{})
-
-	if err = json.Unmarshal(res.Data, &val); err != nil {
-		return nil, fmt.Errorf("seed query: %w", err)
-	}
-
-	return val, nil
 }
 
 func seedCoreConfig(name string) (core.Config, error) {

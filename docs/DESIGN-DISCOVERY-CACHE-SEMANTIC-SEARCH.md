@@ -281,8 +281,8 @@ search and then with semantic search, compares ranks for business-language
 queries, checks a real foreign-key path, checks an unrelated-query control,
 and checks warm reuse. Cross-process reuse requires a Redis or Valkey endpoint. The default deterministic Ax-
 compatible endpoint makes this repeatable in CI. It also runs the deterministic
-agent-only service-runtime coverage assertion. Add `--agent` to drive the real
-REST agent and Ax/Goja runtime through one private three-phrase coverage call,
+agent-only service-runtime coverage assertion. Add `--agent` to drive the
+local evaluation worker and Ax/Goja runtime through one private three-phrase coverage call,
 cache-aware batched embedding, returned-card detail inspection, and catalog-only
 relationship evidence. `--live` runs the retrieval acceptance cases against the
 configured provider and embedding model; live-model agent evaluation remains a

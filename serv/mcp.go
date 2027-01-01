@@ -106,9 +106,10 @@ func dataToolList(conf *Config) []string {
 
 // mcpServer wraps the MCP server instance
 type mcpServer struct {
-	srv     *server.MCPServer
-	service *graphjinService
-	ctx     context.Context // Auth context (user_id, user_role)
+	srv              *server.MCPServer
+	service          *graphjinService
+	ctx              context.Context // Auth context (user_id, user_role)
+	workflowToolUsed bool            // Only the per-script local registry records this.
 }
 
 // The public transport has no data tools or catalog instructions. In

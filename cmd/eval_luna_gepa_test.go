@@ -113,7 +113,7 @@ func lunaManifest(t *testing.T, dir string) string {
 			if err != nil {
 				t.Fatal(err)
 			}
-			seed := "seed/" + db + ".js"
+			seed := "seed/" + db + ".json"
 			if err := copyEvalFile(filepath.Join(path, seed), filepath.Join(local, seed)); err != nil {
 				t.Fatal(err)
 			}

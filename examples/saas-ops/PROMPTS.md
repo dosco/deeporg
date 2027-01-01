@@ -24,7 +24,7 @@ dates, and recent usage, and explain the ranking.
 
 Useful saved query: `churn_risk_context`
 
-Useful workflow: `dunning_retry_check`
+Run `dunning_retry_check` without an invoice list for the current retry and escalation decisions.
 
 ## MRR Review
 
@@ -32,7 +32,7 @@ Summarize MRR by plan and flag any account with failed payments.
 
 Useful saved query: `mrr_summary_context`
 
-Useful workflow: `dunning_retry_check`
+Run `dunning_retry_check` without an invoice list for the current retry and escalation decisions.
 
 ## SLA Triage
 
@@ -41,7 +41,7 @@ which account do they belong to?
 
 Useful saved query: `ticket_sla_context`
 
-Useful workflow: `sla_breach_check`
+Run `sla_breach_check` without a ticket list to check all visible open tickets.
 
 ## Standing Watches
 

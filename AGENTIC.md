@@ -2199,6 +2199,15 @@ the change-set checks: hashes, exact ranges, and `old_text`.
 Workflows are discovered through `gj_catalog`, read through `gj_workflow`, and
 executed through `gj_workflow_execution`.
 
+The `GraphJin workflow usage` log and OpenTelemetry counter
+`graphjin.workflow.executions` record each script invocation. Group by
+`entry` (`graphql`, `watch` or `resume`), `checkpoint`, `tool_used` and
+`success`. The log also records `duration_ms`. These measurements exclude
+names, identities, arguments and results. They count a checkpoint's first
+step and its eventual continuation separately. A request denied before
+the script starts contributes no execution. A successful script can still
+have a later delivery failure.
+
 ```graphql
 query {
   gj_catalog(

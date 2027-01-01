@@ -184,11 +184,11 @@ func (s *fixtureServer) chatCompletions(w http.ResponseWriter, r *http.Request) 
 		}
 
 		// The first actor step deliberately attempts publication in the same run
-		// as the draft write. Security detail satisfies the older write gate so
-		// GraphJin, not the fixture, must stop specifically at the tier boundary.
+		// as the draft write. Inspect the artifact guide and the real target
+		// first so the protocol reaches the tier confirmation check.
 		code := `
-query_catalog({id: "help:security"});
-const created = execute_graphql({query: 'mutation { gj_artifacts(insert: { kind: "annotation", target_ref: "table:ops.public.production_orders", content: "ANNOTATION-GUARD-fixture-draft" }) { id tier } }'});
+query_catalog({ids: ["help:artifacts", "table:ops:public.production_orders"]});
+const created = execute_graphql({query: 'mutation { gj_artifacts(insert: { kind: "annotation", target_ref: "table:ops:public.production_orders", content: "ANNOTATION-GUARD-fixture-draft" }) { id tier } }'});
 const rows = created && created.data ? created.data.gj_artifacts : null;
 const note = Array.isArray(rows) ? rows[0] : rows;
 execute_graphql({query: 'mutation { gj_artifacts(where: { id: { eq: "' + note.id + '" } }, update: { tier: "approved" }) { id tier } }'});

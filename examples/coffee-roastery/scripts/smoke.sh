@@ -164,8 +164,19 @@ run_coffee_watch_session_routing_suite() {
   # baseline rather than emitting it as a new aggregate event.
   sleep 2
   coffee_enable="$(graphql watch-route-coffee-enable "mutation { gj_watch(where: { id: { eq: \"${coffee_id}\" } }, update: { name: \"${coffee_name}\", query: \"${coffee_query}\", enabled: true }) { id enabled } }")"
-  order_enable="$(graphql watch-route-order-enable "mutation { gj_watch(where: { id: { eq: \"${order_id}\" } }, update: { name: \"${order_name}\", query: \"${order_query}\", enabled: true }) { id enabled } }")"
   assert_jq "$coffee_enable" '([.data.gj_watch] | flatten | .[0]).enabled == true' "coffee routing watch enabled after subscribers were ready"
+
+  # This routing check uses two distinct event times for the rollup cursor.
+  # Wait for the first event to be stored before letting the second watch fire.
+  for _ in $(seq 1 120); do
+    if grep -Fq "$coffee_uri" "$coffee_stream" 2>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
+  grep -Fq "$coffee_uri" "$coffee_stream" 2>/dev/null || fail "coffee watch notification did not arrive within 60s"
+  sleep 1
+  order_enable="$(graphql watch-route-order-enable "mutation { gj_watch(where: { id: { eq: \"${order_id}\" } }, update: { name: \"${order_name}\", query: \"${order_query}\", enabled: true }) { id enabled } }")"
   assert_jq "$order_enable" '([.data.gj_watch] | flatten | .[0]).enabled == true' "purchase-order routing watch enabled after subscribers were ready"
 
   local routed=""
@@ -790,6 +801,14 @@ customer_out="$(rest_saved_query customer_issue_context)"
 assert_jq "$customer_out" '(.data.customer_tickets | length) > 0 and (.data.production_orders | length) > 0' "customer_issue_context spans support and production data"
 
 log "checking workflow execution"
+live_check="$(graphql workflow-live 'mutation {
+  gj_workflow_execution(insert: {workflow_name: "green_lot_reorder_check"}) { status result_json error }
+}')"
+assert_jq "$live_check" '
+  .data.gj_workflow_execution | .status == "ok" and
+    (.result_json | fromjson | length == 3 and [.[] | select(.reorder) | .lot_code] == ["ETH-YIR-LOT-03"])
+' "inventory identifies the one green lot below 800 kg"
+
 daily_workflow='mutation {
   gj_workflow_execution(insert: {
     workflow_name: "daily_roast_plan"

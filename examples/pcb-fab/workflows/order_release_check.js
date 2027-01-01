@@ -1,7 +1,8 @@
+// @graphjin-workflow {"description":"Evaluate a supplied order batch against WIP and nonconformance reports.","variables":[{"name":"orders","type":"array","required":true},{"name":"wip","type":"array","required":true},{"name":"ncrs","type":"array","required":true}]}
 function main(input) {
-  const orders = input.orders || [];
-  const wip = input.wip || [];
-  const ncrs = input.ncrs || [];
+  const orders = input.orders;
+  const wip = input.wip;
+  const ncrs = input.ncrs;
 
   const blockersByOrder = {};
   wip.forEach((row) => {

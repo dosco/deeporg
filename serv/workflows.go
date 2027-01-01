@@ -14,6 +14,9 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 const (
@@ -21,6 +24,21 @@ const (
 	workflowExt                  = ".js"
 	defaultWorkflowScriptTimeout = 5 // seconds
 )
+
+// Count actual script executions, including direct watch deliveries and
+// review continuations. Keep every dimension bounded and independent of
+// caller data, script names, payloads and error text.
+var workflowExecutions, _ = otel.Meter("graphjin.com/workflows").Int64Counter("graphjin.workflow.executions")
+
+func workflowEntry(ctx context.Context, script string) string {
+	if ctx.Value(workflowStepKey{}) != nil && workflowHeader(script) == resumeMarker {
+		return "resume"
+	}
+	if start, _ := ctx.Value(workflowStartKey{}).(workflowStart); start.watch != "" {
+		return "watch"
+	}
+	return "graphql"
+}
 
 var workflowCallableToolNames = map[string]struct{}{
 	"get_catalog_card":         {},
@@ -128,11 +146,24 @@ func normalizeWorkflowName(name string) (string, error) {
 func (s *graphjinService) runWorkflowScript(ctx context.Context, workflowName, script string, input any, ns *string) (any, error) {
 	// Scripts reuse the tool handlers in-process. Hiding the primitives from
 	// external MCP clients does not change what a workflow can call.
-	ms := &mcpServer{srv: server.NewMCPServer("graphjin", version), service: s, ctx: ctx}
-	if !s.conf().mcpDisabled() {
+	started := time.Now()
+	ms := &mcpServer{srv: server.NewLocalRegistry(), service: s, ctx: ctx}
+	if ctx.Value(workflowStepKey{}) == nil && !s.conf().mcpDisabled() {
 		ms.registerPrimitiveTools()
 	}
-	return ms.runWorkflowScript(ctx, workflowName, script, input, ns)
+	out, err := ms.runWorkflowScript(ctx, workflowName, script, input, ns)
+	entry := workflowEntry(ctx, script)
+	checkpoint := ctx.Value(workflowStepKey{}) != nil
+	if s.log != nil {
+		s.log.Infow("GraphJin workflow usage", "entry", entry, "checkpoint", checkpoint, "tool_used", ms.workflowToolUsed, "success", err == nil, "duration_ms", time.Since(started).Milliseconds())
+	}
+	workflowExecutions.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("entry", entry),
+		attribute.Bool("checkpoint", checkpoint),
+		attribute.Bool("tool_used", ms.workflowToolUsed),
+		attribute.Bool("success", err == nil),
+	))
+	return out, err
 }
 
 func (ms *mcpServer) runWorkflowScript(ctx context.Context, workflowName, script string, input any, ns *string) (any, error) {
@@ -365,6 +396,7 @@ func (ms *mcpServer) invokeToolForWorkflow(
 		},
 	}
 
+	ms.workflowToolUsed = true
 	res, err := tool.Handler(ctx, req)
 	if err != nil {
 		return nil, err

@@ -293,7 +293,7 @@ type roast_batches {
 	}
 }
 
-func TestCoffeeRoasteryBigQueryDDLAndSeedScript(t *testing.T) {
+func TestCoffeeRoasteryBigQueryDDLAndSeedFixture(t *testing.T) {
 	schemaData, err := os.ReadFile("../examples/coffee-roastery/schema-ddl/roast_warehouse.ddl")
 	if err != nil {
 		t.Fatalf("read roast warehouse DDL: %v", err)
@@ -321,14 +321,11 @@ func TestCoffeeRoasteryBigQueryDDLAndSeedScript(t *testing.T) {
 		conf = oldConf
 	}()
 	cpath = filepath.Clean("../examples/coffee-roastery")
-	conf = &serv.Config{Core: core.Config{}}
-
-	seedPath := filepath.Join(cpath, "seed", "roast_warehouse.js")
-	if err := compileAndRunJSWithContext(seedPath, seedJSContext{
-		DB:         db,
-		ConfigPath: cpath,
-		Source:     "roast_warehouse",
-	}); err != nil {
+	source := "roast_warehouse"
+	dialect := "bigquery"
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{source: {Type: dialect, ReadOnly: true}}}}}
+	file := sourceSeedFile{Source: source, Path: filepath.Join(cpath, "seed", source+".json")}
+	if err := file.load(t.Context(), db, time.Now()); err != nil {
 		t.Fatalf("run roast warehouse seed: %v", err)
 	}
 
@@ -363,13 +360,13 @@ func TestExamplesUseCanonicalDemoSchemaFiles(t *testing.T) {
 		t.Fatalf("walk examples: %v", err)
 	}
 	if len(bad) != 0 {
-		t.Fatalf("curated examples should use schema-ddl/*.ddl plus JS seeds, found SQL fixtures: %s", strings.Join(bad, ", "))
+		t.Fatalf("curated examples should use schema-ddl/*.ddl plus JSON seeds, found SQL fixtures: %s", strings.Join(bad, ", "))
 	}
 }
 
-// runWarehouseSeedScript boots a warehouse simulator from an example's DDL and
-// runs its JS seed against it, returning the opened database for assertions.
-func runWarehouseSeedScript(t *testing.T, examplePath, source, dialect string, adapter hostedemu.Adapter) *sql.DB {
+// runWarehouseSeedFixture boots a warehouse simulator from an example's DDL and
+// runs its JSON seed against it, returning the opened database for assertions.
+func runWarehouseSeedFixture(t *testing.T, examplePath, source, dialect string, adapter hostedemu.Adapter) *sql.DB {
 	t.Helper()
 	schemaData, err := os.ReadFile(filepath.Join("..", examplePath, "schema-ddl", source+".ddl"))
 	if err != nil {
@@ -398,14 +395,9 @@ func runWarehouseSeedScript(t *testing.T, examplePath, source, dialect string, a
 		conf = oldConf
 	})
 	cpath = filepath.Clean(filepath.Join("..", examplePath))
-	conf = &serv.Config{Core: core.Config{}}
-
-	seedPath := filepath.Join(cpath, "seed", source+".js")
-	if err := compileAndRunJSWithContext(seedPath, seedJSContext{
-		DB:         db,
-		ConfigPath: cpath,
-		Source:     source,
-	}); err != nil {
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{source: {Type: dialect, ReadOnly: true}}}}}
+	file := sourceSeedFile{Source: source, Path: filepath.Join(cpath, "seed", source+".json")}
+	if err := file.load(t.Context(), db, time.Now()); err != nil {
 		t.Fatalf("run %s seed: %v", source, err)
 	}
 	return db
@@ -448,17 +440,16 @@ func assertRecentMondays(t *testing.T, db *sql.DB, table, column string, wantRow
 	}
 }
 
-// The corrugated and pcb-fab warehouse seeds compute week_start rows with the
-// demoWeekStart helper; these tests run the real seeds through goja against
-// the simulators and check the rows land on Mondays in the recent past.
+// Load the real warehouse fixtures into both simulators and check that
+// the JSON week_start columns land on Mondays in the recent past.
 func TestCorrugatedPlantBigQuerySeedWeekStarts(t *testing.T) {
-	db := runWarehouseSeedScript(t, "examples/corrugated-plant", "demand_warehouse", "bigquery", hostedbigquery.NewAdapter())
+	db := runWarehouseSeedFixture(t, "examples/corrugated-plant", "demand_warehouse", "bigquery", hostedbigquery.NewAdapter())
 	assertRecentMondays(t, db, "demand_history", "week_start", 8)
 	assertRecentMondays(t, db, "material_price_index", "week_start", 5)
 }
 
 func TestPCBFabSnowflakeSeedWeekStarts(t *testing.T) {
-	db := runWarehouseSeedScript(t, "examples/pcb-fab", "yield_warehouse", "snowflake", hostedsnowflake.NewAdapter())
+	db := runWarehouseSeedFixture(t, "examples/pcb-fab", "yield_warehouse", "snowflake", hostedsnowflake.NewAdapter())
 	assertRecentMondays(t, db, "yield_by_layer_count", "week_start", 6)
 	assertRecentMondays(t, db, "defect_pareto", "week_start", 3)
 }

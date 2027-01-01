@@ -4,7 +4,6 @@ go 1.25.5
 
 require (
 	github.com/ax-llm/ax/packages/go v0.0.0-20270101221234-b84348d86765
-	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59
 	github.com/dosco/graphjin/agent/v4 v4.0.20
 	github.com/dosco/graphjin/auth/v4 v4.0.20
 	github.com/dosco/graphjin/core/v4 v4.0.20
@@ -111,6 +110,7 @@ require (
 	github.com/docker/docker v28.5.2+incompatible // indirect
 	github.com/docker/go-connections v0.6.0 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
+	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59 // indirect
 	github.com/dosco/graphjin/bigquerydriver v0.0.0 // indirect
 	github.com/dosco/graphjin/cassandradriver v0.0.0 // indirect
 	github.com/dosco/graphjin/clickhousedriver v0.0.0 // indirect

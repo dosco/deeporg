@@ -1,0 +1,194 @@
+{
+  "anchor": "2027-01-04",
+  "batches": [
+    {
+      "table": "demand_history",
+      "week_start": "week_start",
+      "rows": [
+        {
+          "id": 1,
+          "customer_id": 1,
+          "board_grade_code": "B32-K",
+          "week_start": "2026-11-16",
+          "ordered_m_2": 16200,
+          "rush_m_2": 1200
+        },
+        {
+          "id": 2,
+          "customer_id": 1,
+          "board_grade_code": "B32-K",
+          "week_start": "2026-11-23",
+          "ordered_m_2": 17100,
+          "rush_m_2": 1600
+        },
+        {
+          "id": 3,
+          "customer_id": 1,
+          "board_grade_code": "B32-K",
+          "week_start": "2026-11-30",
+          "ordered_m_2": 18400,
+          "rush_m_2": 2200
+        },
+        {
+          "id": 4,
+          "customer_id": 1,
+          "board_grade_code": "B32-K",
+          "week_start": "2026-12-07",
+          "ordered_m_2": 19050,
+          "rush_m_2": 2600
+        },
+        {
+          "id": 5,
+          "customer_id": 3,
+          "board_grade_code": "E26-R",
+          "week_start": "2026-12-14",
+          "ordered_m_2": 8800,
+          "rush_m_2": 900
+        },
+        {
+          "id": 6,
+          "customer_id": 5,
+          "board_grade_code": "B32-K",
+          "week_start": "2026-12-21",
+          "ordered_m_2": 12100,
+          "rush_m_2": 1400
+        },
+        {
+          "id": 7,
+          "customer_id": 2,
+          "board_grade_code": "C44-H",
+          "week_start": "2026-12-28",
+          "ordered_m_2": 24900,
+          "rush_m_2": 800
+        },
+        {
+          "id": 8,
+          "customer_id": 4,
+          "board_grade_code": "C44-H",
+          "week_start": "2027-01-04",
+          "ordered_m_2": 21100,
+          "rush_m_2": 500
+        }
+      ]
+    },
+    {
+      "table": "material_price_index",
+      "week_start": "week_start",
+      "rows": [
+        {
+          "id": 1,
+          "paper_type": "kraft liner",
+          "week_start": "2026-12-21",
+          "price_per_kg": 0.86,
+          "trend": "up"
+        },
+        {
+          "id": 2,
+          "paper_type": "recycled medium",
+          "week_start": "2026-12-21",
+          "price_per_kg": 0.62,
+          "trend": "flat"
+        },
+        {
+          "id": 3,
+          "paper_type": "heavy kraft liner",
+          "week_start": "2026-12-28",
+          "price_per_kg": 0.94,
+          "trend": "up"
+        },
+        {
+          "id": 4,
+          "paper_type": "semi-chemical medium",
+          "week_start": "2026-12-28",
+          "price_per_kg": 0.71,
+          "trend": "up"
+        },
+        {
+          "id": 5,
+          "paper_type": "light kraft liner",
+          "week_start": "2027-01-04",
+          "price_per_kg": 0.79,
+          "trend": "flat"
+        }
+      ]
+    },
+    {
+      "table": "oee_daily",
+      "rows": [
+        {
+          "id": 1,
+          "machine_code": "CORR-1",
+          "production_date": "2026-12-31",
+          "availability_pct": 92.5,
+          "performance_pct": 88,
+          "quality_pct": 96,
+          "oee_pct": 78.1
+        },
+        {
+          "id": 2,
+          "machine_code": "CORR-2",
+          "production_date": "2026-12-31",
+          "availability_pct": 95,
+          "performance_pct": 84.5,
+          "quality_pct": 97,
+          "oee_pct": 77.8
+        },
+        {
+          "id": 3,
+          "machine_code": "CORR-1",
+          "production_date": "2027-01-01",
+          "availability_pct": 86,
+          "performance_pct": 82,
+          "quality_pct": 94,
+          "oee_pct": 66.3
+        },
+        {
+          "id": 4,
+          "machine_code": "CORR-1",
+          "production_date": "2027-01-03",
+          "availability_pct": 78,
+          "performance_pct": 80,
+          "quality_pct": 91,
+          "oee_pct": 56.8
+        }
+      ]
+    },
+    {
+      "table": "scrap_rates",
+      "rows": [
+        {
+          "id": 1,
+          "machine_code": "CORR-1",
+          "production_date": "2026-12-31",
+          "board_grade_code": "B32-K",
+          "scrap_pct": 3.8,
+          "cause": "trim"
+        },
+        {
+          "id": 2,
+          "machine_code": "CORR-2",
+          "production_date": "2026-12-31",
+          "board_grade_code": "E26-R",
+          "scrap_pct": 2.9,
+          "cause": "setup"
+        },
+        {
+          "id": 3,
+          "machine_code": "CORR-1",
+          "production_date": "2027-01-01",
+          "board_grade_code": "C44-H",
+          "scrap_pct": 5.4,
+          "cause": "warp"
+        },
+        {
+          "id": 4,
+          "machine_code": "CORR-1",
+          "production_date": "2027-01-03",
+          "board_grade_code": "B32-K",
+          "scrap_pct": 6.2,
+          "cause": "splicer"
+        }
+      ]
+    }
+  ]
+}

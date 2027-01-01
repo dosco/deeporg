@@ -156,7 +156,7 @@ func truncateForError(value string) string {
 
 // cloneWorldSpec turns an imported schema into the world the renderers write.
 //
-// Tables are ordered parents-first so a seed script inserts a row only after
+// Tables are ordered parents-first so the seed loader inserts a row only after
 // whatever it points at exists.
 func cloneWorldSpec(schema gjeval.ImportedSchema, opts cloneOptions, appName string) (worldSpec, map[string]string) {
 	unmapped := map[string]string{}
