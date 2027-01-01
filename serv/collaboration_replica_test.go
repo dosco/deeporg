@@ -25,7 +25,12 @@ func collaborationReplica(t *testing.T, f *shareFixture) *shareFixture {
 	if err := configureManagedArtifactSQLite(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
-	path := f.svc.conf().Core.Sources[0].Path
+	s := openCollaborationService(t, f.svc.conf().Core.Sources[0].Path)
+	return &shareFixture{svc: s, manager: f.manager, reader: f.reader, owner: f.owner, member: f.member}
+}
+
+func openCollaborationService(t *testing.T, path string) *graphjinService {
+	t.Helper()
 	db, err := openManagedArtifactSQLite(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +39,7 @@ func collaborationReplica(t *testing.T, f *shareFixture) *shareFixture {
 	_, s := newSQLiteWatchServiceWithDBAndOptions(t, db, path, 10, mixedAccessConfig)
 	startMixedAccessService(t, s)
 	s.setMetadataDB("")
-	return &shareFixture{svc: s, manager: f.manager, reader: f.reader, owner: f.owner, member: f.member}
+	return s
 }
 
 // Open tabs before starting the bot. Cursor positions stay local to a hub.
@@ -138,18 +143,13 @@ func TestLiveCollaborationReplicas(t *testing.T) {
 	}
 }
 
-func liveCollaborationReplicas(t *testing.T, name string) {
+const collaborationQuestion = "How many orders are there in total? Also give the exact status of the latest order by id if available. Use digits for the count."
+
+var collaborationCount = regexp.MustCompile(`\b1\b`)
+
+// Verify the clients after both the shared and private runs have finished.
+func observeCollaborationLuna(t *testing.T, worker *graphjinService) (<-chan struct{}, func()) {
 	t.Helper()
-	a, room, bot := mixedConversation(t)
-	a.svc.setMetadataDB("")
-	b := collaborationReplica(t, a)
-	owner, reader := a.scoped(t, a.manager), b.scoped(t, b.reader)
-	if name == "primary" {
-		bot = primaryBotID(a.owner.account(), a.owner.owner())
-		room = joinConversationBot(t, a.svc, owner, room, bot)
-	}
-	edit := replicaEditors(t, a, b)
-	worker := b.svc
 	cfg := &worker.conf().Agent
 	cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = "openai", "gpt-6-luna", "OPENAI_API_KEY", 75
 	type modelInfo interface {
@@ -182,8 +182,36 @@ func liveCollaborationReplicas(t *testing.T, name string) {
 		return client, nil
 	}
 
+	return started, func() {
+		t.Helper()
+		if len(clients) != 2 {
+			t.Fatalf("expected separate shared and private clients, got %d", len(clients))
+		}
+		for _, client := range clients {
+			provider, model := client.GetName(), client.GetLastUsedChatModel()
+			t.Logf("Ax provider=%s model=%v", provider, model)
+			if !strings.EqualFold(provider, cfg.Provider) || model != cfg.Model {
+				t.Fatal("unverified Luna run")
+			}
+		}
+	}
+}
+
+func liveCollaborationReplicas(t *testing.T, name string) {
+	t.Helper()
+	a, room, bot := mixedConversation(t)
+	a.svc.setMetadataDB("")
+	b := collaborationReplica(t, a)
+	owner, reader := a.scoped(t, a.manager), b.scoped(t, b.reader)
+	if name == "primary" {
+		bot = primaryBotID(a.owner.account(), a.owner.owner())
+		room = joinConversationBot(t, a.svc, owner, room, bot)
+	}
+	edit := replicaEditors(t, a, b)
+	worker := b.svc
+	started, verify := observeCollaborationLuna(t, worker)
 	ask, err := a.svc.sendConversation(owner, room.ID, conversationSend{ClientID: "ask", Audience: room.Version, Bots: []string{bot},
-		Content: "How many orders are there in total? Also give the exact status of the latest order by id if available. Use digits for the count."})
+		Content: collaborationQuestion})
 	if err != nil || len(ask.Requests) != 1 {
 		t.Fatal("admission", err)
 	}
@@ -214,18 +242,9 @@ func liveCollaborationReplicas(t *testing.T, name string) {
 	}
 	edit()
 	result := <-done
-	if len(clients) != 2 {
-		t.Fatalf("expected separate shared and private clients, got %d", len(clients))
-	}
-	for _, client := range clients {
-		provider, model := client.GetName(), client.GetLastUsedChatModel()
-		t.Logf("Ax provider=%s model=%v", provider, model)
-		if !strings.EqualFold(provider, cfg.Provider) || model != cfg.Model {
-			t.Fatal("unverified Luna run")
-		}
-	}
+	verify()
 	const secret = "confidential-discount"
-	if len(result.shared.proof.Reads) == 0 || !regexp.MustCompile(`\b1\b`).MatchString(result.shared.text) || strings.Contains(strings.ToLower(result.shared.text), secret) ||
+	if len(result.shared.proof.Reads) == 0 || !collaborationCount.MatchString(result.shared.text) || strings.Contains(strings.ToLower(result.shared.text), secret) ||
 		len(result.private.proof.Reads) == 0 || !strings.Contains(result.private.text, secret) {
 		t.Fatal("expected an audited shared count and a separate private status")
 	}

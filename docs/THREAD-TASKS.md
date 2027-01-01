@@ -74,3 +74,18 @@ GJ_SHARE_LIVE=1 GJ_COLLAB_LIVE=1 go test ./serv -v -count=1 -run '^TestLive(Prim
 The [replica trial](../serv/collaboration_replica_test.go) runs two independent service instances in one process against a shared SQLite file. One accepts a question and the other runs Luna. People post and edit from both instances. A separate case changes the requester's data permissions between computation and delivery. Both instances must withhold the stale replies. Cursors stay local to each instance. Run `go test ./serv -run '^TestCollaborationReplica(Edits|Reads)$' -count=1` to check editing, cursors, document revocation and shared read permissions without model calls.
 
 For storage changes also run the [upgrade and recovery matrix](STORE.md#reproducing-migration-recovery-checks). Test removal followed by re-enrollment, access changes between computation and delivery, stale versions, replay, private notes quoted in earlier replies, and simultaneous human posting while a bot is busy.
+
+### Collaboration across processes
+
+The [HTTP trial](../serv/collaboration_process_test.go) starts two Go server processes on loopback. Each has one connection to the same temporary SQLite file. Every signed-in tab keeps its presence stream and edits on the same server because cursor sessions are local. The test checks every saved revision, both servers' copies of the messages and document, and revocation on the other server.
+
+The SQLite CI job runs the 12-person room with the race detector. For local timing, run both room sizes without instrumentation. The 48-person room has 32 editors, one per section. They post messages in the first round and save from the same starting revision in each round. The longer command measures 4,096 saves. Timings include HTTP and permission checks.
+
+```sh
+GJ_COLLAB_PROCESSES=1 go test ./serv -v -count=1 -run '^TestCollaborationProcesses$'
+GJ_COLLAB_PROCESSES=1 GJ_COLLAB_ROUNDS=128 go test ./serv -v -count=1 -run '^TestCollaborationProcesses$/^room48$'
+```
+
+To include a billable Luna run, set `OPENAI_API_KEY` and add `GJ_COLLAB_LIVE=1` to either command. Only the 48-person room starts the live worker. One server accepts a question for the primary bot. Once the other claims it, people post and edit. Both servers must show the shared count and reserve the private order status for the requester.
+
+If another writer commits first, [edit preparation](../serv/document_edit.go) continues from the last revision it checked. It verifies every intervening change and rechecks current access. The original draft can fall at most 32 revisions behind. Overlapping edits require review, and a replacement grant cannot authorize an old draft.
