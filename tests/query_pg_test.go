@@ -31,7 +31,7 @@ func Example_queryWithWhereInWithVariableArrayColumn() {
 	conf.Tables = []core.Table{
 		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "tags", Array: true}}},
 	}
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -60,7 +60,7 @@ func Example_queryWithWhereInWithStaticArrayColumn() {
 	conf.Tables = []core.Table{
 		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "tags", Array: true}}},
 	}
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -93,7 +93,7 @@ func Example_queryWithWhereInWithVariableNumericArrayColumn() {
 	conf.Tables = []core.Table{
 		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "category_ids", Array: true}}},
 	}
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -122,7 +122,7 @@ func Example_queryWithWhereInWithStaticNumericArrayColumn() {
 	conf.Tables = []core.Table{
 		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "category_ids", Array: true}}},
 	}
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -156,7 +156,7 @@ func Example_queryWithFunctionFields() {
 	conf := newConfig(&core.Config{})
 	// For Oracle, configure the function return type as boolean to get proper JSON boolean output
 	conf.Functions = []core.Function{{Name: "is_hot_product", ReturnType: "boolean"}}
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -190,7 +190,7 @@ func Example_queryWithFunctionFieldsArgList() {
 	conf := newConfig(&core.Config{})
 	// For Oracle, configure the function return type as boolean to get proper JSON boolean output
 	conf.Functions = []core.Function{{Name: "is_hot_product", ReturnType: "boolean"}}
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -220,7 +220,7 @@ func Example_queryWithFunctionReturingTables() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -251,7 +251,7 @@ func Example_queryWithFunctionReturingTablesWithArgs() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -283,7 +283,7 @@ func Example_queryWithFunctionReturingTablesWithNamedArgs() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -314,7 +314,7 @@ func Example_queryWithFunctionReturingUserDefinedTypes() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -345,7 +345,7 @@ func Example_queryWithFunctionReturningTableLike() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -376,7 +376,7 @@ func Example_queryWithFunctionReturningSetofTable() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -406,7 +406,7 @@ func Example_queryWithFunctionReturningTableRow() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -464,7 +464,7 @@ func Example_queryWithFunctionAndDirectives() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -491,7 +491,7 @@ func Example_queryWithVariableLimit() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -582,6 +582,13 @@ func TestMutiSchema(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
+		// Later tests discover every table in this database. Clean up in
+		// reverse creation order because each schema references the last.
+		t.Cleanup(func() {
+			_, err := db.Exec(fmt.Sprintf("DROP SCHEMA test_schema_%d CASCADE", i))
+			assert.NoError(t, err)
+		})
 
 		for j := 0; j < totalTables; j++ {
 			st := fmt.Sprintf("test_schema_%d.test_table_%d_%d", i, i, j)
@@ -712,12 +719,13 @@ func TestPostgresTenantSchemas(t *testing.T) {
 // The smallest customer ID has the largest total in the Postgres seed.
 // This catches both sorting by the group key and paging before grouping.
 func TestPostgresOrderGroupsBySum(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType != "postgres" {
 		t.Skip("uses PostgreSQL purchase quantities")
 	}
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
+	gj, err := newFixtureGraphJin(newConfig(&core.Config{
 		DefaultLimit: 1,
-	}), db)
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

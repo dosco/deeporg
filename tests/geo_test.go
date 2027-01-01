@@ -2,10 +2,18 @@ package tests_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/dosco/graphjin/core/v4"
 )
+
+func spatialDB() *sql.DB {
+	if geoDB != nil {
+		return geoDB
+	}
+	return db
+}
 
 func Example_queryWithGeoFilter() {
 	// Skip for databases without spatial support
@@ -28,7 +36,7 @@ func Example_queryWithGeoFilter() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := core.NewGraphJin(conf, spatialDB())
 	if err != nil {
 		panic(err)
 	}
@@ -65,7 +73,7 @@ func Example_queryWithGeoContains() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := core.NewGraphJin(conf, spatialDB())
 	if err != nil {
 		panic(err)
 	}

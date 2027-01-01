@@ -17,6 +17,7 @@ function main(input) {
 `
 
 func TestWorkflowExecutesDynamicGraphQLWithVariables(t *testing.T) {
+	parallelFixtureRead(t)
 	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{
 
 		AllowWorkflowUpdates: true,

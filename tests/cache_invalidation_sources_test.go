@@ -19,6 +19,7 @@ import (
 )
 
 func TestCombinedCacheInvalidationSources(t *testing.T) {
+	t.Parallel()
 	ctx := sourceModeIntegrationUserContext()
 
 	appDBPath := createCacheInvalidationAppDB(t)

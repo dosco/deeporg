@@ -8,7 +8,7 @@ import (
 )
 
 func Example_queryMultiOperatorRange() {
-	gj, err := core.NewGraphJin(newConfig(&core.Config{}), db)
+	gj, err := newFixtureGraphJin(newConfig(&core.Config{}))
 	if err != nil {
 		panic(err)
 	}

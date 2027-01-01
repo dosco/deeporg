@@ -84,10 +84,12 @@ type dbinfo struct {
 }
 
 var (
-	dbParam     string
-	dbType      string
-	db          *sql.DB
-	servicePool func() (*sql.DB, error)
+	dbParam      string
+	dbType       string
+	db           *sql.DB
+	geoDB        *sql.DB
+	sharedSchema *fixtureSchema
+	servicePool  func() (*sql.DB, error)
 
 	// Multi-DB mode variables
 	multiDBMode  bool
@@ -318,28 +320,9 @@ func TestMain(m *testing.M) {
 
 	dbinfoList := []dbinfo{
 		{
-			name:   "postgres",
-			driver: "postgres",
-			startFunc: func(ctx context.Context) (func(context.Context) error, string, error) {
-				container, err := postgres.Run(ctx,
-					"postgis/postgis:12-3.3",
-					postgres.WithUsername("tester"),
-					postgres.WithPassword("tester"),
-					postgres.WithDatabase("db"),
-					postgres.WithInitScripts("./postgres.sql"),
-					postgres.BasicWaitStrategies(),
-				)
-				if err != nil {
-					return nil, "", err
-				}
-
-				connStr, err := container.ConnectionString(ctx, "sslmode=disable")
-				if err != nil {
-					return nil, "", err
-				}
-
-				return terminateFn(container), connStr, err
-			},
+			name:      "postgres",
+			driver:    "postgres",
+			startFunc: startPostgres,
 		},
 		{
 			name:   "mysql",
@@ -971,6 +954,7 @@ func TestMain(m *testing.M) {
 
 		var cleanup func(context.Context) error
 		var err error
+		started := time.Now()
 
 		// Use dbFunc if provided (for MongoDB), otherwise use standard startFunc + sql.Open
 		servicePool = nil
@@ -1001,9 +985,26 @@ func TestMain(m *testing.M) {
 		db.SetConnMaxLifetime(5 * time.Minute) // Recycle connections after 5 minutes
 		db.SetConnMaxIdleTime(2 * time.Minute) // Close idle connections after 2 minutes
 		dbType = v.name
+		switch dbType {
+		case "postgres", "mysql", "mariadb", "mssql", "oracle":
+			sharedSchema = &fixtureSchema{pool: db, dialect: dbType}
+		}
 
+		ready := time.Now()
 		res := m.Run()
-		_ = cleanup(ctx)
+		if testing.Verbose() && sharedSchema != nil && sharedSchema.files != nil {
+			fmt.Fprintf(os.Stderr, "%s fixture schema: 1 discovery, %d snapshot reuses\n", dbType, sharedSchema.reuses)
+		}
+		sharedSchema = nil
+		finished := time.Now()
+		if err := cleanup(ctx); err != nil && dbType == "postgres" {
+			log.Printf("PostgreSQL fixture cleanup: %v", err)
+			res = 1
+		}
+		if testing.Verbose() && dbType == "postgres" {
+			fmt.Fprintf(os.Stderr, "PostgreSQL fixture: setup %v, tests %v, cleanup %v\n",
+				ready.Sub(started).Round(time.Millisecond), finished.Sub(ready).Round(time.Millisecond), time.Since(finished).Round(time.Millisecond))
+		}
 		if res != 0 {
 			os.Exit(res)
 		}
@@ -1045,6 +1046,16 @@ func isMissingContainerImageError(err error) bool {
 // back to the cleanup signature the harness uses.
 func terminateFn(c testcontainers.Container) func(context.Context) error {
 	return func(ctx context.Context) error { return c.Terminate(ctx) }
+}
+
+// parallelFixtureRead runs after the serial tests and before the examples.
+// Only use it for reads that tolerate rows left by earlier tests. Services
+// must own their pools and keep any writes in private temporary stores.
+func parallelFixtureRead(t *testing.T) {
+	t.Helper()
+	if servicePool != nil {
+		t.Parallel()
+	}
 }
 
 func newConfig(c *core.Config) *core.Config {

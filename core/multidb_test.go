@@ -980,6 +980,7 @@ func TestAddForeignKeySameDBUnchanged(t *testing.T) {
 // This validates that all map iterations (databases, types, enums, aliases,
 // roles, validators) are deterministic.
 func TestIntroQueryDeterministic(t *testing.T) {
+	t.Parallel()
 	di := sdata.GetTestDBInfo()
 	schema, err := sdata.NewDBSchema(di, nil)
 	if err != nil {

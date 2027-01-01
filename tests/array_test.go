@@ -54,7 +54,7 @@ func TestQueryParentAndChildrenViaArrayColumn(t *testing.T) {
 		},
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestInsertIntoTableAndConnectToRelatedTableWithArrayColumn(t *testing.T) {
 		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "category_ids", ForeignKey: "categories.id", Array: true}}},
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestVeryComplexQueryWithArrayColumns(t *testing.T) {
 		})
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}

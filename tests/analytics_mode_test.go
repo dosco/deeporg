@@ -24,11 +24,12 @@ func runUsersQuery(t *testing.T, gj *core.GraphJin) int {
 }
 
 func TestRowDefaultLimit(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType != "postgres" {
 		t.Skip("gated to postgres")
 	}
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 
@@ -36,11 +37,12 @@ func TestRowDefaultLimit(t *testing.T) {
 }
 
 func TestRowCustomLimit(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType != "postgres" {
 		t.Skip("gated to postgres")
 	}
 	conf := newConfig(&core.Config{DefaultLimit: 7})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 
@@ -48,11 +50,12 @@ func TestRowCustomLimit(t *testing.T) {
 }
 
 func TestNestedRowDefaultLimit(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType != "postgres" {
 		t.Skip("gated to postgres")
 	}
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 
@@ -83,7 +86,7 @@ func TestGroupedCountsUseAllMatchingRows(t *testing.T) {
 
 		DefaultLimit: 1,
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 
@@ -110,13 +113,14 @@ func TestGroupedCountsUseAllMatchingRows(t *testing.T) {
 // The same source serves web pages, agents and reports. Deliberately use a
 // tiny page and more groups than the built-in default of 20.
 func TestReportLimits(t *testing.T) {
+	parallelFixtureRead(t)
 	switch dbType {
 	case "postgres", "mysql", "mariadb", "sqlite", "mssql", "oracle", "clickhouse":
 	default:
 		t.Skip("requires the SQL products fixture with window functions")
 	}
 	conf := newConfig(&core.Config{DefaultLimit: 3})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 	for _, tc := range []struct {
@@ -161,7 +165,7 @@ func TestReportLimits(t *testing.T) {
 	t.Run("role caps reports", func(t *testing.T) {
 		conf := newConfig(&core.Config{DefaultLimit: 3})
 		require.NoError(t, addCompilerRule(conf, "anon", "products", core.Query{Limit: 2}))
-		limited, err := core.NewGraphJin(conf, db)
+		limited, err := newFixtureGraphJin(conf)
 		require.NoError(t, err)
 		defer limited.Close()
 		for _, args := range []string{"", ", limit: 8", ", limit: $n"} {

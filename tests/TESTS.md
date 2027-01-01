@@ -2,7 +2,9 @@
 
 ## Overview
 
-GraphJin's integration tests run against real database containers via [Testcontainers](https://testcontainers.com/). Each database gets its own Docker container spun up at test startup, loaded with a shared schema (`tests/<db>.sql`), and torn down after tests complete.
+The container-backed integration suites use [Testcontainers](https://testcontainers.com/). By default each suite starts its container once, loads the shared fixture and tears it down after the tests and examples finish. Individual tests create fresh GraphJin engines and can reuse the fixture's schema.
+
+The PostgreSQL suite runs `postgres.sql` through `psql`. It puts `locations` in the image's PostGIS database (`geo`) and creates a plain database (`db`) for the other tests. Use `spatialDB()` for spatial examples. This keeps hundreds of extension routines out of ordinary schema discovery while both databases use the same container.
 
 ### Supported Databases
 
@@ -52,6 +54,25 @@ cd tests && go test -v -timeout 5m -db=postgres -run TestCompositeFK .
 cd tests && go test -v -timeout 5m -db=mysql -run TestCompositePK .
 ```
 
+### Reusing PostgreSQL between local runs
+
+Pass `-reuse-postgres` to keep a PostgreSQL container running between invocations. The first run loads `postgres.sql`. Each invocation, including the first, clones both the ordinary and spatial databases from the seeded templates. It closes the pools and drops just its own clones at the end. Separate invocations can run concurrently.
+
+```bash
+./scripts/test-postgres.sh -reuse-postgres
+./scripts/test-postgres.sh -reuse-postgres -run '^Example_subscriptionWithCursor$'
+```
+
+Verbose output reports setup, test and cleanup times separately. Compare the same command with and without `-reuse-postgres` after the first run to measure the warm start.
+
+The container publishes a random loopback port. Its name includes a hash of the image tag and initialization SQL, so editing the fixture starts a new container. The verbose log prints the name. An interrupted run can leave its private clones behind. To reclaim space, use `docker stop` with the printed name once no suites are using that container. Docker removes it automatically on stop. List retained fixtures with the following command.
+
+```bash
+docker ps --filter label=graphjin.fixture --format '{{.Names}}'
+```
+
+Use a separate invocation for each fresh database. Go's `-count` repeats tests inside the same invocation and shares its rows. The `-schema-snapshots` flag controls in-process schema discovery independently.
+
 ### AdventureWorks (large-scale)
 ```bash
 make test-adventureworks
@@ -86,6 +107,45 @@ See `tests-large/ADVENTUREWORKS_TESTS.md` for the full 24-test matrix.
 | `mock_test.go` | Mock database driver tests | N/A |
 
 ## Test Patterns
+
+### Running tests in parallel
+
+Use `t.Parallel()` when a test owns all of its state, including temporary files, servers and databases. Use `parallelFixtureRead(t)` at the start of a test that only reads stable data from the shared fixture. The helper allows parallel runs on fixtures that can open separate service pools. A service may write to its own temporary store while reading the fixture.
+
+Go resumes parallel tests after the serial tests finish. Keep shared writes, schema changes and checks that depend on the original row count serial. For example, `TestGroupedCountsUseAllMatchingRows` needs exactly 100 seeded users before the insert tests run. Go runs output-checked examples serially after both groups.
+
+Pass `-parallel=1` to a test script to check for interference. To stress the parallel group, use `-run` to select independent tests before shuffling or repeating them.
+
+```bash
+./scripts/test-postgres.sh -parallel=1
+./scripts/test-postgres.sh -run '^(TestCatalogGraphQL.*|TestWorkflowExecutes.*|TestSubscription|TestComposite.*)$' -parallel=12 -shuffle=on -count=5
+```
+
+### Reusing schema discovery
+
+Use `newFixtureGraphJin(conf)` when the test only needs the seeded SQL tables. It can query or change rows. The first eligible engine discovers the live schema and saves Core's raw metadata in memory. Subsequent engines decode their own copies, apply their own configuration and permissions, and run against the live database. A missing or invalid snapshot fails the test once the first engine has populated it.
+
+Use `core.NewGraphJin(conf, db)` directly if the test changes the schema, relies on objects created by another fixture, or exercises discovery or reload. Global blocklists change what discovery returns, so the helper bypasses the snapshot for them. Multi-source configurations and schema watchers also use live discovery.
+
+PostgreSQL, MySQL, MariaDB, SQL Server and Oracle each get a separate snapshot per run. SQLite uses inexpensive in-process discovery. MongoDB infers its schema from documents and keeps live discovery.
+
+Compare the full suite with and without reuse, or time just engine initialization on the same database. Verbose output reports the number of snapshot reuses.
+
+```bash
+./scripts/test-postgres.sh -schema-snapshots=false
+./scripts/test-postgres.sh
+./scripts/test-postgres.sh -run '^$' -bench '^BenchmarkFixtureSchema$' -benchtime=20x -count=3
+```
+
+### Keeping the shared fixture small
+
+Register `t.Cleanup` as soon as a test creates a table or schema. Otherwise later tests pay to discover it on every engine startup. For example, `TestMutiSchema` creates 100 tables and drops their schemas in reverse dependency order. Run it twice against the same database to check cleanup.
+
+```bash
+./scripts/test-postgres.sh -run '^TestMutiSchema$' -count=2
+```
+
+In subscription examples, use delivery of the preceding message to trigger the next write. Keep a timeout for stalled subscriptions. The separate MSSQL test `TestCursorPageAndCursorAreReadTogether` exercises concurrent inserts during polling.
 
 ### Ground Truth Verification
 Integration tests query the database directly via `db.QueryRow`/`db.Query` first, then compare GraphJin's GraphQL results against those values. This ensures correctness, not just "doesn't crash."

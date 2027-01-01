@@ -114,7 +114,7 @@ func TestReadOnlyDB_WithRolesAndTables(t *testing.T) {
 		},
 	})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestReadOnlyDB_NoRolesNoTables(t *testing.T) {
 		// No Tables, no Roles — matching a source-only MCP update
 	})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestReadOnlyDB_RolesButNoTableConfig(t *testing.T) {
 		// Tables deliberately empty — propagation has no table→database mapping
 	})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestReadOnlyDB_AnonRole(t *testing.T) {
 		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: true, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 	})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestWritableDB_MutationsAllowed(t *testing.T) {
 		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: false, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 	})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}

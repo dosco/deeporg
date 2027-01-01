@@ -1,3 +1,23 @@
+-- The image installs PostGIS in its initial database. Keep its hundreds of
+-- routines out of schema discovery for the non-spatial tests.
+-- GIS test table for spatial queries (PostGIS extension)
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE TABLE locations (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(100),
+  geom GEOMETRY(Point, 4326)
+);
+CREATE INDEX idx_locations_geom ON locations USING GIST (geom);
+INSERT INTO locations (name, geom) VALUES
+  ('San Francisco', ST_SetSRID(ST_MakePoint(-122.4194, 37.7749), 4326)),
+  ('Oakland', ST_SetSRID(ST_MakePoint(-122.2711, 37.8044), 4326)),
+  ('San Jose', ST_SetSRID(ST_MakePoint(-121.8853, 37.3382), 4326)),
+  ('Berkeley', ST_SetSRID(ST_MakePoint(-122.2727, 37.8716), 4326)),
+  ('Palo Alto', ST_SetSRID(ST_MakePoint(-122.1430, 37.4419), 4326));
+
+CREATE DATABASE db;
+\connect db
+
 CREATE TABLE users (
   id BIGSERIAL PRIMARY KEY,
   full_name TEXT NOT NULL,
@@ -320,20 +340,6 @@ BEGIN
 END;
 $$;
 
--- GIS test table for spatial queries (PostGIS extension)
-CREATE EXTENSION IF NOT EXISTS postgis;
-CREATE TABLE locations (
-  id BIGSERIAL PRIMARY KEY,
-  name VARCHAR(100),
-  geom GEOMETRY(Point, 4326)
-);
-CREATE INDEX idx_locations_geom ON locations USING GIST (geom);
-INSERT INTO locations (name, geom) VALUES
-  ('San Francisco', ST_SetSRID(ST_MakePoint(-122.4194, 37.7749), 4326)),
-  ('Oakland', ST_SetSRID(ST_MakePoint(-122.2711, 37.8044), 4326)),
-  ('San Jose', ST_SetSRID(ST_MakePoint(-121.8853, 37.3382), 4326)),
-  ('Berkeley', ST_SetSRID(ST_MakePoint(-122.2727, 37.8716), 4326)),
-  ('Palo Alto', ST_SetSRID(ST_MakePoint(-122.1430, 37.4419), 4326));
 -- Composite FK test tables
 CREATE TABLE product_variants (
   product_id BIGINT NOT NULL,

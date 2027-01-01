@@ -41,7 +41,7 @@ func Example_queryWithSourceAccessGrants() {
 			},
 		}},
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -109,7 +109,7 @@ func Example_queryWithRowRulesCarriedToRelatedTables() {
 			},
 		}},
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}

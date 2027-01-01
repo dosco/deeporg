@@ -75,7 +75,7 @@ func Example_update() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -122,7 +122,7 @@ func Example_updateMultipleRelatedTables1() {
 	}`)
 
 	conf := newConfig(&core.Config{Debug: true})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -166,7 +166,7 @@ func Example_updateTableAndConnectToRelatedTables() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -210,7 +210,7 @@ func Example_updateTableAndRelatedTable() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -240,7 +240,7 @@ func Example_setArrayColumnToValue() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -270,7 +270,7 @@ func Example_setArrayColumnToEmpty() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -313,7 +313,7 @@ func TestMultiAliasUpdate(t *testing.T) {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -374,7 +374,7 @@ func TestMultiAliasUpdateThreeRoots(t *testing.T) {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -425,7 +425,7 @@ func TestMultiAliasDelete(t *testing.T) {
 	skipClickHouse(t, "multi-root/related mutations aren't supported (single-table only)")
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -496,7 +496,7 @@ func TestBulkUpdateMatchesRowsByPrimaryKey(t *testing.T) {
 	}
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 

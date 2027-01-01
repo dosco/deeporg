@@ -10,6 +10,7 @@ import (
 )
 
 func TestReportPartitionRange(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType != "postgres" {
 		t.Skip("requires Postgres timestamp fixture")
 	}
@@ -20,7 +21,7 @@ func TestReportPartitionRange(t *testing.T) {
 			Partition: &core.PartitionConfig{Column: "created_at", DefaultRangeDays: 30},
 		}},
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 
@@ -38,13 +39,14 @@ func TestReportPartitionRange(t *testing.T) {
 }
 
 func TestReportAndListingShareSource(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType != "postgres" {
 		t.Skip("requires Postgres timestamp fixture")
 	}
 	conf := newConfig(&core.Config{
 		DefaultLimit: 2,
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
 	res, err := gj.GraphQL(context.Background(), `{

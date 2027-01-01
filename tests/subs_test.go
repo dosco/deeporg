@@ -49,7 +49,7 @@ func Example_subscription() {
 	vars := json.RawMessage(`{ "id": 3 }`)
 
 	conf := newConfig(&core.Config{SubsPollDuration: 1})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -93,18 +93,7 @@ func Example_subscription() {
 }
 
 func Example_subscriptionWithCursor() {
-	// func TestSubCursor(t *testing.T) {
-	// query to fetch existing chat messages
-	// gql1 := `query {
-	// 	chats(first: 3, after: $cursor) {
-	// 		id
-	// 		body
-	// 	}
-	// 	chats_cursor
-	// }`
-
-	// query to subscribe to new chat messages
-	gql2 := `subscription {
+	gql := `subscription {
 		chats(first: 1, after: $cursor) {
 			id
 			body
@@ -116,80 +105,34 @@ func Example_subscriptionWithCursor() {
 		SubsPollDuration: 1,
 		SecretKey:        "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
 	defer gj.Close()
 
-	// struct to hold the cursor value from fetching the existing
-	// chat messages
-	// res := struct {
-	// 	Cursor string `json:"chats_cursor"`
-	// }{}
-
-	// execute query for existing chat messages
-	// m1, err := gj.GraphQL(context.Background(), gql1, nil, nil)
-	// if err != nil {
-	// 	fmt.Println(err)
-	// 	return
-	// }
-
-	// extract out the cursor `chats_cursor` to use in the subscription
-	// if err := json.Unmarshal(m1.Data, &res); err != nil {
-	// 	fmt.Println(err)
-	// 	return
-	// }
-
-	// replace cursor value to make test work since it's encrypted
-	// v1 := cursorRegex.ReplaceAllString(string(m1.Data), "cursor_was_here")
-	// fmt.Println(v1)
-
-	// create variables with the previously extracted cursor value to
-	// pass to the new chat messages subscription
-	// vars := json.RawMessage(`{ "cursor": "` + res.Cursor + `" }`)
 	vars := json.RawMessage(`{ "cursor": null }`)
 
 	// subscribe to new chat messages using the cursor
-	m2, err := gj.Subscribe(context.Background(), gql2, vars, nil)
+	m, err := gj.Subscribe(context.Background(), gql, vars, nil)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	go func() {
-		for i := 6; i < 20; i++ {
-			// insert a new chat message
-			if dbType == "mongodb" {
-				// MongoDB: use JSON DSL for insert
-				q := fmt.Sprintf(`{"operation":"insertOne","collection":"chats","document":{"_id":%d,"body":"New chat message %d"}}`, i, i)
-				if _, err := db.Exec(q); err != nil {
-					panic(err)
-				}
-			} else {
-				// SQL databases: use SQL insert
-				q := fmt.Sprintf(`INSERT INTO chats (id, body) VALUES (%d, 'New chat message %d')`, i, i)
-				if err := execWithLockRetry(q); err != nil {
-					panic(err)
-				}
-			}
-			time.Sleep(3 * time.Second)
-		}
-	}()
+	defer m.Unsubscribe()
 
+	const seeded, total = 5, 19
 	msgCount := 0
 	maxRetries := 50 // prevent infinite loop
 	msgTimeout := 15 * time.Second
 	if dbType == "snowflake" && os.Getenv("GRAPHJIN_SNOWFLAKE_MOCK") == "1" {
 		msgTimeout = 60 * time.Second
 	}
-	for retries := 0; msgCount < 19 && retries < maxRetries; retries++ {
-		// Per-message timeout: insertions are 3s apart. The Snowflake mock
-		// gets a longer window because DuckDB execution under -race is slower.
-		// Without this, a stuck subscription would hang until the package timeout.
+	for retries := 0; msgCount < total && retries < maxRetries; retries++ {
 		var msg *core.Result
 		select {
-		case msg = <-m2.Result:
+		case msg = <-m.Result:
 		case <-time.After(msgTimeout):
 			fmt.Printf("timeout waiting for message %d/19 after %d empty results\n", msgCount+1, retries-msgCount)
 			return
@@ -202,6 +145,24 @@ func Example_subscriptionWithCursor() {
 		}
 		printJSON([]byte(v2))
 		msgCount++
+
+		// Drain the seeded rows, then insert each new message only after
+		// the subscriber receives the previous one.
+		if msgCount < seeded || msgCount == total {
+			continue
+		}
+		id := msgCount + 1
+		if dbType == "mongodb" {
+			q := fmt.Sprintf(`{"operation":"insertOne","collection":"chats","document":{"_id":%d,"body":"New chat message %d"}}`, id, id)
+			if _, err := db.Exec(q); err != nil {
+				panic(err)
+			}
+		} else {
+			q := fmt.Sprintf(`INSERT INTO chats (id, body) VALUES (%d, 'New chat message %d')`, id, id)
+			if err := execWithLockRetry(q); err != nil {
+				panic(err)
+			}
+		}
 	}
 	// Output:
 	// {"chats":[{"body":"This is chat message number 1","id":1}],"chats_cursor":"cursor_was_here"}
@@ -226,6 +187,7 @@ func Example_subscriptionWithCursor() {
 }
 
 func TestSubscription(t *testing.T) {
+	parallelFixtureRead(t)
 	skipBigQuerySubscriptionsUnsupported(t)
 	skipCassandra(t, "shared subscription query isn't single-partition-bound (CQL needs a pinned partition key)")
 
@@ -237,7 +199,7 @@ func TestSubscription(t *testing.T) {
 	}`
 
 	conf := newConfig(&core.Config{SubsPollDuration: 1})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}

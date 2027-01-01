@@ -84,6 +84,7 @@ paths:
 }
 
 func TestOpenAPIWhereOrderAndPagingAreApplied(t *testing.T) {
+	parallelFixtureRead(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/alerts" {
 			http.NotFound(w, r)
@@ -126,6 +127,7 @@ func TestOpenAPIWhereOrderAndPagingAreApplied(t *testing.T) {
 }
 
 func TestOpenAPIRowJoinWhereNullsNonMatchingObject(t *testing.T) {
+	parallelFixtureRead(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if dbType == "cassandra" || dbType == "clickhouse" {
 			t.Error("unsupported join reached the remote API")

@@ -11,6 +11,7 @@ import (
 )
 
 func TestFluentPolymorphicFragments(t *testing.T) {
+	parallelFixtureRead(t)
 	skipCassandra(t, "polymorphic fragments need joins to different tables")
 	skipClickHouse(t, "polymorphic fragment selections are not supported by the ClickHouse compiler")
 	if dbType == "snowflake" {
@@ -21,7 +22,7 @@ func TestFluentPolymorphicFragments(t *testing.T) {
 		Source: core.DefaultDBName, Name: "subject", Type: "polymorphic",
 		Columns: []core.Column{{Name: "subject_id", ForeignKey: "subject_type.id"}},
 	}}
-	engine, err := core.NewGraphJin(conf, db)
+	engine, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +51,11 @@ func TestFluentPolymorphicFragments(t *testing.T) {
 }
 
 func TestFluentSubscriptionWithCursor(t *testing.T) {
+	parallelFixtureRead(t)
 	skipBigQuerySubscriptionsUnsupported(t)
 	skipCassandra(t, "cursor subscriptions require an OR predicate CQL cannot serve")
 	conf := newConfig(&core.Config{SecretKey: "subscription test"})
-	engine, err := core.NewGraphJin(conf, db)
+	engine, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +94,13 @@ func TestFluentSubscriptionWithCursor(t *testing.T) {
 }
 
 func TestFluentRelatedColumnExpression(t *testing.T) {
+	parallelFixtureRead(t)
 	switch dbType {
 	case "postgres", "mysql", "mariadb", "sqlite":
 	default:
 		t.Skip("uses the SQL purchases and products fixtures for related-column aggregates")
 	}
-	engine, err := core.NewGraphJin(newConfig(&core.Config{}), db)
+	engine, err := newFixtureGraphJin(newConfig(&core.Config{}))
 	if err != nil {
 		t.Fatal(err)
 	}

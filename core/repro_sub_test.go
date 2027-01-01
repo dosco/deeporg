@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -14,7 +15,13 @@ import (
 )
 
 func TestReproSubHang(t *testing.T) {
-	connStr := "file:memdb1?mode=memory&cache=shared"
+	// This test uses only in-memory SQLite. Advance the subscription's
+	// real polling loop with virtual time between deliveries.
+	synctest.Test(t, testSubscriptionCursor)
+}
+
+func testSubscriptionCursor(t *testing.T) {
+	connStr := "file:" + t.Name() + "?mode=memory&cache=shared"
 	db, err := sql.Open("sqlite3", connStr)
 	if err != nil {
 		t.Fatal(err)
@@ -31,13 +38,6 @@ func TestReproSubHang(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	go func() {
-		for i := 6; i < 10; i++ {
-			time.Sleep(1 * time.Second)
-			_, _ = db.Exec(fmt.Sprintf(`INSERT INTO chats (id, body) VALUES (%d, 'msg %d')`, i, i))
-		}
-	}()
 
 	gql := `subscription {
 		chats(first: 1, after: $cursor) {
@@ -56,6 +56,8 @@ func TestReproSubHang(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	defer gj.Close()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -69,15 +71,33 @@ func TestReproSubHang(t *testing.T) {
 		t.Fatalf("cursor variable names = %v, want [cursor]", cursorVars)
 	}
 
-	for i := 0; i < 4; i++ {
+	// Drain all five seeded rows and check that the cursor advances to
+	// messages added while the subscription is running.
+	const seeded, total = 5, 9
+	for id := 1; id <= total; id++ {
+		if id > seeded {
+			// Let the poller reach the end of the table before the next write.
+			time.Sleep(2 * conf.SubsPollDuration)
+			synctest.Wait() // Finish any read due at this instant before writing.
+			if _, err := db.Exec("INSERT INTO chats (id, body) VALUES (?, ?)", id, fmt.Sprintf("msg %d", id)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		select {
 		case res := <-m.Result:
+			var page struct{ Chats []struct{ ID int } }
+			if err := json.Unmarshal(res.Data, &page); err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Chats) != 1 || page.Chats[0].ID != id {
+				t.Fatalf("want message %d, got %s", id, res.Data)
+			}
 			cursors := res.SubscriptionCursors()
 			if cursors["cursor"] == "" {
 				t.Fatalf("result subscription cursors = %v, want cursor checkpoint", cursors)
 			}
 		case <-ctx.Done():
-			t.Fatalf("Timed out waiting for message %d", i+1)
+			t.Fatalf("Timed out waiting for message %d", id)
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 )
 
 func TestCatalogAutoIncrement(t *testing.T) {
+	parallelFixtureRead(t)
 	var expected map[string]bool
 	switch dbType {
 	case "mysql", "mariadb":
@@ -67,6 +68,7 @@ func TestCatalogAutoIncrement(t *testing.T) {
 }
 
 func TestCatalogGraphQLDiscoveryIntegration(t *testing.T) {
+	parallelFixtureRead(t)
 	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{})
 	gj := gjs.GetGraphJin()
 
@@ -139,6 +141,7 @@ func TestCatalogGraphQLDiscoveryIntegration(t *testing.T) {
 }
 
 func TestCatalogGraphQLWorkflowMutationIntegration(t *testing.T) {
+	parallelFixtureRead(t)
 	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{AllowWorkflowUpdates: true})
 	gj := gjs.GetGraphJin()
 
@@ -297,6 +300,7 @@ func TestCatalogGraphQLWorkflowMutationIntegration(t *testing.T) {
 }
 
 func TestCatalogGraphQLControlMutationHelpersIntegration(t *testing.T) {
+	parallelFixtureRead(t)
 	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{})
 	gj := gjs.GetGraphJin()
 

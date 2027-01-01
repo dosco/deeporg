@@ -15,6 +15,7 @@ import (
 // if a field, argument or input field references an undefined type.
 
 func TestIntrospectionBuildsClientSchema(t *testing.T) {
+	t.Parallel()
 	result := introspectRaw(t, sdata.GetTestDBInfo(), nil)
 	if err := checkClientSchema(result); err != nil {
 		t.Fatal(err)
@@ -25,6 +26,7 @@ func TestIntrospectionBuildsClientSchema(t *testing.T) {
 // a top-level API list are remote tables with no where type. Their fields
 // used to take includeIf/skipIf typed as account_healthWhereInput anyway.
 func TestIntrospectionWithAPIRemotesBuildsClientSchema(t *testing.T) {
+	t.Parallel()
 	di := sdata.GetTestDBInfo()
 
 	joined := sdata.NewDBTable("public", "account_health", "remote", []sdata.DBColumn{
@@ -78,6 +80,7 @@ func TestIntrospectionWithAPIRemotesBuildsClientSchema(t *testing.T) {
 // The control store's internal role is in the role map but is not a valid
 // enum value; neither is a role name with a dash. Valid roles stay listed.
 func TestIntrospectionRolesEnumBuildsClientSchema(t *testing.T) {
+	t.Parallel()
 	schema, err := sdata.NewDBSchema(sdata.GetTestDBInfo(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +121,7 @@ func TestIntrospectionRolesEnumBuildsClientSchema(t *testing.T) {
 
 // A filesystem remote defines a where type, so its fields keep includeIf.
 func TestIntrospectionFilesystemRemoteKeepsFieldConditions(t *testing.T) {
+	t.Parallel()
 	di := sdata.GetTestDBInfo()
 	fs := sdata.NewDBTable("public", "avatars", "remote", []sdata.DBColumn{
 		{Schema: "public", Table: "avatars", Name: "key", Type: "text"},

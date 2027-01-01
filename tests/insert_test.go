@@ -36,7 +36,7 @@ func Example_insert() {
 	}`)
 
 	conf := newConfig(&core.Config{Debug: true})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -144,7 +144,7 @@ func TestInsertOnConflictGetPreservesUnrelatedConstraintErrors(t *testing.T) {
 	vars, err := json.Marshal(map[string]any{"id": id, "name": name})
 	require.NoError(t, err)
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -165,7 +165,7 @@ func TestInsertOnConflictGetRetriesPostgresStatementSnapshotRace(t *testing.T) {
 	require.NoError(t, err)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -203,7 +203,7 @@ func TestInsertOnConflictGetRetriesPostgresStatementSnapshotRace(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		var count int
-		err = db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query LIKE '%_gj_inserted_0%' AND wait_event IS NOT NULL`).Scan(&count)
+		err = db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE '%_gj_inserted_0%' AND wait_event IS NOT NULL`).Scan(&count)
 		require.NoError(t, err)
 		if count != 0 {
 			waiting = true
@@ -228,7 +228,7 @@ func TestInsertOnConflictGetHandlesConcurrentSQLiteWinner(t *testing.T) {
 		t.Skip("SQLite-specific concurrent conflict test")
 	}
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -301,7 +301,7 @@ func Example_insertWithTransaction() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -346,7 +346,7 @@ func Example_insertInlineWithValidation() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -390,7 +390,7 @@ func Example_insertInlineBulk() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -437,7 +437,7 @@ func Example_insertWithPresets() {
 		panic(err)
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -484,7 +484,7 @@ func Example_insertBulk() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -547,7 +547,7 @@ func Example_insertIntoMultipleRelatedTables() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -609,7 +609,7 @@ func Example_insertIntoTableAndRelatedTable1() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -662,7 +662,7 @@ func Example_insertIntoTableAndRelatedTable2() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -732,7 +732,7 @@ func Example_insertIntoTableBulkInsertIntoRelatedTable() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -781,7 +781,7 @@ func Example_insertIntoTableAndConnectToRelatedTables() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -828,7 +828,7 @@ func Example_insertWithCamelToSnakeCase() {
 		panic(err)
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -872,7 +872,7 @@ func Example_insertIntoRecursiveRelationship() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -913,7 +913,7 @@ func Example_insertIntoRecursiveRelationshipAndConnectTable1() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -963,7 +963,7 @@ func Example_insertIntoRecursiveRelationshipAndConnectTable2() {
 
 	conf := newConfig(&core.Config{Debug: true})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}

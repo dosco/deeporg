@@ -44,7 +44,7 @@ func Example_queryUnionRolesMergesRules() {
 		return
 	}
 
-	gj, err := core.NewGraphJin(unionRolesConfig(core.RoleModeUnion), db)
+	gj, err := newFixtureGraphJin(unionRolesConfig(core.RoleModeUnion))
 	if err != nil {
 		panic(err)
 	}
@@ -78,7 +78,7 @@ func Example_queryUnionRolesFirstModeUnchanged() {
 		return
 	}
 
-	gj, err := core.NewGraphJin(unionRolesConfig(core.RoleModeFirst), db)
+	gj, err := newFixtureGraphJin(unionRolesConfig(core.RoleModeFirst))
 	if err != nil {
 		panic(err)
 	}
@@ -111,7 +111,7 @@ func Example_queryWithGroupsFilter() {
 		panic(err)
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -159,7 +159,7 @@ func Example_queryUnionRolesWithGraphQLRolesQuery() {
 		conf.Roles[i].Match = "id = 1"
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -197,7 +197,7 @@ func Example_queryUnionRolesWithSQLRolesQuery() {
 		}
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}

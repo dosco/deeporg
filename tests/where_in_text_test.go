@@ -13,7 +13,7 @@ import (
 // string, and nin must exclude the listed values.
 func Example_queryWithWhereInTextVariable() {
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}

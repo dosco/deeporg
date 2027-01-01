@@ -8,6 +8,7 @@ import (
 )
 
 func TestIntrospectionIncludesUnderscoreOperators(t *testing.T) {
+	t.Parallel()
 	// Create a simple in-memory schema for testing
 	di := sdata.GetTestDBInfo()
 	schema, err := sdata.NewDBSchema(di, nil)
@@ -92,6 +93,7 @@ func TestIntrospectionIncludesUnderscoreOperators(t *testing.T) {
 }
 
 func TestIntrospectionIncludesBothOperatorFormats(t *testing.T) {
+	t.Parallel()
 	// Create a simple in-memory schema for testing
 	di := sdata.GetTestDBInfo()
 	schema, err := sdata.NewDBSchema(di, nil)
@@ -214,6 +216,7 @@ func TestIntrospectionIncludesBothOperatorFormats(t *testing.T) {
 }
 
 func TestIntrospectionIncludesSyntheticAggregateFields(t *testing.T) {
+	t.Parallel()
 	introResult := introspectTestDB(t, &Config{Resolved: ResolvedSources{DBType: "postgres"}})
 	products := requireIntroType(t, introResult, "products")
 
@@ -293,6 +296,7 @@ func TestIntrospectionFKColumnRelationNameCollision(t *testing.T) {
 }
 
 func TestIntrospectionSkipsSyntheticAggregatesWhenDisabled(t *testing.T) {
+	t.Parallel()
 	introResult := introspectTestDB(t, &Config{Resolved: ResolvedSources{DBType: "postgres"}, DisableAgg: true})
 	products := requireIntroType(t, introResult, "products")
 
@@ -302,6 +306,7 @@ func TestIntrospectionSkipsSyntheticAggregatesWhenDisabled(t *testing.T) {
 }
 
 func TestIntrospectionIncludesSyntheticCursorFields(t *testing.T) {
+	t.Parallel()
 	introResult := introspectTestDB(t, &Config{Resolved: ResolvedSources{DBType: "postgres"}})
 
 	query := requireIntroType(t, introResult, "Query")
@@ -353,6 +358,7 @@ func TestIntrospectionIncludesFilesystemRemoteCursorField(t *testing.T) {
 }
 
 func TestIntrospectionSyntheticFieldsRespectCamelcase(t *testing.T) {
+	t.Parallel()
 	introResult := introspectTestDB(t, &Config{Resolved: ResolvedSources{DBType: "postgres"}, EnableCamelcase: true})
 
 	products := requireIntroType(t, introResult, "products")

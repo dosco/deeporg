@@ -19,6 +19,7 @@ import (
 // file-content half — every benchmark model composed this shape correctly and
 // nothing in CI proved the engine kept honoring it.
 func TestMixedRootDBPlusFilesystemContent(t *testing.T) {
+	parallelFixtureRead(t)
 	root := t.TempDir()
 	policy := "Urgent tickets: resolve within 4 hours.\nHigh tickets: resolve within 24 hours.\n"
 	if err := os.MkdirAll(filepath.Join(root, "support"), 0o755); err != nil {
@@ -100,6 +101,7 @@ func TestMixedRootDBPlusFilesystemContent(t *testing.T) {
 // selections must fail at compile time like they do on database tables,
 // giving the model an error it can self-correct from.
 func TestFilesystemUnknownColumnErrors(t *testing.T) {
+	parallelFixtureRead(t)
 	root := t.TempDir()
 	policy := "Urgent tickets: resolve within 4 hours.\n"
 	if err := os.MkdirAll(filepath.Join(root, "support"), 0o755); err != nil {
@@ -192,6 +194,7 @@ func TestFilesystemUnknownColumnErrors(t *testing.T) {
 // field vanished from the response entirely (the filter looked for the alias
 // in JSON that only carries source names).
 func TestFilesystemTableFieldAliases(t *testing.T) {
+	parallelFixtureRead(t)
 	root := t.TempDir()
 	policy := "Refunds allowed within 30 days.\n"
 	if err := os.MkdirAll(filepath.Join(root, "legal"), 0o755); err != nil {

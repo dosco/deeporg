@@ -142,6 +142,7 @@ paths:
 // health_score and open_risks_count for a table whose real fields GraphJin had
 // parsed from the spec at boot.
 func TestOpenAPIJoinTablePublishesItsColumns(t *testing.T) {
+	parallelFixtureRead(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/payments/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -36,7 +36,7 @@ func Example_query() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -67,7 +67,7 @@ func Example_queryInTransaction() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -111,7 +111,7 @@ func Example_queryJSONPathOperations() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -145,7 +145,7 @@ func Example_queryJSONPathOperationsAlternativeSyntax() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -172,7 +172,7 @@ func Example_queryWithUser() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -225,7 +225,7 @@ func Example_queryWithDynamicOrderBy() {
 	}
 	var val result
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -286,7 +286,7 @@ func Example_queryWithNestedOrderBy() {
 
 	conf := newConfig(&core.Config{})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -312,7 +312,7 @@ func Example_queryWithOrderByList() {
 
 	conf := newConfig(&core.Config{})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -352,7 +352,7 @@ func Example_queryWithLimitOffsetOrderByDistinctAndWhere() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -386,7 +386,7 @@ func Example_queryWithWhere1() {
 
 	conf := newConfig(&core.Config{})
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -413,7 +413,7 @@ func Example_queryWithWhereIn() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -446,7 +446,7 @@ func Example_queryWithWhereNotIsNullAndGreaterThan() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -479,7 +479,7 @@ func Example_queryWithWhereGreaterThanOrLesserThan() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -506,7 +506,7 @@ func Example_queryWithWhereOnRelatedTable() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -531,7 +531,7 @@ func Example_queryWithSeveralConditionsOnRelatedTable() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -556,7 +556,7 @@ func Example_queryWithConditionOnRelatedRows() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -582,7 +582,7 @@ func Example_queryWithAlternateFieldNames() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -610,7 +610,7 @@ func Example_queryByID() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -647,7 +647,7 @@ func Example_queryBySearch() {
 	}`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -674,7 +674,7 @@ func Example_queryParentsWithChildren() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -701,7 +701,7 @@ func Example_queryChildrenWithParent() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -730,7 +730,7 @@ func Example_queryManyToManyViaJoinTable1() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -757,7 +757,7 @@ func Example_queryManyToManyViaJoinTable2() {
 	}`
 
 	conf := newConfig(&core.Config{DefaultLimit: 2})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -793,7 +793,7 @@ func Example_queryManyToManyViaJoinTable3() {
 	}`
 
 	conf := newConfig(&core.Config{DefaultLimit: 2})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -816,7 +816,7 @@ func Example_queryWithAggregation() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -854,7 +854,7 @@ func Example_queryWithHasuraCompatibleAggregation() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -894,7 +894,7 @@ func Example_queryWithAggregationOrderedByAggregate() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -924,7 +924,7 @@ func Example_queryWithAggregationBlockedColumn() {
 		panic(err)
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -954,7 +954,7 @@ func Example_queryWithFunctionsBlocked() {
 		panic(err)
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -983,7 +983,7 @@ func Example_queryWithFunctionsWithWhere() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1011,7 +1011,7 @@ func Example_queryWithSyntheticTables() {
 		Role: "user", Tables: []core.SourceAccessGrantTable{{Name: "users", Filter: `{id: $user_id}`}},
 	}}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1040,7 +1040,7 @@ func Example_queryWithVariables() {
 	conf := newConfig(&core.Config{})
 	conf.Vars = map[string]string{"product_price": "50"}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1066,7 +1066,7 @@ func Example_queryWithVariablesDefaultValue() {
 	conf := newConfig(&core.Config{})
 	conf.Vars = map[string]string{"product_price": "50"}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1102,7 +1102,7 @@ func Example_queryWithMultipleTopLevelTables() {
 	vars := json.RawMessage(`{ "id": 1 }`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1137,7 +1137,7 @@ func Example_queryWithFragments1() {
 	}`
 
 	conf := newConfig(&core.Config{DefaultLimit: 2})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1173,7 +1173,7 @@ func Example_queryWithFragments2() {
 	}`
 
 	conf := newConfig(&core.Config{DefaultLimit: 2})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1209,7 +1209,7 @@ func Example_queryWithFragments3() {
 	}`
 
 	conf := newConfig(&core.Config{DefaultLimit: 2})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1262,7 +1262,7 @@ func Example_queryWithUnionForPolymorphicRelationships() {
 		Columns: []core.Column{{Name: "subject_id", ForeignKey: "subject_type.id"}},
 	}}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1290,7 +1290,7 @@ func Example_queryWithSkipAndIncludeIfArg() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1318,7 +1318,7 @@ func Example_queryWithSkipAndIncludeDirective1() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1346,7 +1346,7 @@ func Example_queryWithSkipAndIncludeDirective2() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1385,7 +1385,7 @@ func Example_queryWithSkipAndIncludeDirective3() {
 	vars := json.RawMessage(`{ "test": true }`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1415,7 +1415,7 @@ func Example_queryWithSkipAndIncludeDirective4() {
 	vars := json.RawMessage(`{ "test": true }`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1443,7 +1443,7 @@ func Example_queryWithAddAndRemoveDirective1() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1471,7 +1471,7 @@ func Example_queryWithAddAndRemoveDirective2() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1542,7 +1542,7 @@ func Example_queryWithRemoteAPIJoin() {
 		Props:     core.ResolverProps{"url": fmt.Sprintf("http://localhost:%d/payments/$id", port)},
 	}}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1607,7 +1607,7 @@ func Example_queryWithRemoteAPIJoinAliases() {
 		Props:     core.ResolverProps{"url": fmt.Sprintf("http://localhost:%d/payments/$id", port)},
 	}}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1640,7 +1640,7 @@ func Example_queryWithCursorPagination1() {
 
 		SecretKey: "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1723,7 +1723,7 @@ func Example_queryWithCursorPagination2() {
 
 		SecretKey: "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1803,7 +1803,7 @@ func Example_queryWithCursorShortLastPage() {
 
 		SecretKey: "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1845,6 +1845,7 @@ func Example_queryWithCursorShortLastPage() {
 }
 
 func TestQueryWithJsonColumn(t *testing.T) {
+	parallelFixtureRead(t)
 	skipCassandra(t, "no JSONB/virtual-table support in CQL")
 	skipClickHouse(t, "JSON virtual-table relationships are not supported")
 	if dbType == "snowflake" {
@@ -1877,7 +1878,7 @@ func TestQueryWithJsonColumn(t *testing.T) {
 		},
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1928,7 +1929,7 @@ func Example_queryViewByID() {
 		},
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -1969,7 +1970,7 @@ func Example_queryWithView() {
 		},
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2007,7 +2008,7 @@ func Example_queryWithRecursiveRelationship1() {
 	vars := json.RawMessage(`{"id": 50 }`)
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2039,7 +2040,7 @@ func Example_queryWithRecursiveRelationship2() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2078,7 +2079,7 @@ func Example_queryWithRecursiveRelationshipAndAggregations() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2107,7 +2108,7 @@ func Example_queryWithSkippingAuthRequiredSelectors() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2146,7 +2147,7 @@ func Example_queryBlockWithRoles() {
 		Role: "disabled_user", Tables: []core.SourceAccessGrantTable{{Name: "users", Block: true}},
 	}}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2188,7 +2189,7 @@ func Example_queryBlockWithGraphQLRoles() {
 		Role: "disabled_user", Tables: []core.SourceAccessGrantTable{{Name: "users", Block: true}},
 	}}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2233,7 +2234,7 @@ func Example_queryWithCamelToSnakeCase() {
 		},
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2260,7 +2261,7 @@ func Example_queryWithWhereHasAnyKey() {
 }`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2287,7 +2288,7 @@ func Example_queryWithTypename() {
 	  }`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2311,7 +2312,7 @@ func Example_queryFunctionWithJsonbParam() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2347,7 +2348,7 @@ func Example_queryWithNamedCursorPagination() {
 
 		SecretKey: "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2409,7 +2410,7 @@ func Example_queryWithNamedCursorPaginationMultiplePages() {
 
 		SecretKey: "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2461,7 +2462,7 @@ func Example_queryWithNamedCursorInvalidVariable() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2495,7 +2496,7 @@ func Example_queryWithBackwardCompatibleCursor() {
 
 		SecretKey: "not_a_real_secret",
 	})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2555,7 +2556,7 @@ func Example_queryWithNestedIndependentCursors() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2641,7 +2642,7 @@ func Example_queryWithExprMul() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2681,7 +2682,7 @@ func Example_queryWithExprBare() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2706,7 +2707,7 @@ func Example_queryWithExprRelatedColumn() {
 		return
 	}
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2731,7 +2732,7 @@ func Example_queryWithExprRelatedColumn() {
 // error naming is_null: false.
 func Example_queryWithNullLiteralFilter() {
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2787,7 +2788,7 @@ func Example_queryWithExprRoleAllowlist() {
 		panic(err)
 	}
 
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2824,7 +2825,7 @@ func Example_queryWithGlobalAggBrokenMdFix() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -2862,12 +2863,13 @@ func Example_queryWithGlobalAggBrokenMdFix() {
 // Skipped on mongodb (different aggregation model) and snowflake
 // (unrelated correlated-subquery limit).
 func TestStage3_DistinctAggregateNestedJoinThroughNonDistinctColumn(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType == "mongodb" || dbType == "snowflake" {
 		t.Skipf("skipping for %s", dbType)
 	}
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2925,8 +2927,9 @@ func TestStage3_DistinctAggregateNestedJoinThroughNonDistinctColumn(t *testing.T
 // row it points to; selecting the name, directly or through the
 // relationship, clears the report.
 func TestResultNamingGaps(t *testing.T) {
+	parallelFixtureRead(t)
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2999,8 +3002,9 @@ func TestResultNamingGaps(t *testing.T) {
 // to end: a limit-clamped list flags, a pure aggregate (NoLimit) does not,
 // and a mixed dimension+aggregate selection keeps its limit and flags.
 func TestResultTruncatedRoots(t *testing.T) {
+	parallelFixtureRead(t)
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	if err != nil {
 		t.Fatal(err)
 	}

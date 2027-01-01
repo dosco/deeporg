@@ -15,12 +15,13 @@ import (
 // matching product_variants row. Without composite FK support, the join
 // would only use one column and return the wrong variant.
 func TestCompositeFKJoinOrderItemToVariant(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType == "mongodb" || dbType == "cassandra" || dbType == "clickhouse" {
 		t.Skipf("skipping composite FK test for %s", dbType)
 	}
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -88,12 +89,13 @@ func TestCompositeFKJoinOrderItemToVariant(t *testing.T) {
 // correct product_variant — not just a single row. This catches bugs where
 // only one column of the composite FK is used in the join condition.
 func TestCompositeFKAllRowsMatch(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType == "mongodb" || dbType == "cassandra" || dbType == "clickhouse" {
 		t.Skipf("skipping composite FK test for %s", dbType)
 	}
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 
@@ -155,12 +157,13 @@ func TestCompositeFKAllRowsMatch(t *testing.T) {
 // TestCompositeFKReverseJoin tests the reverse direction: querying
 // product_variants and getting their associated order_items.
 func TestCompositeFKReverseJoin(t *testing.T) {
+	parallelFixtureRead(t)
 	if dbType == "mongodb" || dbType == "cassandra" || dbType == "clickhouse" {
 		t.Skipf("skipping composite FK test for %s", dbType)
 	}
 
 	conf := newConfig(&core.Config{})
-	gj, err := core.NewGraphJin(conf, db)
+	gj, err := newFixtureGraphJin(conf)
 	require.NoError(t, err)
 	defer gj.Close()
 

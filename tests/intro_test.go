@@ -44,6 +44,7 @@ import (
 // }
 
 func TestIntrospection(t *testing.T) {
+	parallelFixtureRead(t)
 
 	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)

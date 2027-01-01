@@ -16,6 +16,7 @@ import (
 )
 
 func TestCodeSQLServiceLiveIndexAndWatch(t *testing.T) {
+	t.Parallel()
 	sourceRoot := t.TempDir()
 	configRoot := filepath.Join(t.TempDir(), "config")
 
@@ -65,6 +66,7 @@ func Handler() {
 }
 
 func TestMetadataGraphLiveLinksCodeSQLRefs(t *testing.T) {
+	t.Parallel()
 	appPath := createLiveMetadataAppDB(t)
 	sourceRoot := t.TempDir()
 	configRoot := filepath.Join(t.TempDir(), "config")

@@ -10,6 +10,7 @@ import (
 )
 
 func TestCatalogIncludesCoreDataOperationsGuide(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(nil, nil)
 	details := snapshot.CardDetails("help:data_operations")
 	if len(details) != 1 || details[0].Content != dataOperationsGuide {
@@ -21,6 +22,7 @@ func TestCatalogIncludesCoreDataOperationsGuide(t *testing.T) {
 }
 
 func TestCatalogReadViewScopedToBuild(t *testing.T) {
+	t.Parallel()
 	view := CatalogReadView{Name: "gj_example", Summary: "Look up recent decisions.", Guide: "Only your own decisions.", Example: "query { gj_example { id } }"}
 	build := func(v CatalogReadView) *CatalogSnapshot {
 		return BuildCatalogSnapshotWithOptions(nil, nil, CatalogBuildOptions{ReadViews: []CatalogReadView{v}})
@@ -42,6 +44,7 @@ func TestCatalogReadViewScopedToBuild(t *testing.T) {
 }
 
 func TestCatalogSnapshotIncludesSchemaAndLanguageCards(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{
 		Databases: []MetadataDatabase{{ID: "default", Name: "default", Type: "postgres", IsDefault: true}},
 		Tables: []MetadataTable{{
@@ -80,6 +83,7 @@ func TestCatalogSnapshotIncludesSchemaAndLanguageCards(t *testing.T) {
 }
 
 func TestCatalogSnapshotIncludesOpenAPIOperationContract(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{APIOperations: []MetadataAPIOperation{{
 		ID:                 "external_api.example.createResource",
 		SourceName:         "external_api",
@@ -116,6 +120,7 @@ func TestCatalogSnapshotIncludesOpenAPIOperationContract(t *testing.T) {
 }
 
 func TestCatalogSnapshotHidesSourceModeAdminAndBlockedTables(t *testing.T) {
+	t.Parallel()
 	md := &MetadataSnapshot{
 		Databases: []MetadataDatabase{{ID: "app", Name: "app", Type: "postgres", IsDefault: true}},
 		Tables: []MetadataTable{
@@ -157,6 +162,7 @@ func TestCatalogSnapshotHidesSourceModeAdminAndBlockedTables(t *testing.T) {
 // revision: callers compare revisions across requests, and the catalog has
 // not changed.
 func TestCatalogSnapshotHidesTablesForOneCallerWithTheSameRevision(t *testing.T) {
+	t.Parallel()
 	md := &MetadataSnapshot{
 		Databases: []MetadataDatabase{{ID: "app", Name: "app", Type: "postgres", IsDefault: true}},
 		Tables: []MetadataTable{
@@ -187,6 +193,7 @@ func TestCatalogSnapshotHidesTablesForOneCallerWithTheSameRevision(t *testing.T)
 }
 
 func TestCatalogConfigRedactsSensitiveValues(t *testing.T) {
+	t.Parallel()
 	conf := &Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
 		"default": {
 			ConnString:    "postgres://user:pass@localhost/db",
@@ -246,6 +253,7 @@ func TestCatalogConfigAutoMode(t *testing.T) {
 }
 
 func TestCatalogSearchRanksAnalyticsCards(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{}, &Config{})
 
 	result, err := snapshot.QueryResult(CatalogQuery{
@@ -271,6 +279,7 @@ func TestCatalogSearchRanksAnalyticsCards(t *testing.T) {
 }
 
 func TestCatalogSearchRanksRelationshipsAboveTablesForJoinIntent(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{
 		Databases: []MetadataDatabase{{ID: "default", Name: "default", Type: "postgres", IsDefault: true}},
 		Tables: []MetadataTable{
@@ -304,6 +313,7 @@ func TestCatalogSearchRanksRelationshipsAboveTablesForJoinIntent(t *testing.T) {
 }
 
 func TestCatalogSearchFuzzyTypoRecovery(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{}, &Config{})
 
 	result, err := snapshot.QueryResult(CatalogQuery{
@@ -320,6 +330,7 @@ func TestCatalogSearchFuzzyTypoRecovery(t *testing.T) {
 }
 
 func TestCatalogWhereOperators(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{}, &Config{})
 
 	result, err := snapshot.QueryResult(CatalogQuery{
@@ -355,6 +366,7 @@ func TestCatalogWhereOperators(t *testing.T) {
 }
 
 func TestCatalogOrderByScoreIsDeterministic(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{}, &Config{})
 	query := CatalogQuery{
 		Search:  "rank",
@@ -382,6 +394,7 @@ func TestCatalogOrderByScoreIsDeterministic(t *testing.T) {
 }
 
 func TestCatalogExplainDoesNotLeakSensitiveValues(t *testing.T) {
+	t.Parallel()
 	conf := &Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
 		"default": {Password: "database-password"},
 	}},
@@ -410,6 +423,7 @@ func TestCatalogExplainDoesNotLeakSensitiveValues(t *testing.T) {
 }
 
 func TestCatalogShorthandArgsStillWork(t *testing.T) {
+	t.Parallel()
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{
 		Tables: []MetadataTable{{ID: "default.public.orders", DatabaseName: "default", SchemaName: "public", TableName: "orders", ColumnCount: 1}},
 	}, &Config{})
@@ -424,6 +438,7 @@ func TestCatalogShorthandArgsStillWork(t *testing.T) {
 }
 
 func TestCatalogCardLookupMatchesPerCardScans(t *testing.T) {
+	t.Parallel()
 	col := func(table, name string, pk bool) MetadataColumn {
 		return MetadataColumn{ID: "default.public." + table + "." + name, TableID: "default.public." + table, DatabaseName: "default", SchemaName: "public", TableName: table, ColumnName: name, Type: "integer", PrimaryKey: pk}
 	}
