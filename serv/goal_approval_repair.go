@@ -119,6 +119,14 @@ func (s *graphjinService) reviewGoalRepair(ctx, execCtx context.Context, row map
 	details["target_digest"] = repair.Plan.Fingerprint
 	details["goal_repair_parent"] = stored.Run.ID
 	preview := goalPreview(*repair.Plan)
+	if exp := expectationFromRow(row); exp != nil && exp.Metric != nil {
+		view, message, err := exp.metricPreview(nil)
+		if err != nil {
+			return nil, err
+		}
+		preview["impact"] = view
+		details["text"] = summary + ". " + message
+	}
 	removed := make([]core.GoalStep, 0, len(repair.Removed))
 	for _, position := range repair.Removed {
 		removed = append(removed, stored.Run.Steps[position-1])
@@ -136,7 +144,7 @@ func (s *graphjinService) reviewGoalRepair(ctx, execCtx context.Context, row map
 		input[field] = row[field]
 	}
 	input["hash"] = approvalHash(query, string(vars), stringMapValue(row, "namespace"),
-		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), reviewedEffectDigest(repair.Plan.Fingerprint, lease))
+		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), metricDecisionDigest(reviewedEffectDigest(repair.Plan.Fingerprint, lease), approvalExpectationText(row)))
 	stored.RepairID = id
 	link := s.goalApprovalAtResult(row, "predecessor").Update(map[string]any{"result_json": mustMarshalString(stored)})
 	insert := s.storeQuery("approvals", "id").As("replacement").Insert(input)

@@ -123,7 +123,7 @@ func (r workMetricRunner) Run(ctx context.Context, req gjagent.Request) (gjagent
 	}
 
 	value := mapFromAny(checked.Data)
-	input := map[string]any{"name": p.Rule.Name, "calculation": p.Rule.description(), "value": value["value"], "unit": value["unit"], "team": p.team,
+	input := map[string]any{"metric_id": p.ID, "name": p.Rule.Name, "calculation": p.Rule.description(), "value": value["value"], "unit": value["unit"], "team": p.team,
 		"display": value["display"], "currency": value["currency"]}
 	req.Context = maps.Clone(req.Context)
 	if req.Context == nil {

@@ -235,6 +235,9 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	// never dry-run as a data write (agent_config_guard.go).
 	if gjagent.ContainsMutationOperation(query) {
 		if touches, _ := configChangeActions(actions); touches {
+			if gjagent.HasMetricExpectation(args["expect"]) {
+				return nil, nil, errMetricChange
+			}
 			if !s.mayProposeConfigChange(ctx) {
 				// Run as the caller: to anyone but an admin, gj_config
 				// answers like a root that does not exist.
@@ -311,7 +314,14 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	}
 	// A change proposed with nobody watching must say what it should achieve:
 	// that is how its owner, and the ledger, learn whether it worked.
-	expectation, expectJSON, err := s.prepareExpectation(ctx, args["expect"])
+	expectation, expectJSON, measure, err := s.prepareChangeExpectation(ctx, namespace, args["expect"], goal)
+	if err != nil && gjagent.HasMetricExpectation(args["expect"]) {
+		return nil, nil, fmt.Errorf("no change was proposed. Keep the requested metric target: %w", err)
+	}
+	metricCheck := expectation != nil && expectation.Metric != nil
+	if metricCheck && (doc != nil || lease != nil || origin.RunAsID != "" || origin.DelegatedBy != "" || !goal && (!changesExistingRows(actions) || len(actions) != 1 || len(gjagent.MutationRootFields(query)) != 1 || reason != "" || watchChange)) {
+		return nil, nil, errMetricChange
+	}
 	// Reviewed goals verify the requested row state in Core. An unattended
 	// run still needs an explicit outcome and follow-up window below.
 	if verified && !goal && err == nil && expectation == nil {
@@ -332,6 +342,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	out := any(map[string]any{"data": map[string]any{}})
 	preview := map[string]any{"available": false, "reason": reason}
 	var target *approvalTargets
+	var impact *core.OutcomeReport
 	if !goal && !watchChange && changesExistingRows(actions) {
 		if reason != "" {
 			return nil, nil, errTargetUnavailable
@@ -340,6 +351,13 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		if err != nil {
 			return nil, nil, err
 		}
+	}
+	if metricCheck && !goal {
+		if target == nil {
+			return nil, nil, errMetricChange
+		}
+		impact = &core.OutcomeReport{}
+		target.review = target.review.WithOutcome(measure, impact)
 	}
 	if goal {
 		preview = goalPreview(plan)
@@ -379,6 +397,18 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		digest = plan.Fingerprint
 		summary = goalSummary(plan)
 	}
+	if metricCheck {
+		view, message, err := expectation.metricPreview(impact)
+		if err != nil {
+			return nil, nil, err
+		}
+		if impact != nil && !impact.Check.Met {
+			return map[string]any{"impact": view, "errors": []any{map[string]any{"message": "The preview missed the required target. No write or approval was created."}}}, nil, nil
+		}
+		preview["impact"] = view
+		summary += ". " + message
+		expectJSON = mustMarshalString(expectation)
+	}
 	if lease != nil && !goal && (target == nil || digest == "" || intFromAny(preview["rows"]) != 1) {
 		return nil, nil, errors.New("a time-limited routine can request approval for an update to one record")
 	}
@@ -391,12 +421,15 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 			lease.Count.AutoRule = ""
 		}
 	}
-	hash := approvalHash(query, varsJSON, namespace, ownerID, role, reviewedEffectDigest(digest, lease))
+	hash := approvalHash(query, varsJSON, namespace, ownerID, role, metricDecisionDigest(reviewedEffectDigest(digest, lease), expectJSON))
 	ref := runThreadFrom(ctx)
 	now := time.Now().UTC()
 	expires := now.Add(s.approvalTTL())
 	actionsJSON, _ := json.Marshal(actions)
 	details := map[string]any{"text": summary, "table": table, "database": database, "actions": actions}
+	if metricCheck {
+		details["metric_expectation"], expectJSON = expectJSON, metricExpectationRef
+	}
 	if m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok && s.conf().AccessUsageDays > 0 {
 		details["usage_actor"] = usageActor(ctx, m, "")
 	}
@@ -473,7 +506,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	decision := gjagent.AutonomyDecision{Level: gjagent.AutonomyAsk}
 	// Autonomy needs the engine's own count of changed rows: max_rows must not
 	// rest on a count that can be low.
-	if lease == nil && !goal && !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
+	if !metricCheck && lease == nil && !goal && !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
 		decision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
 	}
 	if doc != nil {
@@ -597,7 +630,7 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 	input["decided_by"] = decision.Rule
 	input["decided_at"] = storeNow()
 	if status == approvalStatusExecuted {
-		for k, v := range outcomeSchedule(stringFromAny(input["expect_json"]), time.Now()) {
+		for k, v := range outcomeSchedule(input, time.Now()) {
 			input[k] = v
 		}
 	}
@@ -924,7 +957,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if strings.TrimSpace(expectedHash) == "" || expectedHash != stringMapValue(row, "hash") ||
 		approvalHash(stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
-			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), reviewedEffectDigest(approvalDigest(row), storedApprovalWatchLease(row))) != expectedHash {
+			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), metricDecisionDigest(reviewedEffectDigest(approvalDigest(row), storedApprovalWatchLease(row)), approvalExpectationText(row))) != expectedHash {
 		return nil, errApprovalStale
 	}
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
@@ -933,7 +966,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if strings.HasPrefix(id, accessApprovalPrefix) {
 		return s.decidePermissionApproval(ctx, row, decision)
 	}
-	if (goal || isDocumentApproval(id) || strings.HasPrefix(id, permissionApprovalPrefix)) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
+	if (goal || stringMapValue(row, "expect_json") == metricExpectationRef || isDocumentApproval(id) || strings.HasPrefix(id, permissionApprovalPrefix)) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
 		return nil, errApprovalNotFound
 	}
 	if strings.HasPrefix(id, maintenanceApprovalPrefix) {
@@ -1025,6 +1058,11 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			return nil, errPermissionEnded
 		}
 	}
+	if exp := expectationFromRow(row); exp != nil && exp.Metric != nil && !check {
+		if _, err := s.currentMetricRead(execCtx, stringMapValue(row, "namespace"), exp); err != nil {
+			return nil, errApprovalStale
+		}
+	}
 	if repair {
 		return s.reviewGoalRepair(ctx, execCtx, row)
 	}
@@ -1062,9 +1100,6 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if err == nil {
 		if lease != nil && lease.Blueprint != nil {
 			s.recordBlueprintHold(ctx, row, lease, status)
-		}
-		if status == approvalStatusExecuted {
-			s.scheduleOutcomeCheck(ctx, id)
 		}
 		s.continueAfterDecision(ctx, id)
 	}
@@ -1157,6 +1192,14 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 	move := approvalMove{change.from, change.status}
 	args := gql.Vars{"id": id, "hash": stringMapValue(row, "hash"), "owner": owner, "account": account,
 		"decided": now, "result": change.result, "message": message, "pending": pending}
+	// The successful transition and the future check are one durable
+	// write. A crash after settlement must never lose the follow-up.
+	var schedule map[string]any
+	if change.status == approvalStatusExecuted && change.activity == nil {
+		schedule = outcomeSchedule(row, time.Now())
+		args["outcome_status"] = stringMapValue(schedule, "outcome_status")
+		args["outcome_due_at"] = stringMapValue(schedule, "outcome_due_at")
+	}
 	if change.activity != nil {
 		if len(change.activity) != len(activityFields) {
 			return nil, errors.New("invalid approval activity")
@@ -1189,6 +1232,7 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 	}
 	s.markNotificationSeenByKey(ctx, owner, account, approvalPendingKey(id))
 	settled := maps.Clone(row)
+	maps.Copy(settled, schedule)
 	settled["status"], settled["decided_at"], settled["result_json"], settled["error"] = change.status, now, change.result, message
 	return approvalAPIRow(settled, time.Now().UTC()), nil
 }
@@ -1477,6 +1521,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 	summary := parseJSONValue(stringMapValue(row, "summary_json"))
 	if details, ok := summary.(map[string]any); ok {
 		delete(details, "target_digest")
+		delete(details, "metric_expectation")
 		delete(details, "usage_actor")
 		if lease, ok := details["watch_lease"].(map[string]any); ok {
 			delete(lease, "blueprint")
@@ -1502,6 +1547,10 @@ func approvalExpectAPI(row map[string]any) any {
 	exp := expectationFromRow(row)
 	if exp == nil {
 		return nil
+	}
+	if exp.Metric != nil {
+		m := exp.Metric
+		return map[string]any{"metric_id": m.ID, "name": m.Name, "unit": m.Unit, "op": exp.Op, "value": m.Target, "baseline": m.Before, "within_hours": exp.WithinHours, "text": exp.describe()}
 	}
 	out := map[string]any{"query": exp.Query, "path": exp.Path, "op": exp.Op, "value": exp.Value, "within_hours": exp.WithinHours, "text": exp.describe()}
 	if exp.Baseline != nil {

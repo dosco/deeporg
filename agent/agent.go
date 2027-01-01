@@ -1298,7 +1298,7 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 			field("variables", "json", "Optional variables object.", true),
 			field("namespace", "string", "Optional namespace override.", true),
 			field("propose_goal", "boolean", "Set true only to hold a goal route for human approval. Reuse the preview's final target values. Omit for a preview. Report already satisfied, impossible or limited plans accurately. A direct edit uses a reviewed mutation. Never bypass an impossible goal by editing the same state directly.", true),
-			field("expect", "json", "Optional, for a data change: what it should achieve, so GraphJin can check later whether it worked. {query: a read query that measures it, path: dot path to one number in its result, op: gte|lte|eq|increase|decrease, value: number, within_hours: number}. increase and decrease compare with the number before the change.", true),
+			field("expect", "json", "Optional, for a data change: what it should achieve, so GraphJin can check later whether it worked. {query: a read query that measures it, path: dot path to one number in its result, op: gte|lte|eq|increase|decrease, value: number, within_hours: number}. increase and decrease compare with the number before the change. For a saved metric use only {metric_id: active revision ID, op: gte|lte, value: integer string in stored units, within_hours: number}. A reviewed update or delete must meet the preview target. A proposed goal checks it later. Never drop a requested bound to retry.", true),
 		},
 		func(args map[string]ax.Value) (ax.Value, error) {
 			return a.call(ctx, req.Namespace, args, func(ctx context.Context, args map[string]any) (any, error) {
@@ -2569,6 +2569,9 @@ func (r *coreRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (
 	// rejects mutations regardless of the caller's role.
 	if r.config.ReadOnly && ContainsMutationOperation(query) {
 		return nil, fmt.Errorf("agent is in read-only mode: mutations are not allowed")
+	}
+	if HasMetricExpectation(args["expect"]) && !isDryRun(ctx) {
+		return nil, fmt.Errorf("a saved metric target requires approval")
 	}
 	if r.config.HeldWritesOnly && ContainsMutationOperation(query) && !isDryRun(ctx) {
 		// Only a proposal's rolled-back dry run writes in this run.

@@ -46,6 +46,8 @@ if len(hits) > 0 {
 
 ## Explain a metric and verify a change
 
+For saved definitions, watch schedules and human approvals in DeepORG, see [Using a saved metric to review a change](../docs/METRIC-OUTCOMES.md). The examples below also work in an embedded Core application.
+
 Suppose a support team wants zero overdue tickets. The team can raise a ticket’s severity today. Will that bring the count down? Start with a precise definition. Here an overdue ticket is open and has a due time before a supplied cutoff. Use the same cutoff when comparing alternatives.
 
 ```graphql
@@ -151,6 +153,26 @@ result, err := engine.ApplyReviewedImpact(ctx, preview)
 For raw documents call `engine.PreviewImpact(ctx, core.ReviewQuery{Query: text, Variables: bindings}, mutation, mutationBindings, nil)`. Use a single selection without `want`. Choose an explicit mutation guard such as `.Require(...)` or a revision as well. The measure covers only its contributors. The host still checks the mutation’s scope and permissions, binds the owner, sets an expiry and claims the decision once.
 
 A missed bound returns a preview with `check.met` false. Confirmation rejects it with `core.ErrOutcomeUnmet`. For an eligible preview, Core rechecks the original selection, executes the original mutation and verifies the exact resulting selection before committing. A different set of keys or contributions can fail even when the total agrees. On `core.ErrReviewedDataChanged` get a fresh review. The private proof is tied to the running engine and caller. JSON and an edited display report cannot recreate it. For longer workflows use the durable goal and approval paths and measure again after the final step.
+
+### Keep a metric check with a durable row approval
+
+When a decision can outlive the process, derive a `core.RowReview` from `gql.MutationTargets` for the exact update or delete. Use the same source, namespace, identity and bindings for review and confirmation. Attach a single current `@outcome` selection on that source without `want`. The host owns authorization, a single-use decision and the expiry.
+
+```go
+measure := core.ReviewQuery{
+    Query: `query @outcome(at_most:$cap) { orders(where:{status:{eq:"open"}}){sum_total} }`,
+    Variables: json.RawMessage(`{"cap":300000}`),
+}
+var report core.OutcomeReport
+review := targets.WithOutcome(measure, &report)
+digest, err := engine.PreviewRowsTx(ctx, previewTx, review, previewWrite)
+if err != nil { return err }
+if digest == "" { return core.ErrOutcomeUnmet }
+```
+
+Supply a serializable `previewTx`. The trusted callback receives its context and the selected rows and runs only the intended transaction-safe mutation on that transaction. Core rolls back before returning. Display the totals, delta and check. A missed bound has a report and an empty digest. Persist a successful digest with the exact operation, definition and owner. Keep the contributor list private.
+
+For confirmation, rebuild `targets.WithOutcome(measure, nil)` from trusted storage. Call `ApplyReviewedRowsTx` inside a new serializable transaction using the persisted digest. Run the approved mutation once on that transaction and propagate every error to the transaction owner. Use `RunSQLiteTransaction` for SQLite or `RunCacheTransaction` with an existing SQL transaction. Alternatively, use `GraphQLWithReviewedReceipt` where receipt storage is provisioned. The same proof covers the commit. Recover an ambiguous commit with `InspectReviewedMutationReceipt`. A changed baseline prevents dispatch, and a changed projection rolls back the mutation even if the target still holds. See [the driver tests](../tests/revision/outcome_test.go).
 
 ### Restrict a goal to a task and protect evidence
 

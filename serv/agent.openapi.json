@@ -2773,11 +2773,19 @@
           "message_id": {
             "type": "string"
           },
+          "op": {
+            "type": "string"
+          },
           "team": {
             "type": "string"
           },
+          "value": true,
           "version": {
             "type": "string"
+          },
+          "want": {
+            "additionalProperties": true,
+            "type": "object"
           }
         },
         "type": "object"

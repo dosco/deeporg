@@ -118,7 +118,7 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 		}
 		return s.gj().GraphQL(ctx, query, json.RawMessage(vars), rc)
 	}
-	target, err := s.reviewedApprovalTargets(ctx, details, query, vars, ns)
+	target, err := s.reviewedApprovalTargets(ctx, row, details, query, vars, ns)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 	return res, err
 }
 
-func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, details map[string]any, query, vars, ns string) (*approvalTargets, error) {
+func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, row, details map[string]any, query, vars, ns string) (*approvalTargets, error) {
 	dbName, table, reason, failures := s.approvalDryRunTarget(ctx, query, vars, ns)
 	if reason != "" || len(failures) > 0 || dbName != stringMapValue(details, "database") || table != stringMapValue(details, "table") {
 		return nil, errTargetChanged
@@ -198,6 +198,13 @@ func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, details m
 	target, err := s.approvalTargets(ctx, dbName, table, query, vars, ns)
 	if err != nil {
 		return nil, errTargetChanged
+	}
+	if exp := expectationFromRow(row); exp != nil && exp.Metric != nil {
+		measure, err := s.currentMetricRead(ctx, ns, exp)
+		if err != nil {
+			return nil, errTargetChanged
+		}
+		target.review = target.review.WithOutcome(measure, nil)
 	}
 	return target, nil
 }

@@ -5,7 +5,7 @@ package catalog
 var goGuides = []Guide{
 	{
 		GuideSummary: GuideSummary{"go:impact", "Measure the impact of an edit", "Check exactly which rows enter, leave or change a measured total before committing."},
-		Language:     "go", Summary: "PreviewImpact measures a single outcome before and after a transactional mutation and rolls it back. ApplyReviewedImpact rechecks both selections during confirmation.",
+		Language:     "go", Summary: "PreviewImpact measures a single outcome before and after a transactional mutation and rolls it back. ApplyReviewedImpact rechecks both selections during confirmation. For durable approvals use RowReview.WithOutcome with PreviewRowsTx and ApplyReviewedRowsTx. An empty preview digest cannot authorize a commit.",
 		Examples: []GuideExample{{Code: `measure := gql.Outcome(gql.From("orders").Where(gql.Eq("status", "paid")).Select("sum_total")).AtLeast(100)
 write := gql.From("orders").ByID(481).Require(gql.Eq("status", "new")).
     Update(gql.Values{"status":"paid"}).Returning("id")

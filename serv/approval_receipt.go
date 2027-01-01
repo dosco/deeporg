@@ -94,7 +94,7 @@ func (s *graphjinService) applyReceiptedApproval(ctx context.Context, row map[st
 	if digest == "" {
 		return s.gj().GraphQLWithReceipt(ctx, key, query, vars, rc)
 	}
-	target, err := s.reviewedApprovalTargets(ctx, details, query, string(vars), stringMapValue(row, "namespace"))
+	target, err := s.reviewedApprovalTargets(ctx, row, details, query, string(vars), stringMapValue(row, "namespace"))
 	if err != nil {
 		return nil, core.MutationReceipt{}, err
 	}
@@ -128,7 +128,6 @@ func (s *graphjinService) settleApprovalReceipt(ctx context.Context, row map[str
 	})
 	if err == nil {
 		id := stringMapValue(row, "id")
-		s.scheduleOutcomeCheck(ctx, id)
 		s.continueAfterDecision(ctx, id)
 	}
 	return settled, err

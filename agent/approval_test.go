@@ -462,3 +462,23 @@ func TestProposalEvidenceRefusalStopsWorkerRetries(t *testing.T) {
 		t.Fatalf("expected a final refusal, got %+v", resp)
 	}
 }
+
+func TestSavedMetricNeedsReview(t *testing.T) {
+	for _, exp := range []any{map[string]any{"metric_id": "rev"}, `{"metric_id":"rev"}`, map[string]string{"metric_id": "rev"}} {
+		args := map[string]any{"query": closeTicket, "expect": exp}
+		if executionQueryKey(args) == executionQueryKey(map[string]any{"query": closeTicket}) {
+			t.Fatal("reused a result without the bound")
+		}
+		base := &proposingRuntime{}
+		if _, err := writeReadyRuntime(base, false).ExecuteGraphQL(context.Background(), args); err == nil || len(base.executed) != 0 {
+			t.Fatal("write escaped review", err)
+		}
+		if _, err := (&coreRuntime{}).ExecuteGraphQL(context.Background(), args); err == nil {
+			t.Fatal("direct execution")
+		}
+		rt := writeReadyRuntime(base, true)
+		if _, err := rt.ExecuteGraphQL(context.Background(), args); err != nil || len(base.executed) != 0 || len(base.proposed) != 1 || rt.state.pendingApproval == nil {
+			t.Fatal(err, base)
+		}
+	}
+}
