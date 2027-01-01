@@ -393,7 +393,7 @@ The service applies the proposed patch to an in-memory copy, checks the selected
 
 ## Optional context selection
 
-The author uses the configured lead model. Set `agent.selection.documents` independently of catalog selection and review routing. It defaults to false. The following excerpt uses Jev. Set the named environment variable on the server.
+The author uses the configured lead model. Set `agent.selection.documents` independently of catalog selection and review routing. It defaults to false. The following excerpt uses Jev. Set the named environment variable on the server. This profile also handles [permission lookups](../CONFIG.md#optional-ax-decision-models) unless you add `permissions: false` under `selection`.
 
 ```yaml
 agent:

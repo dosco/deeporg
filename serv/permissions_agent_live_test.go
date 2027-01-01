@@ -19,12 +19,13 @@ import (
 func livePermissionConfig(t *testing.T) gjagent.Config {
 	t.Helper()
 	cfg := liveLoadConfig(t)
-	if os.Getenv("GJ_AGENT_SELECTION_PERMISSIONS") == "true" {
-		cfg.Selection = liveSelection()
-		cfg.Selection.Permissions = true
-		if err := cfg.Selection.Validate(); err != nil {
-			t.Fatal(err)
-		}
+	// Resolve automatic selection and explicit opt-outs exactly as at startup.
+	parsed, err := NewConfig("", "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Agent.Selection.Permissions {
+		cfg.Selection = parsed.Agent.Selection
 		t.Logf("Ax permission selector=%s/%s", cfg.Selection.Provider, cfg.Selection.Model)
 	}
 	return cfg
@@ -220,10 +221,13 @@ func checkLivePermissionState(t *testing.T, f *shareFixture, ctx context.Context
 // response must identify the same scoped evidence or private preview. Count
 // fallbacks explicitly so a good lead answer cannot masquerade as a speedup.
 func TestLivePermissionLookups(t *testing.T) {
-	if os.Getenv("GJ_PERMISSIONS_LIVE") != "1" || os.Getenv("GJ_AGENT_SELECTION_PERMISSIONS") != "true" {
+	if os.Getenv("GJ_PERMISSIONS_LIVE") != "1" || os.Getenv("GJ_PERMISSIONS_COMPARE") != "1" {
 		t.Skip("use scripts/agent-permissions-eval.sh --compare")
 	}
 	cfg := livePermissionConfig(t)
+	if !cfg.Selection.Permissions {
+		t.Fatal("the comparison requires an Ax selection profile for permission lookups")
+	}
 	if cfg.Provider == cfg.Selection.Provider && cfg.Model == cfg.Selection.Model && cfg.APIKeyEnv == cfg.Selection.APIKeyEnv {
 		t.Fatal("the comparison requires distinguishable lead and selector configurations")
 	}

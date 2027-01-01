@@ -465,13 +465,21 @@ func TestPermissionHTTP(t *testing.T) {
 func TestPermissionUsageEvidence(t *testing.T) {
 	f := newWorkspaceAccessFixture(t)
 	s, d := f.service, f.service.workspaceDirectory
-	ctx := f.scope(t.Context(), f.ops)
-	if s.conf().AccessUsageDays != 0 {
-		t.Fatal("collection must be opt-in")
-	}
 	conf := *s.conf()
-	conf.AccessUsageDays = 90
+	conf.AccessUsageDays = parsedPermissionConfig(t, "access_usage_days: 0").AccessUsageDays
 	s.setConf(&conf)
+	ctx := f.scope(t.Context(), f.ops)
+	if _, err := s.gj().GraphQL(ctx, `query { tickets(id:42){id status} }`, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var disabled workspaceStandingReview
+	s.addStandingUsage(ctx, f.ops.ID, workspacePolicy{}, nil, &disabled)
+	if disabled.UsageCoverage != "disabled" || disabled.UsageDays != 0 {
+		t.Fatal("opted-out review still active", disabled)
+	}
+	enabled := conf
+	enabled.AccessUsageDays = parsedPermissionConfig(t, "").AccessUsageDays
+	s.setConf(&enabled)
 	ctx = f.scope(t.Context(), f.ops)
 	read := func() workspaceStandingReview {
 		policy, err := d.currentPolicy(ctx, f.ops.ID)
@@ -484,7 +492,7 @@ func TestPermissionUsageEvidence(t *testing.T) {
 		}
 		var report workspaceStandingReview
 		s.addStandingUsage(ctx, f.ops.ID, policy, members, &report)
-		if report.UsageCoverage != "observed" || len(report.Usage) != 1 {
+		if report.UsageDays != 30 || report.UsageCoverage != "observed" || len(report.Usage) != 1 {
 			t.Fatalf("report: %+v", report)
 		}
 		return report
@@ -495,6 +503,9 @@ func TestPermissionUsageEvidence(t *testing.T) {
 		if err != nil || result == nil || len(result.Errors) > 0 {
 			t.Fatal(result, err)
 		}
+	}
+	if read().Usage[0].Read != "" {
+		t.Fatal("observed a read while collection was disabled")
 	}
 	run(`query { tickets(id:42){id status} }`)
 	run(`mutation { tickets(where:{id:{eq:999}},update:{status:"pending"}) {id} }`)

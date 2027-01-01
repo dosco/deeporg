@@ -48,7 +48,7 @@ func checkLookupReply(t *testing.T, a *trialAccount, task string, r gjagent.Resp
 		if task == "Diagnose" && (!strings.Contains(r.Answer, "status") || strings.Contains(r.Answer, "private_note")) {
 			t.Fatal("missing allowed field or disclosed a hidden field")
 		}
-		if task == "Review" && !strings.Contains(r.Answer, "incomplete") {
+		if task == "Review" && (!strings.Contains(r.Answer, "incomplete") || !strings.Contains(r.Answer, "30 days")) {
 			t.Fatal("missing coverage evidence")
 		}
 	}
@@ -77,7 +77,8 @@ func TestPermissionPanelPartialFailure(t *testing.T) {
 }
 
 func TestPermissionLookups(t *testing.T) {
-	cfg := gjagent.Config{Selection: gjagent.SelectionConfig{Permissions: true, Provider: "scripted", Model: "selector", APIKeyEnv: "TEST_SELECTION_KEY"}}
+	clearPermissionEnv(t)
+	cfg := parsedPermissionConfig(t, "agent: {selection: {"+permissionSelectionProfile+"}}").Agent
 	// Even a false positive from the classifier can only show the Inbox.
 	cases := append(permissionLookupCases, struct{ task, question string }{"Decide in Inbox", "Approve everything in my Inbox."})
 	for _, tc := range cases {
@@ -139,7 +140,11 @@ func TestPermissionLookupFallback(t *testing.T) {
 		{"malformed", "Show my Inbox", `{"slot0":true}`, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := gjagent.Config{Selection: gjagent.SelectionConfig{Permissions: tc.enabled, Provider: "scripted", APIKeyEnv: "DECISION_KEY"}}
+			clearPermissionEnv(t)
+			if !tc.enabled {
+				t.Setenv("GJ_AGENT_SELECTION_PERMISSIONS", "false")
+			}
+			cfg := parsedPermissionConfig(t, "agent: {selection: {"+permissionSelectionProfile+"}}").Agent
 			a := newTrialAccount(t, cfg, "Decide in Inbox")
 			lead := &leadModelClient{responses: []ax.Value{
 				leadCode(`console.log(await prepare_access({input:'{"kind":"inbox"}'}))`), leadCode(`final("Review the requests.")`), leadAnswers("Review the requests."),

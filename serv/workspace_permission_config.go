@@ -20,6 +20,7 @@ type permissionConfigScope struct {
 	automatic                   bool
 	documentSection             bool
 	workflows                   PermissionWorkflowConfig
+	workflowsDefaultOn          bool
 }
 
 type permissionConfigProof struct {
@@ -38,11 +39,13 @@ func (s *graphjinService) permissionConfigCurrent(ctx context.Context, p permiss
 	if err != nil || last <= first {
 		return false
 	}
+	scope := permissionConfigScope{workflows: p.workflows(), workflowsDefaultOn: p.WorkflowsDefaultOn}
 	if p.sectionAccess() {
-		return s.permissionScopeCurrent(ctx, permissionConfigScope{documentSection: true, workflows: p.workflows()}, first, last)
+		scope.documentSection = true
+		return s.permissionScopeCurrent(ctx, scope, first, last)
 	}
-	scope := permissionConfigScope{source: p.Scope.Source, table: p.Scope.Table, fields: strings.Join(p.Scope.Fields, ","),
-		role: p.Role, write: p.Scope.To != "", scheduled: p.Trigger != "", workflows: p.workflows()}
+	scope.source, scope.table, scope.fields = p.Scope.Source, p.Scope.Table, strings.Join(p.Scope.Fields, ",")
+	scope.role, scope.write, scope.scheduled = p.Role, p.Scope.To != "", p.Trigger != ""
 	if p.ActionPolicy != nil {
 		scope.automatic = p.ActionPolicy.Automatic
 		for _, c := range p.ActionPolicy.conditions() {
@@ -130,18 +133,18 @@ func (scope permissionConfigScope) policyKey(engine *core.GraphJin, doc string) 
 	if !scope.scheduled {
 		delete(settings, "watches")
 	}
-	// A rollback of one optional feature must leave unrelated grants
-	// unchanged. Retain unknown settings conservatively. A change to a
-	// required switch, even if later undone, breaks the proof chain.
+	// Keep unknown settings and changes to required switches, including
+	// withdrawals later undone. Only new grants treat true and omission
+	// as equivalent. The proof cache also separates the two defaults.
 	if switches, ok := settings["permission_workflows"].(map[string]any); ok {
-		if !scope.workflows.TeamReports {
-			delete(switches, "team_reports")
-		}
-		if !scope.workflows.ReportSections {
-			delete(switches, "report_sections")
-		}
-		if !scope.workflows.BotChecks {
-			delete(switches, "bot_checks")
+		for key, required := range map[string]bool{
+			"team_reports":    scope.workflows.TeamReports,
+			"report_sections": scope.workflows.ReportSections,
+			"bot_checks":      scope.workflows.BotChecks,
+		} {
+			if !required || scope.workflowsDefaultOn && switches[key] == true {
+				delete(switches, key)
+			}
 		}
 		if len(switches) == 0 {
 			delete(settings, "permission_workflows")

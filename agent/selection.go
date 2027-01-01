@@ -23,7 +23,7 @@ const rootScopeInstruction = `"GraphJin prepared-root scope check. Decide whethe
 // Explicit provider configuration avoids accidentally using the expensive
 // execution model for speculative discovery.
 type SelectionConfig struct {
-	Permissions     bool   `mapstructure:"permissions" json:"permissions,omitempty" jsonschema:"default=false,description=Match private permission questions to verified lookups"`
+	Permissions     bool   `mapstructure:"permissions" json:"permissions" jsonschema:"description=Match private permission questions to verified lookups. A complete Ax selection profile enables this option unless set to false."`
 	Documents       bool   `mapstructure:"documents" json:"documents,omitempty" jsonschema:"default=false,description=Rank document context before ambiguous edits"`
 	Reviews         bool   `mapstructure:"reviews" json:"reviews,omitempty" jsonschema:"default=false,description=Use this decision model for review routing and matching private notes to options"`
 	Enabled         bool   `mapstructure:"enabled" json:"enabled" jsonschema:"default=false"`

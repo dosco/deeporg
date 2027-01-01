@@ -317,8 +317,22 @@ func exercisePermissionHistory(t *testing.T) {
 	single.Kind = sectionPreviewGrant
 	group := single
 	group.Batch = "batch"
+	// Removing an explicit true was a withdrawal under the old default.
+	// Never reuse a new grant's cached proof to revive such a grant.
+	write(base)
+	repeated := write(enabled)
+	for _, grant := range []permission{check, single, team, group} {
+		current := grant
+		current.WorkflowsDefaultOn = true
+		if !s.permissionConfigCurrent(ctx, current, repeated) || s.permissionConfigCurrent(ctx, grant, repeated) {
+			t.Fatalf("wrong default for %s (batch %q)", grant.Kind, grant.Batch)
+		}
+	}
+	for _, grant := range []*permission{&check, &single, &team, &group} {
+		grant.Config, grant.WorkflowsDefaultOn = repeated, true
+	}
 	write(strings.Replace(enabled, "team_reports: true", "team_reports: false", 1))
-	restored := write(enabled)
+	restored := write(base)
 	// Exercise both directions of the cache key with identical source facts.
 	for _, grant := range []permission{p, check, single, team, group} {
 		if got := s.permissionConfigCurrent(ctx, grant, restored); got != (grant.Kind != teamReportGrant && grant.Batch == "") {

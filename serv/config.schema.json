@@ -1157,15 +1157,15 @@
 			"properties": {
 				"team_reports": {
 					"type": "boolean",
-					"default": false
+					"default": true
 				},
 				"report_sections": {
 					"type": "boolean",
-					"default": false
+					"default": true
 				},
 				"bot_checks": {
 					"type": "boolean",
-					"default": false
+					"default": true
 				}
 			},
 			"additionalProperties": false,
@@ -1431,8 +1431,7 @@
 			"properties": {
 				"permissions": {
 					"type": "boolean",
-					"description": "Match private permission questions to verified lookups",
-					"default": false
+					"description": "Match private permission questions to verified lookups. A complete Ax selection profile enables this option unless set to false."
 				},
 				"documents": {
 					"type": "boolean",
@@ -2505,8 +2504,8 @@
 			"maximum": 365,
 			"minimum": 0,
 			"title": "Access usage retention in days",
-			"description": "Opt in to daily, per-membership evidence for standing access reviews.\nZero disables observation. Read and write evidence expires by UTC day.",
-			"default": 0
+			"description": "Retain daily evidence per membership for standing access reviews.\nZero disables observation. Read and write evidence expires by UTC day.",
+			"default": 30
 		},
 		"app_name": {
 			"type": "string",

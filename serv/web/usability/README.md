@@ -28,11 +28,11 @@ Append `--short` to run a second set of twelve requests in a fresh session. It u
 
 ### Compare an optional decision model with the lead
 
-[Configure an Ax selection profile](../../../CONFIG.md#optional-ax-decision-models). Selection is off by default. These opt-in commands use the same lead and issue billable requests.
+[Configure an Ax selection profile](../../../CONFIG.md#optional-ax-decision-models). A complete profile enables permission lookups. Set `GJ_AGENT_SELECTION_PERMISSIONS=false` for a lead-only trial. These opt-in commands use the same lead and issue billable requests.
 
 ```sh
-GJ_AGENT_SELECTION_PERMISSIONS=true scripts/agent-permissions-eval.sh --compare
-GJ_AGENT_SELECTION_PERMISSIONS=true scripts/agent-permissions-eval.sh --trial
+scripts/agent-permissions-eval.sh --compare
+scripts/agent-permissions-eval.sh --trial
 ```
 
 The comparison alternates which configuration goes first across five pairs of practice accounts. It checks the returned fields, activity coverage, bot settings and private previews. A selected lookup with `lead_clients=0` finished without consulting the lead. A nonzero count in both columns indicates fallback. Times include authorization and model calls. Each live trial identifies its configured models on screen and in the scorecard. The decision model receives eligible questions and a lookup description. Never enter real customer details.
