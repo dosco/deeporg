@@ -10,6 +10,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const documentCheckpoint = "document_commit"
@@ -125,12 +126,14 @@ func (r *documentReads) record(args map[string]any, out any) {
 }
 
 type documentTools struct {
-	s     *graphjinService
-	ns    string
-	conf  gjagent.Config
-	opts  []gjagent.Option
-	reads documentReads
-	clock *gjagent.OperatingContext
+	instruction string
+	selection   *gjagent.DocumentSelection
+	s           *graphjinService
+	ns          string
+	conf        gjagent.Config
+	opts        []gjagent.Option
+	reads       documentReads
+	clock       *gjagent.OperatingContext
 }
 
 func (r leadRunner) documentTools(ctx context.Context, req gjagent.Request) *documentTools {
@@ -144,16 +147,113 @@ func (r leadRunner) documentTools(ctx context.Context, req gjagent.Request) *doc
 	if err != nil || !privateMetricThread(ctx, thread) {
 		return nil
 	}
-	return &documentTools{s: s, ns: req.Namespace, conf: r.conf, opts: r.opts, clock: req.Operating}
+	return &documentTools{s: s, ns: req.Namespace, instruction: req.Instruction, selection: req.DocumentSelection, conf: r.conf, opts: r.opts, clock: req.Operating}
 }
 
 type documentDraft struct {
+	SectionBinding string `json:",omitempty"`
+	// Persist the author's reads with the private draft for journal replay.
+	// These include queries the author used without saving as a live view.
+	AuthorReads  []core.AuditFragment `json:",omitempty"`
+	Checked      bool
 	Grant        string         `json:",omitempty"`
 	SheetChanges map[string]any `json:",omitempty"`
 	Document     gjagent.WorkDocument
 	Evidence     []core.AuditFragment
 	Stats        gjagent.DocumentStats
 	Failure      string
+}
+
+// The journal uses UseNumber for arbitrary tool payloads. Decode a replay
+// exactly like a stored document so spreadsheet literals remain float64.
+func (d *documentDraft) UnmarshalJSON(data []byte) error {
+	type wire documentDraft
+	return json.Unmarshal(data, (*wire)(d))
+}
+
+// A private turn can turn a query into plain prose. Apply the thread
+// disclosure checks before a draft can change a shared page. Do not close
+// the recorder here, as the lead can continue after saving.
+func (s *graphjinService) documentAuthorReads(ctx context.Context, binding string, available int) ([]core.AuditFragment, bool) {
+	rec, _ := ctx.Value(contextInspectorKey{}).(*runAuditRecorder)
+	if rec == nil {
+		return nil, false
+	}
+	rec.mu.Lock()
+	a := rec.audit
+	a.Queries = slices.Clone(a.Queries)
+	closed := rec.closed
+	rec.mu.Unlock()
+	checked := !closed && a.Config == s.conf().storeVersion && a.Coverage == "complete" && !a.Truncated &&
+		a.Inputs.ReviewedInputs && !a.Inputs.OtherHistory &&
+		!a.Inputs.PermissionHistory && a.Inputs.LabelKey == "" && !a.Inputs.Supplied && rec.documentBinding == binding
+	var deps shareRequirements
+	reads := 0
+	for _, q := range a.Queries {
+		q.EmptyLookup = q.leadLookup != nil && q.leadLookup.Load()
+		if err := deps.addQuery(q); err != nil {
+			checked = false
+		} else if !q.EmptyLookup {
+			reads++
+		}
+	}
+	if len(a.Inputs.PriorRuns) != 0 && !s.documentAuthorHistory(ctx, a.Inputs.PriorRuns, &deps) {
+		checked = false
+	}
+	// A recovered worker can have definitions without the original audit.
+	return deps.fragments, checked && reads >= available
+}
+
+// A follow-up such as "put that in the document" can quote an earlier
+// answer without issuing a new query. Verify the same chain as thread
+// sharing, loading only the audits of turns that actually reached the model.
+func (s *graphjinService) documentAuthorHistory(ctx context.Context, ids []string, deps *shareRequirements) bool {
+	owner, ok := artifactUserID(ctx)
+	thread := runThreadFrom(ctx).threadID
+	if !ok || thread == "" || len(ids) > 64 {
+		return false
+	}
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id execution_audit").
+		Where(workOwnerScope(ctx, owner), gql.Eq("thread_id", thread), gql.Eq("status", runStatusDone), gql.In("id", ids)).Limit(len(ids)))
+	if err != nil || len(rows) != len(ids) {
+		return false
+	}
+	audits := make(map[string]string, len(rows))
+	for _, r := range rows {
+		audits[stringMapValue(r, "id")] = jsonMapString(r, "execution_audit")
+	}
+	prior := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if deps.fold(audits[id], s.conf().storeVersion, prior) != nil || deps.labelKey != "" {
+			return false
+		}
+		prior[id] = true
+	}
+	return true
+}
+
+func (s *graphjinService) bindDocumentAuthor(ctx context.Context, v *documentView, draft documentDraft) error {
+	if v.Access.Collaborative && !draft.Checked {
+		return errors.New("this chat has private or unverified inputs. Start a new chat with the shared document selection to edit it")
+	}
+	v.Access.PrivateOnly = v.Access.PrivateOnly || !draft.Checked
+	if len(draft.AuthorReads) == 0 {
+		return nil
+	}
+	owner := ctx
+	if v.Access.Role == docEditor {
+		owner = s.ownerContext(ctx, v.Access.owner, accountRoleUser, workAccountID(ctx))
+	}
+	if !shareScopesCurrent(owner, ctx) || !s.collaborationAccess(owner, ctx, true).allowsBot(draft.AuthorReads) ||
+		!s.collaborationAccess(owner, owner, false).allowsBot(draft.AuthorReads) {
+		return errDocumentAccess
+	}
+	deps, err := documentDependenciesForSave(v.dependencies, draft.AuthorReads)
+	if err != nil {
+		return errDocumentAccess
+	}
+	v.dependencies = deps
+	return nil
 }
 
 func (t *documentTools) DocumentTool(ctx context.Context, req gjagent.DocumentRequest) (gjagent.DocumentReply, error) {
@@ -169,6 +269,9 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 	s := t.s
 	var reply gjagent.DocumentReply
 	if !s.documentAllowed(ctx, systemActionRead) {
+		return reply, errDocumentAccess
+	}
+	if t.selection != nil && (req.Tool != "edit_document" || !t.selection.Edit || documentHash(t.selection) != documentHash(req.Selection)) {
 		return reply, errDocumentAccess
 	}
 	switch req.Tool {
@@ -219,6 +322,8 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		return reply, errDocumentAccess
 	}
 	var base documentView
+	var section gjagent.WorkDocument
+	var isolated bool
 	if action == systemActionUpdate {
 		var err error
 		base, err = s.loadDocument(ctx, t.ns, req.DocumentRef)
@@ -229,8 +334,20 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 			return reply, err
 		}
 		defer s.documentRooms.activity(documentRoomKey{workAccountID(ctx), t.ns, req.ID}, "Editing document")()
-		if p := req.Selection; p != nil && (p.DocumentRef != req.DocumentRef || p.Block != req.Selected || !p.Edit || p.Binding != s.documentChatBinding(ctx, t.ns, *p, base.Access.Grant)) {
+		if p := req.Selection; p != nil && (p.DocumentRef != req.DocumentRef || p.Block != req.Selected || !p.Edit || p.Binding != s.visibleDocumentBinding(ctx, t.ns, *p, base.Access)) {
 			return reply, errDocumentAccess
+		}
+		section, isolated = isolatedDocumentSection(base.Document, req.Selection)
+		if base.Access.Limited && !isolated {
+			return reply, errDocumentAccess
+		}
+		if isolated {
+			// A lead can see private history and other tool results. Only the
+			// original human instruction may enter this fresh, one-section draft.
+			if t.selection == nil || t.instruction == "" {
+				return reply, errDocumentAccess
+			}
+			req.Instruction = t.instruction
 		}
 	}
 	draft, err := gjagent.Checkpoint(ctx, "document_draft", req, false, func() (documentDraft, error) {
@@ -247,7 +364,8 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		} else {
 			g.Document.ID = taskRandomHex()
 		}
-		for _, e := range t.reads.snapshot() {
+		reads := t.reads.snapshot()
+		for _, e := range reads {
 			if e.Period != nil {
 				if g.Document.Period != nil && *e.Period != *g.Document.Period || g.Period != nil && *g.Period != *e.Period {
 					continue
@@ -257,9 +375,21 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 			g.Available = append(g.Available, e.Definition)
 			g.Defaults[e.Definition.ID] = e.Defaults
 		}
-		g.FormTargets = s.documentFormTargets(ctx, g)
+		if isolated {
+			g = gjagent.DocumentGoal{Document: section, Instruction: req.Instruction, Selection: req.Selection, Selected: req.Selected}
+		} else {
+			g.FormTargets = s.documentFormTargets(ctx, g)
+		}
 		d, stats, err := gjagent.DraftDocument(ctx, t.conf, g, t.opts...)
 		draft := documentDraft{Grant: base.Access.Grant, Document: d, Stats: stats}
+		var binding string
+		if req.Selection != nil && action == systemActionUpdate {
+			binding = req.Selection.Binding
+		}
+		draft.AuthorReads, draft.Checked = s.documentAuthorReads(ctx, binding, len(reads))
+		if isolated {
+			draft.SectionBinding = binding
+		}
 		if err != nil {
 			draft.Failure = "No valid edit. Check the requested block. For missing data, ask the data agent again for one flat read with explicit order_by per chart or table, or a separate aggregate for a metric. Interactive filters need declared filter_ variables in where."
 			return draft, nil
@@ -294,14 +424,40 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 	if draft.Grant != base.Access.Grant {
 		return reply, errDocumentAccess
 	}
+	proposed := draft.Document
+	isolatedBlock := ""
+	if isolated {
+		if draft.SectionBinding != req.Selection.Binding || len(draft.AuthorReads) != 0 || !draft.Checked && base.Access.Collaborative {
+			return reply, errDocumentAccess
+		}
+		proposed, err = req.Selection.ApplySectionDraft(base.Document, draft.Document)
+		if err != nil {
+			return reply, errDocumentAccess
+		}
+		isolatedBlock = req.Selected
+	} else if draft.SectionBinding != "" {
+		return reply, errDocumentAccess
+	}
 	// Use the original draft as the journal key. On replay its committed
 	// revision can already be behind the current head.
 	var ref gjagent.DocumentRef
+	if action == systemActionUpdate {
+		release, err := s.liveService().documentRooms.beginEdit(ctx, documentRoomKey{workAccountID(ctx), t.ns, req.ID})
+		if err != nil {
+			return reply, err
+		}
+		defer release()
+	}
 	for range 3 {
 		v := documentView{Document: draft.Document, evidence: draft.Evidence}
 		var prepareErr error
 		if action == systemActionUpdate {
-			v, prepareErr = s.prepareDocumentChange(ctx, t.ns, base, draft.Document, true)
+			v, prepareErr = s.prepareDocumentDraft(ctx, t.ns, base, proposed, true, isolatedBlock)
+			if prepareErr == nil {
+				if err := s.bindDocumentAuthor(ctx, &v, draft); err != nil {
+					return reply, err
+				}
+			}
 			if prepareErr == nil && v.maintenance != nil && v.maintenance.Edits == "review" {
 				a, err := s.proposeDocumentEdit(ctx, t.ns, base, v)
 				if err != nil {
@@ -312,6 +468,9 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 				return reply, nil
 			}
 		} else {
+			if err := s.bindDocumentAuthor(ctx, &v, draft); err != nil {
+				return reply, err
+			}
 			v.checkpoint = definitionCheckpoint(base.Document, draft.Document, "agent")
 		}
 		ref, err = gjagent.CheckpointContext(ctx, documentCheckpoint, draft.Document, true, func(ctx context.Context) (gjagent.DocumentRef, error) {
@@ -346,7 +505,14 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		return reply, errDocumentAccess
 	}
 	reply.Ref = &ref
-	receipt := documentSaveReceipt(saved.Document, req)
+	receiptDoc := saved.Document
+	if isolated {
+		receiptDoc.Blocks = slices.DeleteFunc(slices.Clone(receiptDoc.Blocks), func(b gjagent.DocumentBlock) bool { return b.ID != isolatedBlock })
+		if len(receiptDoc.Blocks) != 1 {
+			return reply, errDocumentAccess
+		}
+	}
+	receipt := documentSaveReceipt(receiptDoc, req)
 	receipt["access"] = saved.Access.Role
 	if saved.Access.Role == docEditor {
 		receipt["visibility"] = "shared"
@@ -378,6 +544,8 @@ func documentSaveReceipt(d gjagent.WorkDocument, req gjagent.DocumentRequest) ma
 	for i, b := range blocks {
 		blocks[i].Text = ""
 		blocks[i].Sheet = nil
+		blocks[i].Records = nil
+		blocks[i].Image = nil
 		blocks[i].Form = nil
 		if b.Control == nil {
 			continue

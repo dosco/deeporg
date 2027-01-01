@@ -200,7 +200,7 @@ export function DocumentRecords({block,view,save,onDraft,onFailure}) {
     const text=labelOf(row.cells[c.id]);
     return <Value cell={row.cells[c.id]} column={c} view={view} onFailure={onFailure}
       label={c.name+", row "+(i+1)+(text?", "+text:"")}
-      edit={save && (event=>start({row:row.id,column:c.id,anchor:event.currentTarget}))}
+      edit={save && !(view.access?.limited && c.type==="files") && (event=>start({row:row.id,column:c.id,anchor:event.currentTarget}))}
       editing={editingCell && {...editing,table}} close={close}
       save={(...args)=>change(row,c,...args)}/>;
   }

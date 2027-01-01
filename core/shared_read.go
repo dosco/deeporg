@@ -93,6 +93,42 @@ type SharedReadIssue struct {
 	Column string `json:"column,omitempty"`
 }
 
+type sharedReadAudience []context.Context
+
+// WithSharedReadAudience adds an audience check to the caller's own query
+// authorization. Only an uncached, single-database base-table read whose
+// compiled dependencies are readable by every viewer can run. Supply current
+// verified contexts, never client-provided role names. Retain the execution
+// audit and check again before releasing the result.
+func WithSharedReadAudience(ctx context.Context, viewers ...context.Context) context.Context {
+	// Reuse the report restrictions on multi-source plans and directives.
+	// Nested restrictions cannot silently replace an earlier one.
+	if ctx.Value(reportSourceKey{}) != nil {
+		viewers = nil
+	}
+	return context.WithValue(ctx, reportSourceKey{}, sharedReadAudience(slices.Clone(viewers)))
+}
+
+func (s *gstate) audienceRead(ctx context.Context, viewers sharedReadAudience) bool {
+	account := sharedAccount(ctx)
+	if account == "" || len(viewers) == 0 || !s.baseTableRead(ctx) {
+		return false
+	}
+	f, partial := describePlan(s.getTargetDBCtx().name, "database", s.qcode(), nil)
+	if partial || f.Opaque {
+		return false
+	}
+	a := ExecutionAudit{Operation: "query", Fragments: []AuditFragment{f}}
+	s.gj.auditReadScopes(ctx, s.role, &a)
+	for _, viewer := range viewers {
+		if viewer == nil || viewer.Err() != nil || sharedAccount(viewer) != account ||
+			!SourceAccessStillCurrent(viewer) || s.gj.sharedReadCheck(viewer, false)(a.Fragments) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // CanReadSharedAudit checks a compact dependency set under a current grant.
 func (g *GraphJin) CanReadSharedAudit(ctx context.Context, fragments []AuditFragment, publish bool) bool {
 	return g.SharedReadCheck(ctx, publish)(fragments) == nil
@@ -102,10 +138,17 @@ func (g *GraphJin) CanReadSharedAudit(ctx context.Context, fragments []AuditFrag
 // must recheck both grants before delivery. Only publication probes base
 // relations, and each table needs one probe even across many replies.
 func (g *GraphJin) SharedReadCheck(ctx context.Context, publish bool) func([]AuditFragment) *SharedReadIssue {
+	gj, err := g.getEngine()
+	if err != nil {
+		return func([]AuditFragment) *SharedReadIssue { return &SharedReadIssue{Kind: "unverified"} }
+	}
+	return gj.sharedReadCheck(ctx, publish)
+}
+
+func (gj *graphjinEngine) sharedReadCheck(ctx context.Context, publish bool) func([]AuditFragment) *SharedReadIssue {
 	unknown := func([]AuditFragment) *SharedReadIssue { return &SharedReadIssue{Kind: "unverified"} }
 	account := sharedAccount(ctx)
-	gj, err := g.getEngine()
-	if err != nil || gj.conf.SetUserID || account == "" {
+	if gj.conf.SetUserID || account == "" {
 		return unknown
 	}
 	v := gj.metadataVisibility(ctx)

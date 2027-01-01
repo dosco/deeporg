@@ -715,8 +715,15 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	if err = s.compileAndAuthorize(c); err != nil {
 		return err
 	}
-	if source, ok := c.Value(reportSourceKey{}).(string); ok && !s.reportRead(c, source) {
-		return errReportRead
+	switch scope := c.Value(reportSourceKey{}).(type) {
+	case string:
+		if !s.reportRead(c, scope) {
+			return errReportRead
+		}
+	case sharedReadAudience:
+		if !s.audienceRead(c, scope) {
+			return errReportRead
+		}
 	}
 	if s.databaseJoins, err = s.planDatabaseJoins(c, s.qcode()); err != nil {
 		return err

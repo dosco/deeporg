@@ -184,7 +184,9 @@ func TestDocumentCursorExpiry(t *testing.T) {
 	var h documentHub
 	key := documentRoomKey{"a", "ns", "doc"}
 	now := time.Now()
-	view := documentView{Head: 1}
+	view := documentView{Head: 1, Document: gjagent.WorkDocument{
+		Blocks: []gjagent.DocumentBlock{{ID: "a", Kind: "markdown", Text: "Shared note"}},
+	}}
 	one, _ := h.join(key, &documentPeer{member: "1"})
 	two, _ := h.join(key, &documentPeer{member: "2", revision: 1, position: documentPosition{Block: "a"}, until: now.Add(documentCursorTTL)})
 	if len(h.snapshot(key, one, view, now).Cursors) != 1 || len(h.snapshot(key, one, view, now.Add(documentCursorTTL)).Cursors) != 0 {

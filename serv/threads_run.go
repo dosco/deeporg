@@ -342,7 +342,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	var recorder *runAuditRecorder
 	if !s.conf().Core.Threads.DisableExecutionAudit {
 		inputs := r.inputs
-		inputs.Supplied = inputs.Supplied || r.document != nil || req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
+		inputs.Supplied = inputs.Supplied || req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
 		if op := req.Operating; op != nil {
 			inputs.Operating = op.Worker().Prompt()
 			delete(inputs.Operating, "calendar_events")
@@ -361,6 +361,12 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 			inputs.Supplied = inputs.Supplied || op.Revisions["personal"] > 0
 		}
 		recorder = newRunAudit(agentCtx, s.conf().storeVersion, inputs)
+		if r.document != nil {
+			recorder.documentBinding = r.document.Binding
+			if recorder.documentBinding == "" {
+				recorder.audit.Inputs.Supplied = true
+			}
+		}
 		agentCtx = core.WithExecutionAudit(agentCtx, recorder.record)
 		agentCtx = context.WithValue(agentCtx, contextInspectorKey{}, recorder)
 	}

@@ -119,6 +119,75 @@ func TestDocumentChatSelection(t *testing.T) {
 	}
 }
 
+// Ask the identical question in two private chats about the same revision.
+// The owner is a positive control for the restricted value. Check the actual
+// model context as well as the answer, since a model can omit supplied data.
+func TestLiveDocumentMixedPermissions(t *testing.T) {
+	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
+		t.Skip("scripts/agent-document-eval.sh")
+	}
+	f := mixedAccessFixture(t)
+	s := f.svc
+	s.setMetadataDB("")
+	owner, reader := f.scoped(t, f.manager), f.scoped(t, f.reader)
+	v, err := s.documentCommand(owner, "", documentCommand{Action: "create",
+		Patch: &gjagent.DocumentPatch{Title: "Shipping", Put: []gjagent.DocumentBlock{
+			{ID: "total", Kind: "metric", Title: "Order count", Source: "all", Field: "count_id"},
+			{ID: "detail", Kind: "table", Title: "Order status", Source: "states", Fields: []string{"status"}},
+		}}, Definitions: []gjagent.DocumentDefinition{
+			{ID: "all", Query: "query { orders { count_id } }"},
+			{ID: "states", Query: "query { orders(order_by:{id:asc},limit:10) { status } }"},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v.(documentView).Document.DocumentRef
+	docShare(t, f, ref, docViewer, "")
+	cfg := readOnlyAgentConfig(gjagent.Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120})
+	t.Log("provider", cfg.Provider, "model", cfg.Model)
+	for _, person := range []struct {
+		ctx          context.Context
+		maySeeStatus bool
+	}{{owner, true}, {reader, false}} {
+		ctx := person.ctx
+		thread, err := s.createThread(ctx, threadSpec{Title: "Shipping check"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened, err := s.loadDocument(ctx, "", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sel := &documentChatRequest{Grant: opened.Access.Grant, DocumentSelection: gjagent.DocumentSelection{DocumentRef: ref, Whole: true}}
+		req := gjagent.Request{Instruction: "Using just this document, give the order count as a number and the exact status of the order. Say unavailable for a missing value.", Capabilities: s.agentCapabilityProfile(ctx)}
+		run, err := s.prepareThreadRunWith(ctx, stringMapValue(thread, "id"), &req, threadRunOptions{Interactive: true, Document: sel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead, err := s.agentRunnerBeforeBudget(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked := false
+		runner := runnerFunc(func(ctx context.Context, in gjagent.Request) (gjagent.Response, error) {
+			checked = true
+			payload := jsonText(in.Context)
+			if !strings.Contains(payload, `"count_id":1`) || strings.Contains(payload, "confidential-discount") != person.maySeeStatus {
+				return gjagent.Response{}, errDocumentAccess
+			}
+			return lead.Run(ctx, in)
+		})
+		resp, err := s.chatExecutor(ctx, run, req, taskWarmStart{}, runner, "", time.Now())(nil)
+		answer := strings.ToLower(resp.Answer)
+		t.Log(opened.Access.Role, answer)
+		if err != nil || !checked || resp.Status != gjagent.StatusAnswered || resp.DocumentSelection == nil ||
+			!regexp.MustCompile(`\b1\b`).MatchString(answer) || strings.Contains(answer, "confidential-discount") != person.maySeeStatus ||
+			!person.maySeeStatus && !strings.Contains(answer, "unavailable") {
+			t.Fatal("unexpected document answer", resp.Status, err)
+		}
+	}
+}
+
 func TestLiveDocumentConversation(t *testing.T) {
 	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
 		t.Skip("scripts/agent-document-eval.sh")

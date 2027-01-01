@@ -221,22 +221,29 @@ func (p *shareRequirements) fold(raw, config string, prior map[string]bool) erro
 		}
 	}
 	for _, q := range a.Queries {
-		if q.Failed || q.Partial || q.DryRun || q.Operation != "query" || len(q.Fragments) == 0 {
-			return errSharePrivate
+		if err := p.addQuery(q); err != nil {
+			return err
 		}
-		for _, f := range q.Fragments {
-			// The lead attests that its fixed artifact lookup returned no rows.
-			// The system NanoDB now serves this lookup on store-backed installs.
-			if q.EmptyLookup && len(q.Fragments) == 1 && (f.Kind == "managed" || f.Kind == "nanodb") &&
-				len(f.Uses) == 1 && f.Uses[0].Table == "gj_artifacts" && f.Uses[0].Mode == "read" {
-				continue
-			}
-			if f.Direct+f.Cached == 0 {
-				return errShareCoverage
-			}
-			if err := p.add(f); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func (p *shareRequirements) addQuery(q threadQueryAudit) error {
+	if q.Failed || q.Partial || q.DryRun || q.Operation != "query" || len(q.Fragments) == 0 {
+		return errSharePrivate
+	}
+	for _, f := range q.Fragments {
+		// The lead attests that its fixed artifact lookup returned no rows.
+		// The system NanoDB now serves this lookup on store-backed installs.
+		if q.EmptyLookup && len(q.Fragments) == 1 && (f.Kind == "managed" || f.Kind == "nanodb") &&
+			len(f.Uses) == 1 && f.Uses[0].Table == "gj_artifacts" && f.Uses[0].Mode == "read" {
+			continue
+		}
+		if f.Direct+f.Cached == 0 {
+			return errShareCoverage
+		}
+		if err := p.add(f); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -399,8 +406,7 @@ func (s *graphjinService) sharedView(owner, viewer context.Context, rec threadRe
 		!s.shareManagerAllowed(owner) || !s.canReadThreadSource(viewer) {
 		return 0, nil, false
 	}
-	gj := s.gj()
-	if !gj.CanReadSharedAudit(owner, ed.Requirements, false) {
+	if !s.collaborationSnapshot(owner, owner, false).allows(ed.Requirements) {
 		return 0, nil, false
 	}
 	through, pages = rec.Through, ed.Pages
@@ -416,7 +422,7 @@ func (s *graphjinService) sharedView(owner, viewer context.Context, rec threadRe
 	} else if through <= sharePageSize {
 		pages = []string{ed.Digest}
 	}
-	return through, pages, int64(len(pages)) == (through+sharePageSize-1)/sharePageSize && gj.CanReadSharedAudit(viewer, required, false)
+	return through, pages, int64(len(pages)) == (through+sharePageSize-1)/sharePageSize && s.collaborationSnapshot(owner, viewer, false).allows(required)
 }
 
 // Re-read the version after buffering. Every grant or boundary change is a CAS,

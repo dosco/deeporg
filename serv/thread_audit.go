@@ -60,10 +60,13 @@ type auditDryRunKey struct{}
 type leadLookupKey struct{}
 
 type runAuditRecorder struct {
-	mu        sync.Mutex
-	audit     threadAudit
-	remaining int
-	closed    bool
+	// A verified document selection can authorize an edit of that exact
+	// selection. It remains a private input for every other use of the audit.
+	documentBinding string
+	mu              sync.Mutex
+	audit           threadAudit
+	remaining       int
+	closed          bool
 }
 
 func newRunAudit(ctx context.Context, config string, inputs auditInputs) *runAuditRecorder {
@@ -127,6 +130,9 @@ func (r *runAuditRecorder) snapshot() string {
 	r.mu.Lock()
 	r.closed = true
 	a := r.audit
+	if r.documentBinding != "" {
+		a.Inputs.Supplied = true
+	}
 	r.audit.Queries = nil
 	r.mu.Unlock()
 	for i := range a.Queries {

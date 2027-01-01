@@ -568,7 +568,7 @@ func (s *graphjinService) localRecipient(ctx context.Context, email string) (*lo
 	p := s.localPrincipal(person)
 	var member workspaceMembership
 	member.ID, _ = positiveWorkspaceID(workAccountID(ctx))
-	err = s.workspaceDirectory.statement(wsVerifyGrant).Row(ctx, s.workspaceDirectory.db,
+	err = s.workspaceDirectory.statement(wsVerifyGrant).Row(ctx, accessConnection(ctx, s.workspaceDirectory.db),
 		p.key, workAccountID(ctx)).Scan(&member.MembershipID, &member.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", "", nil

@@ -10,17 +10,23 @@ export const accessLabel = { owner: "Owner", editor: "Editor", viewer: "Viewer",
 
 // A frozen report and a live document are separate owner choices.
 // Submitting always compares the version of the list the owner reviewed.
-export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, workspace }) {
+export function DocumentSharing({ doc, capture, privateOnly, onFailure, disabled, onLive, workspace }) {
   const [open, setOpen] = React.useState(false);
   const [list, setList] = React.useState(null);
   const [recipient, setRecipient] = React.useState("");
   const [role, setRole] = React.useState("viewer");
+  const [sections, setSections] = React.useState(null);
+  const [sharedTitle, setSharedTitle] = React.useState("");
+  const [preview, setPreview] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [notice, setNotice] = React.useState("");
   const pending = React.useRef(null);
   React.useEffect(() => () => pending.current?.abort(), []);
   const mode = capture ? "report" : role;
+  const incomplete = !recipient.trim() || sections?.length === 0;
+  const sectionName = b => b.title || b.text?.split("\n")[0]?.slice(0, 80) || b.field || b.id;
+  const sectionNames = ids => doc.blocks.filter(b => ids.includes(b.id)).map(sectionName).join(", ");
   async function change(action, grant) {
     if (pending.current || disabled) return;
     const controller = new AbortController();
@@ -28,17 +34,28 @@ export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, wor
     setBusy(true);
     setError("");
     setNotice("");
+    setPreview(null);
     try {
       const body = { action, id: doc.id, revision: doc.revision };
-      if (action === "share") {
+      if (action === "share" || action === "preview_share") {
         body.sharing = { version: list.version, mode, recipient: recipient.trim() };
         if (capture) body.capture = capture;
+        else if (sections) {
+          body.sharing.sections = sections;
+          if (sharedTitle.trim()) body.sharing.shared_title = sharedTitle.trim();
+        }
       } else if (action === "revoke") body.sharing = { version: list.version, grant };
       const next = await requestDocument(body, controller.signal);
       if (controller.signal.aborted) return;
+      if (action === "preview_share") {
+        setPreview(next.preview);
+        return;
+      }
       setList(next);
       if (action === "share") {
         setRecipient("");
+        setSections(null);
+        setSharedTitle("");
         if (!capture) onLive?.();
         setNotice("Access saved. Your teammate can open it from Documents.");
       } else if (action === "revoke") setNotice("Access removed.");
@@ -59,9 +76,10 @@ export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, wor
       <h3 className="font-semibold">{capture ? "Share this saved report" : "Share this document"}</h3>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Done</Button>
     </div>
-    <p>{capture ? "Only this frozen report will be visible. Live data and other reports stay private." :
-      "Teammates can see every block and query from this revision onward. Saved reports and chats stay private."}</p>
-    {list && <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void change("share"); }}>
+    {privateOnly ? <p role="status">Only you can see this revision because DeepORG couldn’t verify all its sources. To share, restore a verified revision or start a new document.</p>
+      : <p>{capture ? "Only this frozen report will be visible. Live data and other reports stay private." :
+        "Each teammate sees the sections their permissions allow. You can limit that further. Saved reports and chats stay private."}</p>}
+    {list && !privateOnly && <form className="grid gap-3" onChange={() => setPreview(null)} onSubmit={event => { event.preventDefault(); if (!incomplete) void change("share"); }}>
       <fieldset disabled={busy || disabled} className="flex min-w-0 flex-wrap items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1">Teammate email or membership ID
           <Input compact value={recipient} maxLength={254} required onChange={event => setRecipient(event.target.value)} />
@@ -71,18 +89,47 @@ export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, wor
             <option value="viewer">Viewer</option><option value="editor">Editor</option>
           </Select>
         </label>}
-        <Button type="submit" size="sm" disabled={!recipient.trim()}>Grant access</Button>
       </fieldset>
+      {!capture && <fieldset className="grid min-w-0 gap-2" disabled={busy || disabled}>
+        <label className="flex items-center gap-2">
+          <Input type="checkbox" checked={!!sections} onChange={e => setSections(e.target.checked ? [] : null)} />
+          Choose specific sections
+        </label>
+        {sections ? <>
+          <label className="grid gap-1">Title for this teammate
+            <Input compact maxLength={160} placeholder="Shared document" value={sharedTitle} onChange={e => setSharedTitle(e.target.value)}/>
+          </label>
+          <div className="grid max-h-56 gap-2 overflow-auto rounded-md border p-3">
+            {doc.blocks.map(b => <label key={b.id} className="flex items-start gap-2 break-words">
+              <Input type="checkbox" className="mt-1" checked={sections.includes(b.id)}
+                onChange={e => setSections(e.target.checked ? [...sections, b.id] : sections.filter(id => id !== b.id))}/>
+              <span className="min-w-0">{sectionName(b)} <span className="text-xs text-muted-foreground">· {b.kind}</span></span>
+            </label>)}
+          </div>
+          <p className="text-xs text-muted-foreground">New sections stay private. Include any filters a section needs. Preview access to check which sections your teammate can open.</p>
+        </> : <p className="text-xs text-muted-foreground">This includes future sections they can read. Check written notes and files for sensitive details before sharing.</p>}
+      </fieldset>}
+      {preview && <div role="status" className="grid gap-1 rounded-md bg-muted p-3 break-words">
+        <strong>What they can see now</strong>
+        <p>{preview.shared_title}</p>
+        <ul className="list-inside list-disc">{doc.blocks.filter(b => preview.sections.includes(b.id)).map(b => <li key={b.id}>{sectionName(b)}</li>)}</ul>
+      </div>}
+      <div className="flex flex-wrap gap-2">
+        {!capture && <Button type="button" variant="outline" size="sm" disabled={busy || disabled || incomplete} onClick={() => change("preview_share")}>Preview access</Button>}
+        <Button type="submit" size="sm" disabled={busy || disabled || incomplete}>Grant access</Button>
+      </div>
       <p className="text-xs text-muted-foreground">{mode === "editor" && "Editors can change blocks and submit forms under their own permissions. "}
         Each grant replaces that teammate’s previous access to this document.</p>
     </form>}
-    {capture && list?.can_preview_sections && <ShareSection doc={doc} capture={capture} disabled={disabled || busy} />}
     {busy && <p role="status">Updating access…</p>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {!list && !busy && <Button size="sm" variant="outline" onClick={() => change("access")}>Reload list</Button>}
     {notice && <p role="status">{notice}</p>}
+    {!privateOnly && capture && list?.can_preview_sections && <ShareSection doc={doc} capture={capture} disabled={disabled || busy} />}
     {list?.recipients.map(r => <div key={r.grant} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-      <div>Member {r.member} · {accessLabel[r.mode]} · Revision {r.revision}</div>
+      <div className="min-w-0 break-words">Member {r.member} · {accessLabel[r.mode]} · Revision {r.revision}
+        {r.sections && <p className="text-xs text-muted-foreground">Selected sections · {sectionNames(r.sections) || "No matching sections"}</p>}
+      </div>
       <Button size="sm" variant="outline" disabled={busy || disabled} onClick={() => change("revoke", r.grant)}>Revoke</Button>
     </div>)}
   </section>;

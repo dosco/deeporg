@@ -126,7 +126,13 @@ func (s *graphjinService) decodeDocumentBody(ctx context.Context, row map[string
 	if json.Unmarshal([]byte(stringMapValue(row, "body")), &stored) != nil {
 		return documentView{}, errDocumentAccess
 	}
-	v := documentView{Document: stored.WorkDocument, maintenance: stored.Maintenance, checkpoint: stored.Checkpoint}
+	v := documentView{Document: stored.WorkDocument, Access: documentAccess{PrivateOnly: !stored.SharingVerified}, sections: stored.Sections, maintenance: stored.Maintenance, checkpoint: stored.Checkpoint}
+	for _, block := range v.Document.Blocks {
+		if m := v.sections[block.ID]; m.Since < 1 || m.Since > v.Document.Revision {
+			v.Access.PrivateOnly = true
+			break
+		}
+	}
 	if documentRevisionKey(v.Document.ID, v.Document.Revision) != stringMapValue(row, "id") ||
 		json.Unmarshal([]byte(stringMapValue(row, "evidence")), &v.evidence) != nil ||
 		!s.checkDocumentEvidence(ctx, v.Document, v.evidence) {
@@ -172,6 +178,9 @@ func (s *graphjinService) decodeDocumentRevision(ctx context.Context, row map[st
 	if raw := stringMapValue(row, "dependencies"); raw != "" {
 		err = json.Unmarshal([]byte(raw), &v.dependencies)
 	} else {
+		// Reconstruct enough evidence to check the owner's access. Historical
+		// definitions alone cannot account for reads used only in bot prose.
+		v.Access.PrivateOnly = true
 		v.dependencies, err = s.legacyDocumentDependencies(ctx, v)
 	}
 	if err != nil || len(v.dependencies) == 0 && len(v.evidence) != 0 ||
@@ -182,6 +191,10 @@ func (s *graphjinService) decodeDocumentRevision(ctx context.Context, row map[st
 }
 
 func (s *graphjinService) documentRevision(ctx context.Context, id string, rev int64) (documentView, error) {
+	return s.documentRevisionFor(ctx, id, rev, ctx)
+}
+
+func (s *graphjinService) documentRevisionFor(ctx context.Context, id string, rev int64, reader context.Context) (documentView, error) {
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("document_revisions", "id body evidence dependencies author_id thread_id run_id created_at").
 		Where(gql.Eq("document_id", id), gql.Eq("revision", rev)).Limit(1))
 	if err != nil {
@@ -196,7 +209,7 @@ func (s *graphjinService) documentRevision(ctx context.Context, id string, rev i
 	}
 	author := stringMapValue(rows[0], "author_id")
 	v.Origin = &documentOrigin{Author: author, CreatedAt: stringMapValue(rows[0], "created_at")}
-	if who, _ := artifactUserID(ctx); who == author {
+	if who, _ := artifactUserID(reader); who == author {
 		v.Origin.Thread = stringMapValue(rows[0], "thread_id")
 		v.Origin.Run = stringMapValue(rows[0], "run_id")
 	}
@@ -215,10 +228,21 @@ func (s *graphjinService) loadDocument(ctx context.Context, ns string, ref gjage
 	if ref.Revision < a.From || ref.Revision > head {
 		return empty, errDocumentAccess
 	}
-	v, err := s.documentRevision(ctx, ref.ID, ref.Revision)
+	// Read immutable storage and its complete history under the grant of
+	// the owner. Business queries always run as the actual reader. Only
+	// the authorized subset leaves this function.
+	owner := ctx
+	if a.Role != docOwner {
+		owner = s.ownerContext(ctx, a.owner, accountRoleUser, workAccountID(ctx))
+		if !shareScopesCurrent(owner, ctx) || !s.documentAllowed(owner, systemActionUpdate) || s.documentScope(owner, ns) != a.scope {
+			return empty, errDocumentAccess
+		}
+	}
+	v, err := s.documentRevisionFor(owner, ref.ID, ref.Revision, ctx)
 	if err != nil {
 		return empty, err
 	}
+	a.PrivateOnly = v.Access.PrivateOnly
 	v.Access, v.Head = a, head
 	if v.Origin.Author == "" {
 		v.Origin.Author = a.owner
@@ -227,8 +251,11 @@ func (s *graphjinService) loadDocument(ctx context.Context, ns string, ref gjage
 		v.Origin.Checkpoint, v.Origin.Maintenance = v.checkpoint, v.maintenance
 	}
 	if a.Role != docOwner {
-		owner := s.ownerContext(ctx, a.owner, accountRoleUser, workAccountID(ctx))
-		if !s.documentShareAllowed(owner, ctx, ns, v, false) {
+		if a.Role == docReport {
+			if !s.documentShareAllowed(owner, ctx, ns, v, false) || !s.checkDocumentEvidence(ctx, v.Document, v.evidence) {
+				return empty, errDocumentAccess
+			}
+		} else if v, err = s.visibleDocument(owner, ctx, ns, v, false); err != nil {
 			return empty, errDocumentAccess
 		}
 		if guard, _ := ctx.Value(documentReadGuardKey{}).(*documentReadGuard); guard != nil {
@@ -242,6 +269,13 @@ func (s *graphjinService) loadDocument(ctx context.Context, ns string, ref gjage
 		}
 		if a.Role == docReport {
 			v.Origin = nil
+		}
+	}
+	if v.Access.editable() && v.maintenance != nil {
+		for _, b := range v.Document.Blocks {
+			if s.checkAgentEdit(ctx, v, b.ID) != nil {
+				v.Access.NoChatEdit = append(v.Access.NoChatEdit, b.ID)
+			}
 		}
 	}
 	return v, nil
@@ -266,7 +300,36 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 		}
 		owner, scope = v.Access.owner, v.Access.scope
 	}
-	if err := s.checkDocumentFiles(ctx, v); err != nil {
+	var prior documentView
+	storage := ctx
+	limited := v.Access.Limited
+	if limited {
+		if d.Revision <= 1 || v.Access.Role != docEditor {
+			return errDocumentAccess
+		}
+		storage = s.ownerContext(ctx, owner, accountRoleUser, account)
+		if !shareScopesCurrent(storage, ctx) || s.documentScope(storage, ns) != scope {
+			return errDocumentAccess
+		}
+	}
+	if d.Revision > 1 {
+		var err error
+		prior, err = s.documentRevision(storage, d.ID, d.Revision-1)
+		if err != nil {
+			return err
+		}
+		if limited {
+			v, err = s.mergeSectionEdit(ctx, storage, ns, prior, v)
+			if err != nil {
+				return err
+			}
+			d = v.Document
+		}
+	}
+	if err := s.checkDocumentFiles(storage, v); err != nil {
+		if limited {
+			return errDocumentConflict
+		}
 		return err
 	}
 	deps, err := documentDependenciesForSave(v.dependencies, v.evidence)
@@ -277,7 +340,11 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 	if v.checkpoint == nil {
 		v.checkpoint = definitionCheckpoint(gjagent.WorkDocument{}, d, "manual")
 	}
-	body, err := json.Marshal(storedDocumentRevision{WorkDocument: d, Maintenance: v.maintenance, Checkpoint: v.checkpoint})
+	// A rename, maintenance update or subsequent checked draft cannot
+	// certify earlier private content. Restore copies a complete revision
+	// and uses that revision's verification status.
+	verified := !v.Access.PrivateOnly && (v.restored || !prior.Access.PrivateOnly)
+	body, err := json.Marshal(storedDocumentRevision{WorkDocument: d, SharingVerified: verified, Maintenance: v.maintenance, Checkpoint: v.checkpoint, Sections: documentSectionsForSave(prior, v)})
 	if err != nil {
 		return err
 	}
@@ -291,7 +358,10 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 	}
 	run := runThreadFrom(ctx)
 	write := func(tx *sql.Tx) error {
-		ctx := withStoreTx(ctx, tx)
+		ctx := withAccessTx(withStoreTx(ctx, tx), db, tx)
+		if !core.SourceAccessStillCurrent(ctx) || limited && !shareScopesCurrent(withAccessTx(storage, db, tx), ctx) {
+			return errDocumentAccess
+		}
 		if d.Revision == 1 {
 			if err := s.insertStoreRow(ctx, "documents", map[string]any{"id": d.ID, "account_id": account, "owner_id": owner, "scope_key": scope, "revision": d.Revision}); err != nil {
 				return err

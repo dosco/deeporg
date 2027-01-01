@@ -49,7 +49,11 @@ func (s *graphjinService) nextDocumentPage(ctx context.Context, ns string, v doc
 			if err != nil {
 				return empty, err
 			}
-			return documentPageResult{page.Snapshot.Results[p.Source], page.Cursors[p.Source]}, nil
+			result := page.Snapshot.Results[p.Source]
+			if v.Access.Limited {
+				result = sectionResult(d, p.Source, result)
+			}
+			return documentPageResult{result, page.Cursors[p.Source]}, nil
 		}
 	}
 	return empty, errDocumentRead

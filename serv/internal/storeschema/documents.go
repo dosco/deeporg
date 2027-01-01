@@ -37,6 +37,7 @@ var documents = []ddl.TableBuilder{
 		Column("member_id", emptyText191).
 		Column("grant_id", emptyText191).
 		Column("access_mode", emptyText191).
+		Column("section_access", emptyLongText).
 		Column("config_version", emptyText191).
 		Column("revision", ddl.Bigint().NotNull()).
 		Column("capture_id", emptyText191).

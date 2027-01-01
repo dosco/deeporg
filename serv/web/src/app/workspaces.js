@@ -11,6 +11,7 @@ import {
   Inbox,
   Library,
   ListTodo,
+  MessagesSquare,
   Plug,
   Radar,
   ServerCog,
@@ -35,6 +36,7 @@ export const workspaceDefinitions = {
     defaultPath: "/user/agent",
     items: [
       { path: "/user/agent", label: "Agent", section: "Workspace", layout: "canvas", icon: Bot, tone: "warm" },
+      { path: "/user/conversations", label: "Conversations", layout: "canvas", icon: MessagesSquare, tone: "warm", requiresCapability: "conversations" },
       { path: "/user/documents", label: "Documents", layout: "canvas", icon: BookOpenText, tone: "teal" },
       { path: "/user/demo", label: "SaaS Ops walkthrough", layout: "collection", icon: GraduationCap, tone: "teal", requiresMRRGuide: true },
       // Shown only when the server offers notifications to this viewer.

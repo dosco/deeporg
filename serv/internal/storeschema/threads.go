@@ -83,4 +83,81 @@ var threads = []ddl.TableBuilder{
 		Column("retry_at", ddl.Bigint().NotNull().Default(0)).
 		Index("idx_chat_receipt_run", "run_id").
 		Index("idx_chat_receipt_due", "namespace_key", "ready", "retry_at"),
+	// Live conversations have several writers. The head serializes posts
+	// and audience changes independently of the private thread run lease.
+	ddl.Table("conversations").
+		Column("id", textID).
+		Column("account_id", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("scope_key", emptyText191).
+		Column("title", emptyText191).
+		Column("access_version", emptyText191).
+		Column("head", ddl.Bigint().NotNull()).
+		Column("revision", ddl.Bigint().NotNull().Default(0)).
+		Column("updated_at", timestampNow),
+	ddl.Table("conversation_members").
+		Column("id", textID).
+		Column("account_id", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("conversation_id", emptyText191).
+		Column("member_id", emptyText191).
+		Column("generation", emptyText191).
+		Column("joined_seq", ddl.Bigint().NotNull()).
+		Column("seen_seq", ddl.Bigint().NotNull()).
+		Index("idx_conversation_member", "account_id", "member_id").
+		Index("idx_conversation_audience", "conversation_id"),
+	ddl.Table("conversation_posts").
+		Column("id", textID).
+		Column("account_id", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("conversation_id", emptyText191).
+		Column("seq", ddl.Bigint().NotNull()).
+		Column("author_id", emptyText191).
+		Column("bot_id", emptyText191).
+		Column("client_id", emptyText191).
+		Column("send_digest", emptyText191).
+		Column("reply_to", emptyText191).
+		Column("request_id", emptyText191).
+		Column("mentions", emptyLongText).
+		Column("content", emptyLongText).
+		Column("evidence", emptyLongText).
+		Column("created_at", timestampNow).
+		UniqueIndex("idx_conversation_post", "conversation_id", "seq"),
+
+	ddl.Table("conversation_requests").
+		Column("id", textID).
+		Column("account_id", emptyText191).
+		Column("scope_key", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("conversation_id", emptyText191).
+		Column("message_id", emptyText191).
+		Column("bot_id", emptyText191).
+		Column("audience", emptyText191).
+		Column("generation", emptyText191).
+		Column("input", emptyLongText).
+		Column("state", emptyText191).
+		Column("version", ddl.Bigint().NotNull().Default(1)).
+		Column("changed_at", ddl.Bigint().NotNull().Default(0)).
+		Column("due_at", ddl.Bigint().NotNull().Default(0)).
+		Column("deadline", ddl.Bigint().NotNull().Default(0)).
+		Column("attempts", ddl.Integer().NotNull().Default(0)).
+		Index("idx_conversation_requests_message", "conversation_id", "message_id").
+		Index("idx_conversation_requests_change", "conversation_id", "changed_at").
+		Index("idx_conversation_requests_due", "state", "due_at"),
+
+	// Requester-owned. Never assign private text a shared post sequence,
+	// expose it in request state or join it into a room read.
+	ddl.Table("conversation_private_replies").
+		Column("id", textID).
+		Column("account_id", emptyText191).
+		Column("scope_key", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("conversation_id", emptyText191).
+		Column("generation", emptyText191).
+		Column("bot_id", emptyText191).
+		Column("revision", ddl.Bigint().NotNull().Default(1)).
+		Column("history", emptyLongText).
+		Column("content", emptyLongText).
+		Column("evidence", emptyLongText).
+		Column("created_at", timestampNow),
 }

@@ -120,3 +120,30 @@ func TestDocumentSelectionFormulaDependencies(t *testing.T) {
 		t.Fatal(normal, err)
 	}
 }
+
+func TestDocumentSelectionRecordDraft(t *testing.T) {
+	before := recordBlock("Fix", "New")
+	before.Records.Columns = append(before.Records.Columns, RecordColumn{ID: "owner", Name: "Owner", Type: "person"})
+	base := WorkDocument{DocumentRef: DocumentRef{ID: "doc", Revision: 1}, Title: "Desk", Blocks: []DocumentBlock{before}}
+	p := DocumentSelection{DocumentRef: base.DocumentRef, Block: before.ID, Edit: true}
+	changed := recordBlock("Fix", "Done")
+	changed.Records.Columns = before.Records.Columns
+	draft, err := base.Apply(DocumentPatch{Put: []DocumentBlock{changed}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := p.ApplySectionDraft(base, draft)
+	if err != nil || after.Blocks[0].Records.Rows[0].Cells["state"].Tags[0] != "Done" {
+		t.Fatal("ordinary cell", err)
+	}
+	table := draft.Blocks[0].Records
+	table.Rows[0].Cells["owner"] = RecordCell{Member: "711", Text: "User"}
+	if _, err = p.ApplySectionDraft(base, draft); err == nil {
+		t.Fatal("changed a person reference")
+	}
+	delete(table.Rows[0].Cells, "owner")
+	table.Views = table.Views[:1]
+	if _, err = p.ApplySectionDraft(base, draft); err == nil {
+		t.Fatal("removed a view")
+	}
+}

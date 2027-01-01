@@ -154,6 +154,8 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 					mux.Handle(routeAgentExperience, s1.AgentExperience(ah, nil))
 					mux.Handle(routeAgentRuns, s1.AgentRuns(ah))
 					mux.Handle(routeThreadShares, s1.threadSharesHTTP(ah))
+					mux.Handle(routeConversations, s1.conversationsHTTP(ah))
+					mux.Handle(routeConversations+"/", s1.conversationsHTTP(ah))
 					mux.Handle(routeAgentProfiles+"/", s1.AgentProfiles(ah))
 					mux.Handle(routeAgentProfiles+"/publication", s1.artifactPublicationsHTTP(ah, artifactKindAgentProfile))
 				}

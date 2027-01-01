@@ -19,6 +19,7 @@ const CatalogExplorer = lazy(() => import("./pages/CatalogExplorer"));
 const Inbox = lazy(() => import("./pages/Inbox"));
 const Documents = lazy(() => import("./pages/Documents"));
 const AgentChat = lazy(() => import("./pages/AgentChat"));
+const Conversations = lazy(() => import("./pages/Conversations"));
 const MRRGuide = lazy(() => import("./pages/MRRGuide"));
 const FirstRoutine = lazy(() => import("./pages/FirstRoutine"));
 const MissionControl = lazy(() => import("./pages/MissionControl"));
@@ -64,6 +65,7 @@ const pages = {
   "/invite/account": <LoadingState />,
   "/reset": <LoadingState />,
   "/user/agent": <AgentChat />,
+  "/user/conversations": <Conversations />,
   "/user/documents": <Documents />,
   "/user/demo": <MRRGuide />,
   "/user/routines/setup": <FirstRoutine />,

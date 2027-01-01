@@ -1,3 +1,4 @@
+import { WhoCanSee } from "@/components/WhoCanSee";
 import React from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -66,7 +67,7 @@ function invalidInputs(doc, period, inputs) {
   return "";
 }
 
-export function Results({ view, live, target, workspace, onSelect, onRevise, saveRecord, draft, onDraft, onRemove, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
+export function Results({ view, live, staged, target, workspace, onSelect, onRevise, saveRecord, draft, onDraft, onRemove, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
   const { document: doc, snapshot } = view;
   const focus = target?.id===doc.id && target.revision===doc.revision ? target : null;
   const [selecting, setSelecting] = React.useState(() => focus?.end ? focus.block : "");
@@ -94,20 +95,27 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, sav
         const peers = live?.cursors.filter(peer => peer.block === block.id) || [];
         const chart = block.kind === "chart" && result?.rows?.length ? chartView(block,result) : null;
         const chartToggle = workspace && chart?.canChart;
-        const hasActions = onRevise || attach || chartToggle;
+        const canExplain = !staged && !!(view.access?.role && doc.id && doc.revision);
+        const canEditInChat = !!onRevise && !view.access?.no_chat_edit?.includes(block.id) &&
+          (!view.access?.limited || block.kind === "markdown" || block.kind === "records" || (block.sheet && !block.source));
+        const hasActions = onRevise || attach || chartToggle || canExplain;
         const activeNote = onRevise && live && block.kind === "markdown";
         const editLive = activeNote && <Button size="sm" variant="ghost" disabled={!live.session}
           onClick={() => live.begin(block.id)}>Edit live</Button>;
         const actions = <>
           {workspace && editLive}
+          {canExplain && <WhoCanSee showLabel={workspace}
+            key={[doc.revision, view.capture, view.access.grant, view.access.visibility].join("/")}
+            load={signal => requestDocument({ action: "visibility", id: doc.id, revision: doc.revision,
+              block: block.id, capture: view.capture || undefined }, signal)} />}
           {chartToggle && <Button size="sm" variant="ghost" onClick={() => setTables(previous => ({...previous,[block.id]:!previous[block.id]}))}>
             {tables[block.id] ? "Show chart" : "Show table"}
           </Button>}
-          {onRevise && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.image ? "Edit image" : block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
+          {onRevise && !(view.access?.limited && (block.image || (block.source && !block.title))) && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.image ? "Edit image" : block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
           {onRemove && (block.image || block.records) && <Button size="sm" variant="ghost" onClick={() => onRemove(block)}>Delete {block.image ? "image" : "table"}</Button>}
           {attach && <>
-            <Button size="sm" variant="ghost" onClick={() => attach()}>{workspace ? "Ask in chat" : "Attach section"}</Button>
-            {onRevise && <Button size="sm" variant="ghost" onClick={() => attach({}, true)}>Edit in chat</Button>}
+            <Button size="sm" variant="ghost" onClick={() => attach()}>{workspace ? "Ask privately" : "Attach section"}</Button>
+            {canEditInChat && <Button size="sm" variant="ghost" onClick={() => attach({}, true)}>Edit in chat</Button>}
             {block.kind === "markdown" && <Button size="sm" variant="ghost" onClick={() => setSelecting(block.id)}>Select text</Button>}
           </>}
         </>;
@@ -143,7 +151,7 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, sav
               </div>}
             </div>}
             {selecting===block.id && block.kind==="markdown" && !live?.active ? (
-              <SelectNoteText initial={focus?.block===block.id ? focus : null} key={doc.revision} block={block} attach={attach} canEdit={!!onRevise} close={()=>setSelecting("")}/>
+              <SelectNoteText initial={focus?.block===block.id ? focus : null} key={doc.revision} block={block} attach={attach} canEdit={canEditInChat} close={()=>setSelecting("")}/>
             ) : live && block.kind === "markdown" && (live.active === block.id || peers.length) ? (
               <LiveNote block={block} live={live} peers={peers} />
             ) : block.image ? (
@@ -156,7 +164,7 @@ export function Results({ view, live, target, workspace, onSelect, onRevise, sav
               <DocumentTable key={snapshot.execution_id} block={block} view={view} result={result} onFailure={onFailure} disabled={!canPage} />
             ) : block.sheet ? (
               <React.Suspense fallback={<p role="status">Opening spreadsheet…</p>}>
-                <Spreadsheet key={live ? doc.id : doc.revision} block={block} workspace={workspace} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
+                <Spreadsheet key={live ? doc.id : doc.revision} block={block} workspace={workspace} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} allowChatEdits={canEditInChat} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
                   patch={patches?.[block.id]} onChange={onSheet && ((patch) => onSheet(block.id, patch))} />
               </React.Suspense>
             ) : block.control ? (
@@ -353,6 +361,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   const role = view?.access?.role || "owner";
   const owner = role === "owner";
   const canWrite = writable && (owner || role === "editor");
+  const limited = view?.access?.limited;
   const [updateError, setUpdateError] = React.useState(false);
   const invalid = doc && !frozen && invalidInputs(doc, period, inputs);
   const applyLive = React.useCallback((next) => {
@@ -402,7 +411,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       try {
         const status = await requestDocument({action:"status", id:doc.id, revision:doc.revision}, controller.signal);
         if (controller.signal.aborted) return;
-        if (status.access?.role !== role || status.access?.grant !== view.access.grant) {
+        if (status.access?.role !== role || status.access?.grant !== view.access.grant ||
+            status.access?.visibility !== view.access.visibility) {
           clearAccess({status:403});
           return;
         }
@@ -420,7 +430,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       window.clearInterval(timer);
       window.removeEventListener("focus", check);
     };
-  }, [doc?.id, doc?.revision, view?.access?.grant, role, clearAccess]);
+  }, [doc?.id, doc?.revision, view?.access?.grant, view?.access?.visibility, role, clearAccess]);
   const change = (nextPeriod, nextInputs) => {
     clearTimeout(debounce.current);
     active.current?.abort();
@@ -521,7 +531,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   const documentSettings = doc && (
     <div className={workspace ? "doc-settings" : "contents"}>
       {owner && writable && (frozen || doc.revision === view.head) &&
-        <DocumentSharing workspace={workspace} key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
+        <DocumentSharing workspace={workspace} key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} privateOnly={view.access?.private_only} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
           onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
       {owner && writable && !frozen && doc.revision===view.head &&
         <DocumentMaintenance workspace={workspace} key={"maintenance-"+doc.id+"-"+doc.revision} doc={doc} initial={view.origin?.maintenance || reportPage.maintenance} canReview={reportPage.can_review_edits}
@@ -533,8 +543,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
     <fieldset disabled={locked} className="doc-controls flex min-w-0 flex-wrap items-end gap-2 border-b pb-4">
       {!frozen && onSelect && <Button size="sm" variant="ghost" disabled={!chat} onClick={()=>onSelect({
         ...ref, whole:true, grant:view.access?.grant, inputs:view.snapshot.inputs, period:view.snapshot.period,
-      },doc.title)}><BookOpenText size={16}/>{workspace ? "Ask about document" : "Attach whole document"}</Button>}
-      {!frozen && canWrite && <>
+      },doc.title)}><BookOpenText size={16}/>{workspace ? "Ask privately about document" : "Attach whole document"}</Button>}
+      {!frozen && canWrite && !limited && <>
         <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={16}/>Add table</Button>
         <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon/>Add image</Button>
       </>}
@@ -577,7 +587,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       <RollingReport key={view.capture} disabled={busy || Boolean(error)}
         onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
     {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || initialUpdates(view.schedule?.rule).length>0) &&
-      <ReportSchedule page={reportPage} policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
+      <ReportSchedule page={reportPage} privateOnly={view.access?.private_only} policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
         initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
     </>
   );
@@ -601,6 +611,9 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
                 onExit={()=>setReplaying(false)} onFailure={clearAccess} />
             </React.Suspense> : <>
             {!workspace && documentSettings}
+            {limited && <p className="text-xs text-muted-foreground">
+              You see the sections you have access to. {canWrite && "Edits are shared with people who can read that section. "}Questions stay private.
+            </p>}
             {!workspace && owner && frozen && view.snapshot.checkpoint && <p className="text-sm break-words">{view.snapshot.checkpoint.label} · {view.snapshot.checkpoint.source}</p>}
             {live && (!workspace || live.active || live.dirty || live.error || live.cursors.length>0 || live.refreshFailed) && <LiveStatus live={live} />}
             {updateError && <p role="status">Could not check for newer revisions. Reconnecting…</p>}
@@ -632,10 +645,10 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
             </div>}
             {(error || invalid) && <p className="text-sm">Showing the last successful results.</p>}
             <RecordSaveError.Provider value={insert || recordDraft ? error : ""}>
-            <Results target={target} workspace={workspace} key={doc.id} view={view} live={live} onSelect={chat} inputs={inputs}
+            <Results target={target} staged={dirty || writing} workspace={workspace} key={doc.id} view={view} live={live} onSelect={chat} inputs={inputs}
               saveRecord={(canRevise || !!recordDraft) && saveRecord} draft={recordDraft}
               onDraft={id=>{setRecordDraft(id);if(!id && recordDraft) setError("");}}
-              onRemove={canRevise && doc.blocks.length>1 && removeBlock}
+              onRemove={!limited && canRevise && doc.blocks.length>1 && removeBlock}
               onRevise={canRevise && (block => block.image ? setInsert(block) : setEditing({block, title:block.title || "", text:block.text || ""}))}
               patches={patches} onSheet={!writing && !editing && !insert && !recordDraft && (current || dirty && !busy) && canWrite && changeSheet}
               canPage={current && !invalid && !error} onFailure={clearAccess}
@@ -644,7 +657,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
             {insert==="table" && <NewTable save={saveRecord} close={cancelInsert}/>}
             {(insert==="image" || insert?.image) && <ImageEditor block={insert?.image && insert} save={saveRecord} close={cancelInsert}/>}
             </RecordSaveError.Provider>
-            {workspace && !frozen && canWrite && <div className="record-insert">
+            {workspace && !frozen && canWrite && !limited && <div className="record-insert">
               <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={15}/>Add table</Button>
               <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon size={15}/>Add image</Button>
             </div>}
@@ -697,7 +710,7 @@ function localScheduleDeadline(value) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
+function ReportSchedule({ page, privateOnly, policy, report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
   const [rolling,setRolling]=React.useState(initial?.rolling || "");
   const metrics = blocks.filter(b => b.kind === "metric" && (!rolling || datedMetrics.includes(b.id)));
   const notes = blocks.filter(b => b.kind === "markdown");
@@ -745,7 +758,7 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
   const deadline = endDate ? new Date(!endChanged && current?.expires_at || endDate) : null;
   const invalidEnd = !toggle && (Boolean(deadline && (!timedReport || !(deadline.getTime() > Date.now()))) ||
     Boolean(current?.expires_at && !deadline));
-  const invalid=conflict || invalidEnd || Boolean(problem) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0));
+  const invalid=conflict || (privateOnly && !toggle && !!recipients.trim()) || invalidEnd || Boolean(problem) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0));
   async function schedule() {
     const [hour, minute] = time.split(":").map(Number);
     setSaving(true);
@@ -862,10 +875,15 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
           problem={problem} disabled={!!recipients.trim()} onChange={next=>{setUpdates(next);setLive(false);}}/>}
         {!editing && <p className="w-full text-xs text-muted-foreground">You’ll be notified when the condition is met or the check fails. Enable scheduled refreshes and agent edits under Agent maintenance to update a private document.</p>}
       </>}
+      {privateOnly ? <>
+        <p className="text-xs text-muted-foreground">Only you can receive this report because DeepORG couldn’t verify all its sources.</p>
+        {!!recipients.trim() && <Button type="button" variant="outline" size="sm" onClick={()=>setRecipients("")}>Remove teammates from this schedule</Button>}
+      </> : <>
       <label className="grid w-full gap-1">Teammate emails or membership IDs
         <Input compact disabled={editing && !conflict} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
       </label>
       <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
+      </>}
       </fieldset>
       {editing && allowUpdates && !invalid && current?.version && !toggle && !saving &&
         <MaintenanceReplay key={JSON.stringify([report.id,report.capture,page.head,rolling,current.version])}
