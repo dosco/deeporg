@@ -18,6 +18,15 @@ import (
 // Use distinct membership grants, real SQLite revisions and live event
 // streams. Only the two author drafts are scripted. No model keys required.
 func TestCollaborationScale(t *testing.T) {
+	runCollaborationScale(t, false)
+}
+
+// A reconnect burst has one first-frame deadline for the entire room.
+func TestCollaborationSimultaneous(t *testing.T) {
+	runCollaborationScale(t, true)
+}
+
+func runCollaborationScale(t *testing.T, simultaneous bool) {
 	if os.Getenv("GJ_COLLAB_SCALE") != "1" {
 		t.Skip("set GJ_COLLAB_SCALE=1 to run the concurrent collaboration trial")
 	}
@@ -95,13 +104,19 @@ func TestCollaborationScale(t *testing.T) {
 		session string
 		stop    func()
 	}
-	open := func(i int) stream {
+	gate := make(chan struct{})
+	launch := func(i int) stream {
 		t.Helper()
 		c, cancel := context.WithCancel(people[i])
 		w := &presenceRecorder{httptest.NewRecorder(), make(chan string, 256)}
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
+			select {
+			case <-c.Done():
+				return
+			case <-gate:
+			}
 			_ = s.collaborateDocument(c, "", w, documentCommand{Action: "collaborate", DocumentRef: ref})
 		}()
 		stop := func() {
@@ -113,18 +128,38 @@ func TestCollaborationScale(t *testing.T) {
 			}
 		}
 		t.Cleanup(stop)
-		initial := w.next(t, func(p documentPresence) bool { return p.Head >= 1 })
-		return stream{w, initial.Session, stop}
+		return stream{presenceRecorder: w, stop: stop}
+	}
+	firstFrame := func(st stream) stream {
+		t.Helper()
+		st.session = st.next(t, func(p documentPresence) bool { return p.Head >= 1 }).Session
+		return st
 	}
 	streams := make([]stream, len(people))
+	if simultaneous {
+		for i := range streams {
+			streams[i] = launch(i)
+		}
+	}
 	joining := time.Now()
+	close(gate)
 	var slowest time.Duration
 	for i := range streams {
 		before := time.Now()
-		streams[i] = open(i)
+		if !simultaneous {
+			streams[i] = launch(i)
+		}
+		streams[i] = firstFrame(streams[i])
 		slowest = max(slowest, time.Since(before))
 	}
-	t.Logf("opened %d streams in %v, slowest first frame %v", len(streams), time.Since(joining), slowest)
+	elapsed := time.Since(joining)
+	if simultaneous {
+		slowest = elapsed
+		if elapsed > 5*time.Second {
+			t.Fatalf("all %d simultaneous first frames took %v, want at most 5s", len(streams), elapsed)
+		}
+	}
+	t.Logf("opened %d streams in %v, slowest first frame %v", len(streams), elapsed, slowest)
 	// Remove an active editor, rejoin the conversation with a fresh
 	// membership generation, and try to use the old document session.
 	first, err := s.sendConversation(owner, room.ID, conversationSend{ClientID: "before", Audience: room.Version, Content: "Before removal"})
@@ -264,7 +299,7 @@ func TestCollaborationScale(t *testing.T) {
 	}
 	for i := range 6 {
 		streams[i].stop()
-		fresh := open(i)
+		fresh := firstFrame(launch(i))
 		if fresh.session == streams[i].session {
 			t.Fatal("session was reused")
 		}

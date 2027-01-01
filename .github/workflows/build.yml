@@ -205,6 +205,12 @@ jobs:
         if: matrix.db == 'sqlite'
         run: ./scripts/test-task-cluster.sh
 
+      - name: Check sequential and simultaneous collaboration with 47 streams
+        if: matrix.db == 'sqlite'
+        env:
+          GJ_COLLAB_SCALE: '1'
+        run: go test -race -count=1 -v -run '^TestCollaboration(Scale|Simultaneous)$' ./serv
+
       - name: Check chat takeover, independent caches and recurring tasks
         if: matrix.db == 'sqlite'
         run: go test -race -count=1 -run '^(TestChatTakeover.*|TestSameOwnerAfterColdRestart|TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue
