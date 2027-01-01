@@ -9,24 +9,39 @@ import (
 // DecisionEvidence comes from an authorized, durable host record. A worker
 // may explain a proposal but cannot supply the decision, receipt or reading.
 type DecisionEvidence struct {
+	Observations []ScenarioObservation
+
 	ID, Selection, Rationale, ProposedAt        string
 	Status, Owner, Reason, DecidedAt, SettledAt string
 	Receipt                                     *MutationReceipt
 	Observation, Actual, CheckedAt, DueAt       string
 }
 
+// DecisionMonitor describes the schedule the host bound to approval.
+type DecisionMonitor struct {
+	Checks     int     `json:"checks"`
+	EveryHours float64 `json:"every_hours"`
+	Recover    bool    `json:"recover"`
+}
+
 // DecisionHistory is a read model, never executable authority. Receipts
 // establish commits. A later measurement alone establishes no causality.
 type DecisionHistory struct {
-	ID         string          `json:"id"`
-	Selection  string          `json:"selection"`
-	Rationale  string          `json:"rationale"`
-	Comparison ScenarioReport  `json:"comparison"`
-	Events     []DecisionEvent `json:"events"`
-	DueAt      string          `json:"due_at,omitempty"`
+	Monitor          *DecisionMonitor `json:"monitor,omitempty"`
+	RecoveryOf       string           `json:"recovery_of,omitempty"`
+	RecoveryStatus   string           `json:"recovery_status,omitempty"`
+	RecoveryApproval string           `json:"recovery_approval,omitempty"`
+	ID               string           `json:"id"`
+	Selection        string           `json:"selection"`
+	Rationale        string           `json:"rationale"`
+	Comparison       ScenarioReport   `json:"comparison"`
+	Events           []DecisionEvent  `json:"events"`
+	DueAt            string           `json:"due_at,omitempty"`
 }
 
 type DecisionEvent struct {
+	Measures []ScenarioReading `json:"measures,omitempty"`
+
 	Kind       string           `json:"kind"`
 	At         string           `json:"at,omitempty"`
 	Owner      string           `json:"owner,omitempty"`
@@ -63,7 +78,7 @@ func (r ScenarioReport) History(e DecisionEvidence) (DecisionHistory, error) {
 		return empty, ErrDecisionEvidence
 	}
 	h.Events = []DecisionEvent{{Kind: "proposed", At: e.ProposedAt, Projected: projected}}
-	if e.Status != "executed" && (e.Observation != "" || e.Actual != "" || e.CheckedAt != "" || e.DueAt != "" || e.Receipt != nil) {
+	if e.Status != "executed" && (len(e.Observations) != 0 || e.Observation != "" || e.Actual != "" || e.CheckedAt != "" || e.DueAt != "" || e.Receipt != nil) {
 		return empty, ErrDecisionEvidence
 	}
 	switch e.Status {
@@ -107,6 +122,32 @@ func (r ScenarioReport) History(e DecisionEvidence) (DecisionHistory, error) {
 	receipt := *e.Receipt
 	committed.Receipt = &receipt
 	h.Events = append(h.Events, committed)
+	if len(e.Observations) != 0 {
+		if e.Actual != "" || len(e.Observations) > MaxScenarioChecks {
+			return empty, ErrDecisionEvidence
+		}
+		for i, obs := range e.Observations {
+			event, err := selected.assess(obs)
+			if err != nil || obs.At == "" || (i > 0 && h.Events[len(h.Events)-1].Kind != "hit") {
+				return empty, ErrDecisionEvidence
+			}
+			h.Events = append(h.Events, event)
+		}
+		last := h.Events[len(h.Events)-1]
+		switch e.Observation {
+		case "pending", "checking":
+			if last.Kind != "hit" || e.CheckedAt != "" {
+				return empty, ErrDecisionEvidence
+			}
+		case "hit", "miss", "error":
+			if last.Kind != e.Observation || e.CheckedAt != last.At {
+				return empty, ErrDecisionEvidence
+			}
+		default:
+			return empty, ErrDecisionEvidence
+		}
+		return h, nil
+	}
 	switch e.Observation {
 	case "", "pending", "checking":
 		if e.CheckedAt != "" || e.Actual != "" {

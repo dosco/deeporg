@@ -77,6 +77,7 @@ var ErrScenario = errors.New("scenario requires distinct named options, a filter
 var errTrialRollback = errors.New("discard scenario trial")
 
 type scenarioReview struct {
+	followUp  *scenarioFollowUp
 	plan      ScenarioPlan
 	selection string
 	report    *ScenarioReport
@@ -86,7 +87,7 @@ type scenarioReview struct {
 // the RowReview to exactly the selected bindings. The host owns the review
 // lifetime, exact operation, identity and atomic claim, as for WithOutcome.
 func (r RowReview) WithScenarios(plan ScenarioPlan, selection string, report *ScenarioReport) RowReview {
-	r.impact = &rowImpact{scenarios: &scenarioReview{plan, selection, report}}
+	r.impact = &rowImpact{scenarios: &scenarioReview{plan: plan, selection: selection, report: report}}
 	return r
 }
 
@@ -94,6 +95,10 @@ func (r RowReview) WithScenarios(plan ScenarioPlan, selection string, report *Sc
 // targets from the mutation with gql.MutationTargets. The caller must ensure
 // trial writes cannot cause external effects. No provider calls are supported.
 func (g *GraphJin) CompareScenarios(ctx context.Context, targets RowReview, plan ScenarioPlan) (ScenarioReport, error) {
+	return g.scenarioSnapshot(ctx, targets, plan, nil)
+}
+
+func (g *GraphJin) scenarioSnapshot(ctx context.Context, targets RowReview, plan ScenarioPlan, followUp *scenarioFollowUp) (ScenarioReport, error) {
 	var empty ScenarioReport
 	engine, err := g.getEngine()
 	if err != nil {
@@ -112,7 +117,7 @@ func (g *GraphJin) CompareScenarios(ctx context.Context, targets RowReview, plan
 		if g.Load() != engine {
 			return ErrReviewedDataChanged
 		}
-		_, _, err := g.scenariosTx(c, owned.tx, targets, scenarioReview{plan: plan, report: &report}, "", nil)
+		_, _, err := g.scenariosTx(c, owned.tx, targets, scenarioReview{plan: plan, report: &report, followUp: followUp}, "", nil)
 		return err
 	})
 	if err != nil {
@@ -377,13 +382,17 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 		}
 	}()
 	s := scenarioSnapshot{requireSafe: plan.RequireSafeTable, g: g, engine: engine, db: db, tx: tx, target: r}
-	s.doc, err = scenarioDocument(plan.Mutation, r.Root)
-	if err != nil {
-		return "", impact, err
-	}
-	options, total, err := scenarioCandidates(plan, s.doc, r.Keys)
-	if err != nil {
-		return "", impact, err
+	var options []scenarioCandidate
+	var total int
+	if review.followUp == nil || review.followUp.recover {
+		s.doc, err = scenarioDocument(plan.Mutation, r.Root)
+		if err != nil {
+			return "", impact, err
+		}
+		options, total, err = scenarioCandidates(plan, s.doc, r.Keys)
+		if err != nil {
+			return "", impact, err
+		}
 	}
 	seen := map[string]bool{}
 	for _, m := range plan.Measures {
@@ -436,6 +445,19 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 		return "", impact, err
 	}
 	report := ScenarioReport{Baseline: s.evaluate(plan, "baseline", 0, base, base), Complete: total == len(options), Total: total, Trials: len(options)}
+	if f := review.followUp; f != nil {
+		f.observation, f.event, err = f.approved.verifySnapshot(f.selection, report.Baseline, f.at)
+		if err != nil {
+			return "", impact, err
+		}
+		// Validate the approved bounds before attempting any trial. If the
+		// miss has already cleared, leave the other options unevaluated.
+		if !f.recover || f.event.Kind == "hit" {
+			report.Trials, report.Complete = 0, false
+			*review.report = report
+			return "", impact, nil
+		}
+	}
 	evidence := []any{"scenarios-v1", r.Source, r.Namespace, r.Root, r.Keys, r.Count.String(), r.Rows.String(), scope, plan, review.selection, baseHash}
 	var selectedHash string
 	for _, o := range options {
@@ -502,6 +524,14 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 		return "", impact, errors.Join(ErrReviewedDataChanged, e)
 	}
 	report.rank(plan)
+	if f := review.followUp; f != nil && report.Complete && report.Best != "" {
+		for _, option := range options {
+			if option.Name == report.Best {
+				f.variables = option.Variables
+				break
+			}
+		}
+	}
 	if write != nil {
 		if selectedHash == "" || (plan.Search != nil && plan.Search.RequireBest && (report.Best != review.selection || !report.Complete)) {
 			if expected != "" {

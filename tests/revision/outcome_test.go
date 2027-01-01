@@ -48,6 +48,7 @@ func TestOutcomeSQL(t *testing.T) {
 	ctx := context.WithValue(t.Context(), core.UserIDKey, "alex")
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]any{"account_id": "ours"})
 	cfg := core.Config{Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: kind, Default: true, Access: core.SourceAccessConfig{Read: "account", Write: "account"}}}}
+	cfg.Tables = []core.Table{{Name: "outcome_cases", Source: "app", ScenarioSafe: true}}
 	machine := core.StateMachine{Source: "app", Table: "outcome_cases", Column: "phase", Initial: "open", Transitions: []core.StateTransition{{Name: "finish", From: "open", To: "done"}}}
 	g, err := core.NewGraphJin(&cfg, db, core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetResponseCache(testCaches(t)()), core.OptionSetStateMachines(machine))
 	if err != nil {

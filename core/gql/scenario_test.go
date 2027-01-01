@@ -282,3 +282,48 @@ func TestScenarioRollbackOnError(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestScenarioMonitorUsesReadOnlySnapshot(t *testing.T) {
+	g, db, ctx, r, p := scenarioFixture(t)
+	report, err := g.CompareScenarios(ctx, r, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even the first trial would hit this trigger. Observation needs no write permission.
+	if _, err = db.Exec("UPDATE orders SET status='paid' WHERE id=1; CREATE TRIGGER refuse BEFORE UPDATE ON orders BEGIN SELECT RAISE(ABORT,'unexpected update'); END"); err != nil {
+		t.Fatal(err)
+	}
+	obs, check, err := g.VerifyScenario(ctx, r, p, report, "process", "now")
+	if err != nil || check.Kind != "hit" || len(obs.Totals) != 2 || obs.Totals[0] != "0" {
+		t.Fatal(check, err)
+	}
+	fresh, err := g.PlanScenarioRecovery(ctx, r, p, report, "process")
+	if err != nil || fresh.Status != "restored" || fresh.Comparison.Trials != 0 || len(fresh.Variables) > 0 {
+		t.Fatal("unneeded trials", fresh, err)
+	}
+	if _, err = db.Exec("DROP TRIGGER refuse; UPDATE orders SET status='void' WHERE id=2"); err != nil {
+		t.Fatal(err)
+	}
+	_, check, err = g.VerifyScenario(ctx, r, p, report, "process", "later")
+	if err != nil || check.Kind != "miss" || check.Measures[1].Check.Gap != "1" {
+		t.Fatal(check, err)
+	}
+	if _, err = g.PlanScenarioRecovery(ctx, r, p, report, "process"); !errors.Is(err, core.ErrScenario) {
+		t.Fatal("untrusted table", err)
+	}
+	if _, err = g.PlanScenarioRecovery(ctx, r, p, report, "void"); !errors.Is(err, core.ErrDecisionEvidence) {
+		t.Fatal("an invalid decision must be rejected before any trial", err)
+	}
+	limited, err := core.WithDatabaseCallBudget(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs, _, err = g.VerifyScenario(limited, r, p, report, "process", "later"); err == nil || len(obs.Totals) != 0 {
+		t.Fatal("partial snapshot", obs, err)
+	}
+	for _, name := range []string{"void", "unknown", "baseline", ""} {
+		if _, _, err = g.VerifyScenario(ctx, r, p, report, name, "later"); !errors.Is(err, core.ErrDecisionEvidence) {
+			t.Fatal("invalid selection", name, err)
+		}
+	}
+}
