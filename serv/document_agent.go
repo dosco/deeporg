@@ -448,11 +448,12 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		}
 		defer release()
 	}
-	for range 3 {
+	edit := documentEdit{base: base, draft: proposed}
+	for {
 		v := documentView{Document: draft.Document, evidence: draft.Evidence}
 		var prepareErr error
 		if action == systemActionUpdate {
-			v, prepareErr = s.prepareDocumentDraft(ctx, t.ns, base, proposed, true, isolatedBlock)
+			v, prepareErr = s.prepareDocumentDraft(ctx, t.ns, &edit, true, isolatedBlock)
 			if prepareErr == nil {
 				if err := s.bindDocumentAuthor(ctx, &v, draft); err != nil {
 					return reply, err
@@ -489,7 +490,7 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 				return reply, errDocumentRead
 			}
 		}
-		if !errors.Is(err, errDocumentConflict) {
+		if action != systemActionUpdate || !errors.Is(err, errDocumentConflict) {
 			break
 		}
 	}

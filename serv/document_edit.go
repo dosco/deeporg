@@ -9,28 +9,41 @@ import (
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
+// After a competing commit, continue from the last checked revision. The
+// original revision still bounds the entire save, including all retries.
+type documentEdit struct {
+	base            documentView
+	draft           gjagent.WorkDocument
+	original        int64
+	audienceRetries int
+}
+
+const maxDocumentRebase = 32
+
 // Recheck each intervening revision, including edits that were later undone.
-// A changed grant, incompatible graph or large gap requires an explicit reload.
-// Preview runs outside the store transaction. The commit compares both the
-// content revision and the audience version, including for journaled turns.
-func (s *graphjinService) prepareDocumentEdit(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument) (documentView, error) {
-	return s.prepareDocumentChange(ctx, ns, base, draft, false)
-}
-
-func (s *graphjinService) prepareDocumentChange(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument, agentEdit bool) (documentView, error) {
-	return s.prepareDocumentDraft(ctx, ns, base, draft, agentEdit, "")
-}
-
-func (s *graphjinService) prepareDocumentDraft(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument, agentEdit bool, isolatedBlock string) (documentView, error) {
+// Preview runs outside the transaction. The commit compares both the content
+// revision and the audience version, including for journaled turns.
+func (s *graphjinService) prepareDocumentDraft(ctx context.Context, ns string, edit *documentEdit, agentEdit bool, isolatedBlock string) (documentView, error) {
 	var empty documentView
-	if !base.Access.editable() || draft.ID != base.Document.ID || draft.Revision != base.Document.Revision+1 || !s.documentAllowed(ctx, systemActionUpdate) {
+	base, draft := edit.base, edit.draft
+	if base.Document.Revision < 1 || !base.Access.editable() || draft.ID != base.Document.ID || draft.Revision != base.Document.Revision+1 || !s.documentAllowed(ctx, systemActionUpdate) {
 		return empty, errDocumentAccess
 	}
 	head, err := s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: base.Document.ID})
 	if err != nil || head.Access.Grant != base.Access.Grant || !head.Access.editable() {
 		return empty, errDocumentAccess
 	}
-	if head.Head-base.Document.Revision > 32 || head.Head < base.Document.Revision {
+	if edit.original == 0 {
+		edit.original = base.Document.Revision
+	} else if head.Head == base.Document.Revision {
+		// A concurrent share can change the audience without advancing the
+		// document. Keep the existing two retries for this case only.
+		if head.Access.version == base.Access.version || edit.audienceRetries >= 2 {
+			return empty, errDocumentConflict
+		}
+		edit.audienceRetries++
+	}
+	if head.Head-edit.original > maxDocumentRebase || head.Head < base.Document.Revision {
 		return empty, errDocumentConflict
 	}
 	if agentEdit && (documentHash(base.maintenance) != documentHash(head.maintenance) ||
@@ -81,6 +94,7 @@ func (s *graphjinService) prepareDocumentDraft(ctx context.Context, ns string, b
 			return empty, errDocumentAccess
 		}
 	}
+	edit.base, edit.draft = head, draft
 	return v, nil
 }
 
@@ -149,8 +163,9 @@ func (s *graphjinService) saveDocumentEdit(ctx context.Context, ns string, base 
 		return documentView{}, err
 	}
 	defer release()
-	for range 3 {
-		v, err := s.prepareDocumentEdit(ctx, ns, base, draft)
+	edit := documentEdit{base: base, draft: draft}
+	for {
+		v, err := s.prepareDocumentDraft(ctx, ns, &edit, false, "")
 		if err != nil {
 			return documentView{}, err
 		}
@@ -159,7 +174,6 @@ func (s *graphjinService) saveDocumentEdit(ctx context.Context, ns string, base 
 			return v, err
 		}
 	}
-	return documentView{}, errDocumentConflict
 }
 
 // Restore is a whole-document change. Never rebase it over another editor's
