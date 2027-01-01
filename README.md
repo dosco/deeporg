@@ -80,6 +80,9 @@ The setup steps are in the [quick start](https://deeporg.io/start/quick-start/).
 For a larger demo company with routines and saved work already in it, run
 `deeporg serve --demo`; see [Demos](https://deeporg.io/start/demos/).
 
+For help deploying from a coding agent, use the [DeepORG deployment skill](cmd/tmpl/skills/deeporg-deploy/SKILL.md).
+Read the copy bundled with your binary by running `deeporg skills show deeporg-deploy`.
+
 ## Use it from Claude Code
 
 Open **Connect** in the console and copy the command it shows:
