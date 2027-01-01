@@ -1085,6 +1085,8 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		out, approval, err = proposer.ProposeWrite(ctx, args)
 		if errors.Is(err, ErrProposalEvidence) {
 			out, err = policyFinalFailure("proposal_evidence_required", err.Error(), nil), nil
+		} else if err != nil && approval == nil && out == nil {
+			err = comparisonReferenceError(err, r.state.instruction, args["expect"])
 		}
 	} else {
 		execCtx := ctx

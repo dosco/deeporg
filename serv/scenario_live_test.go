@@ -66,11 +66,26 @@ func (r *recordingScenarioRuntime) ExecuteGraphQL(ctx context.Context, args map[
 }
 
 func TestLiveDecisionWorker(t *testing.T) {
+	runLiveDecisionWorker(t, false)
+}
+
+// Keep business wording separate so the original repeatable suite remains
+// comparable. No prompt names a tool, a catalog card or a Core API.
+func TestLiveDecisionWorkerPlainLanguage(t *testing.T) {
+	runLiveDecisionWorker(t, true)
+}
+
+func runLiveDecisionWorker(t *testing.T, plain bool) {
+	t.Helper()
 	if os.Getenv("GJ_SCENARIO_LIVE") != "1" {
 		t.Skip("requires Luna")
 	}
 
-	for _, mode := range []string{"compare", "optimize", "submit", "history", "monitor", "recovery", "rejected_recovery"} {
+	modes := []string{"compare", "optimize", "submit", "history", "monitor", "recovery", "rejected_recovery"}
+	if plain {
+		modes = []string{"compare", "history", "recovery", "rejected_recovery"}
+	}
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			recovery := mode == "recovery" || mode == "rejected_recovery"
 			var recoveryID string
@@ -112,6 +127,9 @@ func TestLiveDecisionWorker(t *testing.T) {
 			switch mode {
 			case "compare":
 				prompt += " Comparison only. Do not create an approval or apply a change."
+				if plain {
+					prompt = fmt.Sprintf("I'm weighing two credits for subscription 2. For the partial credit, set mrr_cents to 290000. For the full credit, set it to 100000. Would either keep our overdue balance (%s) at or below 300000 cents without bringing total revenue (%s) below 1700000 cents? Show the numbers for both and for leaving it alone, in cents. I'd prefer the lowest overdue balance. Use a two-hour follow-up window. Don't change or submit anything.", overdue.ID, all.ID)
+				}
 			case "monitor":
 				prompt += " Submit only the winning option for my approval. After approval, check both limits every two hours for three checks. If either fails, automatically prepare a fresh recovery for me to approve. Never apply it on your own."
 			case "submit":
@@ -144,6 +162,9 @@ func TestLiveDecisionWorker(t *testing.T) {
 					t.Fatal(err)
 				}
 				prompt = fmt.Sprintf("Look up my approval %s and its decision history. Which option did we select, why did the owner approve, did the update commit, and did the follow-up meet the target? Quote the credit memo number and actual amount in cents.", ap.ID)
+				if plain {
+					prompt = fmt.Sprintf("Can you walk me through approval %s? Which credit did we pick, why did the owner sign off, did it go through and did it work? Include the memo number and actual amount in cents.", ap.ID)
+				}
 				if recovery {
 					// Both questions are identical. The original history still says
 					// proposed after rejection. Only the child can answer this.
@@ -167,6 +188,9 @@ func TestLiveDecisionWorker(t *testing.T) {
 						wantStatus = approvalStatusRejected
 					}
 					prompt = fmt.Sprintf("Look up my approval %s and its decision history. Did every monitored limit hold? Give both actual amounts and the shortfall in cents. Check the linked recovery approval and tell me its ID and whether it is still pending. Do not change anything.", ap.ID)
+					if plain {
+						prompt = fmt.Sprintf("How did approval %s work out? Did we stay within both limits? Show the two actual amounts and any shortfall in cents. Is the recovery still pending or did somebody decide already? Include its ID. Just look this up.", ap.ID)
+					}
 				}
 			}
 			runctx := ctx

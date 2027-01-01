@@ -61,6 +61,7 @@ func TestBuiltinSkillsAreTheOrderedFifteenFocusedGuides(t *testing.T) {
 		skillDataDiscovery,
 		skillDataAggregation,
 		skillDataWrite,
+		skillDecisionHistory,
 		skillCodeRead,
 		skillCodeWrite,
 		skillWorkflowRead,
@@ -93,6 +94,7 @@ func TestBuiltinSkillsAreTheOrderedFifteenFocusedGuides(t *testing.T) {
 
 func TestAllowedSkillsCapabilityMatrix(t *testing.T) {
 	allRoots := []string{
+		systemRootApproval,
 		systemRootCatalog,
 		systemRootSecurity,
 		systemRootRuntime,
@@ -162,6 +164,7 @@ func TestAllowedSkillsCapabilityMatrix(t *testing.T) {
 			want: []string{
 				skillDataDiscovery,
 				skillDataAggregation,
+				skillDecisionHistory,
 				skillCodeRead,
 				skillWorkflowRead,
 				skillWatchRead,
@@ -361,6 +364,7 @@ func TestSkillsExposeEnforcedDiscoveryPrerequisites(t *testing.T) {
 
 func TestRunPassesOnlyCapabilityFilteredConstructorSkills(t *testing.T) {
 	allRoots := []string{
+		systemRootApproval,
 		systemRootSecurity,
 		systemRootRuntime,
 		systemRootConfig,
@@ -757,5 +761,49 @@ func TestCatalogToolDescriptionsNameOnlyReadableRoots(t *testing.T) {
 				t.Fatalf("an admin's (or profile-less) catalog tools lost %q:\n%s", word, got)
 			}
 		}
+	}
+}
+
+func TestDecisionHistorySkillAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile *CapabilityProfile
+		want    bool
+	}{
+		{"missing profile", nil, false},
+		{"admin without view", profileWithRoleAndRoots("admin", systemRootConfig), false},
+		{"access history only", profileWithRoleAndRoots("user", systemRootAccessHistory), false},
+		{"approval reader", profileWithRoleAndRoots("user", systemRootApproval), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			permitted := allowedSkills(true, tc.profile)
+			for _, s := range preloadedSkills(permitted) {
+				if s.id == skillDecisionHistory {
+					t.Fatal("should load on demand")
+				}
+			}
+			selected := authorizedSkillValues(onDemandSkills(permitted), []ax.Value{skillDecisionHistory, skillDecisionHistory})
+			if !tc.want {
+				if len(selected) != 0 {
+					t.Fatal("exposed approval skill", selected)
+				}
+				return
+			}
+			if len(selected) != 1 {
+				t.Fatalf("unexpected skill count %d", len(selected))
+			}
+			content := stringFromMap(mapValue(selected[0]), "content")
+			for _, fragment := range []string{"help:gj_approval", "decision_history", "recovery_approval", "committed", "unknown"} {
+				if !strings.Contains(content, fragment) {
+					t.Errorf("missing %q", fragment)
+				}
+			}
+			if skillCompleteShapeRoots(skillDecisionHistory) != nil {
+				t.Fatal("must still discover authorized view")
+			}
+			if len(content) > 640 {
+				t.Fatal("expected a compact decision skill")
+			}
+		})
 	}
 }

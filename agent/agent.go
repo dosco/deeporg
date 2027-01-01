@@ -780,6 +780,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 
 	runReq := req
 	runReq.Context = cloneContext(req.Context)
+	hasMetricReferences := bindMetricReferences(runReq.Context, req.Instruction)
 	// Prepared receipts are server-owned, just like the discovery seed.
 	delete(runReq.Context, preparedContextKey)
 	runReq.Context[protocolContextKey] = seed
@@ -842,6 +843,9 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 
 	functions := toolArray(tools)
 	usage := runtimeInstructionText(a.catalogSearch) + "\n\n" + runtimeResultRecoveryInstructions + "\n" + operatingInstructions
+	if hasMetricReferences {
+		usage += "\n" + metricReferencesHint
+	}
 	options := map[string]ax.Value{
 		"functions":         functions,
 		"functionDiscovery": false,

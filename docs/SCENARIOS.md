@@ -14,6 +14,26 @@ Suppose a team is correcting a subscription balance. The overdue subscription ha
 
 Ranking only by overdue amount would favor the full credit. Core checks the revenue floor first and recommends the partial credit. This comparison predicts the database totals immediately after the edit. It cannot verify that a credit was earned, that a payment arrived or that a later change was caused by this decision. Keep required business rules in the source, role policy or a registered action. Use [goal planning](GOAL-PLANNING.md) when only a registered action may change a state.
 
+## Ask the worker
+
+Assume the account has saved definitions of overdue balance and revenue and the investigation has verified the available credits. Try asking the worker in ordinary language.
+
+> Would a partial credit keep revenue above our minimum? Compare it with the full credit and leaving things alone. Show both totals. Do not submit anything.
+
+> Which credit did we choose on my approval, why did the owner sign off and did it work? Show the actual figures and the shortfall.
+
+> Is that recovery still pending, or has someone already decided? Include its approval ID.
+
+Supply the record or approval ID when it is missing from the conversation. If a business rule, limit or amount is ambiguous, clarify it before requesting a proposal. For a read-only question the comparison leaves the rows untouched.
+
+The worker can search `graphql_help` for the question, then fetch the matching `go:scenarios` guide. The on-demand `decision_history` skill appears only for callers with the `gj_approval` read view. It points to the current `help:gj_approval` catalog card. Reading the original history establishes that a recovery was proposed. Reading the linked ID separately establishes its current status. Missing evidence stays unknown. Neither the guide nor the skill authorizes reads or decisions.
+
+### Passing exact metric revisions to the worker
+
+An integration that already has authorized saved definitions can include each identifier as `saved metric revision <ID>` or `metric_id: <ID>` beside the corresponding bound in the worker request. The worker exposes up to eight explicitly labelled 32-digit hexadecimal IDs from that instruction in order as `inputs.context._graphjin_metric_ids`. The worker can use the array values directly for `expect.metric_id` and `expect.scenarios.constraints[i].metric_id`. Repeated labels retain their positions. Extra references beyond the bound disable this convenience for the request.
+
+The service still checks each exact active revision and the caller's grants. A failed comparison can point out a field whose identifier differs from the supplied ones. It never guesses a replacement, drops a limit or resubmits the change. Unlabelled IDs and other formats keep the existing literal path. Applications embedding Core directly supply the plan and measurement definitions themselves.
+
 ## Configure a worker
 
 Use an interactive, signed-in account with write proposals and owner approvals enabled. The caller needs current read and update access to the target, the relevant columns, and the saved metrics. Declare the table in the existing Core configuration only after checking its SQL behavior. For a Go configuration the table entry looks like this.
@@ -252,7 +272,9 @@ With `OPENAI_API_KEY` available, run the following from the repository root.
 
 ```sh
 GJ_SCENARIO_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna \
-  go test ./serv -count=1 -timeout=26m -v -run '^TestLiveDecisionWorker$'
+  go test ./serv -count=1 -timeout=26m -v -run '^TestLiveDecisionWorker(PlainLanguage)?$'
 ```
+
+`TestLiveDecisionWorkerPlainLanguage` runs the comparison, history and two recovery cases without naming tools. Both recovery questions use identical wording. The fixture changes the linked approval from pending to rejected for the last case. The answer and the actual read must match that state. The prior investigation supplies the verified subscription row for the comparison.
 
 Core tests and applications using `CompareScenarios` directly require no model or provider credentials.

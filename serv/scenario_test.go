@@ -451,3 +451,49 @@ func TestScenarioWorkerDiscovery(t *testing.T) {
 		t.Fatal("advertised approvals outside an ordinary signed-in worker")
 	}
 }
+
+// A near match must never silently select another business rule. Replay a
+// single-character error observed in a live secondary constraint.
+func TestScenarioExactMetricReference(t *testing.T) {
+	s, db, ctx, rt, overdue := metricOutcomeFixture(t, scenarioTable)
+	all, _, err := s.learnMetric(ctx, "", "all revenue", "sum mrr_cents on subscriptions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := core.MutationReceiptDDL("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.gj().ReloadDatabase("app"); err != nil {
+		t.Fatal(err)
+	}
+	args := scenarioArgs(overdue.ID)
+	spec := args["expect"].(map[string]any)["scenarios"].(map[string]any)
+	wrong := []byte(all.ID)
+	if wrong[3] == 'f' {
+		wrong[3] = 'd'
+	} else {
+		wrong[3] = 'f'
+	}
+	c := map[string]any{"metric_id": string(wrong), "op": "gte", "value": "1700000"}
+	spec["constraints"] = []any{c}
+	if _, a, err := rt.ProposeWrite(ctx, args); err != errMetricUnavailable || a != nil {
+		t.Fatal("invalid reference", a, err)
+	}
+	c["metric_id"] = all.ID
+	out, a, err := rt.ProposeWrite(ctx, args)
+	report, ok := mapFromAny(out)["scenarios"].(core.ScenarioReport)
+	if err != nil || a != nil || !ok || !report.Complete || !report.Options[0].Eligible || report.Options[1].Eligible {
+		t.Fatal("exact reference", out, a, err)
+	}
+	var n int
+	if err = db.QueryRowContext(ctx, "SELECT mrr_cents FROM subscriptions WHERE id=2").Scan(&n); err != nil || n != 520000 {
+		t.Fatal(n, err)
+	}
+	if approvals, err := s.listApprovals(ctx); err != nil || len(approvals) != 0 {
+		t.Fatal(approvals, err)
+	}
+}
