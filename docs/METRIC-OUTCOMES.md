@@ -57,6 +57,8 @@ Use the authorized catalog and the exact saved filters. The worker can find exam
 
 ## Request approval for a measured edit
 
+For multiple alternative edits or a second limit, see [Scenarios, decision history and optimization](SCENARIOS.md). Comparisons use the same saved metric definitions and record predictions separately from observations.
+
 The internal worker can attach `expect` to `execute_graphql` when tasked with a specific change. In this example the verified correct amount is 290,000 cents. The filter includes the original amount and status so a newer edit cannot silently become the subject of this request.
 
 ```json

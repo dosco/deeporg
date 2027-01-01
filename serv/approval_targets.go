@@ -204,7 +204,15 @@ func (s *graphjinService) reviewedApprovalTargets(ctx context.Context, row, deta
 		if err != nil {
 			return nil, errTargetChanged
 		}
-		target.review = target.review.WithOutcome(measure, nil)
+		if p := exp.Metric.Scenario; p != nil {
+			plan, err := s.scenarioPlan(ctx, target, query, exp, measure, false)
+			if err != nil {
+				return nil, errTargetChanged
+			}
+			target.review = target.review.WithScenarios(plan, p.Request.Select, nil)
+		} else {
+			target.review = target.review.WithOutcome(measure, nil)
+		}
 	}
 	return target, nil
 }

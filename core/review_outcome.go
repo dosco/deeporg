@@ -19,14 +19,18 @@ func (r RowReview) WithOutcome(measure ReviewQuery, report *OutcomeReport) RowRe
 }
 
 type rowImpact struct {
-	measure ReviewQuery
-	report  *OutcomeReport
+	scenarios *scenarioReview
+	measure   ReviewQuery
+	report    *OutcomeReport
 }
 
 // The target rows and measure share the existing serializable transaction.
 // Compare the baseline before dispatch and the exact contributions after
 // dispatch. Returning an error also rolls back a pending receipt.
 func (g *GraphJin) reviewImpactTx(ctx context.Context, tx *sql.Tx, r RowReview, rows, expected string, write func(context.Context) error) (string, OutcomeReport, error) {
+	if r.impact.scenarios != nil {
+		return g.scenariosTx(ctx, tx, r, *r.impact.scenarios, expected, write)
+	}
 	var empty OutcomeReport
 	engine, err := g.getEngine()
 	if err != nil {

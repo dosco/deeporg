@@ -217,12 +217,12 @@ export function fetchApproval(id, account) {
 
 // decideApproval approves or rejects a held write. The hash pins the exact
 // query the user saw; a stale or wrong hash is refused.
-export function decideApproval(id, decision, hash, account) {
+export function decideApproval(id, decision, hash, account, reason) {
   return fetchJSON(`/api/v1/agent/approvals/${encodeURIComponent(id)}`, {
     account,
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ decision, hash }),
+    body: JSON.stringify({ decision, hash, decision_reason: reason || undefined }),
   });
 }
 

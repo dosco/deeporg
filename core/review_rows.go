@@ -27,6 +27,14 @@ type RowReview struct {
 func (g *GraphJin) PreviewRowsTx(ctx context.Context, tx *sql.Tx, review RowReview, preview func(context.Context, []map[string]any) error) (string, error) {
 	var digest string
 	var report OutcomeReport
+	var scenarios ScenarioReport
+	var destination *ScenarioReport
+	if review.impact != nil && review.impact.scenarios != nil {
+		bound := *review.impact.scenarios
+		destination = bound.report
+		bound.report = &scenarios
+		review.impact = &rowImpact{scenarios: &bound}
+	}
 	err := RollbackCacheTransaction(ctx, tx, func(ctx context.Context) error {
 		rows, observed, err := g.reviewRows(ctx, tx, review)
 		if err != nil {
@@ -44,6 +52,9 @@ func (g *GraphJin) PreviewRowsTx(ctx context.Context, tx *sql.Tx, review RowRevi
 	}
 	if review.impact != nil && review.impact.report != nil {
 		*review.impact.report = report
+	}
+	if destination != nil {
+		*destination = scenarios
 	}
 	return digest, nil
 }

@@ -319,6 +319,10 @@ func (d *MySQLDialect) RenderList(ctx Context, ex *qcode.Exp) {
 }
 
 func (d *MySQLDialect) RenderValPrefix(ctx Context, ex *qcode.Exp) bool {
+	return d.renderValuePrefix(ctx, ex, true)
+}
+
+func (d *MySQLDialect) renderValuePrefix(ctx Context, ex *qcode.Exp, castJSON bool) bool {
 	// Logic from exp.go renderValPrefix
 	if ex.Op == qcode.OpHasKey ||
 		ex.Op == qcode.OpHasKeyAny ||
@@ -411,6 +415,11 @@ func (d *MySQLDialect) RenderValPrefix(ctx Context, ex *qcode.Exp) bool {
 			ctx.WriteString(`, JSON_QUOTE(`)
 			ctx.ColWithTable(ex.Left.Col.Table, ex.Left.Col.Name)
 			ctx.WriteString(`), '$')`)
+		} else if !castJSON {
+			// MariaDB accepts scalar candidates directly and has no JSON cast.
+			ctx.WriteString(`, `)
+			ctx.ColWithTable(ex.Left.Col.Table, ex.Left.Col.Name)
+			ctx.WriteString(`, '$')`)
 		} else {
 			ctx.WriteString(`, CAST(`)
 			ctx.ColWithTable(ex.Left.Col.Table, ex.Left.Col.Name)

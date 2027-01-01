@@ -1795,8 +1795,10 @@ type Table struct {
 	// Source names the provider that owns this table.
 	Source string `mapstructure:"source" json:"source" yaml:"source" jsonschema:"title=Source"`
 	// Database is assigned by source normalization or by the engine for a generated table.
-	Database           string              `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Database"`
-	ReadOnly           bool                `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
+	Database string `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Database"`
+	ReadOnly bool   `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
+	// ScenarioSafe attests that trial updates and all their triggers are rollback-safe.
+	ScenarioSafe       bool                `mapstructure:"scenario_safe" json:"scenario_safe,omitempty" yaml:"scenario_safe,omitempty"`
 	Revision           *RevisionPolicy     `mapstructure:"revision" json:"revision,omitempty" yaml:"revision,omitempty"`
 	Computed           map[string]string   `mapstructure:"computed" json:"computed,omitempty" yaml:"computed,omitempty"`
 	Temporal           *TemporalPolicy     `mapstructure:"temporal" json:"temporal,omitempty" yaml:"temporal,omitempty"`

@@ -357,8 +357,15 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		if target == nil {
 			return nil, nil, errMetricChange
 		}
-		impact = &core.OutcomeReport{}
-		target.review = target.review.WithOutcome(measure, impact)
+		if expectation.Metric.Scenario != nil {
+			only, err := r.prepareScenarios(ctx, target, query, expectation, measure)
+			if err != nil || only != nil {
+				return only, nil, err
+			}
+		} else {
+			impact = &core.OutcomeReport{}
+			target.review = target.review.WithOutcome(measure, impact)
+		}
 	}
 	if goal {
 		preview = goalPreview(plan)
@@ -399,6 +406,14 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		summary = goalSummary(plan)
 	}
 	if metricCheck {
+		if p := expectation.Metric.Scenario; p != nil {
+			impact, err = p.impact()
+			if err != nil {
+				return nil, nil, err
+			}
+			preview["kind"] = "scenario"
+			summary += " using scenario " + p.Request.Select
+		}
 		view, message, err := expectation.metricPreview(impact)
 		if err != nil {
 			return nil, nil, err
@@ -493,6 +508,12 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		"expect_json": expectJSON, "outcome_status": "", "outcome_value": "", "outcome_due_at": "", "outcome_checked_at": "",
 	} {
 		input[k] = v
+	}
+	if metricCheck && expectation.Metric.Scenario != nil {
+		if !s.canReceiptApproval(withAgentCaller(ctx), input) {
+			return nil, nil, errScenarioReceipt
+		}
+		preview["selection"] = expectation.Metric.Scenario.Request.Select
 	}
 	approval := &gjagent.Approval{
 		ID: stringFromAny(input["id"]), Hash: hash, Summary: summary,
@@ -771,7 +792,7 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 			changed = int64(len(rows))
 			return run(ctx)
 		})
-		if err != nil && changed < 0 && !errors.Is(err, gjagent.ErrProposalEvidence) {
+		if err != nil && changed < 0 && !errors.Is(err, core.ErrOutcomeUnmet) && !errors.Is(err, gjagent.ErrProposalEvidence) {
 			err = errTargetUnavailable
 		}
 	}
@@ -991,6 +1012,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), metricDecisionDigest(reviewedEffectDigest(approvalDigest(row), storedApprovalWatchLease(row)), approvalExpectationText(row))) != expectedHash {
 		return nil, errApprovalStale
 	}
+	if reason, _ := ctx.Value(scenarioReasonKey{}).(string); reason != "" && (len(reason) > 512 || storedScenario(row) == nil || decision != "approve" && decision != "reject") {
+		return nil, errors.New("decision_reason is available for scenario approval or rejection and must fit in 512 bytes")
+	}
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
 		return s.decideConnector(ctx, row, decision)
 	}
@@ -1114,6 +1138,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if lease == nil && s.canReceiptApproval(execCtx, row) {
 		return s.runReceiptedApproval(ctx, execCtx, row)
+	}
+	if storedScenario(row) != nil {
+		return nil, errScenarioReceipt
 	}
 	if err := s.claimApproval(ctx, row); err != nil {
 		return nil, err
@@ -1259,6 +1286,15 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 		limit = 0
 	}
 	name := move.action(change.activity != nil)
+	// The decision note is written by the same conditional transition that
+	// claims the review. A losing reviewer cannot overwrite it.
+	if change.from == approvalStatusPending && (change.status == approvalStatusApproved || change.status == approvalStatusRejected) && storedScenario(row) != nil {
+		name += "_scenario"
+		details := mapFromAny(parseJSONValue(stringMapValue(row, "summary_json")))
+		reason, _ := ctx.Value(scenarioReasonKey{}).(string)
+		details["scenario_decision"] = scenarioDecision{At: now, Reason: strings.TrimSpace(reason)}
+		args["scenarioSummary"] = mustMarshalString(details)
+	}
 	if change.prior != "" {
 		name += "_goal"
 		args["prior"] = change.prior
@@ -1562,6 +1598,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 	if details, ok := summary.(map[string]any); ok {
 		delete(details, "target_digest")
 		delete(details, "metric_expectation")
+		delete(details, "scenario_decision")
 		delete(details, "usage_actor")
 		if lease, ok := details["watch_lease"].(map[string]any); ok {
 			delete(lease, "blueprint")
@@ -1571,7 +1608,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 	return configApprovalAPIView(row, map[string]any{
 		"id": row["id"], "thread_id": row["thread_id"], "run_id": row["run_id"],
 		"query": row["query"], "variables": variables, "namespace": row["namespace"],
-		"summary": summary, "preview": parseJSONValue(stringMapValue(row, "preview_json")),
+		"decision_history": nil, "summary": summary, "preview": parseJSONValue(stringMapValue(row, "preview_json")),
 		"hash": row["hash"], "status": approvalStatus(row, now),
 		"result": approvalPublicResult(row), "error": row["error"],
 		"created_at": row["created_at"], "expires_at": row["expires_at"], "decided_at": row["decided_at"],
@@ -1627,7 +1664,7 @@ func (h approvalControlPlane) ManagedQueryTables() []core.ManagedTable {
 		cpCol("summary", "json", false), cpCol("preview", "json", false), cpCol("hash", "text", false),
 		cpCol("status", "text", false), cpCol("result", "json", false), cpCol("error", "text", false),
 		cpCol("created_at", "text", false), cpCol("expires_at", "text", false), cpCol("decided_at", "text", false),
-		cpCol("decision", "text", false), cpCol("expected_hash", "text", false),
+		cpCol("decision_history", "json", false), cpCol("decision_reason", "text", false), cpCol("decision", "text", false), cpCol("expected_hash", "text", false),
 	})}
 }
 
@@ -1670,7 +1707,7 @@ func (s *graphjinService) listApprovals(ctx context.Context) ([]map[string]any, 
 	out := make([]map[string]any, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
 		if stringMapValue(rows[i], "owner_id") == ownerID && s.workspaceRowAllowed(ctx, rows[i]) && s.permissionApprovalReadable(ctx, rows[i]) {
-			out = append(out, approvalAPIRow(rows[i], now))
+			out = append(out, s.authorizedApproval(ctx, rows[i], now))
 		}
 	}
 	return out, nil
@@ -1683,15 +1720,16 @@ func (h approvalControlPlane) ExecuteManagedMutation(ctx context.Context, req co
 			return nil, fmt.Errorf("gj_approval rows are created by the agent; decide one with update: { decision, expected_hash }")
 		}
 		for field := range root.Input {
-			if field != "decision" && field != "expected_hash" {
-				return nil, fmt.Errorf("gj_approval %s is server-managed; send only decision and expected_hash", field)
+			if field != "decision" && field != "expected_hash" && field != "decision_reason" {
+				return nil, fmt.Errorf("gj_approval %s is server-managed; send decision, expected_hash and optionally decision_reason", field)
 			}
 		}
 		id := stringWhere(root.Where, "id")
 		if id == "" {
 			return nil, fmt.Errorf("gj_approval update needs where: { id: { eq: ... } }")
 		}
-		row, err := h.service.decideApproval(ctx, id, stringInput(root.Input, "decision", ""), stringInput(root.Input, "expected_hash", ""))
+		decisionCtx := context.WithValue(ctx, scenarioReasonKey{}, stringInput(root.Input, "decision_reason", ""))
+		row, err := h.service.decideApproval(decisionCtx, id, stringInput(root.Input, "decision", ""), stringInput(root.Input, "expected_hash", ""))
 		if err != nil {
 			return nil, err
 		}
@@ -1742,13 +1780,14 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 		case id != "" && r.Method == http.MethodPost:
 			var body struct {
 				Decision string `json:"decision"`
+				Reason   string `json:"decision_reason"`
 				Hash     string `json:"hash"`
 			}
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
 				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "body must be {\"decision\": \"approve\"|\"reject\"|\"resume\"|\"repair\"|\"check_commit\", \"hash\": \"...\"}"})
 				return
 			}
-			row, err := s.decideApproval(ctx, id, body.Decision, body.Hash)
+			row, err := s.decideApproval(context.WithValue(ctx, scenarioReasonKey{}, body.Reason), id, body.Decision, body.Hash)
 			writeApprovalResult(w, row, err)
 		default:
 			writeJSONStatus(w, http.StatusMethodNotAllowed, map[string]any{"error": "use GET to read approvals and POST /api/v1/agent/approvals/{id} to decide one"})

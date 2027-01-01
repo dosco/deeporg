@@ -273,11 +273,17 @@ func TestDataAggregationSkillTeachesEngineSideComputation(t *testing.T) {
 		"order_by aggregate desc",
 		"resolve_period",
 		"state the window",
+		"Only if explicitly ending at the latest event",
+		"exact timestamp unchanged for lte",
+		"format and precision for the start",
 		"result.truncation",
 	} {
 		if !strings.Contains(dataAggregationInstruction, phrase) {
 			t.Fatalf("data_aggregation skill missing %q", phrase)
 		}
+	}
+	if strings.Contains(dataAggregationInstruction, "checks freshness only") {
+		t.Fatal("data_aggregation incorrectly disallows an explicit latest-event window")
 	}
 	// Rankings are computed database-side: the compiler preserves GROUP BY
 	// under aggregate order_by (core/internal/qcode

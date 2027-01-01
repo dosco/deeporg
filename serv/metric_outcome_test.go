@@ -16,7 +16,7 @@ import (
 	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
-func metricOutcomeFixture(t *testing.T) (*graphjinService, *sql.DB, context.Context, *serviceAgentRuntime, metricRevision) {
+func metricOutcomeFixture(t *testing.T, configure ...func(*Config)) (*graphjinService, *sql.DB, context.Context, *serviceAgentRuntime, metricRevision) {
 	t.Helper()
 	s, db, ctx := newMetricServiceWithConfig(t, func(c *Config) {
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
@@ -26,6 +26,9 @@ func metricOutcomeFixture(t *testing.T) (*graphjinService, *sql.DB, context.Cont
 		c.Core.Sources[0].Access.Write = core.AccessModeAuthenticated
 		c.Core.Sources[0].Access.Delete = core.AccessModeAuthenticated
 		c.Core.Sources[0].Capabilities = map[string]bool{sourcecap.KeyDataWrite: true}
+		for _, fn := range configure {
+			fn(c)
+		}
 	})
 	m, _, err := s.learnMetric(ctx, "", "overdue balance", "sum mrr_cents on subscriptions where status = past_due")
 	if err != nil {

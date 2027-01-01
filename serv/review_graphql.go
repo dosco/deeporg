@@ -225,7 +225,7 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 				}
 				kind = "configuration"
 			}
-			a := approvalAPIRow(r, now)
+			a := s.authorizedApproval(ctx, r, now)
 			delete(a, "owner_id")
 			delete(a, "delegated_by")
 			delete(a, "decided_by")
@@ -322,6 +322,9 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 	switch r["kind"] {
 	case "write", "configuration":
 		a := r["detail"].(map[string]any)
+		if a["decision_history"] != nil && cmd.Value != "" {
+			ctx = context.WithValue(ctx, scenarioReasonKey{}, cmd.Value)
+		}
 		row, e := s.decideApproval(ctx, stringMapValue(a, "id"), cmd.Action, cmd.Version)
 		if e != nil {
 			return nil, e

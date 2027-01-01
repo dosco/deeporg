@@ -4,6 +4,37 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
+		GuideSummary: GuideSummary{"go:scenarios", "Compare scenarios and optimize a choice", "Compare changes with doing nothing, check several limits, and explain a decision from its original evidence."},
+		Language:     "go", Summary: "CompareScenarios runs each binding of a filtered update on one serializable snapshot and rolls it back. Each measure is one @outcome. Use min or max preferences in priority order. WithScenarios binds an owner's selection to all trial evidence for a durable row review. History reconstructs the decision from the saved comparison, receipt and later observation.",
+		Examples: []GuideExample{{Code: `update := gql.From("orders").Where(gql.In("id", gql.Param("ids"))).
+    Update(gql.Values{"status":"paid"}).Returning("id")
+doc, a, err := update.Build(gql.Vars{"ids":[]int{1}})
+if err != nil { return err }
+_, b, err := update.Build(gql.Vars{"ids":[]int{2}})
+if err != nil { return err }
+targets, err := gql.ScenarioTargets(doc, "main", "", []string{"id"}, []string{"id","status","total"})
+if err != nil { return err }
+plan := core.ScenarioPlan{
+    Mutation:doc.String(),
+    Options:[]core.ScenarioOption{{Name:"a", Variables:a},{Name:"b", Variables:b}},
+    Measures:[]core.ScenarioMeasure{{Name:"paid", Prefer:"max", Outcome:core.ReviewQuery{
+        Query:"query @outcome(at_most:75) { orders(where:{status:{eq:paid}}) {sum_total} }",
+    }}},
+    Search:&core.ScenarioSearch{Combine:"ids",MaxPicks:2,MaxTrials:3,RequireBest:true},
+}
+report, err := engine.CompareScenarios(ctx, targets, plan)`}},
+		Outcome: "Best names the first eligible choice by preference, then fewer members and lexical name. Baseline can win. An empty best means no tested option passed. Check Complete, Trials and Total before describing a result as optimal.",
+		Limits: []string{
+			"Use a trusted rollback-safe table, one filtered update, 1–16 options and 1–4 measures on one source.",
+			"Worker examples below are complete execute_graphql arguments. Substitute the provided active revision IDs directly. They are not catalog IDs. Use where, supply top-level variables for preflight and repeat all bindings in each option. Core adds the no-change baseline automatically.",
+			`{"query":"mutation { invoices(where:{id:{eq:$id}},update:{amount:$value}) {id amount} }","variables":{"id":8,"value":60},"expect":{"metric_id":"PRIMARY","op":"lte","value":"75","within_hours":2,"scenarios":{"options":[{"name":"one","variables":{"id":8,"value":60}},{"name":"two","variables":{"id":8,"value":30}}],"prefer":"min","constraints":[{"metric_id":"OTHER","op":"gte","value":"500"}],"search":{"require_best":true}}}}`,
+			"Use gte or lte for bounds. Prefer only min or max. Omit constraints entirely for one metric. Never repeat the primary metric. In combine mode put exactly one key in each option. Never add a pair or baseline option. Core generates every subset up to max_picks (1–4) within max_trials (1–32). The two options below produce three trials including the pair.",
+			`{"query":"mutation { invoices(where:{id:{in:$ids}},update:{status:\"paid\"}) {id status} }","variables":{"ids":[8]},"expect":{"metric_id":"PRIMARY","op":"lte","value":"0","within_hours":1,"scenarios":{"options":[{"name":"a","variables":{"ids":[8]}},{"name":"b","variables":{"ids":[9]}}],"prefer":"min","search":{"combine":"ids","max_picks":2,"max_trials":3,"require_best":true}}}}`,
+			"Read result.scenarios directly and finish from its totals and best. For a requested approval only, repeat the same call with expect.scenarios.select set to the exact eligible name, expect.scenarios.rationale and matching top-level variables. Keep every option and bound. For a+b use ids [8,9]. Never submit the mutation alone.",
+		},
+		Related: []string{"language:directive.outcome", "go:impact", "go:preview"},
+	},
+	{
 		GuideSummary: GuideSummary{"go:impact", "Measure the impact of an edit", "Check exactly which rows enter, leave or change a measured total before committing."},
 		Language:     "go", Summary: "PreviewImpact measures a single outcome before and after a transactional mutation and rolls it back. ApplyReviewedImpact rechecks both selections during confirmation. For durable approvals use RowReview.WithOutcome with PreviewRowsTx and ApplyReviewedRowsTx. An empty preview digest cannot authorize a commit.",
 		Examples: []GuideExample{{Code: `measure := gql.Outcome(gql.From("orders").Where(gql.Eq("status", "paid")).Select("sum_total")).AtLeast(100)

@@ -84,6 +84,12 @@ func (s *graphjinService) runReceiptedApproval(ctx, execCtx context.Context, row
 	if receipt.Replay {
 		return s.settleApprovalReceipt(ctx, row, map[string]any{"receipt": receipt})
 	}
+	if storedScenario(row) != nil {
+		return s.settleApprovalReceipt(ctx, row, struct {
+			*core.Result
+			Receipt core.MutationReceipt `json:"receipt"`
+		}{result, receipt})
+	}
 	return s.settleApprovalReceipt(ctx, row, result)
 }
 

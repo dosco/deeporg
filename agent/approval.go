@@ -327,7 +327,8 @@ func HasMetricExpectation(raw any) bool {
 	}
 	if args, ok := raw.(map[string]any); ok {
 		_, found := args["metric_id"]
-		return found
+		_, scenario := args["scenarios"]
+		return found || scenario
 	}
 	var data []byte
 	if str, ok := raw.(string); ok {
@@ -340,5 +341,6 @@ func HasMetricExpectation(raw any) bool {
 		return false
 	}
 	_, found := args["metric_id"]
-	return found
+	_, scenario := args["scenarios"]
+	return found || scenario
 }

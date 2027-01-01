@@ -30,13 +30,14 @@ func approvalExpectationText(row map[string]any) string {
 }
 
 type approvalMetric struct {
-	ID        string `json:"id"`
-	Formula   string `json:"formula"`
-	Name      string `json:"name"`
-	Unit      string `json:"unit,omitempty"`
-	Target    string `json:"target"`
-	Before    string `json:"before"`
-	Projected string `json:"projected,omitempty"`
+	Scenario  *scenarioProposal `json:"scenario,omitempty"`
+	ID        string            `json:"id"`
+	Formula   string            `json:"formula"`
+	Name      string            `json:"name"`
+	Unit      string            `json:"unit,omitempty"`
+	Target    string            `json:"target"`
+	Before    string            `json:"before"`
+	Projected string            `json:"projected,omitempty"`
 }
 
 var errMetricChange = errors.New("a saved metric requires a reviewed local update or delete, or a separately approved goal. Supply metric_id, op, value and within_hours")
@@ -49,13 +50,26 @@ func (s *graphjinService) prepareChangeExpectation(ctx context.Context, ns strin
 	}
 	args := mapFromAny(input)
 	id, pinned := args["metric_id"]
+	var proposal *scenarioProposal
+	fields := 4
+	if v, ok := args["scenarios"]; ok {
+		if !pinned || goal {
+			return nil, "", read, errMetricChange
+		}
+		var err error
+		proposal, err = parseScenarioRequest(v)
+		if err != nil {
+			return nil, "", read, err
+		}
+		fields++
+	}
 	if !pinned {
 		e, text, err := s.prepareExpectation(ctx, raw)
 		return e, text, read, err
 	}
 	key, ok := id.(string)
 	op, _ := args["op"].(string)
-	if !ok || key == "" || len(args) != 4 || op != "gte" && op != "lte" {
+	if !ok || key == "" || len(args) != fields || op != "gte" && op != "lte" {
 		return nil, "", read, errMetricChange
 	}
 	target, err := metricTarget(args["value"])
@@ -80,7 +94,7 @@ func (s *graphjinService) prepareChangeExpectation(ctx context.Context, ns strin
 	if err != nil {
 		return nil, "", read, err
 	}
-	exp := &approvalExpectation{Op: op, WithinHours: within, Metric: &approvalMetric{ID: key, Formula: workFormula(m.Rule), Name: m.Rule.Name, Unit: m.Rule.Unit, Target: target}}
+	exp := &approvalExpectation{Op: op, WithinHours: within, Metric: &approvalMetric{Scenario: proposal, ID: key, Formula: workFormula(m.Rule), Name: m.Rule.Name, Unit: m.Rule.Unit, Target: target}}
 	if goal {
 		// Goals can commit several steps separately. Their aggregate is
 		// checked after completion, never inferred from the proposed route.

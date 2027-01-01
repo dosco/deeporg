@@ -1091,6 +1091,22 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		}
 		out, err = r.base.ExecuteGraphQL(execCtx, args)
 	}
+	// A comparison is a rollback-only result. Do not cache the mutation,
+	// satisfy a requested write or consume the run's approval slot.
+	if held && approval == nil && err == nil && HasMetricExpectation(args["expect"]) {
+		if comparison, ok := out.(map[string]any); ok && comparison["scenarios"] != nil && comparison["executed"] == false && comparison["approval_created"] == false {
+			r.state.pendingFailedQueryKey = ""
+			r.state.resolveSuccessfulExecutionViolations()
+			// A projected outcome is evidence for the answer. Preserve the
+			// existing tool response while giving the executor and finalizer
+			// their usual result.data shape. No mutation ran or was held.
+			read := map[string]any{"data": comparison}
+			item := r.state.recordExecution(toolExecuteGraphQL, args, read)
+			item["scenario_comparison"] = true
+			r.state.finishAction(action, toolExecuteGraphQL, args, read, nil)
+			return out, nil
+		}
+	}
 	if approval.Decided() {
 		// An autonomy rule ran the write at once: out is its real result, and
 		// it is handled like any execution below.
@@ -1627,7 +1643,7 @@ func (s *discoveryState) queriesRun() []any {
 	seen := map[string]bool{}
 	var out []any
 	for _, item := range s.executions {
-		if stringFromMap(item, "tool") != toolExecuteGraphQL || item["has_data"] != true {
+		if stringFromMap(item, "tool") != toolExecuteGraphQL || item["has_data"] != true || item["scenario_comparison"] == true {
 			continue
 		}
 		query := stringFromMap(item, "query")
@@ -1646,7 +1662,7 @@ func (s *discoveryState) queriesRun() []any {
 	return out
 }
 
-func (s *discoveryState) recordExecution(tool string, args map[string]any, out any) {
+func (s *discoveryState) recordExecution(tool string, args map[string]any, out any) map[string]any {
 	item := resultSummary(tool, args, out)
 	item["tool"] = tool
 	if tool == "execute_graphql" {
@@ -1670,6 +1686,7 @@ func (s *discoveryState) recordExecution(tool string, args map[string]any, out a
 			"result": normalizeValue(out),
 		}
 	}
+	return item
 }
 
 func executionQueryKey(args map[string]any) string {
@@ -3894,6 +3911,7 @@ func malformedWatchSubscriptionString(query string) bool {
 // discovery refusal.
 var systemRootHelpIDs = map[string]string{
 	systemRootAccessHistory: "help:" + systemRootAccessHistory,
+	systemRootApproval:      "help:" + systemRootApproval,
 	systemRootWatch:         "help:watches",
 	systemRootWatchEvent:    "help:watches",
 	"gj_task":               "help:tasks",

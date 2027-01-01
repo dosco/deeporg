@@ -1725,7 +1725,7 @@ func (d *MariaDBDialect) RenderOp(op qcode.ExpOp) (string, error) {
 }
 
 func (d *MariaDBDialect) RenderValPrefix(ctx Context, ex *qcode.Exp) bool {
-	return d.MySQLDialect.RenderValPrefix(ctx, ex)
+	return d.MySQLDialect.renderValuePrefix(ctx, ex, false)
 }
 
 func (d *MariaDBDialect) renderValPrefix(ctx Context, r InlineChildRenderer, psel, sel *qcode.Select, ex *qcode.Exp) bool {

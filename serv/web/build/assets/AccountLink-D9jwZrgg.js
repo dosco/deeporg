@@ -1,1 +1,0 @@
-import{Ai as e,Li as t,Pi as n,Qn as r}from"./index-LQKOaPYL.js";t();var i=n();function a({account:t,to:n,children:a,...o}){return t?i.jsx(`a`,{...o,href:r(t,n),children:a}):i.jsx(e,{...o,to:n,children:a})}export{a as t};

@@ -39,12 +39,15 @@ func (s *graphjinService) storeOperationOptions() []core.Option {
 	}
 	if s.threadsEnabled() || s.approvalsEnabled() {
 		for _, to := range []string{approvalStatusApproved, approvalStatusExecuted, approvalStatusFailed, approvalStatusExpired} {
-			opts = append(opts, core.OptionSetAction(s.approvalAction(source, approvalMove{approvalStatusApproved, to}, false, true)))
+			opts = append(opts, core.OptionSetAction(s.approvalAction(source, approvalMove{approvalStatusApproved, to}, false, true, false)))
 		}
 		for _, move := range approvalMoves {
-			opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, false, false)))
+			opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, false, false, false)))
+			if move.from == approvalStatusPending && (move.to == approvalStatusApproved || move.to == approvalStatusRejected) {
+				opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, false, false, true)))
+			}
 			if move.from == approvalStatusApproved && (move.to == approvalStatusExecuted || move.to == approvalStatusFailed) {
-				opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, true, false)))
+				opts = append(opts, core.OptionSetAction(s.approvalAction(source, move, true, false, false)))
 			}
 		}
 	}
@@ -118,7 +121,7 @@ func (m approvalMove) action(activity bool) string {
 
 var activityFields = []string{"id", "account_id", "actor", "capability_id", "scope", "connection", "event"}
 
-func (s *graphjinService) approvalAction(source string, move approvalMove, activity, fenced bool) (core.Action, error) {
+func (s *graphjinService) approvalAction(source string, move approvalMove, activity, fenced, scenario bool) (core.Action, error) {
 	params := []string{"id", "hash", "owner", "account", "decided", "result", "message", "pending"}
 	name := move.action(activity)
 	terms := []gql.Predicate{gql.Eq("status", move.from), gql.Eq("hash", gql.Param("hash")),
@@ -131,6 +134,11 @@ func (s *graphjinService) approvalAction(source string, move approvalMove, activ
 	values := gql.Values{
 		"status": move.to, "decided_at": gql.Param("decided"), "result_json": gql.Param("result"),
 		"error": gql.Param("message"), "continuation_pending": gql.Param("pending"),
+	}
+	if scenario {
+		name += "_scenario"
+		params = append(params, "scenarioSummary")
+		values["summary_json"] = gql.Param("scenarioSummary")
 	}
 	if move.to == approvalStatusExecuted && !activity {
 		params = append(params, "outcome_status", "outcome_due_at")
