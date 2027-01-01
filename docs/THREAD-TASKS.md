@@ -57,16 +57,20 @@ Run the focused checks from the repository root.
 
 ```sh
 go test ./serv -run '^Test(PrivateBotHistoryBoundary|PrimaryBotSpeakerAndTaskScope|Conversation.*|BlueprintConversationReport|BlueprintProtocol.*|PermissionBot.*|AgentOpenAPI.*)$' -count=1
-GJ_COLLAB_SCALE=1 go test ./serv -run '^TestCollaborationScale$' -count=1
+GJ_COLLAB_SCALE=1 go test -race -count=1 -v -run '^TestCollaboration(Scale|Simultaneous)$' ./serv
 npm --prefix serv/web test -- src/pages/AgentChat.test.jsx src/pages/Conversations.test.jsx src/pages/Bots.test.jsx src/pages/ReportMonitor.test.jsx
 ```
+
+The SQLite CI job opens 47 streams in sequence and then repeats the trial with a simultaneous start. In the second trial all 47 first frames must arrive within the same five seconds. Both trials use one database connection, 24 human editors and two scripted bot drafts.
 
 With `OPENAI_API_KEY` available, these opt-in tests use synthetic data and make billable requests. They check sharing and revoking personal notes, then compare shared and private replies for both primary bots and specialists.
 
 ```sh
 GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY \
 GJ_AGENT_LEAD_PROVIDER=openai GJ_AGENT_LEAD_MODEL=gpt-6-luna GJ_AGENT_LEAD_API_KEY_ENV=OPENAI_API_KEY \
-GJ_SHARE_LIVE=1 GJ_COLLAB_LIVE=1 go test ./serv -v -count=1 -run '^TestLive(PrimaryBotHistory|ConversationSplitReply)$'
+GJ_SHARE_LIVE=1 GJ_COLLAB_LIVE=1 go test ./serv -v -count=1 -run '^TestLive(PrimaryBotHistory|ConversationSplitReply|CollaborationReplicas)$'
 ```
+
+The [replica trial](../serv/collaboration_replica_test.go) runs two independent service instances in one process against a shared SQLite file. One accepts a question and the other runs Luna. People post and edit from both instances. A separate case changes the requester's data permissions between computation and delivery. Both instances must withhold the stale replies. Cursors stay local to each instance. Run `go test ./serv -run '^TestCollaborationReplica(Edits|Reads)$' -count=1` to check editing, cursors, document revocation and shared read permissions without model calls.
 
 For storage changes also run the [upgrade and recovery matrix](STORE.md#reproducing-migration-recovery-checks). Test removal followed by re-enrollment, access changes between computation and delivery, stale versions, replay, private notes quoted in earlier replies, and simultaneous human posting while a bot is busy.

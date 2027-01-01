@@ -33,6 +33,12 @@ func newShareFixture(t testing.TB) *shareFixture {
 
 func newShareFixtureWithService(t testing.TB, s *graphjinService) *shareFixture {
 	t.Helper()
+	initShareService(t, s)
+	return seedShareFixture(t, s)
+}
+
+func initShareService(t testing.TB, s *graphjinService) {
+	t.Helper()
 	// As in an installation, the directory and agent use one store.
 	// Catalog lookups check the published artifacts against active grants.
 	s.conf().Core.Mode = modeAgentic
@@ -44,10 +50,16 @@ func newShareFixtureWithService(t testing.TB, s *graphjinService) *shareFixture 
 	if err = s.initWorkspaceDirectory(t.Context()); err != nil || s.workspaceDirectory == nil {
 		t.Fatal("init directory", err)
 	}
-	if err := s.accounts.store.insert(t.Context(), storedConfigKind, storedConfigID, "", map[string]any{"test": true}, time.Time{}); err != nil {
+	s.conf().SetStoreVersion("0")
+}
+
+func seedShareFixture(t testing.TB, s *graphjinService) *shareFixture {
+	t.Helper()
+	// A second service checks the installed format before opening this directory.
+	record := storedConfigRecord{Format: storedConfigurationFormat}
+	if err := s.accounts.store.insert(t.Context(), storedConfigKind, storedConfigID, "", record, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	s.conf().SetStoreVersion("0")
 	d := s.workspaceDirectory
 	ctx := context.Background()
 	login := func(name string) (context.Context, workspacePrincipal) {

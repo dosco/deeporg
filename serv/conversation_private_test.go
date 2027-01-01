@@ -17,22 +17,32 @@ import (
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
-func mixedAccessFixture(t *testing.T) *shareFixture {
-	t.Helper()
-	db, s := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
-		conf.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 3}
-		conf.Core.Sources[0].Access.Grants = []core.SourceAccessGrant{
-			{Role: "analyst", Tables: []core.SourceAccessGrantTable{{Name: "orders", Columns: []string{"id"}}}},
-		}
-	})
-	if _, err := db.Exec("INSERT INTO orders(id,status) VALUES(71, 'confidential-discount')"); err != nil {
-		t.Fatal(err)
+func mixedAccessConfig(conf *Config) {
+	conf.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 3}
+	conf.Core.Sources[0].Access.Grants = []core.SourceAccessGrant{
+		{Role: "analyst", Tables: []core.SourceAccessGrantTable{{Name: "orders", Columns: []string{"id"}}}},
 	}
+}
+
+func startMixedAccessService(t *testing.T, s *graphjinService) {
+	t.Helper()
+	// Follow service startup order. Both replicas must discover the same
+	// schema, including the installation tables, to verify each other's reads.
+	initShareService(t, s)
 	if err := s.initArtifactsBeforeCore(); err != nil {
 		t.Fatal(err)
 	}
-	startSQLiteWatchCore(t, s, db)
-	f := newShareFixtureWithService(t, s)
+	startSQLiteWatchCore(t, s, s.dbs()["app"])
+}
+
+func mixedAccessFixture(t *testing.T) *shareFixture {
+	t.Helper()
+	db, s := newSQLiteWatchServiceWithOptions(t, 10, mixedAccessConfig)
+	if _, err := db.Exec("INSERT INTO orders(id,status) VALUES(71, 'confidential-discount')"); err != nil {
+		t.Fatal(err)
+	}
+	startMixedAccessService(t, s)
+	f := seedShareFixture(t, s)
 	d := s.workspaceDirectory
 	p, err := d.currentPolicy(t.Context(), f.owner.ID)
 	if err != nil {
