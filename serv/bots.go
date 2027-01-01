@@ -292,9 +292,8 @@ func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, me
 			return errSkillNotFound
 		}
 	}
-	err = d.statement(publishBotDraft).ExecRevision(ctx, tx, name, content, metadata, contentHash, member.owner(), approvedAt, updated, target, version)
-	if err != nil {
-		return storeRevisionError(err, errSkillChanged)
+	if err = d.commitPublishedBot(ctx, tx, target, version, name, content, metadata, contentHash, member.owner(), approvedAt, updated, change.Audiences); err != nil {
+		return err
 	}
 	res, err := d.statement(deleteBotDraft).Exec(ctx, tx, change.ID, change.Revision, target)
 	if err != nil {
@@ -303,7 +302,15 @@ func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, me
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return errSkillChanged
 	}
-	return d.replaceAudience(ctx, tx, target, version+1, change.Audiences, updated)
+	return nil
+}
+
+func (d *workspaceDirectory) commitPublishedBot(ctx context.Context, tx *sql.Tx, target string, version int64, name, content, metadata, contentHash, publisher, approvedAt string, updated any, targets []skillAudience) error {
+	err := d.statement(publishBotDraft).ExecRevision(ctx, tx, name, content, metadata, contentHash, publisher, approvedAt, updated, target, version)
+	if err != nil {
+		return storeRevisionError(err, errSkillChanged)
+	}
+	return d.replaceAudience(ctx, tx, target, version+1, targets, updated)
 }
 
 // Expose only the kind of audience that made this bot available.

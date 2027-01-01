@@ -60,7 +60,7 @@ func workspaceAPI(path string) bool {
 	switch path {
 	case "graphql", "graphql/complete", "mcp", "console/bootstrap", "agent", "agent/status", "agent/context", "agent/feedback", "agent/metrics", "agent/documents", "agent/skills",
 		"agent/experience", "agent/shares", "agent/threads", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites", "account-invites/preview", "account-invites/confirm",
-		"access/me", "access/explain", "access/check-read", "account-access/first-grant", "access/requests", "access/requests/preview", "account-access/preview",
+		"access/me", "access/explain", "access/check-read", "account-access/first-grant", "access/requests", "access/requests/preview", "access/requests/chat", "account-access/preview",
 		"access/grants", "access/grants/preview", "access/grants/use", "account-access/grants", "account-access/grants/preview",
 		"account-access/grants/batch", "account-access/grants/batch/preview":
 		return true

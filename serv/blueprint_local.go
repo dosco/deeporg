@@ -184,12 +184,12 @@ func blueprintAssignment(ctx context.Context, ns string, row map[string]any) (bl
 }
 
 func (s *graphjinService) resolveBlueprint(ctx context.Context, ns string, m blueprintMapping, b blueprint) (blueprintBinding, workPublication, error) {
-	return s.resolveBlueprintMetric(ctx, ns, m, b, nil)
+	return s.resolveBlueprintMetric(ctx, ns, m, b, nil, "", blueprintTeamOrigin{})
 }
 
 // Only a scheduled replay of a previously reviewed assignment supplies a
 // grant. It names exactly one publication, never a set of group claims.
-func (s *graphjinService) resolveBlueprintMetric(ctx context.Context, ns string, m blueprintMapping, b blueprint, grant *workMetric) (blueprintBinding, workPublication, error) {
+func (s *graphjinService) resolveBlueprintMetric(ctx context.Context, ns string, m blueprintMapping, b blueprint, grant *workMetric, task string, origin blueprintTeamOrigin) (blueprintBinding, workPublication, error) {
 	var zero blueprintBinding
 	var pub workPublication
 	if b.Name != m.Name || m.Maximum < 0 || m.Maximum > maxBlueprintMaximum || !s.blueprintsAllowed(ctx) {
@@ -229,17 +229,32 @@ func (s *graphjinService) resolveBlueprintMetric(ctx context.Context, ns string,
 	} else if m.Date != "" || m.Before != "" {
 		return zero, pub, errBlueprintStale
 	}
+	current := pinBlueprint(ctx, ns, m, b, bot, botRevision, skillRevision, dateType)
+	current.Origin = origin
+	if task != "" && current.id(ctx, ns) != task {
+		previous, err := s.priorBlueprintBinding(ctx, ns, task, current, b, bot, botRevision, skillRevision, dateType)
+		return previous, pub, err
+	}
+	return current, pub, nil
+}
+
+func pinBlueprint(ctx context.Context, ns string, m blueprintMapping, b blueprint, bot *gjagent.ProfileInstructions, botRevision, skillRevision int64, dateType string) blueprintBinding {
 	pin := documentHash(b.digest(), blueprintScope(ctx, ns), m, bot, botRevision, skillRevision, dateType, workspaceScope(ctx).version)
-	return blueprintBinding{Mapping: m, Pin: pin}, pub, nil
+	return blueprintBinding{Mapping: m, Pin: pin}
 }
 
 func (s *graphjinService) previewBlueprint(ctx context.Context, ns string, m blueprintMapping, task string, b blueprint, epoch int64, origin blueprintTeamOrigin) (blueprintBinding, blueprintReport, error) {
 	var out blueprintReport
-	binding, p, err := s.resolveBlueprint(ctx, ns, m, b)
-	binding.Origin = origin
+	binding, p, err := s.resolveBlueprintMetric(ctx, ns, m, b, nil, task, origin)
 	if err != nil || (task != "" && binding.id(ctx, ns) != task) {
 		return binding, out, errBlueprintStale
 	}
+	return s.previewBoundBlueprint(ctx, ns, binding, p, epoch)
+}
+
+func (s *graphjinService) previewBoundBlueprint(ctx context.Context, ns string, binding blueprintBinding, p workPublication, epoch int64) (blueprintBinding, blueprintReport, error) {
+	var out blueprintReport
+	m := binding.Mapping
 	value, description, err := s.readBlueprintCount(ctx, ns, p, m)
 	if err != nil {
 		return binding, out, err

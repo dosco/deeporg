@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"go.opentelemetry.io/otel"
 )
@@ -161,7 +163,8 @@ func TestPermissionsAgentStoredReviewRequiresCurrentAuthority(t *testing.T) {
 	}
 	resp := gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Private account access facts",
 		PermissionContext: true, PermissionBinding: s.permissionChatBinding(ctx)}
-	row := map[string]any{"role": "assistant", "content": documentMessageContent(resp), "response_json": s.storedResponseJSON(resp)}
+	row := map[string]any{"role": "assistant", "owner_id": caller.member.owner(), "account_id": caller.member.account(),
+		"content": documentMessageContent(resp), "response_json": s.storedResponseJSON(resp)}
 	if s.documentMessageRow(ctx, row)["content"] != resp.Answer || documentEventResponse(resp).Answer == resp.Answer {
 		t.Fatal("private message was not reopened or was copied to the replay stream")
 	}
@@ -446,9 +449,71 @@ func TestPermissionsAgentLeadToInboxDraft(t *testing.T) {
 	if approvals, err := s.listApprovals(ctx); err != nil || len(approvals) != 0 {
 		t.Fatalf("chat submitted a review: %+v, %v", approvals, err)
 	}
-	card := resp.PermissionReviews[0]
-	if id, err := s.requestPermissionApproval(ctx, card.Draft, card.Review); err != nil || id == "" {
-		t.Fatalf("the displayed card could not be submitted: %q, %v", id, err)
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).Where(gql.Eq("run_id", run.runID), gql.Eq("role", "assistant")))
+	if err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	saved := rows[0]
+	threadID := stringMapValue(thread, "id")
+	call := permissionChatClient(t, s, threadID, stringMapValue(saved, "id"))
+	if v := call(ctx, "", 200); v.Status != "draft" || v.Review == nil || !v.Review.CanDecide || v.Approval != nil {
+		t.Fatal("draft", jsonText(v))
+	}
+	if v := call(f.scoped(t, f.reader), "", 404); v.Review != nil || v.Approval != nil {
+		t.Fatal("shared reader saw private proposal", jsonText(v))
+	}
+	if v := call(ctx, `{"draft":{"kind":"remove_profile"}}`, 400); v.Approval != nil {
+		t.Fatal("accepted a replacement draft", jsonText(v))
+	}
+	pending := call(ctx, `{}`, 200)
+	if pending.Status != approvalStatusPending || pending.Approval == nil || pending.Review == nil {
+		t.Fatal("pending", jsonText(pending))
+	}
+	approvalID := stringMapValue(pending.Approval, "id")
+	if reloaded := call(ctx, "", 200); stringMapValue(reloaded.Approval, "id") != approvalID {
+		t.Fatal("lost receipt on reload", jsonText(reloaded))
+	}
+	if retried := call(ctx, `{}`, 200); stringMapValue(retried.Approval, "id") != approvalID {
+		t.Fatal("changed receipt on retry", jsonText(retried))
+	}
+	if _, err = s.decideApproval(ctx, approvalID, "approve", "stale"); !errors.Is(err, errApprovalStale) {
+		t.Fatal("accepted a stale approval", err)
+	}
+	decision, err := s.decideApproval(ctx, approvalID, "approve", stringMapValue(pending.Approval, "hash"))
+	if err != nil || decision["status"] != approvalStatusExecuted {
+		t.Fatal(decision, err)
+	}
+	current := f.scoped(t, f.manager)
+	if v := call(current, "", 200); v.Status != approvalStatusExecuted || v.Review != nil || v.Approval != nil {
+		t.Fatal("receipt failed to survive the permission revision or exposed a stale draft", jsonText(v))
+	}
+	if result := jsonText(s.documentMessageRow(current, saved)); !strings.Contains(result, `"resume":true`) || strings.Contains(result, resp.PermissionReviews[0].Review) || strings.Contains(result, resp.Answer) {
+		t.Fatal("reload did not keep just the card reference", result)
+	}
+	account, owner := workAccountID(current), f.owner.owner()
+	notice, err := s.notificationForOwner(current, notificationID(owner, account, "access-decision:"+approvalID), owner, account)
+	if err != nil || stringMapValue(notice, "link") != chatArtifactURL(threadID, int64MapValue(saved, "seq")) {
+		t.Fatal("Inbox decision did not link to its original message", notice, err)
+	}
+}
+
+func permissionChatClient(t *testing.T, s *graphjinService, thread, message string) func(context.Context, string, int) permissionChatView {
+	t.Helper()
+	h := &HttpService{}
+	h.Store(s)
+	mux := http.NewServeMux()
+	mux.Handle(routePermissionRequests+"/chat", h.permissionRequestHTTP(nil))
+	mux.Handle(routeAccounts+"/", workspaceRoute(mux))
+	query := url.Values{"thread": {thread}, "message": {message}, "slot": {"0"}}.Encode()
+	return func(ctx context.Context, body string, status int) permissionChatView {
+		t.Helper()
+		path := routeAccounts + "/" + workAccountID(ctx) + "/access/requests/chat?" + query
+		response := shareRequest(mux, ctx, path, body)
+		var view permissionChatView
+		if response.Code != status || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+			t.Fatal(response.Code, response.Body.String())
+		}
+		return view
 	}
 }
 

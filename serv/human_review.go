@@ -248,16 +248,17 @@ func (s *graphjinService) prepareReviewDraftForWork(ctx context.Context, req gja
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
-	Blueprint                                            *protocolReview     `json:"blueprint,omitempty"`
-	Knowledge                                            bool                `json:"knowledge,omitempty"`
-	LabelScope                                           string              `json:"label_scope,omitempty"`
-	Reviewer                                             *reviewRecipient    `json:",omitempty"`
-	RoutineSetup                                         *firstRoutineReview `json:",omitempty"`
-	RuleShare                                            string              `json:",omitempty"`
-	CaseOnly                                             bool                `json:",omitempty"`
-	Workflow                                             *workflowCheckpoint `json:",omitempty"`
-	Delegation                                           *reviewGrant        `json:",omitempty"`
-	ManualOnly                                           bool                `json:",omitempty"`
+	BotSkill                                             *blueprintSkillReview `json:"bot_skill,omitempty"`
+	Blueprint                                            *protocolReview       `json:"blueprint,omitempty"`
+	Knowledge                                            bool                  `json:"knowledge,omitempty"`
+	LabelScope                                           string                `json:"label_scope,omitempty"`
+	Reviewer                                             *reviewRecipient      `json:",omitempty"`
+	RoutineSetup                                         *firstRoutineReview   `json:",omitempty"`
+	RuleShare                                            string                `json:",omitempty"`
+	CaseOnly                                             bool                  `json:",omitempty"`
+	Workflow                                             *workflowCheckpoint   `json:",omitempty"`
+	Delegation                                           *reviewGrant          `json:",omitempty"`
+	ManualOnly                                           bool                  `json:",omitempty"`
 	Profile, ServicePin                                  string
 	TaskID, WatchID, WorkPin                             string
 	GoalSeq                                              int
@@ -295,7 +296,7 @@ func (q humanReview) owned(ctx context.Context) bool {
 	return ok && user == q.Owner && q.Account == account
 }
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
-	if q.Blueprint != nil || q.Account != workAccountID(ctx) || !labelMatches(ctx, q.LabelScope) {
+	if q.BotSkill != nil || q.Blueprint != nil || q.Account != workAccountID(ctx) || !labelMatches(ctx, q.LabelScope) {
 		return false
 	}
 	if q.Knowledge {
@@ -383,6 +384,10 @@ func (s *graphjinService) readReviews(ctx context.Context, filter gql.Predicate)
 	if err != nil {
 		return nil, err
 	}
+	return decodeStoredReviews(rows)
+}
+
+func decodeStoredReviews(rows []map[string]any) ([]humanReview, error) {
 	out := make([]humanReview, 0, len(rows))
 	for _, row := range rows {
 		var q humanReview

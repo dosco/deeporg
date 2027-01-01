@@ -201,6 +201,7 @@ func (r leadRunner) workerFor(d gjagent.DelegateRequest) (graphjinAgentRunner, e
 }
 
 func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+	blueprintDraft := r.blueprintChatDrafter(ctx, req)
 	// The lead is an agent too: what it reads and writes through the store,
 	// and every question it delegates, runs as an agent's request.
 	ctx = withAgentCaller(ctx)
@@ -316,6 +317,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if permissions != nil {
 		lead.Permissions = permissions
 	}
+	lead.DraftBlueprint = blueprintDraft
 	if req.DocumentSelection == nil {
 		lead.Store = r.store
 		if err := r.attachExtensions(ctx, lead, &req); err != nil {

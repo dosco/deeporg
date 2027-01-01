@@ -23,13 +23,15 @@ type permissionApprovalRequest struct {
 	Command *permissionCommand    `json:"command,omitempty"`
 	Patch   *workspaceAccessPatch `json:"patch,omitempty"`
 	Managed bool                  `json:"managed,omitempty"`
+	Chat    *chatArtifactOrigin   `json:"chat,omitempty"`
 }
 
 func (s1 *HttpService) permissionRequestHTTP(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		w.Header().Set("Cache-Control", "private, no-store")
-		if r.Method != http.MethodPost {
+		chat := r.URL.Path == routePermissionRequests+"/chat"
+		if r.Method != http.MethodPost && !(chat && r.Method == http.MethodGet) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
@@ -37,6 +39,10 @@ func (s1 *HttpService) permissionRequestHTTP(ah auth.HandlerFunc) http.Handler {
 		m, _ := r.Context().Value(workspaceContextKey{}).(workspaceMembership)
 		if requested == 0 || requested != m.ID || isAgentCaller(r.Context()) || !consoleSameOrigin(r) {
 			workspaceError(w, http.StatusNotFound, errAccessResourceUnavailable.Error())
+			return
+		}
+		if chat {
+			s.servePermissionChatRequest(w, r)
 			return
 		}
 		var body struct {
@@ -91,6 +97,28 @@ func (s1 *HttpService) permissionRequestHTTP(ah auth.HandlerFunc) http.Handler {
 }
 
 func (s *graphjinService) requestPermissionApproval(ctx context.Context, raw json.RawMessage, review string) (string, error) {
+	return s.requestPermissionApprovalAt(ctx, raw, review, nil)
+}
+
+func (s *graphjinService) permissionApprovalID(ctx context.Context, member workspaceMembership, in permissionIntent, review string) (string, error) {
+	account, sender := member.account(), member.owner()
+	if in.Kind != "bot_check" {
+		return accessApprovalPrefix + documentHash(account, sender, in, review)[:32], nil
+	}
+	// A new nonce, purpose or deadline must not re-file a denied bot request
+	// for the same task revision and fixed calculation.
+	bot, err := s.permissionBotID(ctx, in.Bot)
+	if err != nil {
+		return "", errAccessResourceUnavailable
+	}
+	task, err := s.currentGoalTask(ctx, sender, account, in.Task)
+	if err != nil {
+		return "", errAccessResourceUnavailable
+	}
+	return accessApprovalPrefix + documentHash(botCheckGrant, account, sender, bot, in.Task, task, in.Source, in.Record)[:32], nil
+}
+
+func (s *graphjinService) requestPermissionApprovalAt(ctx context.Context, raw json.RawMessage, review string, chat *chatArtifactOrigin) (string, error) {
 	if isAgentCaller(ctx) || !s.approvalsEnabled() || !s.notificationsEnabled() ||
 		!s.nativeSystemRootAccess(ctx, notificationsRootTable, systemActionRead) {
 		return "", errAccessResourceUnavailable
@@ -110,19 +138,9 @@ func (s *graphjinService) requestPermissionApproval(ctx context.Context, raw jso
 		return "", errAccessResourceUnavailable
 	}
 	account, sender := caller.member.account(), caller.member.owner()
-	id := accessApprovalPrefix + documentHash(account, sender, in, review)[:32]
-	// One Inbox decision per task revision and fixed calculation. A new
-	// nonce, purpose or deadline must not re-file a denied bot request.
-	if in.Kind == "bot_check" {
-		bot, err := s.permissionBotID(ctx, in.Bot)
-		if err != nil {
-			return "", errAccessResourceUnavailable
-		}
-		task, err := s.currentGoalTask(ctx, sender, account, in.Task)
-		if err != nil {
-			return "", errAccessResourceUnavailable
-		}
-		id = accessApprovalPrefix + documentHash(botCheckGrant, account, sender, bot, in.Task, task, in.Source, in.Record)[:32]
+	id, err := s.permissionApprovalID(ctx, caller.member, in, review)
+	if err != nil {
+		return "", err
 	}
 	if row, err := s.approvalRow(ctx, id); err != nil {
 		return "", err
@@ -161,7 +179,7 @@ func (s *graphjinService) requestPermissionApproval(ctx context.Context, raw jso
 			expires = deadline
 		}
 	}
-	binding := permissionApprovalRequest{Sender: sender, Review: review, Command: p.command, Patch: p.patch, Managed: p.managed}
+	binding := permissionApprovalRequest{Sender: sender, Review: review, Command: p.command, Patch: p.patch, Managed: p.managed, Chat: chat}
 	vars := mustMarshalString(binding)
 	owner := p.approver.member.owner()
 	summary := p.review.Title
@@ -234,6 +252,9 @@ func (s *graphjinService) deliverPermissionApproval(ctx context.Context, row map
 	// assignment. Click through the owner-scoped approval reader.
 	n := approvalPendingNotification(row, "Open the access review to see who needs access, its limits, and the effects of approving it.")
 	n.Title = "An access request needs your approval"
+	if binding.Chat != nil && n.OwnerID == binding.Sender {
+		n.Link = binding.Chat.url()
+	}
 	if err := s.storeNotification(ctx, n, time.Now()); err != nil {
 		return "", err
 	}
@@ -261,7 +282,7 @@ func (s *graphjinService) decidePermissionApproval(ctx context.Context, row map[
 	if decision == "reject" {
 		out, err := s.transitionApproval(ctx, row, approvalChange{from: approvalStatusPending, status: approvalStatusRejected})
 		if err == nil {
-			s.notifyPermissionDecision(ctx, row, binding.Sender, current.member, approvalStatusRejected)
+			s.notifyPermissionDecision(ctx, row, binding, current.member, approvalStatusRejected)
 		}
 		return out, err
 	}
@@ -300,13 +321,14 @@ func (s *graphjinService) decidePermissionApproval(ctx context.Context, row map[
 	}
 	out, err := s.transitionApproval(applyCtx, row, approvalChange{from: approvalStatusApproved, status: status, message: message})
 	if err == nil {
-		s.notifyPermissionDecision(applyCtx, row, binding.Sender, m, status)
+		s.notifyPermissionDecision(applyCtx, row, binding, m, status)
 	}
 	return out, err
 }
 
-func (s *graphjinService) notifyPermissionDecision(ctx context.Context, row map[string]any, sender string, reviewer workspaceMembership, status string) {
-	if sender == reviewer.owner() {
+func (s *graphjinService) notifyPermissionDecision(ctx context.Context, row map[string]any, binding permissionApprovalRequest, reviewer workspaceMembership, status string) {
+	sender := binding.Sender
+	if sender == reviewer.owner() && binding.Chat == nil {
 		return
 	}
 	account := reviewer.account()
@@ -320,8 +342,13 @@ func (s *graphjinService) notifyPermissionDecision(ctx context.Context, row map[
 	case approvalStatusRejected:
 		title, body = "Your access request was declined", ""
 	}
+	link := ""
+	if binding.Chat != nil {
+		link = binding.Chat.url()
+		body = "Return to the original chat to see the decision."
+	}
 	s.notify(ctx, notification{OwnerID: sender, AccountID: account, Kind: "permission_review",
-		Title: title, Body: body, DedupeKey: "access-decision:" + stringMapValue(row, "id")})
+		Title: title, Body: body, Link: link, DedupeKey: "access-decision:" + stringMapValue(row, "id")})
 }
 
 // Management approvals must not remain readable after demotion, even when

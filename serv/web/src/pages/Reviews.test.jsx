@@ -403,3 +403,62 @@ it("proposes a linked ticket goal from a fresh outgoing verdict", async () => {
     grants: [{ id: "priority", authority: 2 }, { id: "status", authority: 3 }],
   } });
 });
+
+it("requires consent for the exact shared bot revision and leaves the audience on the server", async () => {
+  const user = userEvent.setup();
+  const request = { ...row, kind: "blueprint_skill", workspace_id: "72", actions: ["approve_publish_skill", "decline_skill"],
+    detail: { bot: "Support lead", audience: "Everyone in this account", publisher: true,
+      skill: { name: "Triage", content: "Verify changes", passed: true, tests: [{ situation: "Above 10", expected: "review", actual: "review" }] } } };
+  const commands = show(<ReviewInbox query={{ data: [request] }} />);
+  const publish = screen.getByText("Publish and attach");
+  expect(publish).toBeDisabled();
+  await user.click(screen.getByText("Review test results"));
+  expect(screen.getByText("Ask for approval")).toBeVisible();
+  await user.click(screen.getByLabelText(/I approve publishing/));
+  expect(commands).toHaveLength(0);
+  await user.click(publish);
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action: "approve_publish_skill" } }]);
+  expect(fetch.mock.calls[0][0]).toContain("/api/v1/accounts/72/graphql");
+});
+
+it.each([true, false])("links back to the approved Blueprint in the requesting account (chat setup %s)", inChat => {
+  const request = { ...row, kind: "blueprint_skill", workspace_id: "72", direction: "outgoing", actions: ["resume_skill", "dismiss_skill"],
+    status: "ready", detail: { bot: "Support lead", ...(inChat && { chat_thread: "th_dispatch", chat_seq: 77 }) } };
+  show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.getByText("Finish Blueprint setup").getAttribute("href")).toContain(inChat ? "thread=th_dispatch&message_seq=77" : "skill_request=question_one");
+  expect(screen.queryByText("Publish and attach")).toBeNull();
+});
+
+it("shows corrected decisions and keeps approval tied to the reviewed skill version", async () => {
+  const user = userEvent.setup();
+  const test = { situation: "Count reaches 11", expected: "review", actual: "review" };
+  const skill = { name: "Queue triage", description: "Review a busy queue.", content: "Ask for approval above 10.", passed: true, tests: [test],
+    previous: { revision: 4, content: "Act immediately.", tests: [{ ...test, actual: "execute" }] } };
+  const request = { ...row, kind: "blueprint_skill", workspace_id: "72", actions: ["approve_publish_skill", "decline_skill"],
+    detail: { bot: skill.name, revision: 4, audience: "Everyone in this account", skill } };
+  const commands = show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.getByText("Act without approval → Ask for approval")).toBeVisible();
+  const publish = screen.getByText("Publish version 5");
+  expect(publish).toBeDisabled();
+  await user.click(screen.getByText("Read the current instructions"));
+  expect(screen.getByText("Act immediately.")).toBeVisible();
+  await user.click(screen.getByLabelText(/I approve publishing this revision/));
+  await user.click(publish);
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action: "approve_publish_skill" } }]);
+});
+
+it("keeps a private revision in Skills without asking the owner to publish", async () => {
+  const user = userEvent.setup();
+  const test = { situation: "Count reaches 11", expected: "review", actual: "review" };
+  const skill = { name: "My triage", content: "Ask before changing tickets.", passed: true, tests: [test],
+    previous: { revision: 1, content: "Wait.", tests: [{ ...test, actual: "idle" }] } };
+  const request = { ...row, kind: "blueprint_skill", actions: ["approve_private_skill", "decline_skill"],
+    detail: { bot: skill.name, private: true, revision: 1, skill } };
+  const commands = show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.queryByText(/publish/i)).toBeNull();
+  const save = screen.getByText("Save private revision");
+  expect(save).toBeDisabled();
+  await user.click(screen.getByLabelText(/I approve updating my private skill/));
+  await user.click(save);
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action: "approve_private_skill" } }]);
+});

@@ -480,9 +480,10 @@ func (j *chatJournal) finish(ctx context.Context, r *threadRun, state, reason st
 		if err := j.appendMessage(ctx, tx, messageSpec{ThreadID: r.threadID, Role: "assistant", SpeakerID: r.inputs.Bot, Status: messageStatus, Content: content, ResponseJSON: j.s.storedResponseJSON(resp), OwnerID: stringMapValue(r.thread, "owner_id"), AccountID: stringMapValue(r.thread, "account_id")}); err != nil {
 			return err
 		}
-		safe := gjagent.SanitizeValue(resp, configuredAgentSecret(agentConfigFromService(j.s.conf())))
+		public := publicBlueprintChatResponse(resp)
+		safe := gjagent.SanitizeValue(public, configuredAgentSecret(agentConfigFromService(j.s.conf())))
 		stored := safe
-		if resp.DocumentSelection != nil || resp.PermissionContext {
+		if resp.DocumentSelection != nil || resp.PermissionContext || resp.BlueprintDraft != nil {
 			stored = documentEventResponse(resp)
 		}
 		if settled.resultSeq, err = j.event(ctx, tx, "result", stored); err != nil {
@@ -505,7 +506,7 @@ func (j *chatJournal) finish(ctx context.Context, r *threadRun, state, reason st
 			return err
 		}
 		_, err = j.st.statement(privateDeleteRun).Exec(ctx, tx, chatInputKind, j.id, chatStepKind, chatEventKind, j.id, chatWorkerKind)
-		settled.response, settled.result, settled.state = resp, safe, state
+		settled.response, settled.result, settled.state = public, safe, state
 		return err
 	})
 	if err == nil && settled.completeSeq != 0 {

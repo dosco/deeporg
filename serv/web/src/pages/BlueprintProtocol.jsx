@@ -49,10 +49,10 @@ function useCheck(account, initial, selection) {
   return { fields, edit, send, busy: request.isPending, result: request.data, feedback };
 }
 
-export function Choice({ label, value, options, onChange }) {
+export function Choice({ label, value, options, onChange, optional = false }) {
   return <label>{label}
-    <Select required value={value || ""} onChange={event => onChange(event.target.value)}>
-      <option value="">Choose…</option>
+    <Select required={!optional} value={value || ""} onChange={event => onChange(event.target.value)}>
+      <option value="">{optional ? "Find from request" : "Choose…"}</option>
       {options?.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
     </Select>
   </label>;
@@ -64,13 +64,14 @@ export function blueprintBots(bots, skills) {
   return available;
 }
 
-export function Actor({ role, fields, edit, bots, skills }) {
+export function Actor({ role, fields, edit, bots, skills, optional = false }) {
   const available = blueprintBots(bots, skills);
   const pinned = available.find(b => b.id === fields.profile)?.skill_ids || [];
   if (!available.length) return <p>Pin a skill to a bot that uses your permissions to start this check.</p>;
   return <>
-    <Choice label={"Bot for " + role} value={fields.profile} options={available} onChange={profile => edit({ profile, skill: "" })} />
-    <Choice label="Pinned skill" value={fields.skill} options={skills.filter(s => pinned.includes(s.id))} onChange={skill => edit({ skill })} />
+    <Choice optional={optional} label={"Bot for " + role} value={fields.profile} options={available} onChange={profile => edit({ profile, skill: "" })} />
+    <Choice optional={optional} label={optional && !fields.profile ? "Skill" : "Pinned skill"} value={fields.skill}
+      options={optional && !fields.profile ? skills : skills.filter(s => pinned.includes(s.id))} onChange={skill => edit({ skill })} />
   </>;
 }
 

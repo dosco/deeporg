@@ -33,6 +33,12 @@ The [shared worker](../serv/conversation_bot.go) receives the question and a res
 
 ## Delivery and delegation
 
+For private chat cards, [load the stored assistant message](../serv/chat_artifacts.go) under the current account, membership and label. Inbox links use the original message sequence. The [console loader](../serv/web/src/lib/chat-artifacts.js) uses the same address for reloads. Each card rechecks its own permissions and reads progress from its owning records. For example, the [Permissions Agent](../serv/permission_chat.go) loads the original preview and its approval receipt, and the [recurring Blueprint card](../serv/blueprint_chat_setup.go) loads the saved setup and prepares a fresh monitor review.
+
+For a missing skill on a shared bot, use the [Blueprint skill review](../serv/blueprint_skill_review.go). Inbox sends the instructions and synthetic tests to the bot owner. Any required publisher reviews the same proposal after owner approval. Keep the original request, live readings and permission proofs out of that review. The requester resumes setup with fresh local proofs after publication.
+
+For [revisions](../serv/blueprint_skill_revision.go), test the current instructions first. Route a passing change to the skill owner and keep the existing audience. Commit the reviewed revision and decision together. A saved count assignment may reconstruct its original digest from committed decisions only after resolving current access to the count, bot and skills. Never use that history for a new preview or to restore revoked access. Recheck access to the exact original skill before displaying an old draft in chat.
+
 For Priya's count, choose a primary bot and a skill for this assignment, or a specialist with that skill pinned. Save and start the scheduled count. Add the bot to the conversation. The scheduled count component offers **Post here** for eligible conversations and **Stop posting** for linked ones. The link pins the audience version. Each manual or scheduled check can post the published name and number. A private date cutoff, thresholds, notes, action details and approval requests stay out of the conversation.
 
 To manage delivery through the account API, read `GET /agent/profiles/blueprints?view=standing&task=<task>` as the task owner. Review the returned `rooms`. POST to the same URL with the monitor revision and the selected room’s audience version. Use `unlink` with the current revision to stop delivery.

@@ -11,25 +11,31 @@ import (
 )
 
 type blueprintCommand struct {
-	Destination *reportDestination   `json:"destination,omitempty"`
-	Cron        string               `json:"cron,omitempty"`
-	Workflow    *workflowBlueprint   `json:"workflow,omitempty"`
-	Instruction string               `json:"instruction,omitempty"`
-	Standing    bool                 `json:"standing,omitempty"`
-	TeamShare   *blueprintTeamAction `json:"team_share,omitempty"`
-	Change      *blueprintChange     `json:"change,omitempty"`
-	Monitor     *standingMapping     `json:"monitor,omitempty"`
-	Revenue     *standingMapping     `json:"revenue,omitempty"`
-	Protocol    *protocolInput       `json:"protocol,omitempty"`
-	Name        string               `json:"name,omitempty"`
-	File        string               `json:"file,omitempty"`
-	Expected    string               `json:"expected,omitempty"`
-	Maximum     *int                 `json:"maximum,omitempty"`
-	Action      string               `json:"action"`
-	Mapping     blueprintMapping     `json:"mapping,omitempty"`
-	Review      string               `json:"review,omitempty"`
-	Task        string               `json:"task,omitempty"`
-	Source      string               `json:"source,omitempty"`
+	ImproveSkill  bool                    `json:"improve_skill,omitempty"`
+	SkillRequest  string                  `json:"skill_request,omitempty"`
+	DraftSkill    bool                    `json:"draft_skill,omitempty"`
+	ApprovedSkill *blueprintSkillProposal `json:"approved_skill,omitempty"`
+	Destination   *reportDestination      `json:"destination,omitempty"`
+	Zone          string                  `json:"zone,omitempty"`
+	DraftKind     string                  `json:"draft_kind,omitempty"`
+	Cron          string                  `json:"cron,omitempty"`
+	Workflow      *workflowBlueprint      `json:"workflow,omitempty"`
+	Instruction   string                  `json:"instruction,omitempty"`
+	Standing      bool                    `json:"standing,omitempty"`
+	TeamShare     *blueprintTeamAction    `json:"team_share,omitempty"`
+	Change        *blueprintChange        `json:"change,omitempty"`
+	Monitor       *standingMapping        `json:"monitor,omitempty"`
+	Revenue       *standingMapping        `json:"revenue,omitempty"`
+	Protocol      *protocolInput          `json:"protocol,omitempty"`
+	Name          string                  `json:"name,omitempty"`
+	File          string                  `json:"file,omitempty"`
+	Expected      string                  `json:"expected,omitempty"`
+	Maximum       *int                    `json:"maximum,omitempty"`
+	Action        string                  `json:"action"`
+	Mapping       blueprintMapping        `json:"mapping,omitempty"`
+	Review        string                  `json:"review,omitempty"`
+	Task          string                  `json:"task,omitempty"`
+	Source        string                  `json:"source,omitempty"`
 }
 
 func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http.ResponseWriter, r *http.Request) {
@@ -61,10 +67,25 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 		}
 		return
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if view == "chat_setup" {
+		s.serveBlueprintChatSetup(ctx, ns, w, r)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("view") == "running" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			view, err := s.runningBlueprints(ctx, ns)
+			if err != nil {
+				workspaceError(w, 409, errBlueprintStale.Error())
+				return
+			}
+			writeJSONStatus(w, 200, map[string]any{"assignments": view, "can_monitor": ns == "" && s.canScheduleBlueprintReport(ctx)})
+			return
+		}
 		if r.URL.Query().Get("view") == "team_history" {
 			w.Header().Set("Cache-Control", "private, no-store")
 			q := r.URL.Query()
@@ -74,6 +95,21 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 				return
 			}
 			writeJSONStatus(w, 200, view)
+			return
+		}
+		if r.URL.Query().Get("view") == "agent" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			checks, err := s.blueprintAgentChecks(ctx, ns)
+			if err != nil {
+				workspaceError(w, 409, errBlueprintStale.Error())
+				return
+			}
+			sources, err := s.blueprintCountSources(ctx, ns, "")
+			if err != nil || !core.SourceAccessStillCurrent(ctx) {
+				workspaceError(w, 409, errBlueprintStale.Error())
+				return
+			}
+			writeJSONStatus(w, 200, map[string]any{"checks": checks, "sources": sources})
 			return
 		}
 		if team {
@@ -127,7 +163,11 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 			for _, d := range lib.Drafts {
 				drafts = append(drafts, d.catalogEntry())
 			}
-			writeJSONStatus(w, 200, map[string]any{"drafts": drafts, "can_save": s.canSaveBlueprint(ctx), "can_manage": s.canManageBlueprint(ctx), "can_export": s.installationAdmin(ctx)})
+			canDraft := s.canDraftBlueprintPolicy(ctx, ns)
+			writeJSONStatus(w, 200, map[string]any{
+				"drafts": drafts, "can_draft_policy": canDraft, "can_draft_recurring": canDraft && s.canCreateBlueprintMonitor(ctx),
+				"can_save": s.canSaveBlueprint(ctx), "can_manage": s.canManageBlueprint(ctx), "can_export": s.installationAdmin(ctx),
+			})
 			return
 		}
 		b, _, ok := s.localBlueprint(ctx, ns, name)
@@ -147,6 +187,10 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 		d.DisallowUnknownFields()
 		if d.Decode(&cmd) != nil || ensureJSONEOF(d) != nil {
 			workspaceError(w, 400, "Invalid Blueprint request.")
+			return
+		}
+		if (cmd.ApprovedSkill != nil && ((cmd.Action != "save" && cmd.Action != "request_skill") || view != "")) || ((cmd.DraftSkill || cmd.ImproveSkill || cmd.SkillRequest != "") && (cmd.Action != "draft_blueprint" || cmd.DraftKind != "recurring" || view != "")) {
+			workspaceError(w, 400, "Invalid skill request.")
 			return
 		}
 		if standing {
@@ -202,6 +246,40 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 			return
 		}
 		switch cmd.Action {
+		case "example":
+			w.Header().Set("Cache-Control", "private, no-store")
+			if cmd.Source != "" {
+				lesson, err := s.blueprintLessonExample(ctx, ns, cmd.Task, cmd.Source)
+				if err != nil {
+					workspaceError(w, 409, errBlueprintStale.Error())
+					return
+				}
+				writeJSONStatus(w, 200, lesson.example)
+				return
+			}
+		case "request_skill":
+			w.Header().Set("Cache-Control", "private, no-store")
+			id, err := s.requestBlueprintSkill(ctx, ns, cmd)
+			if err != nil {
+				workspaceError(w, 409, "The bot, skill review or your access changed. Draft the skill again before sending it.")
+				return
+			}
+			writeJSONStatus(w, 200, map[string]string{"id": id})
+			return
+		case "draft_blueprint":
+			// A recurring draft may need selection, drafting and a separate skill trial.
+			if cmd.DraftKind == "recurring" {
+				var stop context.CancelFunc
+				limit := 65 * time.Second
+				if cmd.ImproveSkill {
+					limit = 120 * time.Second
+				}
+				ctx, stop = context.WithTimeout(parent, limit)
+				defer stop()
+			}
+			extendDeadlineForAgent(w, s.conf())
+			s.replyBlueprintDraft(ctx, ns, w, cmd)
+			return
 		case "review_team_share", "share_team", "review_team_copy", "adopt_team", "withdraw_team",
 			"suggest_correction", "review_correction", "publish_correction", "dismiss_correction", "review_team_rollback", "rollback_team":
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -223,6 +301,23 @@ func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http
 				return
 			}
 			writeJSONStatus(w, 200, result)
+			return
+		case "inspect", "install", "teach", "save", "review", "export":
+			transfer, err := s.blueprintTransfer(ctx, ns, cmd)
+			if err != nil {
+				if errors.Is(err, errBlueprintExport) {
+					workspaceError(w, 403, errBlueprintExport.Error())
+					return
+				}
+				switch err {
+				case errBlueprintLibrary, errBlueprintFile, errBlueprintName, errBlueprintLesson, errBlueprintSkill:
+					workspaceError(w, 409, err.Error())
+				default:
+					workspaceError(w, 409, errBlueprintStale.Error())
+				}
+				return
+			}
+			writeJSONStatus(w, 200, transfer)
 			return
 		}
 		report, err := s.runBlueprint(ctx, ns, cmd)
@@ -260,8 +355,7 @@ func (s *graphjinService) runBlueprint(ctx context.Context, ns string, cmd bluep
 			if !ok || m.Name != cmd.Name || m.Release == "" {
 				return empty, errBlueprintStale
 			}
-			current, _, e := s.resolveBlueprint(ctx, ns, m, b)
-			current.Origin = origin
+			current, _, e := s.resolveBlueprintMetric(ctx, ns, m, b, nil, cmd.Task, origin)
 			if e != nil || current != saved {
 				return empty, errBlueprintStale
 			}
@@ -304,8 +398,7 @@ func (s *graphjinService) runBlueprint(ctx context.Context, ns string, cmd bluep
 	if _, release, seq, ok := s.blueprintRelease(ctx, ns, cmd.Mapping.Name, pinned); !ok || release != digest || seq != epoch {
 		return empty, errBlueprintStale
 	}
-	current, _, err := s.resolveBlueprint(ctx, ns, cmd.Mapping, b)
-	current.Origin = origin
+	current, _, err := s.resolveBlueprintMetric(ctx, ns, cmd.Mapping, b, nil, cmd.Task, origin)
 	if err != nil || current != binding || cmd.Task == "" && origin != s.countBlueprintOrigin(ctx, ns, cmd.Mapping) {
 		return empty, errBlueprintStale
 	}

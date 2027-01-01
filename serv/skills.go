@@ -38,6 +38,31 @@ func (s *graphjinService) skillsEnabled() bool {
 
 func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.ManagedMutationRoot, existing map[string]any) (map[string]any, error) {
 	s := h.service
+	input, err := h.prepareSkillRow(ctx, root, existing)
+	if err != nil {
+		return nil, err
+	}
+	if input == nil {
+		return artifactProjectionRow(existing, s.identityRoleIsAdmin(ctx)), nil
+	}
+	revision := int64MapValue(input, "revision")
+	rows, err := s.writePublicationArtifact(ctx, existing, input, revision-1)
+	if err != nil {
+		return nil, err
+	}
+	s.markArtifactChanged("skill mutation")
+	admin := s.identityRoleIsAdmin(ctx)
+	if len(rows) != 0 {
+		return artifactProjectionRow(rows[0], admin), nil
+	}
+	return artifactProjectionRow(input, admin), nil
+}
+
+// prepareSkillRow applies the same owner, label, size, uniqueness and
+// publication rules to a skill saved alone or with a private Blueprint.
+// A nil row is an unchanged edit.
+func (h artifactControlPlane) prepareSkillRow(ctx context.Context, root core.ManagedMutationRoot, existing map[string]any) (map[string]any, error) {
+	s := h.service
 	if !s.skillsEnabled() {
 		return nil, fmt.Errorf("skills require the artifact store (artifacts.enabled)")
 	}
@@ -67,19 +92,8 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		return nil, errSkillNotFound
 	}
 
-	name := stringMapValue(existing, "name")
-	if _, supplied := root.Input["name"]; supplied || existing == nil {
-		name = strings.Join(strings.Fields(stringInput(root.Input, "name", "")), " ")
-	}
-	description := skillDescription(existing)
-	if _, supplied := root.Input["description"]; supplied {
-		description = strings.Join(strings.Fields(stringInput(root.Input, "description", "")), " ")
-	}
-	content := stringMapValue(existing, "content")
-	if _, supplied := root.Input["content"]; supplied {
-		content = strings.TrimSpace(stringInput(root.Input, "content", ""))
-	}
-	if err := validateSkillText(name, description, content); err != nil {
+	name, description, content, err := skillTextFields(root, existing)
+	if err != nil {
 		return nil, err
 	}
 	tier := annotationTierObserved
@@ -109,7 +123,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 			return nil, errSkillChanged
 		}
 		if _, supplied := root.Input["tier"]; !supplied && !changed {
-			return artifactProjectionRow(existing, s.identityRoleIsAdmin(ctx)), nil
+			return nil, nil
 		}
 		ownerID = stringMapValue(existing, "owner_id")
 		accountID = stringMapValue(existing, "account_id")
@@ -119,7 +133,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		approvedBy = stringMapValue(existing, "approved_by")
 		approvedAt = stringMapValue(existing, "approved_at")
 	} else {
-		id = artifactKindSkill + ":" + taskRandomHex()
+		id = newSkillID()
 	}
 	if err := s.checkSkillOwnerRules(ctx, ownerID, id, name, existing == nil); err != nil {
 		return nil, err
@@ -147,16 +161,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		"task_id": "", "approved_by": approvedBy, "approved_at": approvedAt,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	rows, err := s.writePublicationArtifact(ctx, existing, input, revision-1)
-	if err != nil {
-		return nil, err
-	}
-	s.markArtifactChanged("skill mutation")
-	admin := s.identityRoleIsAdmin(ctx)
-	if len(rows) != 0 {
-		return artifactProjectionRow(rows[0], admin), nil
-	}
-	return artifactProjectionRow(input, admin), nil
+	return input, nil
 }
 
 func (s *graphjinService) writePublicationArtifact(ctx context.Context, existing, row map[string]any, expected int64) ([]map[string]any, error) {
@@ -174,6 +179,26 @@ func (s *graphjinService) writePublicationArtifact(ctx context.Context, existing
 			row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], row["kind"], expected)
 		return nil, storeRevisionError(err, errSkillChanged)
 	})
+}
+
+func newSkillID() string { return artifactKindSkill + ":" + taskRandomHex() }
+
+// Normalize the same text for Skills and for rehearsals. A rehearsal for
+// someone else's bot must not query that person's private skill inventory.
+func skillTextFields(root core.ManagedMutationRoot, existing map[string]any) (string, string, string, error) {
+	name := stringMapValue(existing, "name")
+	if _, supplied := root.Input["name"]; supplied || existing == nil {
+		name = strings.Join(strings.Fields(stringInput(root.Input, "name", "")), " ")
+	}
+	description := skillDescription(existing)
+	if _, supplied := root.Input["description"]; supplied {
+		description = strings.Join(strings.Fields(stringInput(root.Input, "description", "")), " ")
+	}
+	content := stringMapValue(existing, "content")
+	if _, supplied := root.Input["content"]; supplied {
+		content = strings.TrimSpace(stringInput(root.Input, "content", ""))
+	}
+	return name, description, content, validateSkillText(name, description, content)
 }
 
 func validateSkillText(name, description, content string) error {

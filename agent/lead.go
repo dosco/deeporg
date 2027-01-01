@@ -173,6 +173,7 @@ type Lead struct {
 	CheckBuiltin       func(context.Context, string) bool
 	Documents          DocumentTools
 	Permissions        PermissionTools
+	DraftBlueprint     BlueprintDrafter
 	permissionsOnly    bool
 
 	config       Config
@@ -450,6 +451,8 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	})...)
 	var docTools []ax.Tool
 	target := explicitDocumentEdit(req.Instruction)
+	blueprintToolEnabled := !l.permissionsOnly && req.DocumentSelection == nil && target == nil &&
+		l.DraftBlueprint != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly
 	if l.permissionsOnly {
 		tools = run.permissionTools(ctx)
 		target = nil
@@ -468,6 +471,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		tools = append(tools, docTools...)
 		if target == nil {
 			tools = append(tools, run.permissionTools(ctx)...)
+			if blueprintToolEnabled {
+				tools = append(tools, run.blueprintTool(ctx, req.Instruction, false), run.blueprintTool(ctx, req.Instruction, true))
+			}
 		}
 		tools = append(tools, run.connectorTools(ctx)...)
 		if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly && !l.DisabledBuiltins[toolRemember] {
@@ -530,6 +536,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		instructions = permissionPanelInstructions + permissionLeadInstructions
 	} else if req.DocumentSelection == nil && target == nil && l.Permissions != nil {
 		instructions = permissionRouting + "\n" + permissionLeadInstructions + "\n" + instructions
+	}
+	if blueprintToolEnabled {
+		instructions = blueprintLeadInstructions + "\n" + instructions
 	}
 	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
 	signature := leadSignatureFor(instructions) + outputs
@@ -695,7 +704,8 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 	resp = settleReply(resp, replyFacts{refusal: run.delegatedRefusal, failures: run.failures(), approval: approval})
-	if ferr == nil && !run.privatePermissions() && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
+	run.applyBlueprintReply(&resp)
+	if ferr == nil && !run.privatePermissions() && !run.blueprintRequested && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
 		resp.Review = leadReviewProposal(req, mapValue(normalizeValue(out)))
 	}
 	if resp.Status == StatusAnswered {
@@ -1374,19 +1384,21 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // leadRun is one turn's delegation state. ask runs from Ax's tool loop while
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
-	permissionsUsed   bool
-	permissionReviews []PermissionReview
-	permissionKinds   []string
-	docMu             sync.Mutex
-	docSchedule       *ReportSchedulePlan
-	docRef            *DocumentRef
-	docSave           *documentSave
-	docUsed           bool
-	documentStream    bool
-	docUsage          any
-	lead              *Lead
-	observer          func(ActionEvent)
-	readOnly          bool
+	permissionsUsed    bool
+	permissionReviews  []PermissionReview
+	permissionKinds    []string
+	blueprintRequested bool
+	blueprintReply     BlueprintDraftReply
+	docMu              sync.Mutex
+	docSchedule        *ReportSchedulePlan
+	docRef             *DocumentRef
+	docSave            *documentSave
+	docUsed            bool
+	documentStream     bool
+	docUsage           any
+	lead               *Lead
+	observer           func(ActionEvent)
+	readOnly           bool
 
 	mu         sync.Mutex
 	asked      int

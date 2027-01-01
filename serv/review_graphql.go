@@ -381,3 +381,11 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 	}
 	return map[string]any{"id": cmd.ID, "status": "recorded", "detail": result}, nil
 }
+
+func (s *graphjinService) approvalReviewDetail(ctx context.Context, row map[string]any, now time.Time) map[string]any {
+	a := s.authorizedApproval(ctx, row, now)
+	delete(a, "owner_id")
+	delete(a, "delegated_by")
+	delete(a, "decided_by")
+	return a
+}

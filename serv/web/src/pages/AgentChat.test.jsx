@@ -995,6 +995,237 @@ it("shows one readable outcome for a live connector step", () => {
   expect(screen.queryByText(/mcp_opaque|Checking · Tickets/)).toBeNull();
 });
 
+it("links a stored count report to its verified check in the Blueprint Agent", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const thread = { id: "th_count", channel: "web", owner_ref: "alice", title: "Checks" };
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("fetch", vi.fn(async url => {
+    if (url === "/api/v1/agent/status") return Response.json({ ready: true, threads_enabled: true });
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: [
+      { id: "m", role: "assistant", content: "Two tickets.", response: { status: "answered", blueprint_check: "task:bp_test" } },
+    ] } });
+  }));
+  try {
+    render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+      <MemoryRouter initialEntries={["/user/agent?thread=th_count"]}><AgentChat /></MemoryRouter>
+    </ConsoleProvider></QueryClientProvider>);
+    expect(await screen.findByRole("link", { name: "Draft with Blueprint Agent" }))
+      .toHaveAttribute("href", "/user/blueprints?check=task%3Abp_test");
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reviews and saves a stored Blueprint draft without leaving the chat", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = userEvent.setup();
+  const thread = { id: "th_count", channel: "web", owner_ref: "alice", title: "Checks" };
+  const draft = { task: "task:bp_test", name: "queue-size", maximum: 0, passed: false, review: "save-reviewed-count",
+    example: { value: "2", summary: "Two tickets are waiting.", review: "checked-count" } };
+  const commands = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
+    if (url === "/api/v1/agent/status") return Response.json({ ready: true, threads_enabled: true });
+    if (url === "/api/v1/agent/profiles/blueprints") {
+      commands.push(JSON.parse(opts.body));
+      return Response.json({ name: draft.name, passed: false });
+    }
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: [
+      { id: "m", role: "assistant", content: "I prepared a Blueprint draft for your review.", response: { status: "answered", blueprint_draft: draft } },
+    ] } });
+  }));
+  try {
+    render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+      <MemoryRouter initialEntries={["/user/agent?thread=th_count"]}><AgentChat /></MemoryRouter>
+    </ConsoleProvider></QueryClientProvider>);
+    const card = within(await screen.findByRole("article", { name: "Blueprint draft" }));
+    expect(card.getByText("queue-size")).toBeVisible();
+    expect(card.getByText(/verified count of 2 is above the target/)).toBeVisible();
+    await user.click(card.getByRole("button", { name: "Review and save draft" }));
+    expect(card.getByLabelText("Maximum count")).toHaveValue(0);
+    expect(card.getByText("Two tickets are waiting.")).toBeVisible();
+    expect(commands).toEqual([]);
+    await user.click(card.getByRole("button", { name: "Save Blueprint draft" }));
+    expect(await card.findByText("queue-size was saved as a private draft.")).toBeVisible();
+    expect(commands).toEqual([{ action: "save", task: "task:bp_test", name: "queue-size", maximum: 0, expected: "2", review: "save-reviewed-count" }]);
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([true, false])("reviews recurring setup and starts only after confirmation (action policy %s)", async withPolicy => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = userEvent.setup();
+  const thread = { id: "th_recurring", channel: "web", owner_ref: "alice", title: "Checks" };
+  const rule = { direction: "above", threshold: 10, recovery: 5, checks: 2 };
+  const mapping = { name: "busy-dispatches", profile: "default", skill: "dispatch-triage", publication: "published", release: "v1", maximum: 10 };
+  const schedule = { id: "count-clock", cron: "*/15 * * * *", zone: "America/Toronto" };
+  const policy = { action: "delegate", request_id: "request-1", name: "Dispatch escalation", expires_at: 1812345678, limit: 9,
+    scope: { source: "app", table: "dispatches", fields: ["priority"], from: "normal", to: "high" },
+    action_policy: { field: "region", equals: "west", then: [{ field: "status", from: "open", to: "escalated" }], daily: 3 } };
+  const proposal = { match: { source: "count-ref" }, example: { value: "12", review: "assignment-proof" },
+    recurring: { ...schedule, save_review: "save-proof", next: "2027-01-01T15:15:00Z", mapping, count: rule },
+    ...(withPolicy && { policy, review: "policy-proof" }) };
+  const grant = { id: "grant-1", authority: 2 };
+  const commands = [];
+  let saved = false;
+  let active = false;
+  const reading = { count: 12, breach: true, calculation: "Open dispatches" };
+  const draft = { count_name: "Open dispatches", bot_name: "Primary bot", skill_name: "Dispatch triage", proposal };
+  const setup = () => ({ draft, blueprint_saved: saved, task: saved ? "task:bp_count" : undefined,
+    schedule_saved: saved, policy_saved: saved && withPolicy, running: active });
+  const options = () => ({ monitor: { revision: active ? "rev2" : "rev1", active, reading }, watches: [schedule],
+    actions: withPolicy ? [{ ...grant, ...policy, kind: "record_policy", expires: policy.expires_at }] : [] });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
+    if (url.startsWith("/api/v1/agent/status")) return Response.json({ ready: true, threads_enabled: true });
+    if (url.includes("view=chat_setup")) {
+      expect(url).toContain("thread=th_recurring&message=recurring");
+      if (!opts?.body) return Response.json(setup());
+      const cmd = JSON.parse(opts.body);
+      commands.push(cmd);
+      if (cmd.action === "save") saved = true;
+      if (cmd.action === "start") active = true;
+      return Response.json({ ...setup(), ...(!active && { preview: { review: "monitor-proof", reading } }) });
+    }
+    if (url.includes("view=standing")) return Response.json(options());
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: [
+      { id: "recurring", role: "assistant", content: "I prepared a Blueprint draft for your review.", response: { status: "answered",
+        blueprint_draft: { review: "save-proof", recurring: { count_name: "Open dispatches", bot_name: "Primary bot", skill_name: "Dispatch triage", proposal } } } },
+    ] } });
+  }));
+  try {
+    const open = () => render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" }, account: { id: "22" } } }}>
+      <MemoryRouter initialEntries={["/user/agent?thread=th_recurring"]}><AgentChat /></MemoryRouter>
+    </ConsoleProvider></QueryClientProvider>);
+    const first = open();
+    const card = within(await screen.findByRole("article", { name: "Recurring Blueprint draft" }));
+    expect(await card.findByText("Open dispatches")).toBeVisible();
+    expect(card.getByText("Above 10")).toBeVisible();
+    expect(card.getByText(/America\/Toronto/)).toBeVisible();
+    if (withPolicy) {
+      const permissions = within(card.getByRole("region", { name: "Proposed permissions" }));
+      expect(permissions.getByText("app.dispatches")).toBeVisible();
+      expect(permissions.getByText("escalated")).toBeVisible();
+    } else {
+      expect(card.getByText(/no new action permissions/)).toBeVisible();
+    }
+    expect(card.queryByRole("button", { name: "Start monitoring" })).toBeNull();
+    expect(commands).toEqual([]);
+    await user.click(card.getByRole("button", { name: "Save and review monitor" }));
+    expect(await card.findByRole("button", { name: "Start monitoring" })).toBeVisible();
+    expect(commands).toEqual([{ action: "save", expected: "12" }]);
+    expect(active).toBe(false);
+
+    first.unmount();
+    open();
+    const resumed = within(await screen.findByRole("article", { name: "Recurring Blueprint draft" }));
+    const review = await resumed.findByRole("button", { name: "Review current count and permissions" });
+    expect(resumed.getAllByText("Saved")).toHaveLength(withPolicy ? 4 : 3);
+    expect(resumed.queryByRole("button", { name: "Start monitoring" })).toBeNull();
+    expect(commands).toHaveLength(1);
+    await user.click(review);
+    const start = await resumed.findByRole("button", { name: "Start monitoring" });
+    expect(resumed.getByText("Current count 12")).toBeVisible();
+    expect(active).toBe(false);
+    await user.click(start);
+    expect(await resumed.findByRole("button", { name: "Stop monitoring" })).toBeVisible();
+    expect(commands.slice(1)).toEqual([{ action: "preview" }, { action: "start", review: "monitor-proof" }]);
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([true, false])("resumes an access review in chat (can decide %s)", async canDecide => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = userEvent.setup();
+  const thread = { id: "th_access", channel: "web", owner_ref: "alice", title: "Dispatch access" };
+  const effects = [{ label: "Access added", text: "Maya can open the Dispatch report once." },
+    { label: "Limits", text: "One view before 2027-01-01T18:00:00Z." }];
+  const review = { title: "Review Dispatch report access", draft: { kind: "temporary", recipient: "maya" },
+    effects, can_decide: canDecide, review: "review-proof" };
+  const writes = [];
+  const approval = { id: "apr_access_1", hash: "same-preview", summary: { text: review.title },
+    preview: { kind: "permissions", effects } };
+  let phase = "draft";
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+    if (url.startsWith("/api/v1/agent/status")) return Response.json({ ready: true, threads_enabled: true });
+    if (url.includes("/access/requests/chat?")) {
+      const path = new URL(url, "http://console.local");
+      expect(path.pathname).toBe("/api/v1/accounts/22/access/requests/chat");
+      expect(path.searchParams.get("thread")).toBe(thread.id);
+      expect(path.searchParams.get("message")).toBe("m_access");
+      expect(path.searchParams.get("slot")).toBe("0");
+      if (options.method === "POST") {
+        writes.push(JSON.parse(options.body));
+        phase = "pending";
+      }
+      return Response.json({ status: phase, ...(phase !== "executed" && { review }),
+        ...(phase === "pending" && canDecide && { approval: { ...approval, status: phase } }) });
+    }
+    if (url.endsWith("/agent/approvals/" + approval.id)) {
+      if (options.method === "POST") {
+        writes.push(JSON.parse(options.body));
+        phase = "executed";
+      }
+      return Response.json({ ...approval, status: phase });
+    }
+    const { variables } = JSON.parse(options.body || "{}");
+    const message = { id: "m_access", seq: 77, role: "assistant", content: "Review the proposed access.", response: {
+      status: "answered", permission_reviews: [phase === "executed" ? { resume: true } : review],
+    } };
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: variables?.before ? [] : [message] } });
+  }));
+  function open(fromInbox = false) {
+    const path = "/user/agent?thread=" + thread.id + (fromInbox ? "&message_seq=77" : "");
+    return render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" }, account: { id: "22" } } }}>
+      <MemoryRouter initialEntries={[path]}><AgentChat /></MemoryRouter>
+    </ConsoleProvider></QueryClientProvider>);
+  }
+  try {
+    const first = open();
+    expect(await screen.findByText(effects[0].text)).toBeVisible();
+    expect(writes).toEqual([]);
+    await user.click(screen.getByRole("button", { name: canDecide ? "Save for approval" : "Request approval" }));
+    if (canDecide) await screen.findByRole("button", { name: "Approve", exact: true });
+    else expect(await screen.findByText("Waiting for an Inbox decision.")).toBeVisible();
+    expect(writes).toEqual([{}]);
+
+    first.unmount();
+    const reopened = open(true);
+    if (canDecide) {
+      const decide = await screen.findByRole("button", { name: "Approve", exact: true });
+      expect(writes).toEqual([{}]);
+      await user.click(decide);
+      expect(writes).toEqual([{}, { decision: "approve", hash: "same-preview" }]);
+      expect(await screen.findByText("Approved and applied.")).toBeVisible();
+    } else {
+      expect(await screen.findByText("Waiting for an Inbox decision.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Approve", exact: true })).toBeNull();
+      phase = "executed";
+    }
+    reopened.unmount();
+    open(true);
+    expect(await screen.findByText("Approved and applied.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Request approval" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve", exact: true })).toBeNull();
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("pages a long thread in both directions, restores its position, and jumps to latest", async () => {
   const client = new QueryClient();
   const user = userEvent.setup();
@@ -1025,11 +1256,12 @@ it("pages a long thread in both directions, restores its position, and jumps to 
     return Response.json({ data: { gj_thread: [thread] } });
   });
 
-  function open() {
+  function open(messageSeq) {
+    const url = "/user/agent?thread=" + thread.id + (messageSeq ? "&message_seq=" + messageSeq : "");
     return render(
       <QueryClientProvider client={client}>
         <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
-          <MemoryRouter initialEntries={["/user/agent?thread=" + thread.id]}><AgentChat /></MemoryRouter>
+          <MemoryRouter initialEntries={[url]}><AgentChat /></MemoryRouter>
         </ConsoleProvider>
       </QueryClientProvider>,
     );
@@ -1061,7 +1293,7 @@ it("pages a long thread in both directions, restores its position, and jumps to 
     thread.unread = true;
     localStorage.setItem(key, JSON.stringify({ seq: 3250, offset: 20 }));
     const count = reads.length;
-    open();
+    const reopened = open();
     await screen.findByText("Transcript 3250");
     expect(screen.queryByText("Transcript 8000")).toBeNull();
     expect(reads.slice(count)).toEqual([{ id: thread.id, before: 3250 }, { id: thread.id, after: 3249 }]);
@@ -1070,6 +1302,14 @@ it("pages a long thread in both directions, restores its position, and jumps to 
     await screen.findByText("Transcript 8000");
     expect(screen.queryByText("Transcript 3250")).toBeNull();
     expect(seen).toEqual([thread.id]);
+
+    reopened.unmount();
+    localStorage.setItem(key, JSON.stringify({ seq: 3250, offset: 20 }));
+    const inboxReads = reads.length;
+    open(1250);
+    await screen.findByText("Transcript 1250");
+    expect(screen.queryByText("Transcript 3250")).toBeNull();
+    expect(reads.slice(inboxReads)).toEqual([{ id: thread.id, before: 1250 }, { id: thread.id, after: 1249 }]);
   } finally {
     cleanup();
     localStorage.removeItem(key);

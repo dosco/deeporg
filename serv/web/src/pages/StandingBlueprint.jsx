@@ -12,6 +12,7 @@ import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { fetchJSON } from "../services/graphql";
 import { blueprintEndpoint } from "./BlueprintFiles";
 import { Actor, Choice } from "./BlueprintProtocol";
+import { BlueprintTeamShare } from "./BlueprintTeam";
 
 const stack = "grid min-w-0 gap-3 [overflow-wrap:anywhere]";
 export const revenueWorkflow = "revenue-operations/1";
@@ -143,6 +144,18 @@ function Budget({ policy, status }) {
   </div>;
 }
 
+export function CountTargets({ rule: c, clock, zone, progress }) {
+  const above = c.direction === "above";
+  return <dl className="grid gap-3 border-t pt-3 @lg:grid-cols-3">
+    <div><dt className="text-xs text-muted-foreground">Open a case</dt><dd className="mt-1 font-semibold">{above ? "Above" : "Below"} {c.threshold}</dd></div>
+    <div><dt className="text-xs text-muted-foreground">Recover</dt><dd className="mt-1 font-semibold">{c.recovery} or {above ? "lower" : "higher"}</dd>
+      <dd className="mt-0.5 text-xs">{progress != null ? progress + " of " + c.checks + " recovery checks" : c.checks === 1 ? "One check" : c.checks + " consecutive checks"}</dd></div>
+    <div><dt className="text-xs text-muted-foreground">Schedule</dt><dd className="mt-1 font-semibold">{scheduleLabel(clock) || zone}</dd>
+      {clock?.expires_at && <dd className="mt-0.5 text-xs">Until {when(clock.expires_at)}</dd>}
+      {clock?.next && <dd className="mt-0.5 text-xs">Next possible check {when(clock.next)} local time</dd>}</div>
+  </dl>;
+}
+
 function CountSummary({ view, mapping, current, actions, clock, preview, check }) {
   const c = mapping.count;
   const selected = c.grant && actions?.find(a => a.id === c.grant.id && a.authority === c.grant.authority);
@@ -150,7 +163,6 @@ function CountSummary({ view, mapping, current, actions, clock, preview, check }
   const { reading, state } = view;
   const open = state === "investigating";
   const attention = open || reading?.breach;
-  const above = c.direction === "above";
   const statusLabel = preview ? (reading?.breach ? "Threshold crossed" : "Within threshold") :
     open ? "Open case" : state === "unknown" ? "Check unavailable" : "Monitoring";
   return <div className="grid min-w-0 gap-4 text-sm">
@@ -164,13 +176,7 @@ function CountSummary({ view, mapping, current, actions, clock, preview, check }
         <span className="font-medium">{reading.calculation || "Current count"}</span>
       </div>}
       {state === "unknown" && <p>DeepORG could not verify the latest count.</p>}
-      <dl className="grid gap-3 border-t pt-3 @lg:grid-cols-3">
-        <div><dt className="text-xs text-muted-foreground">Open a case</dt><dd className="mt-1 font-semibold">{above ? "Above" : "Below"} {c.threshold}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Recover</dt><dd className="mt-1 font-semibold">{c.recovery} or {above ? "lower" : "higher"}</dd>
-          <dd className="mt-0.5 text-xs">{open ? (view.recovery_checks || 0) + " of " + c.checks + " recovery checks" : c.checks === 1 ? "One check" : c.checks + " consecutive checks"}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Schedule</dt><dd className="mt-1 font-semibold">{scheduleLabel(clock) || mapping.zone}</dd>
-          {clock?.expires_at && <dd className="mt-0.5 text-xs">Until {when(clock.expires_at)}</dd>}</div>
-      </dl>
+      <CountTargets rule={c} clock={clock} zone={mapping.zone} progress={open ? view.recovery_checks || 0 : null} />
       {!preview && <div className="grid gap-1 text-xs text-muted-foreground @lg:flex @lg:flex-wrap @lg:gap-x-4 [&_time]:inline-block">
         <span>Last checked <time>{when(view.checked)}</time></span>
         {current.next_check && <span>Next check <time>{when(current.next_check)}</time></span>}
@@ -234,21 +240,27 @@ function monitorSetup(mapping) {
   return mapping?.count ? { ...mapping, count: { ...mapping.count, grant: undefined } } : mapping;
 }
 
-export function ReportMonitor({ task, maximum = 0, monitoring = false }) {
-  return <StandingBlueprint workflow={task} report={{ maximum, monitoring }} />;
+export const reportMonitorURL = task => blueprintEndpoint + "?view=standing&task=" + encodeURIComponent(task);
+
+export function postMonitor(url, account, body) {
+  return fetchJSON(url, { account, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
-export default function StandingBlueprint({ workflow = revenueWorkflow, report, shared, running, onClearShared, onRunning, ...props }) {
+export function ReportMonitor({ task, maximum = 0, monitoring = false, setup, onRunning, onStop }) {
+  return <StandingBlueprint workflow={task} report={{ maximum, monitoring, setup, onStop }} onRunning={onRunning} />;
+}
+
+export default function StandingBlueprint({ workflow = revenueWorkflow, report, shared, running, sharing, onClearShared, onRunning, ...props }) {
   const template = report ? reportTemplate : standingTemplates[workflow];
-  const url = blueprintEndpoint + (report ? "?view=standing&task=" + encodeURIComponent(workflow) : workflow === revenueWorkflow ? "?view=revenue" : "?view=standing&workflow=" + encodeURIComponent(workflow));
+  const url = report ? reportMonitorURL(workflow) : blueprintEndpoint + (workflow === revenueWorkflow ? "?view=revenue" : "?view=standing&workflow=" + encodeURIComponent(workflow));
   const identity = useOperatorIdentity();
-  const [open, setOpen] = React.useState(Boolean(shared) || Boolean(running) || Boolean(report?.monitoring));
+  const [open, setOpen] = React.useState(Boolean(shared) || Boolean(running) || Boolean(report?.monitoring || report?.setup));
   const options = useQuery({
     queryKey: ["standing-blueprint", workflow, operatorIdentityKey(identity)], enabled: open, retry: false,
     refetchInterval: running || report ? 30000 : undefined,
     queryFn: () => fetchJSON(url, { account: identity.accountId }),
   });
-  const { monitor } = options.data || {};
+  const { monitor, shareable } = options.data || {};
   return <article aria-label={template.title} className={stack + " rounded-xl border border-border p-4"}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">{template.title}</h3>
@@ -263,6 +275,8 @@ export default function StandingBlueprint({ workflow = revenueWorkflow, report, 
         </div> : <Monitor {...props} report={report} url={url} template={template} mappingField={workflow === revenueWorkflow ? "revenue" : "monitor"} options={options.data} shared={shared} onRunning={onRunning} refresh={options.refetch} account={identity.accountId} />
       : <p role="status">Loading your schedules…</p>)}
     {shared && !monitor?.active && <Button type="button" variant="ghost" className="justify-self-start" onClick={onClearShared}>Use the bundled definition</Button>}
+    {open && shareable && !shared && (sharing?.canShare || sharing?.teams?.length > 0) &&
+      <BlueprintTeamShare draft={{ blueprint: { name: shareable.name }, digest: shareable.digest }} standing {...sharing} />}
   </article>;
 }
 
@@ -271,29 +285,34 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
   const [cadence, setCadence] = React.useState("0 9 * * *");
   const scheduleDetails = React.useRef(null);
   const [customCron, setCustomCron] = React.useState("");
+  const [prepared, setPrepared] = React.useState(report?.setup?.preview);
   const [config, setConfig] = React.useState(() => ({
     zone: "UTC", mode: "draft", limit: 0, ...template.defaults,
     ...(report && { count: { direction: "above", threshold: report.maximum, recovery: report.maximum, checks: 1 } }),
     ...monitorSetup(options.monitor.mapping),
+    ...report?.setup?.monitor,
     ...(shared && !options.monitor.incident && Object.fromEntries(template.targets.map(key => [key, shared.standing[key]]))),
   }));
   const command = useMutation({
-    mutationFn: body => fetchJSON(url, { account, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    mutationFn: body => postMonitor(url, account, body),
     async onSuccess(data, body) {
-      if (body.action === "stop" && data.mapping) setConfig(monitorSetup(data.mapping));
+      if (body.action === "stop") {
+        if (data.mapping) setConfig(monitorSetup(data.mapping));
+        report?.onStop?.();
+      }
       if (data.clock) {
         setConfig(c => ({ ...c, watch: data.clock }));
         if (scheduleDetails.current) scheduleDetails.current.open = false;
       }
       if (body.action !== "preview") {
-        if (body.action === "activate" && shared && data.active) onRunning?.();
+        if (body.action === "activate" && (shared || report?.setup) && data.active) onRunning?.();
         await refresh();
         for (const key of ["reviews", "mission", "watches", "blueprint-running"]) client.invalidateQueries({ queryKey: [key] });
       }
     },
   });
-  const edit = changes => { command.reset(); setConfig(c => ({ ...c, ...changes })); };
-  const result = command.data;
+  const edit = changes => { setPrepared(null); command.reset(); setConfig(c => ({ ...c, ...changes })); };
+  const result = command.data || (!options.monitor.active && prepared?.revision === options.monitor.revision ? prepared : null);
   const view = result && (result.state === "preview" || result.revision === options.monitor.revision && options.monitor.state !== "paused") ? result : options.monitor;
   const { active, reading, revision, review, state } = view;
   const preview = state === "preview";
@@ -313,14 +332,18 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
   const schedules = options.watches?.map(w => w.cron ? { ...w, name: w.name + " · " + scheduleLabel(w) } : w);
   const cron = cadence === "custom" ? customCron.trim() : cadence;
   const countSummary = report && m && (active || preview);
-  const unavailable = report && preview && m.count.grant && !options.actions?.some(a => a.id === m.count.grant.id && a.authority === m.count.grant.authority);
+  const unavailable = report && preview && (!clock || (m.count.grant && !options.actions?.some(a => a.id === m.count.grant.id && a.authority === m.count.grant.authority)));
   return <form className={report ? stack + " @container" : stack} onSubmit={e => {
     e.preventDefault();
-    if (!active) send(preview ? "activate" : "preview", {
-      [mappingField]: config, review, ...(shared && { team_share: { id: shared.id, version: shared.version } }),
-    });
+    if (!active && !unavailable) {
+      setPrepared(null);
+      send(preview ? "activate" : "preview", {
+        [mappingField]: config, review, ...(shared && { team_share: { id: shared.id, version: shared.version } }),
+      });
+    }
   }}>
     <fieldset className={report ? stack + " gap-4 text-sm [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:font-medium" : stack} disabled={command.isPending}>
+      {report && preview && !clock && <p role="alert">This schedule is unavailable. Edit settings to choose a new one.</p>}
       {countSummary && <CountSummary view={view} current={options.monitor} mapping={m} actions={options.actions} clock={clock} preview={preview} check={() => send("check")} />}
       {report && active && options.rooms?.length > 0 && <section className="grid gap-2">
         <h4 className="font-medium">Post counts to conversations</h4>
@@ -424,7 +447,7 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
         </div>)}
       </section>}
       {!active && <div className="flex flex-wrap gap-2"><Button type="submit" disabled={unavailable || (!report && !roles.length) || roles.some(({ id }) => !config[id]?.skill) || !config.watch}>{preview ? "Start monitoring" : "Review calculation and policy"}</Button>
-        {report && preview && <Button variant="outline" type="button" onClick={() => command.reset()}>Edit settings</Button>}</div>}
+        {report && preview && <Button variant="outline" type="button" onClick={() => edit({})}>Edit settings</Button>}</div>}
       {active && <Button className="sm:justify-self-start" type="button" variant={report ? "ghost" : "outline"} onClick={() => send("stop")}>Stop monitoring</Button>}
       {command.error && <div role="alert">{command.error.message} <Button type="button" variant="outline" onClick={() => { command.reset(); refresh(); }}>Refresh monitor</Button></div>}
     </fieldset>

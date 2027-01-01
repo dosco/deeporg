@@ -276,6 +276,72 @@
         ],
         "type": "object"
       },
+      "AgentBlueprintDraftCard": {
+        "additionalProperties": false,
+        "properties": {
+          "binding": {
+            "description": "Binding is persisted with the private message and stripped on delivery.",
+            "type": "string"
+          },
+          "example": {
+            "$ref": "#/components/schemas/AgentBlueprintDraftExample"
+          },
+          "maximum": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "recurring": {
+            "$ref": "#/components/schemas/AgentBlueprintRecurringCard"
+          },
+          "review": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentBlueprintDraftExample": {
+        "additionalProperties": false,
+        "properties": {
+          "review": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentBlueprintRecurringCard": {
+        "additionalProperties": false,
+        "description": "BlueprintRecurringCard carries a service-reviewed proposal.",
+        "properties": {
+          "action_policy": {
+            "type": "boolean"
+          },
+          "bot_name": {
+            "type": "string"
+          },
+          "count_name": {
+            "type": "string"
+          },
+          "proposal": true,
+          "skill_name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentBotCheck": {
         "additionalProperties": false,
         "properties": {
@@ -3354,6 +3420,9 @@
       "AgentPermissionReview": {
         "additionalProperties": false,
         "properties": {
+          "approval_ref": {
+            "type": "string"
+          },
           "can_decide": {
             "type": "boolean"
           },
@@ -3366,6 +3435,9 @@
           },
           "panel_action": {
             "type": "string"
+          },
+          "resume": {
+            "type": "boolean"
           },
           "review": {
             "type": "string"
@@ -4021,6 +4093,9 @@
             "$ref": "#/components/schemas/AgentApproval",
             "description": "Approval is the held write a needs_approval reply asks the user to\napprove or reject."
           },
+          "blueprint_draft": {
+            "$ref": "#/components/schemas/AgentBlueprintDraftCard"
+          },
           "capability_usage": {
             "items": {
               "$ref": "#/components/schemas/AgentCapabilityUse"
@@ -4611,6 +4686,9 @@
           "approval": {
             "$ref": "#/components/schemas/AgentApproval",
             "description": "Approval is the held write a needs_approval reply asks the user to\napprove or reject."
+          },
+          "blueprint_draft": {
+            "$ref": "#/components/schemas/AgentBlueprintDraftCard"
           },
           "capability_usage": {
             "items": {
@@ -5367,6 +5445,386 @@
     }
   },
   "paths": {
+    "/api/v1/accounts/{account_id}/access/requests": {
+      "post": {
+        "operationId": "requestAccessApproval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "Selected account ID as a decimal string.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "draft": {
+                    "description": "Exact draft from a Permissions Agent review card.",
+                    "type": "object"
+                  },
+                  "review": {
+                    "description": "Review value returned alongside the draft.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "draft",
+                  "review"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "Approval ID.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Permission approval receipt."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid or incomplete draft."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Request or account unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Access or reviewed effects changed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Approval request could not be verified."
+          }
+        },
+        "summary": "Send a reviewed permission draft to the eligible approver's Inbox",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "approvals"
+    },
+    "/api/v1/accounts/{account_id}/access/requests/chat": {
+      "get": {
+        "operationId": "readChatAccessReview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "approval": {
+                      "description": "Pending approval and decision hash for an eligible approver.",
+                      "type": "object"
+                    },
+                    "review": {
+                      "description": "Original access preview, subject to current access.",
+                      "type": "object"
+                    },
+                    "status": {
+                      "description": "Draft, stale or Inbox approval status.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Access review or durable Inbox status."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid card position or request body."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Chat review or account unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request could not be verified."
+          }
+        },
+        "summary": "Read a private chat access review and its current Inbox status",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "account_id",
+          "required": true,
+          "schema": {
+            "description": "Selected account ID as a decimal string.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "description": "Private web thread ID.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "message",
+          "required": true,
+          "schema": {
+            "description": "Stored assistant message ID.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "slot",
+          "required": true,
+          "schema": {
+            "description": "Zero-based permission review position in the message.",
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "submitChatAccessReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "approval": {
+                      "description": "Pending approval and decision hash for an eligible approver.",
+                      "type": "object"
+                    },
+                    "review": {
+                      "description": "Original access preview, subject to current access.",
+                      "type": "object"
+                    },
+                    "status": {
+                      "description": "Draft, stale or Inbox approval status.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Access review or durable Inbox status."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid card position or request body."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Chat review or account unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request could not be verified."
+          }
+        },
+        "summary": "Save the stored access preview for approval",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "approvals"
+    },
     "/api/v1/agent": {
       "post": {
         "description": "Runs one agent turn. Without thread_id the call is stateless; with it the turn is stored in that thread and the reply carries thread_id and run_id. With `Accept: text/event-stream` the turn streams as server-sent events: `run` ({thread_id, run_id}, threaded turns only), `action` (AgentActionEvent, one per tool step), `delta` (AgentDeltaEvent, the reply text as it is written; not stored, so a reconnecting client never sees it), `result` (the final AgentResponse, authoritative), `complete` ({status}) and `error` ({error}).",

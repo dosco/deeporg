@@ -924,6 +924,14 @@ func (s *graphjinService) planPermissions(ctx context.Context, caller workspaceG
 	}
 	p.review.Draft = raw
 	p.review.Review = documentHash(draftKey, header.version, config, p.command, p.patch, p.approver.member.owner(), p.review.Effects)
+	if in.Kind == "bot_check" {
+		// Keep the receipt address from the reviewed task revision. The task
+		// may change or close before its original chat card is reopened.
+		p.review.ApprovalRef, err = s.permissionApprovalID(ctx, member, in, p.review.Review)
+		if err != nil {
+			return p, err
+		}
+	}
 	return p, nil
 }
 

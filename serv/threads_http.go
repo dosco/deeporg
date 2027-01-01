@@ -326,6 +326,7 @@ func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req 
 		}
 		s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
 		audit := resp
+		audit.BlueprintDraft = nil
 		auditErr := runErr
 		if protected || resp.PermissionContext {
 			// Runtime events have their own readers, outside thread permissions.

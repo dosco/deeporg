@@ -465,7 +465,7 @@ export default function LeadExtensions({ setup = false, bots = [], skills = [], 
   if (!query.data) return <p>Loading capabilities…</p>;
   const { editable, extensions, reviews = [], label_options: options, defaults, kinds, catalog = [], writes_enabled: writesEnabled } = query.data;
   const send = (input) => { setNotice(""); change.mutate(input); };
-  const pages = { library: "Library (" + extensions.length + ")", ...((catalog.length > 0 || query.data.standing_blueprints?.length || query.data.blueprint_protocols) && { catalog: "Catalog" }), connections: "Connections", activity: "Activity", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
+  const pages = { library: "Library (" + extensions.length + ")", ...((catalog.length > 0 || query.data.blueprints?.length || query.data.revenue_operations || query.data.standing_blueprints?.length || query.data.blueprint_protocols) && { catalog: "Catalog" }), connections: "Connections", activity: "Activity", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
   const row = (item, review) => <ExtensionRow extensions={extensions} key={[item.id, item.version, item.revision, item.blocked, item.blocked_tools, item.tools, item.rule?.version, item.inherited?.version, defaults?.version, options?.access_revision].join("/")}
     writesEnabled={writesEnabled} defaults={defaults} options={options} item={item} send={send} review={review} expanded={expanded === item.id}
     toggle={() => { setExpanded(expanded === item.id ? "" : item.id); setNotice(""); change.reset(); }}
@@ -491,7 +491,8 @@ export default function LeadExtensions({ setup = false, bots = [], skills = [], 
     {page === "activity" && <CapabilityActivity setup={setup} admin={editable.includes("account")} items={extensions} bots={bots} />}
     {(page === "connections" || page === "add" && !setup) && <ServerPolicy key={defaults?.version} defaults={defaults} setup={setup} send={send} />}
     {page === "catalog" && <CapabilityCatalog catalog={catalog} installed={extensions} defaults={defaults} editable={editable}
-      workflows={query.data.standing_blueprints} actions={query.data.blueprint_actions} protocols={query.data.blueprint_protocols} bots={bots} skills={skills}
+      workflows={query.data.standing_blueprints} revenue={query.data.revenue_operations} blueprints={query.data.blueprints}
+      privateLibrary={query.data.blueprint_library} actions={query.data.blueprint_actions} protocols={query.data.blueprint_protocols} bots={bots} skills={skills}
       choose={(item) => { setTemplate(item); setPage("add"); top.current?.scrollIntoView?.({ block: "start" }); }} />}
     {page === "add" && <AddExtension extensions={extensions} writesEnabled={writesEnabled} template={template} catalog={catalog} kinds={kinds} defaults={defaults} key={options?.access_revision} options={options} editable={editable} pending={change.isPending} send={send} />}
     {page === "review" && <>

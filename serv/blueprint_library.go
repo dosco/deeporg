@@ -20,17 +20,18 @@ var (
 )
 
 type blueprintDraft struct {
-	TeamOrigin *blueprintTeamOrigin `json:"team_origin,omitempty"`
-	Origin     *blueprintOrigin     `json:"origin,omitempty"`
-	File       blueprintFile        `json:"file"`
-	Imported   bool                 `json:"imported"`
-	Parent     string               `json:"parent,omitempty"`
-	ForkedFrom string               `json:"forked_from,omitempty"`
-	Base       *int                 `json:"base,omitempty"`
-	History    []blueprintRevision  `json:"history,omitempty"`
-	Retired    bool                 `json:"retired,omitempty"`
-	Epoch      int64                `json:"epoch,omitempty"`
-	Receipt    string               `json:"receipt,omitempty"`
+	PrivateSkill string               `json:"private_skill,omitempty"`
+	TeamOrigin   *blueprintTeamOrigin `json:"team_origin,omitempty"`
+	Origin       *blueprintOrigin     `json:"origin,omitempty"`
+	File         blueprintFile        `json:"file"`
+	Imported     bool                 `json:"imported"`
+	Parent       string               `json:"parent,omitempty"`
+	ForkedFrom   string               `json:"forked_from,omitempty"`
+	Base         *int                 `json:"base,omitempty"`
+	History      []blueprintRevision  `json:"history,omitempty"`
+	Retired      bool                 `json:"retired,omitempty"`
+	Epoch        int64                `json:"epoch,omitempty"`
+	Receipt      string               `json:"receipt,omitempty"`
 }
 
 type blueprintLibrary struct {
@@ -234,10 +235,14 @@ func (s *graphjinService) blueprintTransfer(ctx context.Context, ns string, cmd 
 		return out, errBlueprintStale
 	}
 	if cmd.Action == "install" || cmd.Action == "save" {
-		if cmd.Review != out.Review {
-			return out, errBlueprintStale
+		if cmd.ApprovedSkill != nil {
+			out.Existing, err = s.saveBlueprintWithSkill(ctx, ns, cmd, file, out.Review)
+		} else {
+			if cmd.Review != out.Review {
+				return out, errBlueprintStale
+			}
+			out.Existing, err = s.saveBlueprintDraft(ctx, ns, blueprintDraft{File: file, Imported: cmd.Action == "install"})
 		}
-		out.Existing, err = s.saveBlueprintDraft(ctx, ns, blueprintDraft{File: file, Imported: cmd.Action == "install"})
 		if err != nil {
 			return out, err
 		}

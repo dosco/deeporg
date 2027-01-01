@@ -330,6 +330,7 @@ type Response struct {
 	ReportSchedule    *ReportSchedulePlan `json:"report_schedule,omitempty"`
 	Document          *DocumentRef        `json:"document,omitempty"`
 	DocumentContext   bool                `json:"document_context,omitempty"`
+	BlueprintDraft    *BlueprintDraftCard `json:"blueprint_draft,omitempty"`
 	Review            *ReviewProposal     `json:"review,omitempty"`
 	Status            string              `json:"status"`
 	Answer            string              `json:"answer,omitempty"`

@@ -1,4 +1,5 @@
 import React from "react";
+import { Link } from "@/app/router";
 import { SearchField } from "@/components/ui";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -8,24 +9,35 @@ import { capabilityTitle, kindName, scopes } from "./extensionAccess";
 
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { DispatchCheck, TicketEscalation } from "./BlueprintProtocol";
-import StandingBlueprint, { standingTemplates } from "./StandingBlueprint";
+import StandingBlueprint, { revenueWorkflow, standingTemplates } from "./StandingBlueprint";
+import { BlueprintImport, useBlueprintLibrary } from "./BlueprintFiles";
+import BlueprintReport from "./BlueprintReport";
 
-export function CapabilityCatalog({ catalog: templates, workflows = [], protocols, actions, bots, skills, installed, defaults, editable, choose }) {
+export function CapabilityCatalog({ catalog: templates, workflows = [], revenue, blueprints = [], privateLibrary, protocols, actions, bots, skills, installed, defaults, editable, choose }) {
   const [filter, setFilter] = React.useState("");
   const [type, setType] = React.useState("");
   const identity = useOperatorIdentity();
+  const library = useBlueprintLibrary(privateLibrary);
+  const drafts = privateLibrary ? library.data?.drafts || [] : [];
+  const monitorTypes = revenue && !workflows.includes(revenueWorkflow) ? [revenueWorkflow, ...workflows] : workflows;
   const catalog = [
-    ...workflows.filter(id => Object.hasOwn(standingTemplates, id)).map(id => ({
+    ...monitorTypes.filter(id => Object.hasOwn(standingTemplates, id)).map(id => ({
       kind: "blueprint", workflow: id, name: standingTemplates[id].title, description: standingTemplates[id].description,
     })),
     ...(actions ? [{ kind: "blueprint", escalation: true, name: "Ticket escalation", description: "Propose a priority and status change for a ticket" }] : []),
     ...(protocols ? [{ kind: "blueprint", protocol: true, name: "Dispatch checks", description: "Shipping Finance warehouse payment packing" }] : []),
+    ...[...drafts.map(draft => ({ blueprint: draft.blueprint, draft })), ...blueprints.map(blueprint => ({ blueprint }))]
+      .map(item => ({ ...item, kind: "blueprint", name: item.blueprint.name.replaceAll("-", " ").replace(/^./, c => c.toUpperCase()),
+        description: "Check a published count of " + item.blueprint.metric.id.replaceAll("-", " ") + "." })),
     ...templates,
   ];
   const results = catalog.filter((item) => (!type || item.kind === type) &&
     [capabilityTitle(item), item.description, item.url, kindName(item)].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
   return <section className="grid min-w-0 gap-3" aria-label="Capability catalog">
     <p>Start with a template. Review its contents, audience and bots before saving. Connections are set up separately.</p>
+    {privateLibrary && <Link to="/user/blueprints" className="justify-self-start underline underline-offset-4">Open Blueprint library</Link>}
+    {privateLibrary && library.error && <p role="alert">{library.error.message}</p>}
+    {privateLibrary && library.data?.can_save && (!type || type === "blueprint") && <BlueprintImport drafts={drafts} key={operatorIdentityKey(identity)} />}
     <div className="flex flex-wrap gap-2">
       <SearchField className="flex-1" aria-label="Search catalog" placeholder="Search bots, tools, skills and services" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <Select aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
@@ -38,6 +50,8 @@ export function CapabilityCatalog({ catalog: templates, workflows = [], protocol
       if (item.workflow) return <StandingBlueprint key={item.workflow + operatorIdentityKey(identity)} workflow={item.workflow} bots={bots} skills={skills} />;
       if (item.escalation) return <TicketEscalation key={"ticket-" + operatorIdentityKey(identity)} bots={bots} skills={skills} />;
       if (item.protocol) return <DispatchCheck key={"dispatch-" + operatorIdentityKey(identity)} bots={bots} skills={skills} />;
+      if (item.blueprint) return <BlueprintReport key={JSON.stringify([operatorIdentityKey(identity), item.blueprint.name, item.draft?.digest, item.draft?.epoch])}
+        item={item} library={library.data} bots={bots} skills={skills} />;
       const existing = installed.find((v) => !v.inactive && v.kind === item.kind && (v.name === item.name || (item.url && v.url === item.url)));
       const blocked = item.kind === "mcp" && defaults?.personal_mode === "shared" && editable.length === 1 && editable[0] === "personal";
       const locked = existing && (existing.scope === "installation" || (existing.scope === "account" && !editable.includes("installation")));
