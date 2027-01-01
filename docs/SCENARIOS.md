@@ -255,7 +255,7 @@ Suppose two verified payments can be reconciled in a single update. Use `where:{
 Core tries `first`, `second` and `first+second` in that order. Each combination runs as one update against the original snapshot. Its effect is measured independently. Core never assumes individual savings add up. To select the pair, bind `{"ids":[1,2]}` in member order. The same search in Go is `&core.ScenarioSearch{Combine:"ids", MaxPicks:2, MaxTrials:3, RequireBest:true}`.
 
 * Every bound must pass. The engine compares eligible results in measure order using exact signed integers. Set `prefer` to `min` or `max` on the objectives. Leave it empty for a constraint only. Ties favor fewer members, then lexical name. The baseline has zero members and can win.
-* One update template accepts 1–16 named options and 1–4 single-root measures. Names must be GraphQL identifiers up to 48 characters. `baseline` is reserved. The worker accepts up to three extra saved-metric constraints. It limits the scenario request to 32 KiB and the proposal rationale to 512 bytes.
+* One update template accepts 1–16 named options and 1–4 single-root measures. Option names must be unique GraphQL identifiers of at most 48 bytes. Use a name like `option_1` for “Option 1” and reuse that name in `select`. Core reserves `baseline`. The worker accepts up to three extra saved-metric constraints. It limits the scenario request to 32 KiB and the proposal rationale to 512 bytes.
 * Combine mode requires a single primary key filter, one distinct scalar key per input list, identical remaining variables, 1–4 picks bounded by the option count, and 1–32 trials. Enumeration proceeds by subset size and then name. Missing or filtered keys invalidate a combination. No candidate synthesis occurs outside those inputs.
 * `total` counts possible trials within the pick limit. `trials` counts those considered. `complete:false` limits any claim to the tested options. `require_best:true` blocks confirmation of an incomplete search, a losing choice or a win by the baseline. An empty `best` means no tested option qualified. Database errors and exhausted call budgets abort the comparison entirely.
 * Core limits each trial to 500 reviewed targets and each outcome selection to 1,000 contributors. A shared 1,024-call budget bounds the scenario operation. Tighter caller budgets still apply. Worker comparison calls have a 256-call ceiling. No whole-source snapshot is copied or maintained after rollback.
@@ -264,9 +264,39 @@ Core tries `first`, `second` and `first+second` in that order. Each combination 
 
 Run `go test ./core ./core/gql ./core/internal/psql ./agent ./serv -run 'Scenario|DecisionEvidence|WorkerOptimizes|GuideExamples'` and `go test ./tests/revision -run '^TestOutcomeSQL$/Scenarios'`. The revision fixture defaults to SQLite. Use a disposable database with `GJ_REVISION_DB` and `GJ_REVISION_DSN` for other drivers. The tests cover account isolation, rollback, multiple constraints, deterministic search, stale evidence, interrupted settlement and actual observations. Console tests live in `serv/web/src/components/ApprovalCard.test.jsx`.
 
+### Comparisons across domains
+
+The same comparison should work when an organization changes the vocabulary, units and rules. Run the following checks from the repository root without a model or credentials.
+
+```sh
+go test ./agent ./serv -count=1 -run '^Test(WorkerGuideDomains|ScenarioDomains|ScenarioDomainAnswers)$'
+```
+
+`TestWorkerGuideDomains` asks 12 questions about history, permitted steps and comparisons. Each intended guide must appear among the four suggestions and open with an example. Finding help cannot establish access to a table.
+
+`TestScenarioDomains` runs Core on synthetic SQLite tables. Each case has two candidate rows and a no-change baseline. The tempting alternative scores better on the objective but breaks a limit. The tests check both totals for every choice, eligibility, the winner and rollback. The following are the expected results for the worker questions.
+
+| Work | Question | Expected recommendation |
+| --- | --- | --- |
+| Study report review | Which assignment covers the most pages within 120 minutes? | Task 2 brings the team to 30 pages and 120 minutes. |
+| Coffee roasting | Which batch can move to the morning while keeping at least 10,000 grams on each shift? | Batch 1 leaves 11,000 grams on each shift. |
+| PCB inspection | Which lot reduces the queue most without using more than 90 machine minutes? | Lot 2 leaves 42 panels queued and uses 80 minutes in total. |
+| Accounting | Which entry gets the matched balance closest to zero without going negative? | Entry 1 balances two matched entries at zero cents. |
+
+Core also tests a morning load between 10,000 and 12,000 grams and a ledger balance bounded above and below at zero. Each uses two checks on one aggregate. A worker comparison accepts each saved metric revision once, so the worker uses the two shift loads or the balance and entry count.
+
 ### Live worker verification
 
-The optional live test uses synthetic subscriptions in an isolated SQLite fixture and sends prompts to the configured OpenAI model. It supplies the worker with rows verified by a preceding investigation. It checks the returned answer against the real Core comparison, the contents of any pending approval, the unchanged source rows and a separate owner-confirmed history. It also tests requesting repeated monitoring and querying a linked pending recovery after an independent revenue drop. It does not evaluate how the lead chooses to delegate.
+`TestLiveDecisionWorkerDomains` gives the data worker the questions above in everyday language, the active metric revision IDs and the candidate rows from an authorized investigation. The prompts leave the tool choice to the worker. A correct recommendation requires a real Core comparison, the right choice and both projected totals with units. The test checks that the rows stayed unchanged and no approval exists. These fixtures cover document scheduling and operational decisions on synthetic data. They do not evaluate the lead’s delegation or industry-specific expertise.
+
+With `OPENAI_API_KEY` available, run all four cases three times. Each repetition must pass. Use `-parallel=1` to run one domain at a time.
+
+```sh
+GJ_SCENARIO_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna \
+  go test ./serv -count=3 -timeout=35m -v -run '^TestLiveDecisionWorkerDomains$'
+```
+
+The separate approval and recovery suite uses synthetic subscriptions in an isolated SQLite fixture and sends prompts to the configured OpenAI model. It supplies the worker with rows verified by a preceding investigation. It checks the returned answer against the real Core comparison, the contents of any pending approval, the unchanged source rows and a separate owner-confirmed history. It also tests requesting repeated monitoring and querying a linked pending recovery after an independent revenue drop. It does not evaluate how the lead chooses to delegate.
 
 With `OPENAI_API_KEY` available, run the following from the repository root.
 
