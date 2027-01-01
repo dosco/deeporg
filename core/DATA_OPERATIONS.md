@@ -45,6 +45,18 @@ if len(hits) > 0 {
 
 `core.SearchGuides("", 0)` lists all guides by ID. Use `core.GuidePrompt` as a short routing hint for clients that expose `graphql_help`. IDs beginning with `language:` also identify catalog cards. IDs beginning with `go:` describe Go APIs. Names, keys and revision tokens in examples are illustrative. Discover real tables and permissions under the caller's identity before using any example.
 
+For guides with business examples, `guide.Questions` contains plain-language prompts. The structured response uses the optional `questions` array. The same questions appear in `guide.Markdown()` and help rank search results. Keep the short list in the prompt and fetch the chosen guide when needed. A guide never grants access to a table or proves that a record exists.
+
+| Ask | Start with | What it helps establish |
+| --- | --- | --- |
+| How do we get this order shipped? | `language:directive.goal` | A route through permitted actions, if one exists |
+| Why did revenue drop? | `language:directive.outcome` | Which records account for a difference between two totals. A cause needs separate evidence. |
+| What happens if I issue a credit? | `go:impact` | How a single proposed edit changes a metric |
+| Which option protects revenue while reducing overdue balances? | `go:scenarios` | How alternatives compare against several limits |
+| Is the recovery still pending? | `go:scenarios` | How to check a decision and then read the linked approval in a host that provides this view |
+
+See [the worker walkthrough](../docs/SCENARIOS.md#ask-the-worker) for how the same guides lead to authorized checks.
+
 ## Explain a metric and verify a change
 
 For saved definitions, watch schedules and human approvals in DeepORG, see [Using a saved metric to review a change](../docs/METRIC-OUTCOMES.md). The examples below also work in an embedded Core application.

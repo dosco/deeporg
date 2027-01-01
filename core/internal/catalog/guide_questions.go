@@ -1,0 +1,38 @@
+package catalog
+
+// Task examples are searchable, part of the public guide detail, and never
+// taken from a caller's catalog. Leave IDs, access and business rules to the
+// host. Questions describe what a user wants, not the syntax they must know.
+var guideQuestions = map[string][]string{
+	"go:scenarios": {
+		"Which option keeps revenue above our minimum while reducing overdue balances?",
+		"Would a full credit, a partial credit or no change meet both limits?",
+		"Which combination of changes works best within our constraints?",
+		"Why did the owner approve this choice and did it work?",
+		"Show the decision history and check every limit after approval.",
+		"Can I monitor a change and propose a recovery for review?",
+		"Which target did we miss and how large was the shortfall?",
+		"Was the linked recovery approval rejected or is it still pending?",
+	},
+	"language:directive.outcome": {
+		"Why did revenue drop between these two periods?",
+		"Which records explain the difference between these totals?",
+		"How much more do we need to reach our target?",
+	},
+	"go:impact": {
+		"What happens if I issue a credit?",
+		"How would this edit affect the total?",
+	},
+	"language:directive.goal": {
+		"How do I get this order shipped?",
+		"Can we reach the desired state without changing any data yet?",
+	},
+	"go:planning":                            {"Which permitted actions can achieve this goal at the lowest cost?"},
+	"go:repair_goal":                         {"Can we replace a stale plan after the data changed?"},
+	"go:recover_goal":                        {"Which steps committed before the crash and can we resume the interrupted goal?"},
+	"language:directive.receipt":             {"Did my write go through before the connection timed out?"},
+	"language:directive.recover":             {"Can we reverse an earlier write if the second database rejects its step?"},
+	"language:directive.history":             {"What was the value of this audited field last Monday?"},
+	"language:query_pattern.computed_filter": {"Can I filter on a calculated total before paging?"},
+	"language:directive.budget":              {"How can I put a hard limit on database calls?"},
+}

@@ -4,7 +4,7 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
-		GuideSummary: GuideSummary{"go:scenarios", "Compare scenarios and optimize a choice", "Compare changes with doing nothing, check several limits, and explain a decision from its original evidence."},
+		GuideSummary: GuideSummary{"go:scenarios", "Compare scenarios and optimize a choice", "Compare options with doing nothing, monitor every limit, explain a decision or check a recovery proposal."},
 		Language:     "go", Summary: "CompareScenarios runs each binding of a filtered update on one serializable snapshot and rolls it back. Each measure is one @outcome. Use min or max preferences in priority order. WithScenarios binds an owner's selection to all trial evidence for a durable row review. History reconstructs the decision from the saved comparison, receipt and later observation.",
 		Examples: []GuideExample{{Code: `update := gql.From("orders").Where(gql.In("id", gql.Param("ids"))).
     Update(gql.Values{"status":"paid"}).Returning("id")
@@ -22,7 +22,16 @@ plan := core.ScenarioPlan{
     }}},
     Search:&core.ScenarioSearch{Combine:"ids",MaxPicks:2,MaxTrials:3,RequireBest:true},
 }
-report, err := engine.CompareScenarios(ctx, targets, plan)`}},
+report, err := engine.CompareScenarios(ctx, targets, plan)`}, {Code: `// After a verified commit, use the approved plan and selected option.
+obs, event, err := engine.VerifyScenario(ctx, targets, plan, report, selected, checkedAt)
+if err != nil { return err }
+evidence.Observations = append(evidence.Observations, obs)
+if event.Kind == "miss" && recoveryRequested {
+    candidate, err := engine.PlanScenarioRecovery(ctx, targets, plan, report, selected)
+    if err != nil { return err }
+    // A proposed candidate still requires a new owner review.
+    _ = candidate
+}`}},
 		Outcome: "Best names the first eligible choice by preference, then fewer members and lexical name. Baseline can win. An empty best means no tested option passed. Check Complete, Trials and Total before describing a result as optimal.",
 		Limits: []string{
 			"Use a trusted rollback-safe table, one filtered update, 1–16 options and 1–4 measures on one source.",

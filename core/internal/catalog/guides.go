@@ -29,6 +29,7 @@ type GuideArgument struct {
 type Guide struct {
 	GuideSummary
 	Language  string          `json:"language"`
+	Questions []string        `json:"questions,omitempty"`
 	Summary   string          `json:"summary"`
 	Arguments []GuideArgument `json:"arguments,omitempty"`
 	Examples  []GuideExample  `json:"examples"`
@@ -47,6 +48,12 @@ type GuideExample struct {
 func (g Guide) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s\n\n%s\n\n%s\n", g.Title, g.When, g.Summary)
+	if len(g.Questions) > 0 {
+		b.WriteString("\n### Questions this guide can help with\n\n")
+		for _, q := range g.Questions {
+			fmt.Fprintf(&b, "- %s\n", q)
+		}
+	}
 	if len(g.Arguments) > 0 {
 		b.WriteString("\n### Arguments\n\n")
 		for _, a := range g.Arguments {
@@ -110,6 +117,12 @@ func buildGuides() map[string]guideEntry {
 				prev = k
 			}
 		}
+		// Index each question independently. Joining them would allow a
+		// phrase to match across the boundary between unrelated examples.
+		g.Questions = guideQuestions[g.ID]
+		for _, q := range g.Questions {
+			index(q, 6)
+		}
 		index(g.ID, 10)
 		index(g.Title, 10)
 		index(g.When, 8)
@@ -167,6 +180,7 @@ func LookupGuide(id string) (Guide, bool) {
 		return Guide{}, false
 	}
 	g := entry.guide
+	g.Questions = slices.Clone(g.Questions)
 	g.Arguments = slices.Clone(g.Arguments)
 	for i := range g.Arguments {
 		g.Arguments[i].Values = slices.Clone(g.Arguments[i].Values)
