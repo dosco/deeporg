@@ -52,9 +52,7 @@ The console's **Connect** page shows the running server's HTTP MCP address.
 Configure the client with its own setup command. When the endpoint offers OAuth,
 the client opens a sign-in flow.
 
-The legacy `deeporg mcp add [client] [server-url]` remains callable for
-compatibility. It prints a deprecation warning and only configures the HTTP MCP
-connection. Use `deeporg skills show <name>` to read a bundled skill separately.
+Use `deeporg skills show <name>` to read a bundled skill offline.
 
 ## OAuth
 
@@ -206,7 +204,6 @@ control; rollup watches correlate events across watch IDs.
 
 | File | Responsibility |
 | --- | --- |
-| `cmd/mcp_install.go` | `mcp add`, endpoint probing, client config writes |
 | `cmd/mcp_client.go` | HTTP requests from the DeepORG CLI |
 | `serv/mcp.go` | MCP server creation and HTTP handler |
 | `serv/mcp_watch_resources.go` | caller-scoped watch-events resource subscriptions and notifications |

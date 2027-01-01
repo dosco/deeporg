@@ -1679,17 +1679,8 @@ GraphJin exposes a governed Model Context Protocol surface for AI clients. The
 MCP tools use the same compiler, roles, row filters, source access,
 workflow policy, and audit/runtime context as GraphQL and REST.
 
-For local development, use GraphJin's helper:
-
-```bash
-deeporg mcp add codex
-deeporg mcp add claude
-```
-
-The helper probes `http://localhost:8080/api/v1/mcp` and configures the client
-to connect to it directly. For hosted deployments, pass the server URL.
-
-Native MCP clients can also connect directly:
+For local development, connect using the MCP client's setup command. Use the
+address on the console's **Connect** page if the server listens elsewhere.
 
 ```bash
 codex mcp add graphjin --url http://localhost:8080/api/v1/mcp
