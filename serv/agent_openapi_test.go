@@ -546,10 +546,10 @@ func agentOpenAPIPaths() map[string]any {
 			"post": map[string]any{
 				"operationId": "decideAgentApproval",
 				"tags":        agentTag,
-				"summary":     "Decide a held write or resume an interrupted goal",
-				"description": "Use the original approval hash. Only the owner may resume an approved goal after result.resumeAfter. An expired goal can only report prior commits.",
+				"summary":     "Decide or reconcile a held write",
+				"description": "Use the original approval hash. The owner may resume an approved goal after result.resumeAfter or use repair to review a replacement. An expired goal can only report prior commits. For an interrupted insert with result.canCheckCommit, check_commit reads the destination receipt without applying a change.",
 				"requestBody": map[string]any{"required": true, "content": jsonContent(objectOf(map[string]any{
-					"decision": map[string]any{"type": "string", "enum": []any{"approve", "reject", "resume"}},
+					"decision": map[string]any{"type": "string", "enum": []any{"approve", "reject", "resume", "repair", "check_commit"}},
 					"hash":     prop("string", "The approval's hash, binding the decision to the exact write."),
 				}, "decision", "hash"))},
 				"responses": map[string]any{

@@ -135,3 +135,12 @@ it("reviews the replacement after a partial commit and waits for its separate ap
   expect(decideApproval).toHaveBeenCalledExactlyOnceWith(replacement.id, "approve", replacement.hash, "ours");
   expect(await screen.findByText("Requested state verified")).toBeVisible();
 });
+
+it("checks the receipt for an interrupted insert", async () => {
+  const decide = vi.fn(async () => ({ status: "executed", result: { receipt: { replay: true } } }));
+  render(<ApprovalCard approval={{ id: "apr_insert", status: "approved", result: { canCheckCommit: true } }} onDecision={decide} />);
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Check if the change committed" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("check_commit");
+  expect(await screen.findByText("Approved and applied.")).toBeVisible();
+});

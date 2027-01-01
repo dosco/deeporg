@@ -297,23 +297,23 @@ func (s *graphjinService) loadRunnableWatches(ctx context.Context) ([]watchRunti
 		}
 		snapshot := watchSnapshot(row)
 		def := watchRuntimeDefinition{
-			ID:                 stringMapValue(row, "id"),
-			Name:               stringMapValue(row, "name"),
-			Query:              stringMapValue(row, "query"),
-			SavedQueryName:     stringMapValue(row, "saved_query_name"),
-			VariablesJSON:      jsonMapString(row, "variables_json"),
-			DeliveryJSON:       jsonMapString(row, "delivery_json"),
-			EnrichJSON:         jsonMapString(row, "enrich_json"),
-			AbsenceJSON:        jsonMapString(row, "absence_json"),
-			Lifecycle:          watchLifecycle(stringMapValue(row, "lifecycle")),
-			LeaseExpiresAt:     stringMapValue(row, "lease_expires_at"),
-			LeaseOwnerID:       stringMapValue(row, "lease_owner_id"),
-			AccountID:          stringMapValue(row, "account_id"),
-			OwnerID:            stringMapValue(row, "owner_id"),
-			OwnerRole:          stringMapValue(row, "owner_role"),
-			LastDataHash:       stringMapValue(row, "last_data_hash"),
-			LastCursorJSON:     jsonMapString(row, "last_cursor_json"),
-			snapshot:           &snapshot,
+			ID:             stringMapValue(row, "id"),
+			Name:           stringMapValue(row, "name"),
+			Query:          stringMapValue(row, "query"),
+			SavedQueryName: stringMapValue(row, "saved_query_name"),
+			VariablesJSON:  jsonMapString(row, "variables_json"),
+			DeliveryJSON:   jsonMapString(row, "delivery_json"),
+			EnrichJSON:     jsonMapString(row, "enrich_json"),
+			AbsenceJSON:    jsonMapString(row, "absence_json"),
+			Lifecycle:      watchLifecycle(stringMapValue(row, "lifecycle")),
+			LeaseExpiresAt: stringMapValue(row, "lease_expires_at"),
+			LeaseOwnerID:   stringMapValue(row, "lease_owner_id"),
+			AccountID:      stringMapValue(row, "account_id"),
+			OwnerID:        stringMapValue(row, "owner_id"),
+			OwnerRole:      stringMapValue(row, "owner_role"),
+			LastDataHash:   stringMapValue(row, "last_data_hash"),
+			LastCursorJSON: jsonMapString(row, "last_cursor_json"),
+			snapshot:       &snapshot,
 		}
 		if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 			continue
@@ -508,7 +508,7 @@ func (s *graphjinService) sweepWatchAbsence(
 	if err != nil || row == nil {
 		return false, err
 	}
-	if watchStatus(stringMapValue(row, "status")) != "active" || !boolMapValue(row, "enabled") {
+	if !def.matchesSnapshot(row) || !watchRowRunnable(row) {
 		return false, nil
 	}
 	lastFiredAt, _ := parseWatchTime(stringMapValue(row, "last_fired_at"))
@@ -590,7 +590,7 @@ func (s *graphjinService) sweepWatchAbsence(
 	if actionProposal.Required && !actionApproved {
 		deliveryStatus = "approval_required"
 	}
-	inserted, err := s.insertSyntheticWatchEvent(ctx, def, map[string]any{
+	input := map[string]any{
 		"id": eventID, "watch_id": def.ID, "data_hash": cacheHash,
 		"data_json": nullableJSONString(dataJSON), "data_truncated": dataTruncated,
 		"evidence_json":   nullableJSONString(mustMarshalString(eventEvidence)),
@@ -599,39 +599,31 @@ func (s *graphjinService) sweepWatchAbsence(
 		"enrichment_json": nil, "seen": false, "snoozed_until": nil,
 		"account_id": def.AccountID, "owner_id": def.OwnerID,
 		"created_at": detectedAt, "updated_at": detectedAt,
-	})
-	if err != nil {
+	}
+	evidence["absence"] = map[string]any{
+		"fired_at": detectedAt, "anchor_at": anchorText, "count": fireCount,
+	}
+	write := s.watchRuntimeWriteTarget(row).Require(gql.Eq("evidence_json", row["evidence_json"])).
+		Update(map[string]any{"evidence_json": nullableJSONString(mustMarshalString(evidence)), "updated_at": storeNow()})
+	if !s.watchLeaseCurrent(ctx, def) {
+		return false, nil
+	}
+	claimed, inserted, err := s.commitWatchEvent(ctx, write, input)
+	if err != nil || !claimed {
 		return false, err
 	}
+	ctx = context.WithoutCancel(ctx)
 	if inserted {
 		if err := s.pruneWatchEvents(ctx, def); err != nil {
-			return inserted, err
-		}
-		if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
-			return inserted, err
+			return true, err
 		}
 		s.markWatchChanged("watch absence event")
 		s.notifyWatchEventsResourceScope(watchEventScope{
 			OwnerID: def.OwnerID, AccountID: def.AccountID, WatchID: def.ID,
 		}, true)
 	}
-	absenceState = map[string]any{
-		"fired_at":  detectedAt,
-		"anchor_at": anchorText,
-		"count":     fireCount,
-	}
-	evidence["absence"] = absenceState
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
-		Where(gql.Eq("id", def.ID), gql.Eq("updated_at", stringMapValue(row, "updated_at"))).
-		Update(map[string]any{
-			"evidence_json": nullableJSONString(mustMarshalString(evidence)),
-			"updated_at":    detectedAt,
-		}))
-	if err != nil {
+	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
 		return inserted, err
-	}
-	if len(rows) == 0 {
-		return inserted, nil
 	}
 	if err := s.bumpWorkRevision(ctx, "watches", def.AccountID, def.OwnerID); err != nil {
 		return inserted, err

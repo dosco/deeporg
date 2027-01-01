@@ -13,19 +13,32 @@ var ErrDatabaseCallBudgetExceeded = errors.New("database call budget exceeded")
 type databaseBudgetKey struct{}
 
 type databaseBudget struct {
-	mu        *sync.Mutex
-	parent    *databaseBudget
-	remaining int
-	denied    bool
+	mu           *sync.Mutex
+	parent       *databaseBudget
+	remaining    int
+	denied       bool
+	physicalOnly bool
 }
 
 // WithDatabaseCallBudget limits GraphJin's database dispatches under ctx.
 // Child operations can set tighter limits and also consume the parent budget.
 func WithDatabaseCallBudget(ctx context.Context, maxCalls int) (context.Context, error) {
+	return withDatabaseCallBudget(ctx, maxCalls, false)
+}
+
+// WithPhysicalDatabaseCallBudget caps Core's database dispatches while
+// allowing managed handlers to keep their own limits. Any Core database calls
+// beneath those handlers also consume this budget. A stricter parent or an
+// explicit @budget still requires support for budgeting the whole operation.
+func WithPhysicalDatabaseCallBudget(ctx context.Context, maxCalls int) (context.Context, error) {
+	return withDatabaseCallBudget(ctx, maxCalls, true)
+}
+
+func withDatabaseCallBudget(ctx context.Context, maxCalls int, physicalOnly bool) (context.Context, error) {
 	if maxCalls <= 0 {
 		return ctx, errors.New("database call budget must be positive")
 	}
-	b := &databaseBudget{mu: &sync.Mutex{}, parent: databaseBudgetFrom(ctx), remaining: maxCalls}
+	b := &databaseBudget{mu: &sync.Mutex{}, parent: databaseBudgetFrom(ctx), remaining: maxCalls, physicalOnly: physicalOnly}
 	if b.parent != nil {
 		b.mu = b.parent.mu
 	}
@@ -38,6 +51,15 @@ func databaseBudgetFrom(ctx context.Context) *databaseBudget {
 	}
 	b, _ := ctx.Value(databaseBudgetKey{}).(*databaseBudget)
 	return b
+}
+
+func requiresManagedDatabaseBudget(ctx context.Context) bool {
+	for budget := databaseBudgetFrom(ctx); budget != nil; budget = budget.parent {
+		if !budget.physicalOnly {
+			return true
+		}
+	}
+	return false
 }
 
 func spendDatabaseCall(ctx context.Context) error {

@@ -126,6 +126,9 @@ func goalResumeAfter(row map[string]any) (time.Time, bool) {
 }
 
 func approvalPublicResult(row map[string]any) any {
+	if approvalCanCheckCommit(row) {
+		return map[string]any{"canCheckCommit": true}
+	}
 	if !isGoalApproval(row) {
 		return parseJSONValue(stringMapValue(row, "result_json"))
 	}

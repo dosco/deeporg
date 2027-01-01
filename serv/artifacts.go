@@ -15,6 +15,7 @@ import (
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 const artifactsRootTable = "gj_artifacts"
@@ -376,19 +377,16 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		"metadata_json": nullableJSONString(metadataJSON), "content_hash": contentHash, "status": status,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
 	}
-	var rows []map[string]any
-	if existing == nil {
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
-	} else {
+	rows, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context, _ *sql.Tx) ([]map[string]any, error) {
+		if existing == nil {
+			return s.internalStoreRows(txCtx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
+		}
 		update := cloneMap(input)
 		delete(update, "id")
 		delete(update, "created_at")
-		rows, err = s.updateArtifactAtRevision(ctx, existing, update)
-	}
+		return s.updateArtifactAtRevision(txCtx, existing, update)
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 		return nil, err
 	}
 	s.markArtifactChanged("artifact mutation")
@@ -398,6 +396,46 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 	return artifactProjectionRow(input, admin), nil
 }
 
+// Commit the catalog's invalidation revision with the artifact. Wake local
+// readers only after the store transaction succeeds.
+func (s *graphjinService) writeVersionedArtifact(ctx context.Context, write func(context.Context, *sql.Tx) ([]map[string]any, error)) ([]map[string]any, error) {
+	db, kind, _, ok := s.artifactDB()
+	if !ok {
+		return nil, fmt.Errorf("artifact store database is not configured")
+	}
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	rows, err := storeWithBusyRetry(ctx, kind, func() (rows []map[string]any, err error) {
+		err = storeTransactionWithOptions(ctx, db, kind, nil, func(ctx context.Context, tx *sql.Tx) error {
+			rows, err = write(withStoreTx(ctx, tx), tx)
+			if err != nil {
+				return err
+			}
+			now := storeRevisionTime(kind)
+			if _, err := storeStatement(kind, schema, privateInsertRevision).Exec(ctx, tx, now); err != nil {
+				return err
+			}
+			updated, err := storeStatement(kind, schema, privateBumpRevision).Exec(ctx, tx, now)
+			if err != nil {
+				return err
+			}
+			count, err := updated.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count != 1 {
+				return core.ErrRevisionConflict
+			}
+			return nil
+		})
+		return rows, err
+	})
+	if err == nil {
+		owner, _ := artifactUserID(ctx)
+		s.publishWorkRevision(ctx, "artifacts", workAccountID(ctx), owner)
+	}
+	return rows, err
+}
+
 func (s *graphjinService) artifactAtRevision(row map[string]any, fields string) gql.Query {
 	return s.storeQuery("artifacts", fields).Where(gql.Eq("id", row["id"])).
 		Require(gql.Eq("account_id", row["account_id"]), gql.Eq("owner_id", row["owner_id"]),
@@ -405,11 +443,54 @@ func (s *graphjinService) artifactAtRevision(row map[string]any, fields string) 
 }
 
 func (s *graphjinService) updateArtifactAtRevision(ctx context.Context, base, update map[string]any) ([]map[string]any, error) {
+	if tx, ok := ctx.Value(internalStoreTxKey{}).(*sql.Tx); ok {
+		if err := s.mutateArtifactRevisionTx(ctx, tx, base, update); err != nil {
+			return nil, err
+		}
+		row, err := s.rawArtifactRow(ctx, stringMapValue(base, "id"))
+		if err != nil {
+			return nil, err
+		}
+		if row == nil {
+			return nil, core.ErrRevisionConflict
+		}
+		return []map[string]any{row}, nil
+	}
 	rows, err := s.internalStoreRows(ctx, s.artifactAtRevision(base, artifactStoreFields).Update(update))
 	if errors.Is(err, core.ErrMatchCount) {
 		return nil, core.ErrRevisionConflict
 	}
 	return rows, err
+}
+
+// Store row mode compares the same snapshot inside the caller's transaction.
+// The public Core require operation needs to own its transaction.
+func (s *graphjinService) mutateArtifactRevisionTx(ctx context.Context, tx *sql.Tx, base, update map[string]any) error {
+	cols := storecols.Artifacts
+	query := gql.Rows(cols).Where(
+		gql.Match(cols.ID, "eq", gql.Param("v1")),
+		gql.Match(cols.AccountID, "eq", gql.Param("v2")),
+		gql.Match(cols.OwnerID, "eq", gql.Param("v3")),
+		gql.Match(cols.CreatedAt, "eq", gql.Param("v4")),
+		gql.Match(cols.Revision, "eq", gql.Param("v5")),
+	)
+	args := []any{base["id"], base["account_id"], base["owner_id"], base["created_at"], base["revision"]}
+	write := query.Delete()
+	if update != nil {
+		fields := make([]gql.Argument, 0, len(update))
+		for _, field := range sortedKeys(update) {
+			args = append(args, update[field])
+			fields = append(fields, gql.Set(field, gql.Param(fmt.Sprintf("v%d", len(args)))))
+		}
+		write = query.Update(fields...)
+	}
+	doc, err := write.Build()
+	if err != nil {
+		return err
+	}
+	_, kind, _, _ := s.artifactDB()
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	return storeStatement(kind, schema, doc).ExecRevision(ctx, tx, args...)
 }
 
 func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
@@ -473,13 +554,9 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 		})
 		return nil, err
 	}
-	if _, err := s.internalStoreRows(ctx, s.artifactAtRevision(existing, "id").Delete()); err != nil {
-		if errors.Is(err, core.ErrMatchCount) {
-			return nil, core.ErrRevisionConflict
-		}
-		return nil, err
-	}
-	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
+	if _, err := s.writeVersionedArtifact(ctx, func(txCtx context.Context, tx *sql.Tx) ([]map[string]any, error) {
+		return nil, s.mutateArtifactRevisionTx(txCtx, tx, existing, nil)
+	}); err != nil {
 		return nil, err
 	}
 	s.markArtifactChanged("artifact delete")
@@ -736,6 +813,11 @@ func (s *graphjinService) bumpWorkRevision(ctx context.Context, domain, account,
 	if err := s.incrementRevision(ctx, domain); err != nil {
 		return err
 	}
+	s.publishWorkRevision(ctx, domain, account, owner)
+	return nil
+}
+
+func (s *graphjinService) publishWorkRevision(ctx context.Context, domain, account, owner string) {
 	s.liveService().revisionChanged(ctx, domain)
 	if owner != "" {
 		switch domain {
@@ -745,7 +827,14 @@ func (s *graphjinService) bumpWorkRevision(ctx context.Context, domain, account,
 			s.consoleChanged(ctx, "watches", account, owner)
 		}
 	}
-	return nil
+}
+
+func storeRevisionTime(dbType string) any {
+	now := time.Now().UTC()
+	if dbType == "postgres" || dbType == "" {
+		return now
+	}
+	return now.Format(time.RFC3339)
 }
 
 func (s *graphjinService) incrementRevision(ctx context.Context, domain string) error {
@@ -753,11 +842,7 @@ func (s *graphjinService) incrementRevision(ctx context.Context, domain string) 
 	if !ok {
 		return nil
 	}
-	now := time.Now().UTC()
-	var updatedAt any = now.Format(time.RFC3339)
-	if dbType == "postgres" || dbType == "" {
-		updatedAt = now
-	}
+	updatedAt := storeRevisionTime(dbType)
 	increment := func() (bool, error) {
 		res, err := s.internalStoreExec(ctx, db, dbType,
 			revisionIncrement,

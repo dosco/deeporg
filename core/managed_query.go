@@ -193,7 +193,7 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 	if managedRoots == 0 {
 		return false, nil, nil
 	}
-	if databaseBudgetFrom(c) != nil {
+	if requiresManagedDatabaseBudget(c) {
 		return true, nil, fmt.Errorf("database call budgets are unavailable for managed queries")
 	}
 	if normalRoots != 0 {

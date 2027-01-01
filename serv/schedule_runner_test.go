@@ -790,3 +790,16 @@ func TestWatchScheduleFailedInsertLeavesTickDue(t *testing.T) {
 		t.Fatalf("retried tick events = %v, want %s", watchEventIDs(t, db), want)
 	}
 }
+
+// Seed an event without its checkpoint for legacy recovery and delivery tests.
+func (svc *graphjinService) insertWatchScheduleEvent(ctx context.Context, def *watchRuntimeDefinition,
+	proposal watchActionProposal, schedule watchSchedule, due, now time.Time, metric map[string]any, access *routineReportAccess) (bool, error) {
+	input, err := svc.watchScheduleEventInput(def, proposal, schedule, due, now, metric, access)
+	if err != nil {
+		return false, err
+	}
+	if err := svc.insertStoreRow(ctx, "watch_events", input); err != nil {
+		return false, err
+	}
+	return true, svc.publishScheduledWatchEvent(ctx, def, input, true)
+}

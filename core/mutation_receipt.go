@@ -54,6 +54,18 @@ func MutationReceiptDDL(kind string) (string, error) {
 // source and key. The caller must reuse the same operation and variables on
 // retry. The source commits the receipt and the write in one transaction.
 func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig) (*Result, MutationReceipt, error) {
+	return g.graphQLMutationReceipt(ctx, key, query, vars, rc, false)
+}
+
+// InspectMutationReceipt checks the existing proof for this authorized
+// operation without running it or reserving a key. A zero receipt means the
+// destination has no committed proof for the request.
+func (g *GraphJin) InspectMutationReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig) (MutationReceipt, error) {
+	_, receipt, err := g.graphQLMutationReceipt(ctx, key, query, vars, rc, true)
+	return receipt, err
+}
+
+func (g *GraphJin) graphQLMutationReceipt(ctx context.Context, key, query string, vars json.RawMessage, rc *RequestConfig, inspect bool) (*Result, MutationReceipt, error) {
 	header, err := graph.FastParseBytes([]byte(query))
 	if err != nil {
 		return nil, MutationReceipt{}, err
@@ -67,7 +79,7 @@ func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, va
 		return nil, MutationReceipt{}, err
 	}
 	req := engine.newGraphqlReq(rc, qcode.QTMutation, header.Name, []byte(query), vars)
-	ctx, receipt, err := engine.receiptContext(ctx, req, key)
+	ctx, receipt, err := engine.mutationReceiptContext(ctx, req, key, inspect)
 	if err != nil {
 		return nil, MutationReceipt{}, err
 	}
@@ -78,6 +90,10 @@ func (g *GraphJin) GraphQLWithReceipt(ctx context.Context, key, query string, va
 }
 
 func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq, key string) (context.Context, *MutationReceipt, error) {
+	return engine.mutationReceiptContext(ctx, req, key, false)
+}
+
+func (engine *graphjinEngine) mutationReceiptContext(ctx context.Context, req GraphqlReq, key string, inspect bool) (context.Context, *MutationReceipt, error) {
 	if len(key) > 256 || strings.TrimSpace(key) == "" {
 		return ctx, nil, errors.New("provide an idempotency key of at most 256 bytes")
 	}
@@ -113,6 +129,23 @@ func (engine *graphjinEngine) receiptContext(ctx context.Context, req GraphqlReq
 			return true, err
 		}
 		id := scopedMutationReceiptID(source, req.namespace, scope, user, key)
+		if inspect {
+			committed, err := commands.lookup(ctx, db.db, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, nil
+			}
+			if err != nil {
+				return true, err
+			}
+			if committed != request {
+				return true, ErrIdempotencyConflict
+			}
+			if !SourceAccessStillCurrent(ctx) {
+				return true, ErrIdempotencyUnavailable
+			}
+			receipt = MutationReceipt{ID: id, Replay: true}
+			return true, nil
+		}
 		replayed, err := commands.execute(ctx, db, id, request, run)
 		if err == nil {
 			receipt = MutationReceipt{ID: id, Replay: replayed}

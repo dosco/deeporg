@@ -50,9 +50,8 @@ var (
 				Where(reviewRuleCols.ID.EqParam("v3"), reviewRuleCols.TeamScope.EqParam("v4"), reviewRuleCols.Version.EqParam("v5")).
 				Update(storeBindings(reviewRuleCols.Version, reviewRuleCols.Document)).Returning("affected_rows"))
 
-	watchCols            = storecols.Watches
-	scheduleClaims       = watchClaimDocuments(watchCols.NextFireAt)
-	metricScheduleClaims = watchClaimDocuments(watchCols.NextFireAt, watchCols.MetricStateJSON, watchCols.LastError, watchCols.UpdatedAt)
+	watchCols      = storecols.Watches
+	scheduleClaims = watchClaimDocuments(watchCols.NextFireAt)
 )
 
 type watchClaims struct{ first, next core.Document }

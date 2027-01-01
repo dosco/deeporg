@@ -4967,7 +4967,7 @@
         }
       ],
       "post": {
-        "description": "Use the original approval hash. Only the owner may resume an approved goal after result.resumeAfter. An expired goal can only report prior commits.",
+        "description": "Use the original approval hash. The owner may resume an approved goal after result.resumeAfter or use repair to review a replacement. An expired goal can only report prior commits. For an interrupted insert with result.canCheckCommit, check_commit reads the destination receipt without applying a change.",
         "operationId": "decideAgentApproval",
         "requestBody": {
           "content": {
@@ -4978,7 +4978,9 @@
                     "enum": [
                       "approve",
                       "reject",
-                      "resume"
+                      "resume",
+                      "repair",
+                      "check_commit"
                     ],
                     "type": "string"
                   },
@@ -5066,7 +5068,7 @@
             "description": "The decision could not be applied."
           }
         },
-        "summary": "Decide a held write or resume an interrupted goal",
+        "summary": "Decide or reconcile a held write",
         "tags": [
           "agent"
         ]
