@@ -89,7 +89,7 @@ If a registered action is required, first ask for a fresh `@goal` plan on the ch
 
 This requires a permitted route. A route marked impossible must never be bypassed by directly writing the state column. Goal steps can commit separately. The approval shows the current metric and labels the target **Follow-up only**. Core verifies the requested row state. A later observation determines whether the metric met the target. Earlier completed steps can survive an interruption. Use [goal recovery and replacement review](GOAL-PLANNING.md) for unfinished work.
 
-If two requests approve the same goal, the serving instance allows one initial preparation at a time. A concurrent caller can receive HTTP 409 and should open the original approval to see its status. The durable store claim still decides between replicas and between approval and rejection. Use the existing resume controls for interrupted runs.
+For the same account, owner, goal approval and version, the serving instance allows one initial preparation at a time. Duplicate goal requests are turned away before reading the shared store. For a document submission the service first reads the stored query to identify a goal. A concurrent caller can receive HTTP 409 and should open the original approval to see its status. The durable store claim still decides between replicas and between approval and rejection. Use the existing resume controls for interrupted runs.
 
 ## Verify the later result
 

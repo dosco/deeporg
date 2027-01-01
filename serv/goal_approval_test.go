@@ -810,32 +810,61 @@ func TestGoalApprovalConcurrentPreparation(t *testing.T) {
 	}
 	// Model a request paused after it began preparation but before claiming
 	// the approval. A staged view must coordinate with the serving instance.
-	s.goalPreparations.Store(ap.ID, struct{}{})
-	if _, err := s.stagedView().decideApproval(ctx, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+	key := goalPreparationKey{workAccountID(ctx), "user_1", ap.ID, ap.Hash}
+	release, err := s.beginGoalPreparation(ctx, key.owner, key.id, key.hash)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+	// A duplicate request must not even read the approval. Hold the sole
+	// connection, as a goal transaction on the shared source could do.
+	db, _, _, ok := s.artifactDB()
+	if !ok {
+		t.Fatal("missing shared store")
+	}
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer conn.Close()
+	duplicate, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if _, err := s.stagedView().decideApproval(duplicate, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+		t.Fatal(err)
+	}
+	if _, err := s.decideApproval(duplicate, ap.ID, "approve", ap.Hash); !errors.Is(err, errGoalPreparing) {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, denied := range []context.Context{approvalUserCtx("user_2"), withAgentCaller(ctx)} {
+		if _, err := s.decideApproval(denied, ap.ID, "approve", ap.Hash); !errors.Is(err, errApprovalNotFound) {
+			t.Fatalf("unrelated caller saw another preparation: %v", err)
+		}
+	}
+	if _, err := s.decideApproval(ctx, ap.ID, "approve", "wrong"); !errors.Is(err, errApprovalStale) {
+		t.Fatalf("incorrect version saw another preparation: %v", err)
 	}
 	current, err := s.approvalRow(ctx, ap.ID)
 	if err != nil || current["status"] != approvalStatusPending {
 		t.Fatal(current, err)
 	}
-	s.goalPreparations.Delete(ap.ID)
+	release()
 	// A failed preparation must free its slot without consuming the decision.
 	s.conf().Agent.ReadOnly = true
 	if _, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash); err == nil {
 		t.Fatal("approval ran after losing write access")
 	}
 	s.conf().Agent.ReadOnly = false
-	if _, busy := s.goalPreparations.Load(ap.ID); busy {
+	if _, busy := s.goalPreparations.Load(key); busy {
 		t.Fatal("preparation leaked after failed validation")
 	}
 	result, err := s.decideApproval(ctx, ap.ID, "approve", ap.Hash)
 	if err != nil || result["status"] != approvalStatusExecuted {
 		t.Fatal(result, err)
 	}
-	if _, busy := s.goalPreparations.Load(ap.ID); busy {
+	if _, busy := s.goalPreparations.Load(key); busy {
 		t.Fatal("preparation leaked after settlement")
 	}
 }

@@ -912,6 +912,21 @@ func watchChangeSummary(actions []string, preview map[string]any) string {
 
 // --- deciding -----------------------------------------------------------------
 
+// This key isolates in-flight requests by the same ownership and version
+// fields that the durable decision checks. It never authorizes the request.
+type goalPreparationKey struct {
+	account, owner, id, hash string
+}
+
+func (s *graphjinService) beginGoalPreparation(ctx context.Context, owner, id, hash string) (func(), error) {
+	key := goalPreparationKey{workAccountID(ctx), owner, id, hash}
+	active := &s.liveService().goalPreparations
+	if _, busy := active.LoadOrStore(key, struct{}{}); busy {
+		return nil, errGoalPreparing
+	}
+	return func() { active.Delete(key) }, nil
+}
+
 // decideApproval applies the user's decision. Only the owner decides, only a
 // pending, unexpired proposal with the matching hash, and only while the
 // owner still holds the write's capability; the exact stored query then runs
@@ -925,6 +940,21 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	resume, repair, check := decision == "resume", decision == "repair", decision == "check_commit"
 	if decision != "approve" && decision != "reject" && !resume && !repair && !check {
 		return nil, fmt.Errorf("gj_approval requires approve, reject, resume, repair or check_commit")
+	}
+	// A duplicate's first approval read can itself contend with the running
+	// step when the store shares its SQLite source. Coordinate before that
+	// read. A rejection, a resume or another replica still uses the durable
+	// claim. No request can use this local reservation as authorization.
+	earlyGoal := decision == "approve" && strings.HasPrefix(id, goalApprovalPrefix)
+	if earlyGoal {
+		if !s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate) {
+			return nil, errApprovalNotFound
+		}
+		release, err := s.beginGoalPreparation(ctx, ownerID, id, expectedHash)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	row, err := s.approvalRow(ctx, id)
 	if err != nil {
@@ -983,16 +1013,14 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		}
 		return settled, err
 	}
-	// Permission checks and receipt preparation can contend with the
-	// winning request's SQLite transaction. Exclude local duplicates from
-	// both phases through settlement. The durable claim still arbitrates
-	// rejection and other replicas. Resume uses its own attempt lease.
-	if goal && decision == "approve" {
-		active := &s.liveService().goalPreparations
-		if _, busy := active.LoadOrStore(id, struct{}{}); busy {
-			return nil, errGoalPreparing
+	// Document submissions share a prefix across operation kinds. Only
+	// their stored query identifies a goal.
+	if goal && decision == "approve" && !earlyGoal {
+		release, err := s.beginGoalPreparation(ctx, ownerID, id, expectedHash)
+		if err != nil {
+			return nil, err
 		}
-		defer active.Delete(id)
+		defer release()
 	}
 	if isDocumentApproval(id) {
 		if err := s.checkDocumentApproval(ctx, row); err != nil {
