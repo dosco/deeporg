@@ -2,6 +2,14 @@
 
 This document is a guide for AI agents working on the GraphJin codebase. It outlines the architectural patterns, coding conventions, and common tasks associated with maintaining and extending this library.
 
+## DeepORG is a general-purpose agent platform
+
+Business questions are one use case. A biotech or pharmaceutical team might compare study reports, a coffee roaster might plan batches, a PCB manufacturer might investigate inspection failures, and an accounting firm might reconcile a ledger. Design shared capabilities for the work these teams have in common.
+
+Keep GraphJin Core operations and shared worker skills independent of any one industry. Discover the organization's vocabulary, data, tools, permitted actions and approval rules from its authorized catalog, configuration and context. Keep specialized knowledge in the relevant definitions, workflows, skills and examples. Never assume a particular schema, unit, business metric or job title in shared code.
+
+Vary the domains in documentation and examples. Show what a person can ask, what the agent can do and where it needs more evidence or human approval.
+
 ## Architectural Overview
 
 GraphJin is a compiler that turns GraphQL into database queries. For SQL databases, it generates SQL. For MongoDB, it generates a JSON DSL that is translated to aggregation pipelines. It is NOT a typical ORM or resolver-based GraphQL server.
@@ -166,6 +174,14 @@ Use OpenAI Luna (`gpt-6-luna`) or a newer model for live agent tests, demos, eva
 Use AxGen through the existing Ax client factory and typed decision fields for selection, ranking and classification. Keep decision models optional and independent of the lead. Use `agent.selection` to configure the Ax profile, model and credential variable. Do not call a decision provider directly, import its SDK, branch on its name or hardcode it in live evaluations. Provider-specific examples and scripted transport fixtures can demonstrate interoperability. A model may suggest a lookup or rank options. The service verifies access and people confirm changes.
 
 ## Testing Guidelines
+
+### Coverage across domains
+
+When changing a shared capability, exercise it in contrasting domains. Vary the vocabulary, data shape, units and rules that matter to the task. For example, test the same comparison logic against a roasting schedule with a capacity limit and a ledger reconciliation with a balance constraint. Check the outcome and any prohibited side effects.
+
+For agent changes, test ordinary requests without tool names. Check guide discovery and successful execution separately. Use the [demo suites](examples/) where they cover the task. Report which domains and workflows were actually tested. The SaaS accuracy benchmark measures one domain. Database compatibility and consistency across repeated runs are separate results.
+
+Run the [cross-domain checks](docs/SCENARIOS.md#comparisons-across-domains) for worker guide discovery, Core comparisons and recommendation grading. The optional Luna evaluations use the same four fixtures with verified rows and saved metric revisions.
 
 ### 1. Running Tests
 -   **Requirement**: Docker must be running.

@@ -65,6 +65,25 @@ func (r *recordingScenarioRuntime) ExecuteGraphQL(ctx context.Context, args map[
 	return out, err
 }
 
+// Only the server-observed rows of an answered investigation supply proof.
+// A model's summary of that investigation cannot grant access to a row.
+func verifiedScenarioPrompt(t *testing.T, ctx context.Context, rt *serviceAgentRuntime, table, query, prompt string) (context.Context, string) {
+	t.Helper()
+	read := new(proposalProof)
+	readctx := context.WithValue(ctx, proposalReadsKey{}, read)
+	got, err := rt.ExecuteGraphQL(readctx, map[string]any{"query": query})
+	if err != nil || len(read.snapshot()) == 0 {
+		t.Fatalf("no investigation %v %v", err, got)
+	}
+	inv := new(investigationReads)
+	inv.answered(1, read.snapshot())
+	proof := inv.proof()
+	proof.withinHours = explicitVerificationHours(prompt)
+	runctx := context.WithValue(context.WithValue(ctx, proofKey{}, proof), verifiedProposalKey{}, true)
+	prompt += " The preceding investigation already verified these rows in app." + table + ": " + mustMarshalString(mapFromAny(got)["data"]) + "."
+	return runctx, prompt
+}
+
 func TestLiveDecisionWorker(t *testing.T) {
 	runLiveDecisionWorker(t, false)
 }
@@ -196,24 +215,11 @@ func runLiveDecisionWorker(t *testing.T, plain bool) {
 			runctx := ctx
 			reading := mode == "history" || recovery
 			if !reading {
-				// Supply the evidence a completed investigation hands to the
-				// proposal worker. Never accept evidence from model output.
-				read := new(proposalProof)
-				readctx := context.WithValue(ctx, proposalReadsKey{}, read)
 				q := "query {subscriptions(where:{id:{eq:2}}){id status mrr_cents}}"
 				if mode == "optimize" {
 					q = "query {subscriptions(where:{id:{in:[1,2]}}){id status mrr_cents}}"
 				}
-				got, err := rt.ExecuteGraphQL(readctx, map[string]any{"query": q})
-				if err != nil || len(read.snapshot()) == 0 {
-					t.Fatalf("no investigation %v %v", err, got)
-				}
-				inv := new(investigationReads)
-				inv.answered(1, read.snapshot())
-				proof := inv.proof()
-				proof.withinHours = explicitVerificationHours(prompt)
-				runctx = context.WithValue(context.WithValue(ctx, proofKey{}, proof), verifiedProposalKey{}, true)
-				prompt += " The preceding investigation already verified these rows in app.subscriptions: " + mustMarshalString(mapFromAny(got)["data"]) + "."
+				runctx, prompt = verifiedScenarioPrompt(t, ctx, rt, "subscriptions", q, prompt)
 			}
 			resp, err := worker.Run(runctx, gjagent.Request{Instruction: prompt, Capabilities: s.agentCapabilityProfile(ctx), Observer: func(e gjagent.ActionEvent) {
 				t.Logf("%s %s %s %s", e.Tool, e.Status, e.Error, mustMarshalString(e.Args))
