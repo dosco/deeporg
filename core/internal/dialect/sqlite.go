@@ -742,6 +742,14 @@ func (d *SQLiteDialect) RenderAssign(ctx Context, col string, val string) {
 }
 
 func (d *SQLiteDialect) RenderCast(ctx Context, val func(), typ string) {
+	// SQLite gives these declarations numeric affinity. An explicit CAST
+	// truncates ISO strings to the year. Let column affinity preserve the
+	// original ISO text or numeric representation on assignment.
+	switch strings.ToLower(typ) {
+	case "date", "datetime", "timestamp", "time":
+		val()
+		return
+	}
 	ctx.WriteString(`CAST(`)
 	val()
 	ctx.WriteString(` AS `)
