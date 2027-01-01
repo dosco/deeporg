@@ -702,7 +702,26 @@ func (d *MSSQLDialect) RenderValPrefix(ctx Context, ex *qcode.Exp) bool {
 		}
 	}
 
+	// Mutations use the shared expression renderer. Bind a list through
+	// OPENJSON here as well as in the inline SELECT renderer.
+	if ex.Right.ValType == qcode.ValVar && (ex.Op == qcode.OpIn || ex.Op == qcode.OpNotIn) && !ex.Left.Col.Array {
+		ctx.ColWithTable(ex.Left.Col.Table, ex.Left.Col.Name)
+		ctx.WriteString(" ")
+		d.renderListParameter(ctx, ex)
+		return true
+	}
 	return false
+}
+
+func (d *MSSQLDialect) renderListParameter(ctx Context, ex *qcode.Exp) {
+	if ex.Op == qcode.OpNotIn {
+		ctx.WriteString("NOT ")
+	}
+	ctx.WriteString(`IN (SELECT CAST([value] AS `)
+	ctx.WriteString(d.mssqlType(ex.Left.Col.Type))
+	ctx.WriteString(`) FROM OPENJSON(`)
+	ctx.AddParam(Param{Name: ex.Right.Val, Type: "json"})
+	ctx.WriteString(`))`)
 }
 
 func (d *MSSQLDialect) RenderTsQuery(ctx Context, ti sdata.DBTable, ex *qcode.Exp) {
@@ -1998,15 +2017,7 @@ func (d *MSSQLDialect) renderExp(ctx Context, r InlineChildRenderer, psel, sel *
 			ctx.WriteString(`(`)
 			d.renderColumn(ctx, r, psel, sel, ex)
 			ctx.WriteString(` `)
-			if ex.Op == qcode.OpNotIn {
-				ctx.WriteString(`NOT `)
-			}
-			// MSSQL: IN (SELECT CAST([value] AS TYPE) FROM OPENJSON(@param))
-			ctx.WriteString(`IN (SELECT CAST([value] AS `)
-			ctx.WriteString(d.mssqlType(ex.Left.Col.Type))
-			ctx.WriteString(`) FROM OPENJSON(`)
-			ctx.AddParam(Param{Name: ex.Right.Val, Type: "json"})
-			ctx.WriteString(`))`)
+			d.renderListParameter(ctx, ex)
 			ctx.WriteString(`)`)
 			return
 		}
