@@ -223,7 +223,9 @@ result, err := engine.ApplyReviewedGoal(ctx, stored.Query, stored.Variables,
     rc, stored.Fingerprint)
 ```
 
-Core recomputes the route, rechecks the modeled rows between steps and verifies the final state with fresh reads. Each step reads the target, runs the registered mutation and checks its postcondition in one serializable transaction. Use `core.WithGoalTransactionScope` when a host's grant checks must share that connection. Cross-source reads are separate observations. A prerequisite on another database can change concurrently. Put any invariant requiring atomic enforcement on one source.
+Core recomputes the route, rechecks the modeled rows between steps and verifies the final state with fresh reads. Each step reads the target, runs the registered mutation and checks its postcondition in one serializable transaction. Use `core.WithGoalTransactionScope` when a host's grant checks must share that connection. A trusted host can install a read-only `core.WithGoalStepCheck` callback on the execution context to verify the exact step and local permissions before the receipt and mutation. Use the supplied transaction for reads on that database. Returning an error stops this step. Install the check again on every resume and repair execution. The stored run carries no callback.
+
+Cross-source reads are separate observations. A prerequisite on another database can change concurrently. Put any invariant requiring atomic enforcement on one source.
 
 **Inspect the result even on error.** `Completed` lists confirmed commits. A later failure leaves those commits in place. `Verified` confirms the final read. If evidence changes, Core returns `core.ErrReviewedDataChanged` and recomputes `Replan` when the targets remain readable. Show that route for a new decision. If `Unconfirmed` is set, reconcile the database before taking further action. Never automatically replay a step. Use an atomic change set for an all-or-nothing operation on one source, or a receipt-backed recoverable change set for a fixed sequence requiring durable recovery.
 

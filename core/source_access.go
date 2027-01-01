@@ -9,6 +9,10 @@ import (
 )
 
 func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database string) error {
+	return gj.compileSourceAccessRules(dbinfo, database, "", nil)
+}
+
+func (gj *graphjinEngine) compileSourceAccessRules(dbinfo *sdata.DBInfo, database, previewRole string, limits *[]RelatedAccessLimit) error {
 	if gj == nil || gj.conf == nil || dbinfo == nil {
 		return nil
 	}
@@ -25,6 +29,16 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 	readEnabled := gj.conf.effectiveSourceCapability(source, sourcecap.KeyDataRead)
 	writeEnabled := gj.conf.effectiveSourceCapability(source, sourcecap.KeyDataWrite)
 	roles := sourceAccessRoleNames(gj.conf)
+	if limits != nil {
+		roles = []string{previewRole}
+		var grants []SourceAccessGrant
+		for _, grant := range access.Grants {
+			if strings.EqualFold(grant.Role, previewRole) {
+				grants = append(grants, grant)
+			}
+		}
+		access.Grants = grants
+	}
 	adminRoles := stringSet(gj.conf.EffectiveIdentityConfig().AdminRoles)
 	grants := newSourceGrantIndex(source.Name, access)
 
@@ -111,11 +125,13 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 	for _, role := range roles {
 		rules := tableRules[role]
 		if !roleInSet(role, adminRoles) {
-			gj.carryRowFilters(source.Name, role, dbinfo, links, ruled, rules, tableGrants[role])
+			gj.carryRowFilters(source.Name, role, dbinfo, links, ruled, rules, tableGrants[role], limits)
 		}
-		for i := range rules {
-			if ruled[i] {
-				appendRuntimeRoleTableCore(gj.conf, role, rules[i])
+		if limits == nil {
+			for i := range rules {
+				if ruled[i] {
+					appendRuntimeRoleTableCore(gj.conf, role, rules[i])
+				}
 			}
 		}
 	}

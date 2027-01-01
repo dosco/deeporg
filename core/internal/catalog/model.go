@@ -17,7 +17,14 @@ type Snapshot struct {
 	search          *searchIndex      `json:"-"`
 }
 
+// ReadView describes an authorized managed query whose backing store stays
+// outside schema discovery. Only service-owned instructions belong here.
+type ReadView struct {
+	Name, Summary, Guide, Example string
+}
+
 type BuildOptions struct {
+	ReadViews              []ReadView   `json:"read_views,omitempty"`
 	DataOperationsGuide    string       `json:"-"`
 	Sources                []Source     `json:"sources,omitempty"`
 	Workflows              []Workflow   `json:"workflows,omitempty"`

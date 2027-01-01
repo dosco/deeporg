@@ -1028,6 +1028,7 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 	if len(s.verrs) != 0 {
 		resp.res.Validation = s.verrs
 	}
+	s.publishSourceUsage(c, &resp.res, err)
 	return
 }
 

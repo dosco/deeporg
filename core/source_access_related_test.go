@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -97,6 +98,42 @@ func enterpriseAccounts(more ...SourceAccessGrantTable) SourceAccessGrant {
 	return SourceAccessGrant{Role: "enterprise_team", Tables: append([]SourceAccessGrantTable{
 		{Name: "accounts", Filter: `{ plan: { eq: "enterprise" } }`},
 	}, more...)}
+}
+
+func TestPreviewRelatedAccessUsesStagedRules(t *testing.T) {
+	db := relatedRulesDB(t)
+	gj := relatedRulesEngine(t, db, enterpriseAccounts())
+	draft := &Config{
+		Roles: []Role{{Name: "enterprise_team"}},
+		Sources: []SourceConfig{{
+			Name: "main", Kind: "database", Type: "sqlite", Default: true,
+			Access: SourceAccessConfig{Read: AccessModeAuthenticated, Grants: []SourceAccessGrant{enterpriseAccounts()}},
+		}},
+	}
+	check := func(want map[string]string) {
+		t.Helper()
+		limits, err := gj.PreviewRelatedAccess(t.Context(), draft, "enterprise_team")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, limit := range limits {
+			got[limit.Table] = strings.Join(limit.From, ",")
+			if limit.Blocked || limit.Database != "main" {
+				t.Fatalf("unexpected limit: %+v", limit)
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("related rules = %v, want %v", got, want)
+		}
+	}
+	check(map[string]string{"invoices": "accounts,subscriptions", "payments": "invoices", "people": "accounts", "subscriptions": "accounts", "tickets": "people"})
+	draft.Sources[0].Access.Grants = []SourceAccessGrant{enterpriseAccounts(SourceAccessGrantTable{Name: "invoices", IgnoreRelatedLimits: true})}
+	check(map[string]string{"people": "accounts", "subscriptions": "accounts", "tickets": "people"})
+	team := relatedRulesCaller("enterprise_team", "")
+	if got := relatedIDs(t, relatedRulesQuery(t, gj, team, `query { invoices(order_by: { id: asc }) { id } }`)); got != "1,3,4" {
+		t.Fatalf("draft changed running query: %s", got)
+	}
 }
 
 // A role that reads only some accounts reads only the invoices,

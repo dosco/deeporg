@@ -138,10 +138,10 @@ type relatedLimiter struct {
 // no where filter can name the foreign key; the table must then be closed to
 // the role rather than shown in full.
 func (l *relatedLimiter) carried(i int) (filter string, ok bool) {
-	return l.carriedFrom(i, 0, []int{i})
+	return l.carriedFrom(i, 0, []int{i}, nil)
 }
 
-func (l *relatedLimiter) carriedFrom(i, depth int, chain []int) (string, bool) {
+func (l *relatedLimiter) carriedFrom(i, depth int, chain []int, origins *[]int) (string, bool) {
 	if l.ignore[i] || depth >= relatedLimitHops {
 		return "", true
 	}
@@ -155,10 +155,16 @@ func (l *relatedLimiter) carriedFrom(i, depth int, chain []int) (string, bool) {
 		done[u] = true
 		sub, ok := l.limitOf(u, depth+1, append(chain[:len(chain):len(chain)], u))
 		if !ok {
+			if origins != nil {
+				*origins = append(*origins, u)
+			}
 			return "", false
 		}
 		if sub == "" {
 			continue
+		}
+		if origins != nil {
+			*origins = append(*origins, u)
 		}
 		// Every foreign key from i to u: a row shows when any of them
 		// reaches a row of u the role sees.
@@ -184,7 +190,7 @@ func (l *relatedLimiter) limitOf(u, depth int, chain []int) (string, bool) {
 	if own := strings.TrimSpace(l.own[u]); strings.HasPrefix(own, "{") {
 		parts = append(parts, own)
 	}
-	carried, ok := l.carriedFrom(u, depth, chain)
+	carried, ok := l.carriedFrom(u, depth, chain, nil)
 	if !ok {
 		return "", false
 	}
@@ -216,7 +222,7 @@ func inChain(chain []int, i int) bool {
 
 // carryRowFilters adds to a role's table rules the filters its row filters
 // carry to the tables that point at them.
-func (gj *graphjinEngine) carryRowFilters(source, role string, dbinfo *sdata.DBInfo, links [][]relatedLink, ruled []bool, rules []RoleTable, grants []*sourceGrantEntry) {
+func (gj *graphjinEngine) carryRowFilters(source, role string, dbinfo *sdata.DBInfo, links [][]relatedLink, ruled []bool, rules []RoleTable, grants []*sourceGrantEntry, limits *[]RelatedAccessLimit) {
 	n := len(rules)
 	l := &relatedLimiter{
 		links:    links,
@@ -241,11 +247,37 @@ func (gj *graphjinEngine) carryRowFilters(source, role string, dbinfo *sdata.DBI
 	if !limited {
 		return
 	}
+	var names []string
+	if limits != nil {
+		names = relatedAccessNames(dbinfo)
+	}
 	for i := range rules {
 		if !l.readable[i] {
 			continue
 		}
-		filter, ok := l.carried(i)
+		var filter string
+		var ok bool
+		if limits == nil {
+			filter, ok = l.carried(i)
+		} else {
+			var origins []int
+			filter, ok = l.carriedFrom(i, 0, []int{i}, &origins)
+			overridden := false
+			for _, configured := range gj.conf.Roles {
+				if strings.EqualFold(configured.Name, role) && roleTableExistsCore(configured, dbinfo.Tables[i].Name, dbinfo.Tables[i].Schema, source) {
+					overridden = true
+					break
+				}
+			}
+			if len(origins) != 0 && !overridden {
+				from := make([]string, 0, len(origins))
+				for _, origin := range origins {
+					from = append(from, names[origin])
+				}
+				sort.Strings(from)
+				*limits = append(*limits, RelatedAccessLimit{source, names[i], from, !ok})
+			}
+		}
 		if !ok {
 			// A limited table this one points at cannot be named in a
 			// filter, so the limit cannot be carried. Closing the table is
