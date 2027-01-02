@@ -15,7 +15,7 @@ const documentScreens = [
   'handoff', 'gallery', 'live-report', 'handoff-phone', 'gallery-phone', 'live-report-phone',
   'spreadsheet', 'ask-about-cell', 'report-history', 'ticket-alert',
 ].map(name => `assets/documents/${name}.webp`);
-const documentWalkthroughScreens = ['document-chat-create', 'document-agent-edit', 'document-section-preview']
+const documentWalkthroughScreens = ['document-chat-create', 'document-agent-edit', 'document-section-preview', 'document-section-view']
   .map(name => `assets/product/${name}.webp`);
 const blueprintScreens = ['blueprint-setup', 'blueprint-finance-review', 'blueprint-verdict']
   .map(name => `assets/product/${name}.webp`);
@@ -516,6 +516,7 @@ const requiredRenderedContent = [
   ['documents/index.html', 'id=document-in-chat'],
   ['documents/index.html', 'id=document-agent-edit'],
   ['documents/index.html', 'id=share-sections'],
+  ['documents/index.html', 'id=document-recipient-view'],
   ['documents/index.html', 'Edit once'],
   ['documents/index.html', 'Grant access'],
   ['documents/index.html', 'Share the sections a teammate needs'],

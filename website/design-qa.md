@@ -222,7 +222,7 @@ number of queued dispatches and verify the starting count is three.
    only dispatch 1042 changed and that the observed queue count was two.
    Capture the result with the approval, applied change and measured outcome.
 
-## Universal Documents walkthrough
+## Roastery handoff walkthrough
 
 The `/documents/` screenshots show a private handoff in a disposable console
 with two demo teammates. Use OpenAI `gpt-6-luna`.
@@ -238,6 +238,10 @@ with two demo teammates. Use OpenAI `gpt-6-luna`.
    and select **Viewer** and **Choose specific sections**. Select only **Next
    shift**, set the title to **Roastery next shift**, and choose **Preview
    access**. Confirm that the preview lists exactly that section.
+4. Choose **Grant access**. In the recipient’s session, open **Shared with me**
+   in **Documents** and verify **Roastery next shift** appears with one block,
+   **Viewer** access and revision 2. Open it and capture the **Next shift** note
+   with the cupping reminder. Check that the supervisor draft is absent.
 
 ## Homepage system map
 

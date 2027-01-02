@@ -38,11 +38,19 @@ landing: true
   <section id="share-sections" class="document-story document-story--flip" aria-labelledby="share-sections-title">
     <div class="dx-value-copy">
       <h2 id="share-sections-title">Share the sections a teammate needs</h2>
-      <p>Maya opens <strong>Share</strong>, selects <strong>Viewer</strong> for Leo and chooses just the <strong>Next shift</strong> note. <strong>Preview access</strong> lists the single section Leo would be able to open.</p>
-      <p>Choose <strong>Grant access</strong> to share the selected section. The supervisor draft stays private.</p>
+      <p>Maya opens <strong>Share</strong>, selects <strong>Viewer</strong> for Leo and chooses just the <strong>Next shift</strong> note. She uses <strong>Preview access</strong> to confirm the selection, then chooses <strong>Grant access</strong>.</p>
+      <p>The supervisor draft stays private.</p>
       <div class="dx-links"><a class="dx-more" href="/permissions/">See how access is checked</a></div>
     </div>
-    {{< product-shot name="document-section-preview" subject="the share preview for Leo’s selected document section" alt="The share panel is set to Viewer for Leo. Next shift is the only selected section, and the preview lists that section alone." caption="The preview shows what Leo would see with this grant." >}}
+    {{< product-shot name="document-section-preview" subject="the share preview for Leo’s selected document section" alt="The share panel is set to Viewer for Leo. Next shift is the only selected section, and the preview lists that section alone." caption="Maya previews the section Leo will see before granting access." >}}
+  </section>
+
+  <section id="document-recipient-view" class="document-story" aria-labelledby="document-recipient-title">
+    <div class="dx-value-copy">
+      <h2 id="document-recipient-title">Open the handoff as a teammate</h2>
+      <p>Leo opens <strong>Roastery next shift</strong> from <strong>Shared with me</strong> in Documents. His read-only view shows the <strong>Next shift</strong> note with the cupping reminder Maya added with the agent.</p>
+    </div>
+    {{< product-shot name="document-section-view" subject="Leo’s view of the shared handoff" alt="Leo’s console shows only the Next shift note, including the reminder to complete and record the cupping check for LOT-184." caption="Leo opens the edited note as a Viewer." >}}
   </section>
 </div>
 
