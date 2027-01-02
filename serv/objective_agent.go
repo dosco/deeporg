@@ -18,6 +18,29 @@ import (
 
 type objectiveSetupKey struct{}
 
+func mentionedObjectives(names map[string]string, question string) []string {
+	var mentioned []string
+	instruction := " " + strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' {
+			return r
+		}
+		return ' '
+	}, metricKey(question)) + " "
+	for name, id := range names {
+		if name == "" || !strings.Contains(instruction, " "+name+" ") {
+			continue
+		}
+		// visibleObjectiveNames leaves an empty ID when two visible
+		// definitions share a name. Never silently drop that constraint.
+		if id == "" {
+			return nil
+		}
+		mentioned = append(mentioned, name)
+	}
+	slices.Sort(mentioned)
+	return mentioned
+}
+
 // The request selects names, never revision IDs, definitions, private notes or
 // rows. The watch handler binds names to currently visible unique revisions.
 func (r leadRunner) setupObjective(ctx context.Context, req gjagent.Request, d gjagent.DelegateRequest) (gjagent.Response, error) {
@@ -28,22 +51,10 @@ func (r leadRunner) setupObjective(ctx context.Context, req gjagent.Request, d g
 	if err != nil {
 		return gjagent.Response{}, err
 	}
-	var mentioned []string
-	instruction := " " + strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' {
-			return r
-		}
-		return ' '
-	}, metricKey(req.Instruction)) + " "
-	for name, id := range names {
-		if id != "" && name != "" && strings.Contains(instruction, " "+name+" ") {
-			mentioned = append(mentioned, name)
-		}
-	}
+	mentioned := mentionedObjectives(names, req.Instruction)
 	if len(mentioned) == 0 || len(mentioned) > 12 {
 		return gjagent.Response{Status: gjagent.StatusNeedsClarification, Answer: "Which saved metric names should I use for the objective and its limits?"}, nil
 	}
-	slices.Sort(mentioned)
 	guide, ok := core.LookupGuide("go:objectives")
 	if !ok {
 		return gjagent.Response{}, errWatchObjective

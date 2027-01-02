@@ -193,6 +193,12 @@ func (s *gstate) plainTableRead(ctx context.Context) bool {
 	return s.tx() == nil && s.baseTableRead(ctx)
 }
 func (s *gstate) baseTableRead(ctx context.Context) bool {
+	return s.baseTableReadChecked(ctx, nil)
+}
+
+// checked is private to one batch of reads on the same source transaction.
+// Share only positive metadata probes. Compile and authorize every measure.
+func (s *gstate) baseTableReadChecked(ctx context.Context, checked map[[2]string]bool) bool {
 	qc := s.qcode()
 	if qc == nil || qc.Type != qcode.QTQuery || s.r.operation != qcode.QTQuery || qc.Remotes != 0 || countDatabaseJoins(qc) != 0 || s.gj.abacEnabled || s.gj.conf.SetUserID {
 		return false
@@ -213,8 +219,17 @@ func (s *gstate) baseTableRead(ctx context.Context) bool {
 	}
 	for _, u := range f.Uses {
 		t, err := db.schema.Find(u.Schema, u.Table)
-		if err != nil || u.Mode != "read" || t.Type != "" || t.Func.Name != "" || strings.HasPrefix(t.Name, "gj_") || !db.baseRelationIn(ctx, t, s.tx()) {
+		if err != nil || u.Mode != "read" || t.Type != "" || t.Func.Name != "" || strings.HasPrefix(t.Name, "gj_") {
 			return false
+		}
+		key := [2]string{t.SQLSchema(), t.SQLName()}
+		if !checked[key] {
+			if !db.baseRelationIn(ctx, t, s.tx()) {
+				return false
+			}
+			if checked != nil {
+				checked[key] = true
+			}
 		}
 	}
 	return true

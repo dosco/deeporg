@@ -745,6 +745,28 @@ func (r *protocolRuntime) ValidateWhereClause(ctx context.Context, args map[stri
 	return out, err
 }
 
+// The server binds this capability only to a private, read-only local
+// worker. The host resolves authorized measures, never model-authored SQL.
+func (r *protocolRuntime) planObjectives(ctx context.Context, args map[string]any) (any, error) {
+	planner, ok := r.base.(interface {
+		PlanObjectives(context.Context, any) (any, error)
+	})
+	if !ok || !r.readOnly || r.namespace != "" || r.state.hasPolicyFinalBlockingViolation() || len(args) != 1 || args["objectives"] == nil {
+		return nil, errors.New("use only objectives on an authorized feasibility worker")
+	}
+	action := r.state.startAction("model", toolExecuteGraphQL, args)
+	out, err := planner.PlanObjectives(ctx, args["objectives"])
+	r.state.finishAction(action, toolExecuteGraphQL, args, out, err)
+	if err == nil && mapValue(out)["data"] != nil {
+		// The host verified the named definitions and discovered actions
+		// with the caller's permissions in this operation.
+		r.state.modelDiscoveryAction = true
+		item := r.state.recordExecution(toolExecuteGraphQL, args, out)
+		item["objective_search"] = true
+	}
+	return out, err
+}
+
 func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
 	ctx = core.WithoutDataCache(ctx)
 	r.addNamespace(args)
@@ -2921,7 +2943,7 @@ func redactArgs(args map[string]any) map[string]any {
 	out := map[string]any{}
 	for key, value := range args {
 		switch key {
-		case "variables", "headers", "context":
+		case "variables", "headers", "context", "objectives":
 			out[key] = "[redacted]"
 		case "query":
 			out[key] = truncateString(fmt.Sprint(value), actionQueryTraceLimit)

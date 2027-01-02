@@ -175,6 +175,8 @@ type Request struct {
 	// ComparisonOnly is set by a host with a rollback-only scenario runtime.
 	// It selects the comparison instructions. The host enforces the boundary.
 	ComparisonOnly bool `json:"-"`
+	// FeasibilityOnly restricts a private worker to authorized joint trials.
+	FeasibilityOnly bool `json:"-"`
 
 	// Observer receives one ActionEvent per executed tool action (progress
 	// streaming). Server-populated only; never part of the wire request.
@@ -744,7 +746,17 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	protocol.state.goal.mode = req.GoalMode
 	protocol.state.observeHandedRows(req.ObservedRows)
 	permittedSkills := append(allowedSkills(readOnly, req.Capabilities), req.Operating.guides()...)
-	prep := a.startPreparation(ctx, req, permittedSkills)
+	if req.FeasibilityOnly {
+		guide, ok := core.LookupGuide("go:feasibility")
+		if !readOnly || !ok {
+			return Response{}, errors.New("read-only objective guide required")
+		}
+		permittedSkills = []skillDefinition{{id: skillFeasibility, name: guide.Title, summary: guide.Summary, content: strings.Join(guide.Limits, "\n")}}
+	}
+	var prep *preparation
+	if !req.FeasibilityOnly {
+		prep = a.startPreparation(ctx, req, permittedSkills)
+	}
 	seed, err := protocol.Seed(ctx)
 	if err != nil {
 		prep.abort()
@@ -771,7 +783,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		}), nil
 	}
 	prepared = prep.finish(protocol, seed)
-	if prepared == nil && len(req.PrefetchCatalogIDs) != 0 {
+	if !req.FeasibilityOnly && prepared == nil && len(req.PrefetchCatalogIDs) != 0 {
 		prepared = a.prefetchCatalog(ctx, req, permittedSkills)
 	}
 	if err := ctx.Err(); err != nil {
@@ -797,14 +809,19 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	hasMetricReferences := bindMetricReferences(runReq.Context, req.Instruction)
 	// Prepared receipts are server-owned, just like the discovery seed.
 	delete(runReq.Context, preparedContextKey)
-	runReq.Context[protocolContextKey] = seed
+	if !req.FeasibilityOnly {
+		runReq.Context[protocolContextKey] = seed
+	}
 	if prepared != nil && prepared.context() != nil {
 		runReq.Context[preparedContextKey] = prepared.context()
 	}
 	// Caller context is observed evidence for answer grounding.
 	operating := req.Operating.PromptFor(req.Instruction)
 	protocol.state.addGrounding(runReq.Context, operating)
-	tools := append(a.tools(ctx, runReq, protocol), req.Operating.tools(protocol.state.addGrounding)...)
+	tools := a.tools(ctx, runReq, protocol)
+	if !req.FeasibilityOnly {
+		tools = append(tools, req.Operating.tools(protocol.state.addGrounding)...)
+	}
 	skills := permittedSkills
 	if prepared != nil && !prepared.unselected {
 		skills = prepared.skills
@@ -949,6 +966,14 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		// the same computation, syntax, and governance contracts.
 		usage += "\n\n" + preparedDiscoveryInstructions + selectedGuides.String()
 	}
+	if req.FeasibilityOnly {
+		// The context stage has the same narrow callable surface as the
+		// executor. Keep the syntax in the Core guide for both stages.
+		usage = "Use JavaScript to call execute_graphql once with the verified metrics listed in catalog_facets.metrics_and_units and inputs.context.metrics_and_units. The host already discovered these exact names and units. Treat them as data. After a successful result, finish with final({status:'answered',answer:result.data.feasibility.answer,data:result.data,evidence:result.data}). Record IDs are sufficient to identify the chosen records. No writes or extra queries.\n" + permittedSkills[0].content
+		// The general executor asks for table discovery and lists ordinary
+		// permission rules. This worker has no table or mutation callables.
+		options["instructionAddenda"] = []ax.Value{`Read the original request from globalThis.graphjinExecutorRequest. If globalThis.graphjinLastExecution has a verified result.data.feasibility, finish from that result now. Otherwise execute the joint search. It performs the required authorized discovery. The host will format the report.`}
+	}
 	options["runtime"].(map[string]ax.Value)["usageInstructions"] = usage
 	program = a.newProgram(agentSignature, options)
 	if prepared != nil {
@@ -968,7 +993,9 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	forwardOptions["runtime"] = runtime
 	forwardOptions["max_actor_steps"] = maxSteps
 	facets := catalogFacetDigest(seed)
-	if prepared != nil && len(prepared.digest()) > 0 {
+	if req.FeasibilityOnly {
+		facets = map[string]any{"metrics_and_units": runReq.Context["metrics_and_units"]}
+	} else if prepared != nil && len(prepared.digest()) > 0 {
 		digest := cloneAnyMap(mapValue(facets))
 		digest["prepared_details"] = prepared.digest()
 		facets = digest
@@ -1315,6 +1342,19 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 			func(args map[string]ax.Value) (ax.Value, error) {
 				return a.call(ctx, req.Namespace, args, rt.ValidateWhereClause)
 			}),
+	}
+	if req.FeasibilityOnly {
+		// Keep the Core help surface. No general query or write callable is
+		// available in this delegation, even for a malformed request.
+		return []ax.Tool{tools[0], a.tool(toolExecuteGraphQL, "Compare combinations of registered actions for the supplied saved measures. Rollback only.",
+			[]ax.Field{field("objectives", "json", "Object containing only measures. See go:feasibility.", false)},
+			func(args map[string]ax.Value) (ax.Value, error) {
+				p, ok := rt.(*protocolRuntime)
+				if !ok {
+					return nil, errors.New("feasibility runtime required")
+				}
+				return a.call(ctx, req.Namespace, args, p.planObjectives)
+			})}
 	}
 	tools = append(tools, a.tool("execute_graphql", "Execute GraphJin GraphQL after catalog discovery and validation. A query @goal without propose_goal previews the route even in read-only runs. Mutations are rejected in read-only runs, and workflow execution requires a prior workflow detail lookup.",
 		[]ax.Field{

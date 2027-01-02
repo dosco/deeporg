@@ -170,12 +170,15 @@ type scenarioSnapshot struct {
 func (s *scenarioSnapshot) read(ctx context.Context) ([]outcomeSet, string, error) {
 	values := make([]outcomeSet, len(s.measures))
 	proofs := make([]string, len(s.measures))
+	// Recheck metadata after every simulated change. Only identical base
+	// relations within this one read of the snapshot can share a probe.
+	checked := make(map[[2]string]bool)
 	for i, spec := range s.measures {
 		var ns *string
 		if s.target.Namespace != "" {
 			ns = &s.target.Namespace
 		}
-		data, err := s.engine.readReviewedData(ctx, s.db, s.tx, &reviewProof{review: spec.read, namespace: ns})
+		data, err := s.engine.readReviewedBatch(ctx, s.db, s.tx, &reviewProof{review: spec.read, namespace: ns}, checked)
 		if err != nil {
 			return nil, "", err
 		}
