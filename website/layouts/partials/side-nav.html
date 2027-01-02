@@ -14,6 +14,13 @@
          right after Start, where someone setting up a database looks. */ -}}
   {{ if eq .id "start" }}
     <div class="side-section">
+      <div class="side-title">Product</div>
+      <a href="{{ "/product/" | relURL }}">Product overview</a>
+      <a href="{{ "/permissions/" | relURL }}">Permissions</a>
+      <a href="{{ "/documents/" | relURL }}">Universal Documents</a>
+      <a href="{{ "/pulse/" | relURL }}">Pulse</a>
+    </div>
+    <div class="side-section">
       <div class="side-title">Guides</div>
       <a href="{{ "/guides/" | relURL }}">By database</a>
       <a href="{{ "/compare/" | relURL }}">Comparisons</a>

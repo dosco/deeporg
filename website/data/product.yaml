@@ -1,0 +1,21 @@
+- title: "Permissions"
+  href: /permissions/
+  image: assets/product/permissions.webp
+  description: "Explain what a teammate can access, preview a change and grant access that expires."
+- title: "Universal Documents"
+  href: /documents/
+  image: assets/product/document-sharing.webp
+  description: "Edit notes and tables together, share selected sections and keep a record of how the numbers changed."
+- title: "Pulse"
+  href: /pulse/
+  image: assets/product/pulse.webp
+  description: "See which decision needs you and which recent work has evidence of completion."
+- title: "Shared conversations"
+  href: /agentic/sharing/
+  description: "Work in a shared thread with teammates and bots, or send a reviewed excerpt of a private chat."
+- title: "Bots and Blueprints"
+  href: /bots/
+  description: "Give a bot a specialized job and save a procedure your team can reuse."
+- title: "Watches and routines"
+  href: /watch/
+  description: "Keep checking your data, then let the agent investigate or ask for approval when something changes."

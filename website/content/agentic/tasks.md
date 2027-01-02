@@ -17,6 +17,8 @@ query as the task owner and records what the data actually said. This separates
 an unverified claim (`status: "closed"`, empty `verify_status`) from a proved
 outcome (`status: "closed"`, `verify_status: "verified"`).
 
+Open [Pulse](/pulse/#results) to see which recent closures have passing evidence.
+
 ## Create and journal
 
 Create a task explicitly and retain the returned ID:

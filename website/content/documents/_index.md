@@ -1,6 +1,7 @@
 ---
 title: "Universal Documents"
-description: "Edit a document with your team and your AI agent. Add live charts, photos and editable tables, ask about a spreadsheet cell and compare saved reports."
+nav_group: "product"
+description: "Edit a document with your team and your AI agent. Share selected sections, ask about a spreadsheet cell and compare saved reports."
 landing: true
 ---
 
@@ -11,11 +12,21 @@ landing: true
   </div>
   <div>
     <p>Choose <strong>Save as document</strong> in chat. Your team can edit the page together and ask DeepORG to add live charts and tables from your database.</p>
-    <div class="home-actions"><a class="button-primary" href="#try-it">Try an example</a><a class="button-secondary" href="#saved-reports">See history</a></div>
+    <div class="home-actions"><a class="button-primary" href="#try-it">Try an example</a><a class="button-secondary" href="#share-sections">See sharing controls</a><a class="button-secondary" href="#saved-reports">See history</a></div>
   </div>
 </header>
 
 {{< document-tour >}}
+
+<section id="share-sections" class="document-story" aria-labelledby="share-sections-title">
+  <div class="dx-value-copy">
+    <h2 id="share-sections-title">Share the sections a teammate needs</h2>
+    <p>Give the next shift access to the handoff note and the live ticket count. Keep a private section for the draft staffing plan. Choose whether the recipient can view or edit the sections you share, then use <strong>Preview access</strong> to see what they can open today.</p>
+    <p>Editors can work in the same note or spreadsheet and see each other’s cursors and cell selections. If someone only needs the figures you reviewed, share a saved report as a read-only snapshot. As the owner, you can revoke a live share from the same panel.</p>
+    <div class="dx-links"><a class="dx-more" href="/permissions/">See how access is checked</a></div>
+  </div>
+  {{< product-shot name="document-sharing" subject="document sharing controls" alt="Casey’s access preview lists the shift handoff note and open ticket count. The draft staffing plan is unselected." caption="Preview what a teammate can see before granting access." >}}
+</section>
 
 <section class="document-story" aria-labelledby="document-work-title">
   <div class="dx-value-copy">

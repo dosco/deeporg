@@ -31,6 +31,14 @@ const requiredRoutes = [
   'environment/file-formats/index.html',
   'environment/reward/index.html',
   'index.html',
+  'product/index.html',
+  'permissions/index.html',
+  'pulse/index.html',
+  'assets/product/permissions.webp',
+  'assets/product/permissions-review.webp',
+  'assets/product/pulse.webp',
+  'assets/product/pulse-results.webp',
+  'assets/product/document-sharing.webp',
   'why/index.html',
   'why/complete-agent/index.html',
   'why/human-in-the-loop/index.html',
@@ -544,7 +552,24 @@ const requiredRenderedContent = [
   ['index.html', 'formerly GraphJin'],
   ['index.html', 'asks before it changes anything'],
   ['index.html', 'a searchable map of everything you connect'],
-  ['why/index.html', 'Ten reasons, one page each.'],
+  ['why/index.html', 'Why teams choose DeepORG'],
+  ['product/index.html', '/permissions/'],
+  ['product/index.html', '/documents/'],
+  ['product/index.html', '/pulse/'],
+  ['product/index.html', '/agentic/sharing/'],
+  ['product/index.html', '/bots/'],
+  ['product/index.html', '/watch/'],
+  ['index.html', '/product/'],
+  ['index.html', '/pulse/'],
+  ['permissions/index.html', '/assets/product/permissions.webp'],
+  ['permissions/index.html', '/assets/product/permissions-review.webp'],
+  ['permissions/index.html', 'Check access and preview'],
+  ['pulse/index.html', '/assets/product/pulse.webp'],
+  ['pulse/index.html', '/assets/product/pulse-results.webp'],
+  ['pulse/index.html', 'Explore results'],
+  ['documents/index.html', '/assets/product/document-sharing.webp'],
+  ['documents/index.html', 'Share the sections a teammate needs'],
+  ['agentic/sharing/index.html', 'Work together in a shared conversation'],
   ['index.html', 'Read the five-panel comic'],
   ['index.html', 'Which number goes in Monday’s report?'],
   ['index.html', 'Try the SaaS Ops walkthrough'],
@@ -1008,7 +1033,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     if (!/data-ascii=["']?how\b/.test(engine)) failures.push('Homepage #engine section lost its step-by-step figure');
   }
 
-  const navTargets = ['/why/', '/benchmark/', '/guides/', '/environment/overview/', '/start/quick-start/', '/releases/'];
+  const navTargets = ['/product/', '/why/', '/benchmark/', '/guides/', '/environment/overview/', '/start/quick-start/', '/releases/'];
   for (const page of [['index.html'], ['start', 'install', 'index.html'], ['why', 'complete-agent', 'index.html'], ['404.html']]) {
     const html = await read(...page);
     const name = page.join('/');

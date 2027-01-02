@@ -8,6 +8,8 @@ weight: 23
 
 You can belong to several accounts on the same DeepORG server. Open **Accounts** in the console and select the account where you want to work. Chat, tasks, watches and reviews use that account. **Inbox** brings reviews and notifications from all your accounts together and shows where each item came from. Opening a conversation takes you to its account.
 
+The [permissions walkthrough](/permissions/) shows how to check who has access and preview a temporary grant.
+
 ## Starting fresh with DeepORG 4
 
 **Use a fresh installation store for the redesigned access controls.** Keep the previous store, configuration, and key with its original binary. Set up accounts and invites on the new installation. Your connected business databases can stay where they are.

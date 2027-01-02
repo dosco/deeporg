@@ -79,17 +79,15 @@
       <span data-pagefind-meta="source" data-pagefind-filter="source">{{ $source }}</span>
     </div>
 
-    {{- /* Six destinations for a visitor. The docs sections (Start, Core,
-           Integrations, Agentic, Configure, Reference) are one click further,
-           in the sidebar of every docs page. Release notes are here because
-           someone who already runs DeepORG comes back for them. */ -}}
     {{ $docsSections := slice "start" "story" "core" "integrations" "agentic" "configure" "reference" }}
+    {{ $productPages := slice "product" "permissions" "pulse" "documents" "bots" "blueprints" "watch" "agentic/sharing" }}
     {{ $sectionLinks := slice
+      (dict "label" "Product" "href" "/product/" "active" (in $productPages $slug))
       (dict "label" "Why DeepORG" "href" "/why/" "active" (eq $section "why"))
       (dict "label" "Benchmark" "href" "/benchmark/" "active" (in (slice "benchmark" "benchmarks") $section))
       (dict "label" "Guides" "href" "/guides/" "active" (in (slice "guides" "compare") $section))
       (dict "label" "Environment" "href" "/environment/overview/" "active" (eq $section "environment"))
-      (dict "label" "Docs" "href" "/start/quick-start/" "active" (in $docsSections $section))
+      (dict "label" "Docs" "href" "/start/quick-start/" "active" (and (in $docsSections $section) (not (in $productPages $slug))))
       (dict "label" "Release notes" "href" "/releases/" "active" (eq $slug "releases"))
     }}
 

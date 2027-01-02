@@ -17,6 +17,8 @@ toc: false
 
 {{< band label="Access rules" title="Write the rules once. They apply to every query the agent writes." >}}
 
+[See how to check a person's access, preview a change and set an expiry in the console.](/permissions/)
+
 Say who may see what, once. For a whole source:
 
 ```yaml

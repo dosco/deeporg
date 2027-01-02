@@ -1,0 +1,16 @@
+<section class="product-directory" aria-labelledby="product-directory-title">
+  <h2 id="product-directory-title">Explore the console</h2>
+  <div class="product-directory-grid">
+    {{ $showImages := not .Page.IsHome }}
+    {{ range site.Data.product }}
+      <a class="doc-card" href="{{ .href | relURL }}">
+        {{ if and $showImages .image }}
+          {{ $img := images.Config (printf "static/%s" .image) }}
+          <img src="{{ .image | relURL }}" width="{{ $img.Width }}" height="{{ $img.Height }}" alt="" decoding="async">
+        {{ end }}
+        <strong>{{ .title }}</strong>
+        <span>{{ .description }}</span>
+      </a>
+    {{ end }}
+  </div>
+</section>

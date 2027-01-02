@@ -1,0 +1,19 @@
+<article class="document-landing">
+  <header class="document-hero">
+    <div>
+      <p class="dx-kicker"><b>{{ .Title }}</b></p>
+      <h1>{{ .Params.headline }}</h1>
+    </div>
+    <div>
+      <p>{{ .Description }}</p>
+      {{ with .Params.actions }}
+        <div class="home-actions">
+          {{ range $index, $action := . }}
+            <a class="{{ if eq $index 0 }}button-primary{{ else }}button-secondary{{ end }}" href="{{ $action.href | relURL }}">{{ $action.label }}</a>
+          {{ end }}
+        </div>
+      {{ end }}
+    </div>
+  </header>
+  {{ .Content }}
+</article>

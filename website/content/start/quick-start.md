@@ -83,6 +83,8 @@ DeepORG keeps its own data in a local file, so the server needs a disk that surv
 
 ## Next steps
 
+The [product overview](/product/) shows what to try in the console after setup, from checking access to editing a live document and following work in Pulse.
+
 - Read [Set Up And Deploy](/start/deploy/) for a picture of each screen and the full server setup.
 - Plan a company-wide rollout with [Roll it out](/rollout/): who sees what, your company's terms, and recurring work for the agent.
 - Learn what the [built-in agent](/agentic/server-agent/) does with a question.

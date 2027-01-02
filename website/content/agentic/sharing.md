@@ -1,6 +1,6 @@
 ---
 title: "Share a conversation with a teammate"
-description: "Choose who will read your chat, see where their access stops and preview the exact text before you send it."
+description: "Start a shared conversation with teammates and bots, or preview and send a read-only part of a private chat."
 nav_group: "agentic"
 doc_kind: "guide"
 weight: 7
@@ -8,9 +8,17 @@ weight: 7
 
 You asked when a truck leaves, what a second one costs and whether you can book it. Jo handles dispatch and needs the next step. Mina works in Finance and can also see the contract.
 
-Try both names in this example. With Jo selected, add a summary to see how you can pass along the decision while keeping the rate private. Nothing here sends a message.
+Try both names in this example of a read-only share. With Jo selected, add a summary to see how you can pass along the decision while keeping the rate private.
 
 {{< share-preview >}}
+
+## Work together in a shared conversation
+
+Open **Conversations** when teammates need to reply and work through a question together. Add the people and bots you want under **People and bots**. For example, the dispatch team can ask a published shipping bot which pickups are due before the end of the shift.
+
+Mention an active bot when you want it to answer. DeepORG checks that everyone in the conversation can read the data behind a shared bot reply. When you need to ask about something only you can see, open a private follow-up. Private chats and personal notes stay outside the shared conversation. People who join later start with the messages sent after they joined.
+
+For a read-only handoff from an existing private chat, use the steps below. To work together on a report or spreadsheet, open [Universal Documents](/documents/#share-sections).
 
 ## Send the part they need
 

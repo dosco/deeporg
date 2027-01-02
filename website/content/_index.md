@@ -9,6 +9,8 @@ description: "DeepORG is one AI agent for your whole organization. It answers qu
 
 {{< product-tour >}}
 
+{{< product-directory >}}
+
 <section id="documents" class="dx-value dx-value--flip" aria-labelledby="documents-title">
   <div class="dx-value-copy">
     <p class="dx-kicker"><b>Universal Documents</b></p>
