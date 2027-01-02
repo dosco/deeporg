@@ -292,6 +292,9 @@ function directory({ exchange = false, bots = [team], emptySkills = false, route
         const proposed = payload.change.resolution === "local" ? 3 : 6;
         if (applied) drafts[0] = { ...drafts[0], maximum: proposed, digest: "v2", epoch: 1 };
         return Response.json({ name, current: 3, base: 1, incoming: 6, proposed, conflict, digest: "v2", applied,
+          assignments: !applied && payload.change.resolution ? { rows: [
+            { task: "task:bp_1", maximum: 2, value: "4", before: "above", proposed: proposed >= 4 ? "within" : "above" },
+          ] } : undefined,
           review: conflict && !payload.change.resolution ? "" : "release-proof" });
       }
       if (payload.action === "install" || payload.action === "save") {
@@ -790,6 +793,10 @@ it("compares updates, resolves conflicting maxima and applies only the reviewed 
   await user.click(report.getByText("Reconsider maximum"));
   await user.click(await report.findByText("Use incoming maximum"));
   expect(await report.findByText(/Maximum 3 → 6/)).toBeVisible();
+  await user.click(report.getByText("Release comparison and checks"));
+  expect(report.getByText("Current count · 4")).toBeVisible();
+  expect(report.getByText("Reviewed maximum 2 · Above target")).toBeVisible();
+  expect(report.getByText("Proposed maximum 6 · Within target")).toBeVisible();
   expect(requests.some(r => r.action === "apply")).toBe(false);
   await user.click(report.getByText("Update private copy"));
   expect(await screen.findByText(/Suggested maximum 6/)).toBeVisible();

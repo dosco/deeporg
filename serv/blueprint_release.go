@@ -79,15 +79,16 @@ type blueprintChange struct {
 }
 
 type blueprintComparison struct {
-	Name     string `json:"name"`
-	Current  int    `json:"current"`
-	Proposed int    `json:"proposed"`
-	Digest   string `json:"digest"`
-	Base     *int   `json:"base,omitempty"`
-	Incoming *int   `json:"incoming,omitempty"`
-	Conflict bool   `json:"conflict,omitempty"`
-	Review   string `json:"review,omitempty"`
-	Applied  bool   `json:"applied,omitempty"`
+	Assignments *blueprintAssignmentPreview `json:"assignments,omitempty"`
+	Name        string                      `json:"name"`
+	Current     int                         `json:"current"`
+	Proposed    int                         `json:"proposed"`
+	Digest      string                      `json:"digest"`
+	Base        *int                        `json:"base,omitempty"`
+	Incoming    *int                        `json:"incoming,omitempty"`
+	Conflict    bool                        `json:"conflict,omitempty"`
+	Review      string                      `json:"review,omitempty"`
+	Applied     bool                        `json:"applied,omitempty"`
 }
 
 func (s *graphjinService) canManageBlueprint(ctx context.Context) bool {
@@ -321,6 +322,13 @@ func (s *graphjinService) applyBlueprintChange(ctx context.Context, ns string, c
 	input.Action, input.Review = "compare", ""
 	v.Review = s.blueprintProof(ctx, ns, "release", lib.version, input, old.File.Digest, v)
 	if cmd.Action == "compare" {
+		switch cmd.Change.Operation {
+		case "customize", "update", "shared_update", "sync", "rollback":
+			v.Assignments = s.previewBlueprintAssignments(ctx, ns, cmd.Name, v.Proposed)
+			if !s.canManageBlueprint(ctx) || !core.SourceAccessStillCurrent(ctx) {
+				return empty, errBlueprintChange
+			}
+		}
 		return v, nil
 	}
 	if v.Review != cmd.Review {
