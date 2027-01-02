@@ -1,0 +1,54 @@
+- id: shipping
+  name: Shipping tour
+  title: How many orders are waiting to ship?
+  example: /blueprints/#revenue
+  action: Try this Blueprint
+  steps:
+    - system: chat
+      text: You ask the shipping bot in a team conversation. Everyone can keep talking while it checks the queue.
+    - system: bots
+      text: The bot asks a data worker to count orders that are ready to ship but haven’t left the warehouse.
+    - system: access
+      text: The worker can only read orders you can see. DeepORG checks who in the conversation can see the answer.
+    - system: engine
+      text: The worker writes a GraphQL query. DeepORG runs the count in the database and shows how it got the answer.
+    - system: docs
+      text: You ask the document agent to put the count in a shift report. Each reader can refresh the chart using their own access.
+    - system: plans
+      text: You put the verified count in a Blueprint and ask the bot to open a case if more than 20 orders are waiting.
+    - system: automation
+      text: The bot checks every hour. When the queue grows past 20 orders, you can review a proposed priority change in Inbox.
+
+- id: rl
+  name: RL feedback loop
+  title: How does a model learn to check orders?
+  example: /environment/quickstart/
+  action: Run a practice episode
+  steps:
+    - system: worlds
+      text: You set up a practice company with sample orders and save some questions for a test after training.
+    - system: rl
+      text: The model tries to count orders waiting to ship. Each attempt starts with a fresh copy of the same records.
+    - system: learning
+      text: A hidden query checks the count. A model that guesses correctly without looking up the orders earns zero.
+    - system: training
+      text: Your trainer uses the scores to make successful approaches more likely. This is reinforcement learning.
+    - system: worlds
+      text: Test both models on the questions you set aside. Use the mistakes to choose what to practice next.
+
+- id: permissions
+  name: Permissions tour
+  title: Can a bot raise an order’s priority?
+  example: /why/your-rules/
+  action: See how approvals work
+  steps:
+    - system: automation
+      text: Your shipping bot checks the backlog every hour. This time, 23 orders are waiting to ship. Your limit is 20.
+    - system: tasks
+      text: You’ve limited this task to orders in the west region that are ready to ship. Order 1042 qualifies.
+    - system: inbox
+      text: In your Inbox, the bot asks permission to change the priority of order 1042 from normal to high.
+    - system: reviews
+      text: You approve the change. DeepORG rechecks your access, the order and the backlog. If 20 or fewer orders remain, it stops.
+    - system: access
+      text: The bot raises the priority of order 1042 and DeepORG verifies the change. The next order needs its own approval.

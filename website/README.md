@@ -55,6 +55,58 @@ A `/why/` page is Markdown between `{{</* band label="…" title="…" */>}}` an
 turns a list into an open grid of facts and `{{</* note */>}}…{{</* endnote */>}}`
 marks a limit worth stating.
 
+## Interactive system map
+
+Below the homepage hero, the `system-map` shortcode renders `data/systems.yaml` as an HTML
+guide. Each system has a short summary, a guide link and four capabilities.
+Each capability points to a different related system through `to`. When
+changing a connection, put its previous destination in `alias` so saved
+links still open the same capability. The HTML works without JavaScript.
+The homepage bundle in `assets/js/system-map.js` uses the same content for
+the controls and detail card.
+
+The overview at `/#system-map` puts all 40 systems on one surface. Each
+entry in `assets/js/map-cells.js` sets a system's position and optional
+weight. The order determines the system numbers. Keep that order when
+adjusting the layout. The former links `/#systems-agents`,
+`/#systems-operations` and `/#systems-data` now zoom to the RL environment,
+Metrics and Catalog. A link such as `/#map-rl` opens the system directly
+and `/#map-rl-learning` opens its reward checks.
+
+`assets/js/map-glass.js` draws a rotating glass surface with WebGL 2 and a
+Canvas 2D fallback. `assets/js/map-scene.js` uses the same moving outline for
+the regions and their hit areas. As you zoom in, numbered regions reveal
+their names. The labels stay upright and narrow screens use a taller layout.
+Each system opens a four-part map. The original four-part shipping example
+is still available at `/#map-hub`.
+
+Hovering or focusing a system draws its four connections on the same glass
+surface. The guided tours at `/#journey-shipping`, `/#journey-rl` and
+`/#journey-permissions` follow the steps in `data/journeys.yaml`. Each
+tour ends with a link to its example. Select the system name on the last
+step to open its card. Hugo renders the steps and examples as ordinary
+links for readers without JavaScript. A numbered link such as
+`/#journey-rl-3` opens a step directly. Play tour advances every ten seconds
+while the map is visible and leaves a paused map still. Stepping manually
+or pausing the map stops playback. Opening a system from
+the tour lets the visitor return to that step with Back to tour.
+
+`assets/js/map-camera.js` handles zoom from 1× to 5× and dragging. Use the
+wheel, pinch, zoom buttons or the `+`, `-` and `0` keys. Find system centers
+the map on a name. All systems returns to the previous zoom and location.
+
+`assets/js/map-cells.js` clips the weighted Voronoi regions as they drift.
+Hover or focus a region to expand it slightly. The label follows a fraction
+of its movement. Pause and Play ease the whole map to a stop or back to
+speed over 400 ms. The map starts paused if the viewer prefers reduced
+motion and stops drawing offscreen.
+
+After a build, try `/#map-plans-access` for the Finance example. Follow the
+connection to Permissions and use Back to check the original selection.
+Try the arrow keys, Tab, Enter and Escape. Expand the map and repeat on a narrow screen.
+Run `npm run check` to verify the systems, connections, guide links and
+motion. Run `node --test scripts/system-map.test.mjs` for the layout and motion tests.
+
 ## ASCII figures
 
 The animated figures are drawn by `static/js/ascii.js`: each scene is a pure

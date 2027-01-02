@@ -117,3 +117,77 @@ Capture the document workspace at twice the CSS resolution in the light theme.
 Check both homepage links, the three example controls, phone image selection,
 Escape and keyboard focus, the alert settings on narrow screens and the copied
 request. The homepage product tour uses the same controls and dialog.
+
+## Homepage system map
+
+Open `/#system-map` below the homepage hero and its ASCII figure. The
+product tour follows the map. The shipping example opens at `/#map-hub`.
+
+### Appearance
+
+The smoked glass has muted teal and violet reflections. Fine contour lines
+follow the folds in WebGL. Three waves with 16, 19 and 23 second
+periods move the rim by up to 4.5% of the radius. The glass turns slowly
+inside that boundary. The shared borders and dots move with the cells.
+Labels stay upright and follow at most 28% of the movement of each site.
+
+Check both themes at 320, 390, 768, 1024 and 1280 CSS pixels, including a
+desktop height of 720 pixels. The overview should show 40 regions. Check
+that the names and numbers fit, including the shorter names on phones.
+The selected system's card sits on the left on desktop and below the
+capability map on narrow screens.
+
+### Interaction
+
+- Hover between the labels to preview a system. Its region should expand
+  gently while the map continues to move. Click anywhere in the highlighted
+  area to open its four capabilities.
+- Hover or focus Blueprints. Four paths should run to the same systems
+  offered by the four capabilities. Pause the map and check that the glowing
+  points stop while the lines remain visible.
+- Start Shipping tour. Go to GraphQL core, explore its card, then use Back
+  to tour. Check that the card and lit region both return to step four.
+  Open the full map and try the same tour from Guided tours.
+  At 320px and 390px, leave the inline tour with All systems. The focused
+  Shipping tour link should be fully visible below the header.
+- Start the RL feedback loop. Play tour should advance every ten seconds,
+  stop after the return to Practice worlds and offer Replay tour. Test the
+  left and right arrows, the step markers and a reload at `/#journey-rl-3`.
+  Verify that leaving the tour restores the previous map zoom and position.
+- Start Permissions tour from both the page and the full map. Follow order
+  1042 through Inbox and Approvals. At `/#journey-permissions-5`, open the
+  Permissions card from its title and return to the same step. The example
+  link should open the approval rules. Go back one step or replay the tour
+  and check that the usual Explore button returns.
+- On the last shipping step, Try this Blueprint should open the scheduled
+  count example on the Blueprints page. Run a practice episode should open
+  the environment quickstart at the end of the RL tour. Check both links
+  in the static guide with JavaScript disabled as well.
+- Zoom in with the wheel, pinch or buttons. More names should appear.
+  Drag across several regions and release over a label. The map should
+  stay in place without opening a card. Check the 500% limit and Reset.
+  With the map focused, repeat using `+`, `-`, `0` and the arrow keys.
+- Use Find system to center RL environment and open it. Check that the
+  arrows in the card select the matching regions and wrap at both ends.
+  From Reward checks, follow Explore Evaluation. Back should restore the
+  reward explanation. All systems should restore the previous view.
+  Test the same steps in the full map.
+- Check that `/#systems-operations` zooms to Metrics. Follow Test an edit
+  into Safe writes. An older saved link to `/#map-bots-engine` should
+  still show the Data worker explanation.
+- At 390px, find Metrics and press `0`, `+`, `+`. Metrics should stay
+  visible and Enter should open it. Then find Onboarding, open First
+  source and follow Explore Data sources. All systems should put the
+  focus back on Onboarding at the original zoom.
+- In Blueprints, use the down arrow from Saved checks and press Enter.
+  Team decisions should appear at `/#map-plans-access`. Escape returns
+  focus to Blueprints. Check the full map and close it on a narrow screen.
+- Pause the animation and resume it. Each change should take about 400 ms.
+  Hovering while paused should still show a preview with the geometry fixed.
+  With reduced motion enabled, the map should start still. It should also
+  stop when offscreen or in a hidden tab.
+  Start Play tour with the map paused. The steps should advance while the
+  map stays still and its animation control continues to say Play.
+
+The automated checks cover system counts, links, zoom and pan, the rim
+against the glass surface, cell adjacency, area growth and pause timing.
