@@ -4,13 +4,13 @@ go 1.25.5
 
 require (
 	github.com/ax-llm/ax/packages/go v0.0.0-20270101221234-b84348d86765
-	github.com/dosco/graphjin/agent/v4 v4.0.20
-	github.com/dosco/graphjin/auth/v4 v4.0.20
-	github.com/dosco/graphjin/core/v4 v4.0.20
+	github.com/dosco/graphjin/agent/v4 v4.0.21
+	github.com/dosco/graphjin/auth/v4 v4.0.21
+	github.com/dosco/graphjin/core/v4 v4.0.21
 	github.com/dosco/graphjin/examples v0.0.0
 	github.com/dosco/graphjin/hostedemu v0.0.0
 	github.com/dosco/graphjin/mongodriver v0.0.0
-	github.com/dosco/graphjin/serv/v4 v4.0.20
+	github.com/dosco/graphjin/serv/v4 v4.0.21
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/jackc/pgx/v5 v5.7.6
 	github.com/modelcontextprotocol/go-sdk v1.7.0
@@ -115,7 +115,7 @@ require (
 	github.com/dosco/graphjin/cassandradriver v0.0.0 // indirect
 	github.com/dosco/graphjin/clickhousedriver v0.0.0 // indirect
 	github.com/dosco/graphjin/codesql v0.0.0 // indirect
-	github.com/dosco/graphjin/plugin/otel/v4 v4.0.20 // indirect
+	github.com/dosco/graphjin/plugin/otel/v4 v4.0.21 // indirect
 	github.com/duckdb/duckdb-go-bindings v0.10502.0 // indirect
 	github.com/duckdb/duckdb-go-bindings/lib/darwin-amd64 v0.10502.0 // indirect
 	github.com/duckdb/duckdb-go-bindings/lib/darwin-arm64 v0.10502.0 // indirect

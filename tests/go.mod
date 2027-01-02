@@ -8,10 +8,10 @@ require (
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/dosco/graphjin/cassandradriver v0.0.0
 	github.com/dosco/graphjin/clickhousedriver v0.0.0
-	github.com/dosco/graphjin/core/v4 v4.0.20
+	github.com/dosco/graphjin/core/v4 v4.0.21
 	github.com/dosco/graphjin/hostedemu v0.0.0
 	github.com/dosco/graphjin/mongodriver v0.0.0
-	github.com/dosco/graphjin/serv/v4 v4.0.20
+	github.com/dosco/graphjin/serv/v4 v4.0.21
 	github.com/duckdb/duckdb-go/v2 v2.10502.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/gocql/gocql v1.7.0
@@ -34,7 +34,7 @@ require (
 )
 
 require (
-	github.com/dosco/graphjin/agent/v4 v4.0.20 // indirect
+	github.com/dosco/graphjin/agent/v4 v4.0.21 // indirect
 	github.com/dosco/graphjin/bigquerydriver v0.0.0 // indirect
 	github.com/dosco/graphjin/codesql v0.0.0 // indirect
 	github.com/gofrs/flock v0.13.0 // indirect
@@ -131,8 +131,8 @@ require (
 	github.com/docker/go-connections v0.6.0 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59 // indirect
-	github.com/dosco/graphjin/auth/v4 v4.0.20 // indirect
-	github.com/dosco/graphjin/plugin/otel/v4 v4.0.20 // indirect
+	github.com/dosco/graphjin/auth/v4 v4.0.21 // indirect
+	github.com/dosco/graphjin/plugin/otel/v4 v4.0.21 // indirect
 	github.com/duckdb/duckdb-go-bindings v0.10502.0 // indirect
 	github.com/duckdb/duckdb-go-bindings/lib/darwin-amd64 v0.10502.0 // indirect
 	github.com/duckdb/duckdb-go-bindings/lib/darwin-arm64 v0.10502.0 // indirect

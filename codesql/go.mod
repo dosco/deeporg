@@ -3,7 +3,7 @@ module github.com/dosco/graphjin/codesql
 go 1.25.0
 
 require (
-	github.com/dosco/graphjin/core/v4 v4.0.20
+	github.com/dosco/graphjin/core/v4 v4.0.21
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/tree-sitter/go-tree-sitter v0.25.0
 	github.com/tree-sitter/tree-sitter-go v0.25.0
