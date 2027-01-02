@@ -98,6 +98,9 @@ export function tourControls(info, systems, {onStep, finish, resume}) {
 
   function start(value) {
     tour = value;
+    // Leave the outgoing text and controls intact during the short fade.
+    if (info.hidden) return;
+    info.toggleAttribute('data-tour', !!tour);
     track.hidden = !tour;
     info.querySelector('.map-player').hidden = !tour;
     track.replaceChildren();

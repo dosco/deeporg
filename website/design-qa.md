@@ -259,22 +259,24 @@ Labels stay upright and follow at most 28% of the movement of each site.
 Check both themes at 320, 390, 768, 1024 and 1280 CSS pixels, including a
 desktop height of 720 pixels. The overview should show 40 regions. Check
 that the names and numbers fit, including the shorter names on phones.
-The selected system's card sits on the left on desktop and below the
-capability map on narrow screens.
+The card floats over the left side on desktop and the bottom on phones.
+The selected system stays visible beside or above the card. On short
+screens, scroll the card and check that the × remains within reach.
 
 ### Interaction
 
-- Hover between the labels to preview a system. Its region should expand
-  gently while the map continues to move. Click anywhere in the highlighted
-  area to open its four capabilities.
-- Hover or focus Blueprints. Four paths should run to the same systems
-  offered by the four capabilities. Pause the map and check that the glowing
-  points stop while the lines remain visible.
-- Start Shipping tour. Go to GraphQL core, explore its card, then use Back
-  to tour. Check that the card and lit region both return to step four.
-  Open the full map and try the same tour from Guided tours.
-  At 320px and 390px, leave the inline tour with All systems. The focused
-  Shipping tour link should be fully visible below the header.
+- Click the hero illustration or anywhere on the inline map. Both should
+  open `/#full-map` without selecting a system. The hero pause button and
+  page scrolling over the inline map should still work.
+- Hover or focus Blueprints. Four paths should lead to the systems linked
+  from its examples. Pause the map and check that the points stop moving.
+- Click a label or its surrounding cell. The map should zoom to that tile
+  with all 40 regions intact. Switch to another label during the zoom,
+  then reverse the move with Escape. Check for a brief blur during the
+  move, sharp text at rest and no blank frames or abrupt jumps.
+- Start Shipping tour. Go to GraphQL core, explore its card, then choose
+  Resume tour. Check that the card and lit region both return to step four.
+  Try both the homepage link and the Guided tours menu.
 - Start the RL feedback loop. Play tour should advance every ten seconds,
   stop after the return to Practice worlds and offer Replay tour. Test the
   left and right arrows, the step markers and a reload at `/#journey-rl-3`.
@@ -292,21 +294,18 @@ capability map on narrow screens.
   Drag across several regions and release over a label. The map should
   stay in place without opening a card. Check the 500% limit and Reset.
   With the map focused, repeat using `+`, `-`, `0` and the arrow keys.
-- Use Find system to center RL environment and open it. Check that the
-  arrows in the card select the matching regions and wrap at both ends.
-  From Reward checks, follow Explore Evaluation. Back should restore the
-  reward explanation. All systems should restore the previous view.
-  Test the same steps in the full map.
+- Use Find system to center RL environment and open it. The card arrows
+  should cycle through four examples. From Reward checks, follow Explore
+  Evaluation. Browser Back should restore the reward explanation.
 - Check that `/#systems-operations` zooms to Metrics. Follow Test an edit
   into Safe writes. An older saved link to `/#map-bots-engine` should
   still show the Data worker explanation.
 - At 390px, find Metrics and press `0`, `+`, `+`. Metrics should stay
-  visible and Enter should open it. Then find Onboarding, open First
-  source and follow Explore Data sources. All systems should put the
-  focus back on Onboarding at the original zoom.
-- In Blueprints, use the down arrow from Saved checks and press Enter.
-  Team decisions should appear at `/#map-plans-access`. Escape returns
-  focus to Blueprints. Check the full map and close it on a narrow screen.
+  visible and Enter should open it. Check that ×, Escape and tapping an
+  unlabeled part of the map each restore the previous zoom and focus.
+- In Blueprints, press the right arrow twice. Team decisions should appear
+  at `/#map-plans-access`. Escape returns focus to Blueprints and a second
+  Escape closes the full map and restores focus to the launch control.
 - Pause the animation and resume it. Each change should take about 400 ms.
   Hovering while paused should still show a preview with the geometry fixed.
   With reduced motion enabled, the map should start still. It should also

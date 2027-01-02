@@ -58,10 +58,10 @@ marks a limit worth stating.
 ## Interactive system map
 
 Below the homepage hero, the `system-map` shortcode renders `data/systems.yaml` as an HTML
-guide. Each system has a short summary, a guide link and four capabilities.
-Each capability points to a different related system through `to`. When
+guide. Each system has a short explanation, a guide link and four examples.
+Each example points to a different related system through `to`. When
 changing a connection, put its previous destination in `alias` so saved
-links still open the same capability. The HTML works without JavaScript.
+links still open the same example. The HTML works without JavaScript.
 The homepage bundle in `assets/js/system-map.js` uses the same content for
 the controls and detail card.
 
@@ -77,8 +77,10 @@ and `/#map-rl-learning` opens its reward checks.
 Canvas 2D fallback. `assets/js/map-scene.js` uses the same moving outline for
 the regions and their hit areas. As you zoom in, numbered regions reveal
 their names. The labels stay upright and narrow screens use a taller layout.
-Each system opens a four-part map. The original four-part shipping example
-is still available at `/#map-hub`.
+Click the hero figure or map to open the full overview at `/#full-map`.
+Selecting a tile zooms the same surface and overlays a card on the left
+or along the bottom on a phone. Use the arrows to read its four examples.
+The original shipping example is still available at `/#map-hub`.
 
 Hovering or focusing a system draws its four connections on the same glass
 surface. The guided tours at `/#journey-shipping`, `/#journey-rl` and
@@ -89,11 +91,14 @@ links for readers without JavaScript. A numbered link such as
 `/#journey-rl-3` opens a step directly. Play tour advances every ten seconds
 while the map is visible and leaves a paused map still. Stepping manually
 or pausing the map stops playback. Opening a system from
-the tour lets the visitor return to that step with Back to tour.
+the tour lets the visitor return to that step with Resume tour.
 
 `assets/js/map-camera.js` handles zoom from 1× to 5× and dragging. Use the
 wheel, pinch, zoom buttons or the `+`, `-` and `0` keys. Find system centers
-the map on a name. All systems returns to the previous zoom and location.
+the map on a name. Close the card with ×, Escape or a click on the
+unlabeled map to restore the previous zoom and location. Another Escape
+closes the full map. During a camera move, the glass briefly blurs and
+labels switch once at the midpoint. Pausing disables these transitions.
 
 `assets/js/map-cells.js` clips the weighted Voronoi regions as they drift.
 Hover or focus a region to expand it slightly. The label follows a fraction
@@ -103,7 +108,7 @@ motion and stops drawing offscreen.
 
 After a build, try `/#map-plans-access` for the Finance example. Follow the
 connection to Permissions and use Back to check the original selection.
-Try the arrow keys, Tab, Enter and Escape. Expand the map and repeat on a narrow screen.
+Try the arrow keys, Tab, Enter and Escape. Repeat on a narrow screen.
 Run `npm run check` to verify the systems, connections, guide links and
 motion. Run `node --test scripts/system-map.test.mjs` for the layout and motion tests.
 

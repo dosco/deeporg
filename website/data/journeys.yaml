@@ -7,15 +7,15 @@
     - system: chat
       text: You ask the shipping bot in a team conversation. Everyone can keep talking while it checks the queue.
     - system: bots
-      text: The bot asks a data worker to count orders that are ready to ship but haven’t left the warehouse.
+      text: The bot asks a helper called a data worker to count orders that are ready but haven’t left the warehouse.
     - system: access
       text: The worker can only read orders you can see. DeepORG checks who in the conversation can see the answer.
     - system: engine
-      text: The worker writes a GraphQL query. DeepORG runs the count in the database and shows how it got the answer.
+      text: The worker uses GraphQL to ask the database to count the orders. You can see exactly what it asked.
     - system: docs
       text: You ask the document agent to put the count in a shift report. Each reader can refresh the chart using their own access.
     - system: plans
-      text: You put the verified count in a Blueprint and ask the bot to open a case if more than 20 orders are waiting.
+      text: You save the instructions as a Blueprint. The bot should open a case if more than 20 orders are waiting.
     - system: automation
       text: The bot checks every hour. When the queue grows past 20 orders, you can review a proposed priority change in Inbox.
 
@@ -30,11 +30,11 @@
     - system: rl
       text: The model tries to count orders waiting to ship. Each attempt starts with a fresh copy of the same records.
     - system: learning
-      text: A hidden query checks the count. A model that guesses correctly without looking up the orders earns zero.
+      text: The database checks the count. If the AI guesses right without looking up the orders, it gets no points.
     - system: training
-      text: Your trainer uses the scores to make successful approaches more likely. This is reinforcement learning.
+      text: Training software uses the scores to help the AI repeat what worked. This is reinforcement learning, or RL.
     - system: worlds
-      text: Test both models on the questions you set aside. Use the mistakes to choose what to practice next.
+      text: Give the original AI and the trained version the questions you saved. Compare their mistakes to see what improved.
 
 - id: permissions
   name: Permissions tour

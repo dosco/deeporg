@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCells, drift, spring, systemIDs } from '../assets/js/map-cells.js';
-import { home, maxZoom, moveCamera } from '../assets/js/map-camera.js';
+import { frameTarget, home, interpolateCamera, maxZoom, moveCamera, visibleMap } from '../assets/js/map-camera.js';
 import { cloud } from '../assets/js/map-glass.js';
 import { advanceClock } from '../assets/js/map-scene.js';
 import { connections, placePin } from '../assets/js/map-paths.js';
@@ -68,12 +68,11 @@ test('the permissions tour resumes at the review and finishes at the verified ch
   assert.equal(pin.y,120);
 });
 
-test('all forty systems share one disc with a separate four-part detail view', () => {
+test('all forty systems share one disc at every zoom level', () => {
   assert.equal(new Set(systemIDs).size, 40);
   assert.ok(systemIDs.includes('rl'));
   const cells = createCells();
   assert.equal(cells.length, systemIDs.length);
-  assert.equal(createCells(true).length, 4);
   for (const cell of cells) {
     assert.ok(area(cell) > .04, systemIDs[cell.id]);
     const [x,y] = cell.center;
@@ -102,6 +101,37 @@ test('zoom preserves the pointer location, including a moving pinch midpoint', (
   assert.deepEqual(moveCamera(limit,.5),home);
 });
 
+test('each system stays in the exposed area beside or above its card', () => {
+  const desktop = {left:26, top:52, width:1228, height:602};
+  const phone = {left:8, top:96, width:374, height:696};
+  for (const [scene, card, rx, ry, zoom, expected] of [
+    [desktop, {width:380, right:442, top:115}, 332,252,2.1, [822,301]],
+    [phone, {width:374, right:382, top:452}, 162,199,3.2, [187,178]],
+  ]) {
+    for (const {center:[x,y]} of createCells()) {
+      const view = frameTarget({x,y}, zoom, rx, ry, scene, visibleMap(scene,card));
+      assert.ok(Math.abs(scene.width/2 + (x-view.x)*rx*zoom - expected[0]) < 1e-8);
+      assert.ok(Math.abs(scene.height*.485 + (y-view.y)*ry*zoom - expected[1]) < 1e-8);
+    }
+  }
+});
+
+test('a zoom to a distant tile and back takes the same smooth path without overshoot', () => {
+  const end = {x:-1.14, y:.81, zoom:3.2};
+  const screen = v => (.86-v.x)*v.zoom;
+  let previous = screen(home);
+  for (let i=1; i<=40; i++) {
+    const t = i/40;
+    const view = interpolateCamera(home, end, t);
+    const back = interpolateCamera(end, home, 1-t);
+    assert.ok(Math.abs(screen(view)-screen(back)) < 1e-8);
+    assert.ok(screen(view) >= previous && screen(view) <= screen(end)+1e-8);
+    previous = screen(view);
+  }
+  assert.ok(Math.abs(previous-screen(end)) < 1e-8);
+  assert.ok(screen(interpolateCamera(home,end,.01))-screen(home) < .01);
+});
+
 function area(cell) {
   const points = cell.polygon;
   return points.reduce((sum,[x,y],i) => {
@@ -122,10 +152,8 @@ test('the glass rim tracks the contour over a full rotation', () => {
 });
 
 test('all hover targets keep their neighbors and share the entire surface', () => {
-  for (const [detail,rx,ry] of [
-    [false,125,154], [false,450,341], [false,2200,1667], [true,125,104],
-  ]) {
-    const cells = createCells(detail);
+  for (const [rx,ry] of [[125,154], [450,341], [2200,1667]]) {
+    const cells = createCells();
     const fullArea = cells.reduce((sum,c) => sum+area(c),0);
     assert.ok(Math.abs(fullArea-Math.PI) < .002);
     for (let t = 0; t < 140; t += 3.17) {
