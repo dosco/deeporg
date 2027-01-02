@@ -222,6 +222,23 @@ number of queued dispatches and verify the starting count is three.
    only dispatch 1042 changed and that the observed queue count was two.
    Capture the result with the approval, applied change and measured outcome.
 
+## Universal Documents walkthrough
+
+The `/documents/` screenshots show a private handoff in a disposable console
+with two demo teammates. Use OpenAI `gpt-6-luna`.
+
+1. Ask the agent in a fresh private chat to create **Roastery shift handoff**
+   with a **Next shift** note for LOT-184 and LOT-185 and a separate
+   **Supervisor draft**. Verify that the reply links to revision 1.
+2. Open the document workspace and choose **Edit in chat** from **Next shift**.
+   With the **Edit once** selection attached, ask the agent to add the LOT-184
+   cupping reminder. Confirm revision 2 contains the reminder and the
+   supervisor draft retains its original text.
+3. Choose **Share** in **Document tools**, enter the demo teammate’s email,
+   and select **Viewer** and **Choose specific sections**. Select only **Next
+   shift**, set the title to **Roastery next shift**, and choose **Preview
+   access**. Confirm that the preview lists exactly that section.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The

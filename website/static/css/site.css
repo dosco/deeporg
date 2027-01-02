@@ -4496,6 +4496,7 @@ h3 {
 
 .blueprint-walkthrough .document-story,
 .bot-walkthrough .document-story,
+.document-walkthrough .document-story,
 .permission-walkthrough .document-story,
 .pulse-walkthrough .document-story,
 .watch-walkthrough .document-story {
@@ -4503,6 +4504,7 @@ h3 {
 }
 
 .bot-walkthrough .product-shot,
+.document-walkthrough .product-shot,
 .permission-walkthrough .product-shot,
 .pulse-walkthrough .product-shot,
 .watch-walkthrough .product-shot {
@@ -4512,6 +4514,10 @@ h3 {
 
 #open-ticket-report .product-shot {
   max-width: 31rem;
+}
+
+.document-walkthrough #share-sections .product-shot {
+  max-width: 23rem;
 }
 
 #dispatch-workflow .product-shot,

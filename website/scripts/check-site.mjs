@@ -15,6 +15,8 @@ const documentScreens = [
   'handoff', 'gallery', 'live-report', 'handoff-phone', 'gallery-phone', 'live-report-phone',
   'spreadsheet', 'ask-about-cell', 'report-history', 'ticket-alert',
 ].map(name => `assets/documents/${name}.webp`);
+const documentWalkthroughScreens = ['document-chat-create', 'document-agent-edit', 'document-section-preview']
+  .map(name => `assets/product/${name}.webp`);
 const blueprintScreens = ['blueprint-setup', 'blueprint-finance-review', 'blueprint-verdict']
   .map(name => `assets/product/${name}.webp`);
 const watchScreens = ['watch-ticket-setup', 'watch-ticket-reading', 'watch-ticket-alert']
@@ -105,6 +107,7 @@ const requiredRoutes = [
   'assets/tour/approval.jpg',
   'assets/tour/inbox.jpg',
   ...documentScreens,
+  ...documentWalkthroughScreens,
   'documents/index.html',
   'blueprints/index.html',
   'assets/setup-account.webp',
@@ -509,6 +512,13 @@ const requiredRenderedContent = [
   ['index.html', 'Edit a document with your AI agent.'],
   ['index.html', '/assets/documents/handoff.webp'],
   ...documentScreens.map(src => ['documents/index.html', `/${src}`]),
+  ...documentWalkthroughScreens.map(src => ['documents/index.html', `/${src}`]),
+  ['documents/index.html', 'id=document-in-chat'],
+  ['documents/index.html', 'id=document-agent-edit'],
+  ['documents/index.html', 'id=share-sections'],
+  ['documents/index.html', 'Edit once'],
+  ['documents/index.html', 'Grant access'],
+  ['documents/index.html', 'Share the sections a teammate needs'],
   ['documents/index.html', 'Turn a chat answer into a live document.'],
   ['documents/index.html', 'Ask about B6'],
   ['documents/index.html', 'Schedule this report'],
@@ -613,8 +623,6 @@ const requiredRenderedContent = [
   ['pulse/index.html', 'id=dispatch-review'],
   ['pulse/index.html', 'id=results'],
   ['pulse/index.html', 'Follow in Pulse'],
-  ['documents/index.html', '/assets/product/document-sharing.webp'],
-  ['documents/index.html', 'Share the sections a teammate needs'],
   ['agentic/sharing/index.html', 'Work together in a shared conversation'],
   ['agentic/sharing/index.html', '/conversations/'],
   ['conversations/index.html', '/assets/product/conversation.webp'],

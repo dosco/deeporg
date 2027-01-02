@@ -1,7 +1,7 @@
 ---
 title: "Universal Documents"
 nav_group: "product"
-description: "Edit a document with your team and your AI agent. Share selected sections, ask about a spreadsheet cell and compare saved reports."
+description: "Create a document in chat, edit it with the agent and share the sections a teammate needs. Follow a real handoff in the DeepORG console."
 landing: true
 ---
 
@@ -11,22 +11,42 @@ landing: true
     <h1>Turn a chat answer into a live document.</h1>
   </div>
   <div>
-    <p>Choose <strong>Save as document</strong> in chat. Your team can edit the page together and ask DeepORG to add live charts and tables from your database.</p>
-    <div class="home-actions"><a class="button-primary" href="#try-it">Try an example</a><a class="button-secondary" href="#share-sections">See sharing controls</a><a class="button-secondary" href="#saved-reports">See history</a></div>
+    <p>Ask DeepORG to create a document in chat. Open the page to edit it with the agent, keep data live and share the sections your team needs.</p>
+    <div class="home-actions"><a class="button-primary" href="#document-in-chat">See the console walkthrough</a><a class="button-secondary" href="#share-sections">See sharing controls</a><a class="button-secondary" href="#saved-reports">See history</a><a class="button-secondary" href="#try-it">Try an example</a></div>
   </div>
 </header>
 
-{{< document-tour >}}
+<div class="document-walkthrough">
+  <section id="document-in-chat" class="document-story document-story--flip" aria-labelledby="document-in-chat-title">
+    <div class="dx-value-copy">
+      <h2 id="document-in-chat-title">Create the handoff in chat</h2>
+      <p>Maya gives DeepORG two sample lot statuses and asks it to create <strong>Roastery shift handoff</strong> with a <strong>Next shift</strong> note and a separate <strong>Supervisor draft</strong>. The agent saves both notes in a private document.</p>
+      <p>She opens the new page from the reply.</p>
+    </div>
+    {{< product-shot name="document-chat-create" subject="creating Roastery shift handoff in chat" alt="Maya asks for a handoff document with two notes. The agent replies with a preview and a link to revision one of Roastery shift handoff." caption="The agent saves both notes and links to revision one from chat." >}}
+  </section>
 
-<section id="share-sections" class="document-story" aria-labelledby="share-sections-title">
-  <div class="dx-value-copy">
-    <h2 id="share-sections-title">Share the sections a teammate needs</h2>
-    <p>Give the next shift access to the handoff note and the live ticket count. Keep a private section for the draft staffing plan. Choose whether the recipient can view or edit the sections you share, then use <strong>Preview access</strong> to see what they can open today.</p>
-    <p>Editors can work in the same note or spreadsheet and see each other’s cursors and cell selections. If someone only needs the figures you reviewed, share a saved report as a read-only snapshot. As the owner, you can revoke a live share from the same panel.</p>
-    <div class="dx-links"><a class="dx-more" href="/permissions/">See how access is checked</a></div>
-  </div>
-  {{< product-shot name="document-sharing" subject="document sharing controls" alt="Casey’s access preview lists the shift handoff note and open ticket count. The draft staffing plan is unselected." caption="Preview what a teammate can see before granting access." >}}
-</section>
+  <section id="document-agent-edit" class="document-story" aria-labelledby="document-agent-edit-title">
+    <div class="dx-value-copy">
+      <h2 id="document-agent-edit-title">Ask the agent to edit one note</h2>
+      <p>Maya chooses <strong>Edit in chat</strong> from the <strong>Next shift</strong> section menu. The console starts a fresh private chat and attaches that note with <strong>Edit once</strong> access.</p>
+      <p>She asks the agent to add a reminder to complete the cupping check before releasing LOT-184. The agent saves the edit in a new revision of the same document.</p>
+    </div>
+    {{< product-shot name="document-agent-edit" subject="an edit applied to the Next shift note" alt="The chat shows the instruction to add a cupping reminder and the agent’s response with the updated Next shift note." caption="A new document revision records the edit to the selected note." >}}
+  </section>
+
+  <section id="share-sections" class="document-story document-story--flip" aria-labelledby="share-sections-title">
+    <div class="dx-value-copy">
+      <h2 id="share-sections-title">Share the sections a teammate needs</h2>
+      <p>Maya opens <strong>Share</strong>, selects <strong>Viewer</strong> for Leo and chooses just the <strong>Next shift</strong> note. <strong>Preview access</strong> lists the single section Leo would be able to open.</p>
+      <p>Choose <strong>Grant access</strong> to share the selected section. The supervisor draft stays private.</p>
+      <div class="dx-links"><a class="dx-more" href="/permissions/">See how access is checked</a></div>
+    </div>
+    {{< product-shot name="document-section-preview" subject="the share preview for Leo’s selected document section" alt="The share panel is set to Viewer for Leo. Next shift is the only selected section, and the preview lists that section alone." caption="The preview shows what Leo would see with this grant." >}}
+  </section>
+</div>
+
+{{< document-tour >}}
 
 <section class="document-story" aria-labelledby="document-work-title">
   <div class="dx-value-copy">
