@@ -419,7 +419,7 @@ func (s *graphjinService) responseHandler(ct context.Context,
 
 	rt := time.Since(start).Milliseconds()
 
-	if err != nil {
+	if err != nil && s.zlog != nil {
 		s.logQueryFailure(res, rc, rt, err)
 	}
 
