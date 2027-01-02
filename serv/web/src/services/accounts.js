@@ -26,7 +26,10 @@ export function setActiveAccount(id, { preservePreference = false } = {}) {
       return;
     }
     sessionStorage.setItem(preferenceKey, activeAccount);
-    if (url.searchParams.get("account") === activeAccount) {
+    // A decision result uses the originating account to validate the link
+    // after bootstrap and on refresh. Keep that binding in the URL.
+    const decision = url.pathname === "/user/pulse" && url.searchParams.has("result");
+    if (!decision && url.searchParams.get("account") === activeAccount) {
       url.searchParams.delete("account");
       navigate(url, { replace: true });
     }

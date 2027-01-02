@@ -94,7 +94,7 @@ func (s *graphjinService) storeConnectorProposal(ctx context.Context, intent con
 			"summary_json": string(details), "preview_json": string(encoded), "status": approvalStatusPending,
 			"created_at": now.Format(time.RFC3339Nano), "expires_at": expires,
 		}
-		if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(row)); err != nil {
+		if err := s.insertApproval(ctx, row); err != nil {
 			return nil, errConnector
 		}
 		s.notify(ctx, approvalPendingNotification(row, summary))

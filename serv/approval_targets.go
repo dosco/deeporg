@@ -139,7 +139,7 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 			if store, _, _, _ := s.artifactDB(); store == db {
 				leaseCtx = withStoreTx(leaseCtx, tx)
 			}
-			if err := s.checkApprovalWatchLease(leaseCtx, row, lease); err != nil {
+			if _, err := s.checkApprovalWatchLease(leaseCtx, row, lease); err != nil {
 				rejected = true
 				return err
 			}

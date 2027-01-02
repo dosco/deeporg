@@ -11,6 +11,9 @@ import (
 // Only the selected grant supplies the record and transition. The count
 // author, watch payload and rows being counted cannot supply write inputs.
 type countApproval struct {
+	// Transient assignment proof for the proposal insert. The lease's
+	// existing task and monitor pin still guard the decision.
+	source          approvalSource
 	Scheduled       bool        `json:",omitempty"`
 	Goal            *policyGoal `json:",omitempty"`
 	Task, Case, Pin string
@@ -129,7 +132,8 @@ func (s *graphjinService) requestCountAction(ctx context.Context, w standingWork
 		return err
 	}
 	b := countApproval{
-		Task: w.ReportTask, Case: m.Case, Pin: m.Pin, Started: m.Started,
+		source: in.source,
+		Task:   w.ReportTask, Case: m.Case, Pin: m.Pin, Started: m.Started,
 		Direction: m.Mapping.Count.Direction, Threshold: m.Mapping.Count.Threshold,
 	}
 	if p.Kind == recordPolicyGrant {
@@ -176,18 +180,27 @@ func (s *graphjinService) claimCountApproval(ctx context.Context, tx *sql.Tx, l 
 	return p, saveStandingMonitor(ctx, &local, w, m, rev)
 }
 
+// A fresh, permitted reading from the same check that validates the
+// request. Keep the underlying record, grant and calculation private.
+type approvalCount struct {
+	Name      string `json:"name"`
+	Count     string `json:"count"`
+	Direction string `json:"direction"`
+	Threshold int    `json:"threshold"`
+}
+
 // Permission approvals already guard the old field value and verify the new
 // one before commit. Also require the same open case and a fresh breach on
 // the reviewed write's snapshot. A case in its recovery interval is not
 // sufficient evidence to make a change.
-func (s *graphjinService) checkCountApproval(ctx context.Context, p permission, b countApproval, completed int) error {
+func (s *graphjinService) checkCountApproval(ctx context.Context, p permission, b countApproval, completed int) (*approvalCount, error) {
 	owner, deciding := ctx.Value(countApprovalOwner{}).(context.Context)
 	if !deciding {
 		owner = ctx
 	}
 	db := s.dbs()[p.Scope.Source]
 	if db == nil || !core.SourceAccessStillCurrent(ctx) || ctx.Err() != nil {
-		return errPermissionEnded
+		return nil, errPermissionEnded
 	}
 	if tx, ok := accessConnection(ctx, db).(*sql.Tx); ok {
 		owner = s.blueprintTxContext(owner, db, tx)
@@ -195,29 +208,29 @@ func (s *graphjinService) checkCountApproval(ctx context.Context, p permission, 
 	}
 	member, ok := s.countActionMember(owner)
 	if !ok || !s.countGrantEligible(owner, member, p) {
-		return errPermissionEnded
+		return nil, errPermissionEnded
 	}
 	w := reportMonitor(b.Task)
 	m, _, err := s.loadStanding(owner, w)
 	if err != nil || !b.matches(m) || m.PolicyAction != (p.Kind == recordPolicyGrant) || m.Mapping.Count.Grant != (blueprintGrant{p.ID, p.Authority}) {
-		return errPermissionEnded
+		return nil, errPermissionEnded
 	}
 	if p.Kind == recordPolicyGrant {
 		if err := s.checkPolicyRecord(owner, p, m, b, completed); err != nil {
-			return err
+			return nil, err
 		}
 	} else if m.CountApproval != p.Proposal {
-		return errPermissionEnded
+		return nil, errPermissionEnded
 	}
 	in, err := s.standingInput(owner, w, m, !deciding || b.AutoRule != "")
 	if err != nil || in.pin != m.Pin || in.publication.Rule.Database != p.Scope.Source {
-		return errPermissionEnded
+		return nil, errPermissionEnded
 	}
 	r, err := s.readStanding(owner, w, m, in, time.Now().UTC())
 	if err != nil || !r.Breach || !core.SourceAccessStillCurrent(owner) {
-		return errPermissionEnded
+		return nil, errPermissionEnded
 	}
-	return nil
+	return &approvalCount{Name: in.publication.Rule.Name, Count: r.Count, Direction: b.Direction, Threshold: b.Threshold}, nil
 }
 
 func (s *graphjinService) countActionStatus(ctx context.Context, m standingMonitor) string {

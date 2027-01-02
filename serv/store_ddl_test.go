@@ -125,10 +125,32 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 		Column("revision", ddl.Varchar(64).NotNull()).
 		Column("sealed", ddl.Text().NotNull().MySQLLongText()).
 		PrimaryKey("connector_id", "owner")
-	if err := ddl.Migrate(db, kind).Schema(schema).Tables(priorGrant).AdditiveOnly().Apply(ctx); err != nil {
+	// Retain a pre-tracking decision. A settlement timestamp alone
+	// cannot establish an earlier wait or identify the proposing bot.
+	// Include all original text columns that MySQL cannot add with
+	// a portable default once the table has data.
+	emptyText := ddl.Text().NotNull().Default("")
+	priorApprovals := ddl.Table("approvals").
+		Column("id", ddl.Text().PrimaryKey().MySQLVarchar(191)).
+		Column("query", ddl.Text().NotNull().MySQLLongText()).
+		Column("variables_json", emptyText.MySQLLongText()).
+		Column("actions", emptyText).
+		Column("summary_json", emptyText.MySQLLongText()).
+		Column("preview_json", emptyText.MySQLLongText()).
+		Column("result_json", emptyText.MySQLLongText()).
+		Column("error", emptyText).
+		Column("hash", ddl.Text().NotNull().MySQLVarchar(64)).
+		Column("status", ddl.Text().NotNull().MySQLVarchar(32).Default("pending")).
+		Column("decided_at", ddl.Text().NotNull().MySQLVarchar(64).Default(""))
+	if err := ddl.Migrate(db, kind).Schema(schema).Tables(priorGrant, priorApprovals).AdditiveOnly().Apply(ctx); err != nil {
 		t.Fatal(err)
 	}
 	st := extensionStore{db: db, kind: kind, schema: schema}
+	a := approvalCols
+	insertApproval := testRows(t, insertColumns(a.Table, a.ID, a.Query, a.Hash, a.Status, a.DecidedAt, a.VariablesJSON, a.Actions, a.SummaryJSON, a.PreviewJSON, a.ResultJSON, a.Error))
+	if _, err := st.stmt(insertApproval).Exec(ctx, db, "legacy", "old", "h", "executed", "2026-01-01T00:00:00Z", "{}", "[]", "{}", "{}", "{}", ""); err != nil {
+		t.Fatal(err)
+	}
 	insertPrior := testRows(t, insertColumns(cg.Table, cg.ConnectorID, cg.Owner, cg.Revision, cg.Sealed))
 	if _, err := st.stmt(insertPrior).Exec(ctx, db, "legacy", "owner", "revision", "ciphertext"); err != nil {
 		t.Fatal(err)
@@ -155,6 +177,14 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 				exec("INSERT INTO " + threads + " (id) VALUES ('defaults')")
 			}
 		}
+	}
+	readApproval := testRows(t, gql.Rows(a).Where(gql.Match(a.ID, "eq", gql.Param("v1"))).
+		Select(a.Status, a.DecidedAt, a.OriginBotID, a.OriginBlueprint, a.OriginRevision, a.WaitFromUs, a.WaitUntilUs, a.WaitEnd))
+	var state, decided, bot, blueprint, revision, end string
+	var from, until int64
+	if err := st.stmt(readApproval).Row(ctx, db, "legacy").Scan(&state, &decided, &bot, &blueprint, &revision, &from, &until, &end); err != nil ||
+		state != "executed" || decided != "2026-01-01T00:00:00Z" || bot+blueprint+revision+end != "" || from != 0 || until != 0 {
+		t.Fatalf("legacy approval lost or assigned speculative history: %v", err)
 	}
 	var rev, sealed, account, member string
 	readPrior := testRows(t, ownerGrant.Select(cg.Revision, cg.Sealed, cg.AccountID, cg.MemberID))

@@ -4,6 +4,8 @@
 
 The question is **what would change if this person looked now?** A sound reason to take someone's time names the work, the consequence of waiting, the person's part and a useful next step. When we know only that a request exists, say that. A slow system, a busy bot and a busy person need different responses.
 
+The personal brief shows one supported reason beside the Inbox link. A saved projection can show “Queued panels · Projected 1,240 → 890 · Target at most 900.” A standing rule can show “Orders waiting for dispatch · 17 at the latest check, above the threshold of 12.” Keep projections separate from observations. When evidence is unavailable, explain the action in plain language. Show request age only with a recorded [waiting interval](pulse.md#approval-waiting-history). Keep ranking independent of the size of a number or the presence of an explanation.
+
 ## Walk through one decision
 
 At 2:15 PM a shipping lead opens Pulse after a carrier cancellation. Dispatch has confirmed new bookings for eight orders. Four more travel on one shipment. The alternate carrier holds space until 2:30 PM. Changing carriers requires the shipping lead's approval.

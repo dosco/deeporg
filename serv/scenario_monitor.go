@@ -213,7 +213,8 @@ func (s *graphjinService) saveScenarioCheck(ctx context.Context, row map[string]
 			return errApprovalStale
 		}
 		if child != nil {
-			_, err = s.internalStoreRows(withStoreTx(c, tx), s.storeQuery("approvals", approvalStoreFields).Insert(child))
+			inheritedApprovalSource(row).stamp(child)
+			err = s.insertApproval(withStoreTx(c, tx), child)
 		}
 		return err
 	})

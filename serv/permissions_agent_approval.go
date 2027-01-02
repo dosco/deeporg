@@ -208,7 +208,7 @@ func (s *graphjinService) requestPermissionApprovalAt(ctx context.Context, raw j
 		"preview_json": preview, "created_at": now.Format(time.RFC3339Nano), "expires_at": expires.Format(time.RFC3339Nano),
 		"hash": approvalHash("", vars, "", owner, p.approver.member.Role, digest),
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(row)); err != nil {
+	if err := s.insertApproval(ctx, row); err != nil {
 		// A racing request can store the same proposal. Reuse its receipt.
 		stored, lookupErr := s.approvalRow(ctx, id)
 		if lookupErr != nil || stored == nil {

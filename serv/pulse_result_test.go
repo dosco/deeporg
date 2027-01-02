@@ -60,6 +60,9 @@ func TestPulseMetricResult(t *testing.T) {
 			if r == nil || snap.Review != nil {
 				t.Fatalf("expected resolved focus %+v", snap)
 			}
+			if r.Requested == nil || r.Decided == nil || r.Decided.Before(*r.Requested) || r.At == nil || r.At.Before(*r.Decided) {
+				t.Fatalf("missing or disordered decision times %+v", r)
+			}
 			if which == "reject" {
 				if r.Decision != "rejected" || r.Execution != "" || r.Outcome != "" || r.Due != nil {
 					t.Fatal(r)
@@ -88,9 +91,13 @@ func TestPulseMetricResult(t *testing.T) {
 				t.Fatalf("list %+v", list.Explore)
 			}
 			path := "?view=explore&section=decisions&result=" + id
+			requested, decided := *r.Requested, *r.Decided
 			r = get(ctx, path).Result
 			if r == nil || r.Checked == nil || r.Outcome != which || r.Investigation != nil || r.Due != nil {
 				t.Fatalf("settled %+v", r)
+			}
+			if r.Requested == nil || r.Decided == nil || !r.Requested.Equal(requested) || !r.Decided.Equal(decided) {
+				t.Fatal("the later check changed the waiting interval")
 			}
 			if which == "error" {
 				if r.Measures[0].Actual != "" || r.Thread != "" {

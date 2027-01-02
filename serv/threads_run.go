@@ -311,7 +311,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		base = context.WithValue(base, operatingKey{}, req.Operating)
 	}
 	base = withThreadBot(base, r.thread, req.Profile, r.inputs.Isolated)
-	base = withRunThread(base, r.threadID, r.runID)
+	base = withRunSpeaker(base, r.threadID, r.runID, r.inputs.Bot)
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()
 	defer s.liveService().revisions.executing(r.runID)()

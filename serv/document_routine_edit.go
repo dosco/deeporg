@@ -296,7 +296,7 @@ func (r documentReportRunner) saveUpdates(ctx context.Context, ns string, before
 			return nil
 		}
 		if approval != nil {
-			return s.insertStoreRow(ctx, "approvals", approval)
+			return s.insertApproval(ctx, approval)
 		}
 		head.checkpoint = routineCheckpoint(head, draft, r.report, id)
 		head.Document = draft

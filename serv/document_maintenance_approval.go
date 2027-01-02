@@ -46,7 +46,7 @@ func (s *graphjinService) proposeDocumentEdit(ctx context.Context, ns string, ba
 	row := s.documentEditRow(ctx, ns, base, next, nil)
 	id, hash := stringMapValue(row, "id"), stringMapValue(row, "hash")
 	receipt, err := gjagent.CheckpointContext(ctx, documentCheckpoint, hash, true, func(ctx context.Context) (string, error) {
-		return id, s.insertStoreRow(ctx, "approvals", row)
+		return id, s.insertApproval(ctx, row)
 	})
 	if err != nil || receipt != id {
 		return nil, errDocumentConflict
@@ -157,7 +157,7 @@ func (s *graphjinService) documentProposalPreview(ctx context.Context, ns string
 
 var claimDocumentEdit = func() core.Document {
 	c := storecols.Approvals
-	return mustStoreDocument(gql.From(c).Where(c.ID.EqParam("v5"), c.Hash.EqParam("v6"), c.Status.EqParam("v7"), c.OwnerID.EqParam("v8"), c.AccountID.EqParam("v9")).Update(storeBindings(c.Status, c.DecidedAt, c.DecidedBy, c.ResultJSON)).Returning("affected_rows"))
+	return mustStoreDocument(gql.From(c).Where(c.ID.EqParam("v7"), c.Hash.EqParam("v8"), c.Status.EqParam("v9"), c.OwnerID.EqParam("v10"), c.AccountID.EqParam("v11")).Update(storeBindings(c.Status, c.DecidedAt, c.DecidedBy, c.ResultJSON, c.WaitUntilUs, c.WaitEnd)).Returning("affected_rows"))
 }()
 
 // Claim the pending decision and advance the document in the same store
@@ -188,7 +188,9 @@ func (s *graphjinService) decideDocumentEdit(ctx context.Context, row map[string
 				return err
 			}
 		}
-		res, e := storeStatement(kind, schema, claimDocumentEdit).Exec(ctx, tx, approvalStatusExecuted, storeNow(), owner, result, id, hash, approvalStatusPending, owner, account)
+		decided := storeNow()
+		until, end := approvalWaitEnd(row, approvalStatusApproved, decided)
+		res, e := storeStatement(kind, schema, claimDocumentEdit).Exec(ctx, tx, approvalStatusExecuted, decided, owner, result, until, end, id, hash, approvalStatusPending, owner, account)
 		if e != nil {
 			return e
 		}

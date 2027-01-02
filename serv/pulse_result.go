@@ -17,6 +17,8 @@ import (
 // decision notes, query, bindings, proof, claim token or transcript.
 type pulseResult struct {
 	pulseRecord
+	Requested      *time.Time          `json:"requested_at,omitempty"`
+	Decided        *time.Time          `json:"decision_at,omitempty"`
 	Decision       string              `json:"decision"`
 	Execution      string              `json:"execution,omitempty"`
 	Steps          int                 `json:"steps,omitempty"`
@@ -44,6 +46,13 @@ type pulseMeasure struct {
 	Gap        string `json:"gap,omitempty"`
 }
 
+// Use the same proposal values before the decision and alongside its
+// observed outcome. The caller has already verified the pinned metric.
+func pulseMetricMeasure(exp *approvalExpectation) pulseMeasure {
+	m := exp.Metric
+	return pulseMeasure{Name: m.Name, Unit: m.Unit, Comparison: outcomeOps[exp.Op], Target: m.Target, Before: m.Before, Projected: m.Projected}
+}
+
 type pulseInvestigation struct {
 	Total        string             `json:"total"`
 	Gap          string             `json:"gap"`
@@ -59,7 +68,7 @@ type pulseContributor struct {
 const pulseDecisionLimit = 50
 
 func (s *graphjinService) pulseDecisionQuery(ctx context.Context, ns, owner string) gql.Query {
-	return s.storeQuery("approvals", pulseApprovalFields+" owner_role decided_by thread_id expect_json outcome_status outcome_due_at outcome_checked_at outcome_value").
+	return s.storeQuery("approvals", pulseApprovalFields+" owner_role decided_by thread_id wait_until_us wait_end outcome_status outcome_due_at outcome_checked_at outcome_value").
 		Where(workOwnerScope(ctx, owner), gql.Eq("namespace", ns))
 }
 
@@ -169,6 +178,13 @@ func (s *graphjinService) pulseDecisionResult(ctx context.Context, ns string, ro
 	if !detail {
 		return r
 	}
+	// Settlement and later lease claims have their own timestamp. Only
+	// show the first decision when both ends of its wait are recorded.
+	if from, until := int64MapValue(row, "wait_from_us"), int64MapValue(row, "wait_until_us"); valid && from > 0 && until >= from &&
+		(row["wait_end"] == approvalStatusApproved || row["wait_end"] == approvalStatusRejected) {
+		requested, decided := time.UnixMicro(from).UTC(), time.UnixMicro(until).UTC()
+		r.Requested, r.Decided = &requested, &decided
+	}
 	if valid && isGoalApproval(row) && status == approvalStatusFailed {
 		var previous goalApprovalResult
 		if json.Unmarshal([]byte(stringMapValue(row, "result_json")), &previous) == nil && previous.RepairID != "" {
@@ -189,10 +205,12 @@ func (s *graphjinService) pulseReviewOpen(ctx context.Context, ns, id string, no
 	return !reviews.partial && len(reviews.items) == 1
 }
 
-func (s *graphjinService) pulseObserved(ctx context.Context, ns string, row map[string]any, r *pulseResult, now time.Time, detail, investigate bool) {
+// Validate the same current permissions and pinned revision for a pending
+// preview as for a measured outcome. Never run the saved mutation here.
+func (s *graphjinService) pulseExpectation(ctx context.Context, ns string, row map[string]any, now time.Time) (*approvalExpectation, *core.DecisionHistory) {
 	exp := expectationFromRow(row)
 	if exp == nil || stringMapValue(row, "run_as_id") != "" || !core.SourceAccessStillCurrent(ctx) {
-		return
+		return nil, nil
 	}
 	meta := mapFromAny(parseJSONValue(stringMapValue(row, "summary_json")))
 	scope := stringMapValue(meta, "outcome_scope")
@@ -200,8 +218,43 @@ func (s *graphjinService) pulseObserved(ctx context.Context, ns string, row map[
 	if scope != "" && scope != proposalScope(ctx, db, stringMapValue(meta, "table"), ns) ||
 		scope == "" && s.workspaceDirectory != nil && storedScenario(row) == nil ||
 		!core.SourceAccessAllowed(ctx, db, false) {
-		return
+		return nil, nil
 	}
+	var history *core.DecisionHistory
+	m := exp.Metric
+	if m != nil {
+		if !s.metricsEnabled(ctx) {
+			return nil, nil
+		}
+		if m.Scenario != nil {
+			history = s.scenarioHistory(ctx, row, now)
+			if history == nil {
+				return nil, nil
+			}
+		} else if _, err := s.currentMetricRead(ctx, ns, exp); err != nil {
+			return nil, nil
+		}
+	} else {
+		// A free-form check can reference additional sources. Validate its
+		// read under today's grants without measuring the business data.
+		doc, err := core.ParseDocument(exp.Query)
+		if err != nil || scope == "" && core.HasSourceAccessRestriction(ctx) {
+			return nil, nil
+		}
+		plan, err := s.gj().ExplainDocument(ctx, doc, nil, nil)
+		if err != nil || len(plan.Roots) == 0 || plan.Remote {
+			return nil, nil
+		}
+		for _, root := range plan.Roots {
+			if !core.SourceAccessAllowed(ctx, root.Source, false) || strings.HasPrefix(root.Table, "gj_") {
+				return nil, nil
+			}
+		}
+	}
+	return exp, history
+}
+
+func (s *graphjinService) pulseObserved(ctx context.Context, ns string, row map[string]any, r *pulseResult, now time.Time, detail, investigate bool) {
 	status := stringMapValue(row, "outcome_status")
 	var checked, due *time.Time
 	switch status {
@@ -218,37 +271,13 @@ func (s *graphjinService) pulseObserved(ctx context.Context, ns string, row map[
 	default:
 		return
 	}
-	var history *core.DecisionHistory
+	exp, history := s.pulseExpectation(ctx, ns, row, now)
+	if exp == nil {
+		return
+	}
 	m := exp.Metric
 	if m != nil {
-		if !s.metricsEnabled(ctx) {
-			return
-		}
-		if m.Scenario != nil {
-			history = s.scenarioHistory(ctx, row, now)
-			if history == nil {
-				return
-			}
-		} else if _, err := s.currentMetricRead(ctx, ns, exp); err != nil {
-			return
-		}
 		r.Title = m.Name
-	} else {
-		// A free-form check can reference additional sources. Validate its
-		// read under today's grants without measuring the business data.
-		doc, err := core.ParseDocument(exp.Query)
-		if err != nil || scope == "" && core.HasSourceAccessRestriction(ctx) {
-			return
-		}
-		plan, err := s.gj().ExplainDocument(ctx, doc, nil, nil)
-		if err != nil || len(plan.Roots) == 0 || plan.Remote {
-			return
-		}
-		for _, root := range plan.Roots {
-			if !core.SourceAccessAllowed(ctx, root.Source, false) || strings.HasPrefix(root.Table, "gj_") {
-				return
-			}
-		}
 	}
 	var actual, gap string
 	if (history == nil || history.Monitor == nil) && (status == outcomeHit || status == outcomeMiss) {
@@ -304,7 +333,7 @@ func (s *graphjinService) pulseObserved(ctx context.Context, ns string, row map[
 	}
 	var measure pulseMeasure
 	if m != nil {
-		measure = pulseMeasure{Name: m.Name, Unit: m.Unit, Comparison: outcomeOps[exp.Op], Target: m.Target, Before: m.Before, Projected: m.Projected}
+		measure = pulseMetricMeasure(exp)
 		r.CanInvestigate = true
 		if investigate {
 			r.Investigation = s.pulseInvestigate(ctx, ns, exp)
@@ -385,4 +414,29 @@ func (s *graphjinService) pulseInvestigate(ctx context.Context, ns string, exp *
 		out.Contributors = append(out.Contributors, pulseContributor{ID: id, Value: c.After})
 	}
 	return out
+}
+
+// Expose only the exact, hash-bound Core outcome preview, never today's
+// reading as a substitute. A target without a projection is a follow-up.
+func (s *graphjinService) pulseProposalMeasure(ctx context.Context, ns, owner string, item pulseCandidate, now time.Time) *pulseMeasure {
+	if !s.canDiscoverDecisionHistory(ctx) {
+		return nil
+	}
+	rows, err := s.internalStoreRows(ctx, s.pulseDecisionQuery(ctx, ns, owner).
+		Where(gql.Eq("id", strings.TrimPrefix(item.ID, "approval_")), gql.Eq("status", approvalStatusPending),
+			gql.Eq("hash", item.version)).Limit(1))
+	if err != nil || len(rows) != 1 {
+		return nil
+	}
+	row := rows[0]
+	if !s.workspaceRowAllowed(ctx, row) || !s.permissionApprovalReadable(ctx, row) || storedApprovalHash(row) != item.version ||
+		stringMapValue(row, "expect_json") != metricExpectationRef || approvalStatus(row, now) != approvalStatusPending {
+		return nil
+	}
+	exp, _ := s.pulseExpectation(ctx, ns, row, now)
+	if exp == nil || exp.Metric == nil || !core.SourceAccessStillCurrent(ctx) {
+		return nil
+	}
+	measure := pulseMetricMeasure(exp)
+	return &measure
 }

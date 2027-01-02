@@ -178,7 +178,7 @@ func TestDocumentMaintenanceApproval(t *testing.T) {
 					t.Fatal(e)
 				}
 				stored, e := s.approvalRow(ctx, a.ID)
-				if e != nil || approvalStatus(stored, time.Now()) != approvalStatusPending {
+				if e != nil || approvalStatus(stored, time.Now()) != approvalStatusPending || stored["wait_until_us"] != row["wait_until_us"] || stored["wait_end"] != row["wait_end"] {
 					t.Fatal("claim survived a failed save", e)
 				}
 				crashExec(t, db, "DROP TRIGGER fail_approval_edit")
@@ -208,6 +208,13 @@ func TestDocumentMaintenanceApproval(t *testing.T) {
 				t.Fatal(err, head.Head)
 			}
 			approved := scenario == "approve" || scenario == "concurrent" || scenario == "rollback"
+			if approved || scenario == "reject" {
+				saved, e := s.approvalRow(ctx, a.ID)
+				if e != nil || saved["wait_end"] != map[bool]string{true: approvalStatusApproved, false: approvalStatusRejected}[approved] ||
+					int64MapValue(saved, "wait_until_us") >= int64MapValue(row, "wait_until_us") {
+					t.Fatal("missing atomic document decision", e)
+				}
+			}
 			if approved != (head.Document.Title == "Held update") || approved && (head.Origin.Checkpoint.Approval != a.ID || head.Origin.Thread != f.tid || head.maintenance == nil) {
 				t.Fatal(head.Origin)
 			}

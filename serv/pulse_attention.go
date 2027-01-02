@@ -9,18 +9,23 @@ import (
 const pulseUrgentWindow = 30 * time.Minute
 
 type pulseAttention struct {
-	ID       string     `json:"id"`
-	Kind     string     `json:"kind"`
-	Why      string     `json:"why"`
-	Urgent   bool       `json:"urgent"`
-	Expires  *time.Time `json:"expires_at,omitempty"`
-	Deadline *time.Time `json:"deadline,omitempty"`
+	ID        string         `json:"id"`
+	Kind      string         `json:"kind"`
+	Why       string         `json:"why"`
+	Urgent    bool           `json:"urgent"`
+	Expires   *time.Time     `json:"expires_at,omitempty"`
+	Deadline  *time.Time     `json:"deadline,omitempty"`
+	Requested *time.Time     `json:"requested_at,omitempty"`
+	Trigger   *approvalCount `json:"trigger,omitempty"`
+	Measure   *pulseMeasure  `json:"measure,omitempty"`
+	Effect    string         `json:"effect,omitempty"`
 }
 
 // The candidate contains only typed facts from current, authorized records.
 // A deadline must come from the work itself. Approval expiry has its own field.
 type pulseCandidate struct {
 	pulseAttention
+	measured    bool
 	version     string
 	since       time.Time
 	shared      bool

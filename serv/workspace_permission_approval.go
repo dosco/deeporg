@@ -83,10 +83,10 @@ func (s *graphjinService) proposePermissionUpdate(ctx context.Context, p permiss
 	return nil
 }
 
-func (s *graphjinService) checkPermissionApproval(ctx context.Context, row map[string]any, lease *approvalWatchLease) error {
+func (s *graphjinService) checkPermissionApproval(ctx context.Context, row map[string]any, lease *approvalWatchLease) (*approvalCount, error) {
 	p, err := s.approvalGrant(ctx, row, lease)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if lease.Count != nil {
 		completed := 0
@@ -97,7 +97,7 @@ func (s *graphjinService) checkPermissionApproval(ctx context.Context, row map[s
 		}
 		return s.checkCountApproval(ctx, p, *lease.Count, completed)
 	}
-	return nil
+	return nil, nil
 }
 
 func (s *graphjinService) approvalGrant(ctx context.Context, row map[string]any, lease *approvalWatchLease) (permission, error) {

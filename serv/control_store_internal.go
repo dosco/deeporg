@@ -252,6 +252,8 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 		add(name, schema)
 		t := core.Table{Name: name, Schema: schema, Database: dbName, Generated: true}
 		switch table {
+		case "approvals":
+			t.Temporal = &core.TemporalPolicy{From: "wait_from_us", To: "wait_until_us"}
 		case "documents":
 			t.SoftDelete = &core.SoftDeletePolicy{Column: "archived"}
 		case "runs":

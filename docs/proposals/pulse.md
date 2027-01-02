@@ -148,7 +148,11 @@ Use [operating context](../../serv/operating_context.go) for zone, week start an
 
 The [Pulse handler](../../serv/pulse.go) serves a private, read-only brief at `GET /api/v1/accounts/{account}/console/pulse`. It also supports the standard unprefixed route where the account policy permits it. It uses one selected membership and the operating calendar's current week. [Routes](../../serv/routes.go) and the [account path allowlist](../../serv/workspace_http.go) use the existing console authentication. The response is marked private and non-cacheable.
 
-The [selector](../../serv/pulse_attention.go) ranks up to 500 questions and 500 approvals. On overflow a separate bounded read reserves space for unconfirmed commits. Pulse labels the result incomplete, omits totals and keeps both the ranked subset and Inbox reachable. The brief contains no approval preview or question text. The current pilot uses the decision type and the viewer's relationship as its explanation. Business impact requires additional evidence.
+On SQLite, each handler admits up to eight simultaneous home and activity reads to limit connection and schema setup during refresh bursts. Waiting counts toward the four-second request budget. A refresh that times out in the queue returns HTTP 503. Focused reviews and decision results bypass this queue. Each request still reads its own current data and rechecks access before delivery.
+
+The [selector](../../serv/pulse_attention.go) ranks up to 500 questions and 500 approvals. On overflow a separate bounded read reserves space for unconfirmed commits. Pulse labels the result incomplete, omits totals and keeps both the ranked subset and Inbox reachable.
+
+The [lead card](../../serv/web/src/pages/PulseDecision.jsx) explains one decision. A measured proposal can show the original value, projection and target from the saved Core outcome preview. Only the lead gets this extra read. It must match the pending approval, digest, scope and visible metric revision. A standing count rule can reuse the reading already needed to authorize the review. Other decisions can explain the kind of change or how to recover safely. Keep question text, proposed rows, queries and raw previews in Inbox. Neither age nor authorization expiry proves a business deadline.
 
 Open `?view=queue` to fetch up to 15 decisions. Send the returned `next` value as `after` to continue. A changed selection returns the first page with `cursor_changed`. The [focused Inbox](../../serv/web/src/pages/Inbox.jsx) reads `?review=<id>` directly, even beyond the cap, and uses the current version for confirmation. Opening a ready question from Pulse waits for an explicit **Continue in chat**. An uncertain write offers a receipt check. When a review stops being actionable the focused page removes the controls and leaves a return link.
 
@@ -187,6 +191,16 @@ Append `&day=YYYY-MM-DD` to the tasks or runs section for one chart date. The sa
 Worker requests count logical assignments within a run. A conversation with one worker can have multiple requests. Intermediate exchanges, retries, tool events, worker processes and checkpoint replays do not create more results. A new worker protocol should supply one final status per logical request at the shared boundary and keep the replay tests passing. No worker needs to know about Pulse. The summary contains no conversation text, data rows, capability names or trace IDs. Missing, disabled, protected or no-longer-authorized audit evidence contributes no worker breakdown. Unthreaded calls have no persistent turn to count here. A completed run cannot establish correctness or recovery.
 
 The [decision reader](../../serv/pulse_result.go) uses the latest authorized records. `&investigate=1` explicitly requests the current saved-metric explanation, including up to five contributors. Keep that observation separate from the recorded check. Loading a result never ticks a monitor, retries a write, starts another agent or sends a notification. When a repair is waiting, show the actionable replacement once. Keep the original partial effect visible in its history.
+
+### Approval waiting history
+
+Use [`insertApproval` or `approvalInsert`](../../serv/approval_wait.go) for every proposal, including inserts inside a Core change set. The same private row holds the proposing turn's bot or the Blueprint's assigned bot and its known definition ID and revision. Capture the assignment at creation. A later change to a thread, bot or published definition must leave the original attribution intact. An explicitly linked replacement inherits that attribution and opens its own interval. Leave missing bindings empty.
+
+Human review requests get one interval in UTC microseconds, inclusive of `wait_from_us` and exclusive of `wait_until_us`. Initially it ends at the earlier of proposal and lease expiry, even if cleanup never runs. The first guarded transition out of pending can shorten it in the same write. `wait_end` describes the scheduled or recorded boundary. Later execution, reconciliation and retries can change `decided_at` without moving that boundary. The result view shows the recorded wait separately from execution and verification.
+
+Core's private temporal policy supports [scoped, grouped `.AsOf(cutoff)` reads](../../serv/approval_wait_test.go). Count the approvals open at a cutoff without filtering on today's status. This measures pending requests, even if access or eligibility changed during the wait. The live brief still checks current eligibility. A bot ID never grants access. Apply current account, owner, namespace and evidence permissions before reporting any historical totals.
+
+Automatic writes and rows from older writers use the empty interval `[0, 0)`. Never infer a wait from the last settlement timestamp. Comparisons by bot need verified coverage across upgrades and retention, including unknown attribution. The seven-day home chart continues to show task and run activity.
 
 ### History needed for comparisons
 
@@ -238,7 +252,7 @@ Run from the repository root. The optional burst test uses a temporary SQLite da
 
 ```sh
 go test ./serv ./core/featurecap -count=1
-go test -race ./agent ./serv -run '^Test(Pulse|LeadAnswersAroundAFailedQuestion|ThreadExecutionAudit|ReviewedApprovalReceiptRecovery|ConsoleStreamScopedHints|ConsoleMembershipReplacement)' -count=1
+go test -race ./agent ./serv -run '^Test(Pulse|ApprovalWait|BlueprintRecordPolicy|LeadAnswersAroundAFailedQuestion|ThreadExecutionAudit|ReviewedApprovalReceiptRecovery|ConsoleStreamScopedHints|ConsoleMembershipReplacement)' -count=1
 GJ_PULSE_SCALE=1 go test ./serv -run '^TestPulseConcurrentReaders$' -count=3 -v
 npm --prefix serv/web test
 npm --prefix serv/web run build

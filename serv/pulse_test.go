@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,8 +155,12 @@ func TestPulseDispatchReviewUsesExistingDecision(t *testing.T) {
 		row := f.policyRow(t, w, p, "7001")
 		t.Fatalf("brief %+v lead %+v, origin %s, lease %+v", brief, brief.Lead, row["origin"], storedApprovalWatchLease(row))
 	}
+	trigger := brief.Lead.Trigger
+	if trigger == nil || trigger.Name == "" || trigger.Count != "3" || trigger.Direction != "above" || trigger.Threshold != 1 || brief.Lead.Requested == nil {
+		t.Fatalf("expected the checked count, got %+v", trigger)
+	}
 	body, _ := json.Marshal(brief)
-	for _, private := range []string{"dispatches", "variables", "preview", "query", "hash"} {
+	for _, private := range []string{"origin_bot_id", "origin_blueprint", "origin_revision", "dispatches", "variables", "preview", "query", "hash"} {
 		if strings.Contains(string(body), private) {
 			t.Fatalf("brief leaked %q: %s", private, body)
 		}
@@ -173,8 +178,12 @@ func TestPulseDispatchReviewUsesExistingDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read(brief.Lead.ID).Review != nil || read("").Lead == nil || read("").Lead.ID == brief.Lead.ID {
+	next := read("").Lead
+	if read(brief.Lead.ID).Review != nil || next == nil || next.ID == brief.Lead.ID {
 		t.Fatal("resolved approval survived in Pulse")
+	}
+	if next.Trigger == nil || next.Trigger.Count != "2" {
+		t.Fatal("the next decision reused an old reading")
 	}
 	if _, err := s.nativeReviewDecision(f.ship, "", cmd); err == nil {
 		t.Fatal("an earlier preview could be applied twice")
@@ -308,6 +317,65 @@ func TestPulseHTTPIsPrivateAndReadOnly(t *testing.T) {
 	h.ConsoleBootstrap(nil).ServeHTTP(boot, httptest.NewRequest(http.MethodGet, routeConsoleBootstrap, nil).WithContext(approvalUserCtx("user_1")))
 	if strings.Contains(boot.Body.String(), `"pulse"`) || !strings.Contains(boot.Body.String(), `"default_path":"/user/agent"`) {
 		t.Fatalf("bootstrap advertised disabled Pulse: %s", boot.Body.String())
+	}
+}
+
+func TestPulseSQLiteRefreshBackpressure(t *testing.T) {
+	_, s, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	_, ap, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite})
+	if err != nil || ap == nil {
+		t.Fatal(err)
+	}
+	h := &HttpService{}
+	h.Store(s)
+	handler := h.pulseHTTP(nil, nil)
+	read := func(ctx context.Context, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, routePulse+path, nil).WithContext(ctx))
+		return w
+	}
+
+	// Hold the initial refreshes just before they read the store. Only
+	// those requests block, so a focused review can execute normally.
+	started := make(chan struct{}, pulseSQLiteRefreshLimit)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	s.agentNow = func() time.Time {
+		if calls.Add(1) <= pulseSQLiteRefreshLimit {
+			started <- struct{}{}
+			<-release
+		}
+		return time.Now()
+	}
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer close(release)
+	for range pulseSQLiteRefreshLimit {
+		readers.Go(func() { read(ctx, "") })
+	}
+	deadline := time.After(3 * time.Second)
+	for range pulseSQLiteRefreshLimit {
+		select {
+		case <-started:
+		case <-deadline:
+			t.Fatal("home refreshes did not start")
+		}
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, path := range []string{"", "?view=explore&section=activity"} {
+		if w := read(stopped, path); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), ap.ID) {
+			t.Fatalf("canceled refresh returned %d %s", w.Code, w.Body.String())
+		}
+	}
+	if calls.Load() != pulseSQLiteRefreshLimit {
+		t.Fatal("canceled refresh began reading")
+	}
+	w := read(ctx, "?review=approval_"+ap.ID)
+	var got pulseSnapshot
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Review["id"] != "approval_"+ap.ID {
+		t.Fatalf("queued refreshes blocked review: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -645,7 +713,7 @@ func TestPulseConcurrentReaders(t *testing.T) {
 		row := map[string]any{"id": id, "owner_id": "user_1", "account_id": workAccountID(ctx),
 			"query": approvalTestWrite, "status": approvalStatusPending, "actions": mustMarshalString([]string{gjagent.CapabilityActionDataUpdate}),
 			"hash": reviewKey(id), "created_at": now.Add(-time.Hour).Format(time.RFC3339), "expires_at": now.Add(time.Hour).Format(time.RFC3339)}
-		if err := s.insertStoreRow(ctx, "approvals", row); err != nil {
+		if err := s.insertApproval(ctx, row); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.insertStoreRow(ctx, "tasks", map[string]any{
@@ -667,6 +735,9 @@ func TestPulseConcurrentReaders(t *testing.T) {
 		var got pulseSnapshot
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Partial || got.More == nil || *got.More != 104 || got.Progress == nil || got.Progress.Verified != 105 {
 			t.Errorf("inconsistent snapshot: %d %s", w.Code, w.Body.String())
+		}
+		if got.Lead == nil || got.Lead.Requested == nil || !got.Lead.Requested.Equal(now.Add(-time.Hour)) || got.Lead.Effect != "update" {
+			t.Errorf("missing decision context: %s", w.Body.String())
 		}
 		if count() > 12 || w.Body.Len() > 2048 {
 			t.Errorf("unbounded read: %d Core calls, %d bytes", count(), w.Body.Len())

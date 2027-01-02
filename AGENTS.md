@@ -66,6 +66,7 @@ Use the [shared work records](docs/proposals/pulse.md#collection-contract) for e
 
 - Settle a conversation turn through the existing thread run and journal. Preserve one final result per logical delegation in [Response.DelegationCounts](agent/activity.go). A worker session can span many requests. Resumes, retries, tool calls and intermediate messages must not inflate the count. If the delegation protocol changes, update the shared summary and its replay test together.
 - Keep decision, execution and outcome evidence in the existing approval, task verification and standing monitor records. Preserve exact links, owner, account, access scope, revision and timestamps. A reply or committed change alone cannot prove recovery. Register a new standing workflow through the normal Blueprint registry.
+- Create proposals with [`insertApproval` or `approvalInsert`](serv/approval_wait.go). Preserve the assigned bot and pinned Blueprint when known. Close human waiting time in the first guarded transition out of pending. Retries and execution must preserve that boundary. See [approval waiting history](docs/proposals/pulse.md#approval-waiting-history).
 - Test the new path with [Pulse](serv/pulse_explore.go) or its underlying record reader. Check success, failure, replay and access loss. Keep prompts, answers, traces and private evidence out of summaries. If a new lifecycle cannot use an existing record, document the gap and add one authorized, bounded reader for that lifecycle.
 
 ### Choosing a database operation for DeepORG
