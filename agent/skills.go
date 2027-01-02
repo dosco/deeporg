@@ -9,6 +9,7 @@ import (
 // independent guides: capability filtering decides which guides Ax receives,
 // while GraphJin runtime policy remains the authorization boundary.
 const (
+	skillFeasibility     = "objective_feasibility" // Host-bound read-only planner only.
 	skillDataDiscovery   = "data_discovery"
 	skillDataAggregation = "data_aggregation"
 	skillDataWrite       = "data_write"
@@ -194,6 +195,7 @@ var builtinSkills = []skillDefinition{
 // preloadedSkillIDs are the guides every data question uses. Every other
 // permitted guide is listed in the skills catalog and loaded on demand.
 var preloadedSkillIDs = map[string]bool{
+	skillFeasibility:     true,
 	skillDataDiscovery:   true,
 	skillDataAggregation: true,
 	skillDataWrite:       true,

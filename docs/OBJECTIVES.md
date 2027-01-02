@@ -1,5 +1,7 @@
 # Standing objectives and opportunity discovery
 
+For a one-time question about several goals, shared capacity or conflicting limits, see [joint planning and feasibility](FEASIBILITY.md).
+
 A team may know the outcome it wants long before it knows which record to change. A scheduled objective checks that outcome, finds allowed actions and compares their effects. DeepORG sends the owner a proposal when one action satisfies all the limits. **Only the owner can approve a correction.** Running the check never commits a business data change.
 
 For example, an inspection team has 70 panels queued and 10 minutes already assigned. It wants fewer than 45 panels queued and no more than 90 minutes assigned. Moving the biggest lot looks attractive until you check the second limit.

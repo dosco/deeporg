@@ -105,6 +105,13 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		}
 		key = append(key, "objective", documentHash(req.Instruction, req.Context, setup.allowed))
 	}
+	if d.Feasibility {
+		w, ok := runner.(feasibilityWorker)
+		if !ok || !req.FeasibilityOnly {
+			return gjagent.Response{}, errObjectiveUnavailable
+		}
+		key = append(key, "feasibility", documentHash(req.Instruction, req.Context, w.rt.allowed))
+	}
 	if d.Compare {
 		w, ok := runner.(comparisonWorker)
 		if !ok {
@@ -126,7 +133,7 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		var err error
 		// Keep proposals and objective setup with the lead. Remote workers
 		// do not carry the private approval, measurement or setup guards.
-		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.KeepOpen && d.ReplyTo == nil && !d.Compare && !d.Objective && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.KeepOpen && d.ReplyTo == nil && !d.Compare && !d.Feasibility && !d.Objective && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
 			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
 		} else {
 			resp, err = runner.Run(l.j.lane(ctx, name), req)
