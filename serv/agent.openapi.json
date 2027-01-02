@@ -3372,6 +3372,96 @@
         },
         "type": "object"
       },
+      "AgentObjectiveProtection": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "type": "integer"
+          },
+          "conflicts": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/AgentObjectiveRow"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "gained": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "remaining": {
+            "type": "integer"
+          },
+          "required": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObjectiveRow"
+            },
+            "type": "array"
+          },
+          "restore": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/AgentObjectiveRow"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObjectiveRow"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentObjectiveRow": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentObjectiveVariation": {
+        "additionalProperties": false,
+        "properties": {
+          "limits": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObjectiveRow"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "AgentOperatingEdit": {
         "additionalProperties": false,
         "properties": {
@@ -3648,6 +3738,18 @@
             "type": "string"
           },
           "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentPlanComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "measure": {
+            "type": "string"
+          },
+          "reason": {
             "type": "string"
           }
         },
@@ -4361,6 +4463,9 @@
             },
             "type": "array"
           },
+          "plan_review": {
+            "description": "PlanReview is opaque host metadata for an authorized interactive replay."
+          },
           "preparation": {
             "$ref": "#/components/schemas/AgentPreparationStats"
           },
@@ -4984,6 +5089,9 @@
               "$ref": "#/components/schemas/AgentPermissionReview"
             },
             "type": "array"
+          },
+          "plan_review": {
+            "description": "PlanReview is opaque host metadata for an authorized interactive replay."
           },
           "preparation": {
             "$ref": "#/components/schemas/AgentPreparationStats"
@@ -5640,6 +5748,82 @@
         },
         "type": "object"
       },
+      "AgentplanCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "best": {
+            "type": "string"
+          },
+          "remaining": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "variation": {
+            "$ref": "#/components/schemas/AgentObjectiveVariation"
+          }
+        },
+        "type": "object"
+      },
+      "AgentplanChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/AgentPlanComparison"
+          },
+          "cost": {
+            "type": "string"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScenarioMetric"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentplanRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentqualityReport": {
         "additionalProperties": false,
         "properties": {
@@ -5657,6 +5841,117 @@
             "type": "integer"
           },
           "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "PlanInspection": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "type": "string"
+          },
+          "measure": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "remember": {
+            "type": "boolean"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "variation": {
+            "$ref": "#/components/schemas/AgentObjectiveVariation"
+          }
+        },
+        "type": "object"
+      },
+      "PlanInspectionView": {
+        "additionalProperties": false,
+        "properties": {
+          "best": {
+            "type": "string"
+          },
+          "can_remember": {
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObjectiveRow"
+            },
+            "type": "array"
+          },
+          "choice": {
+            "type": "string"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/AgentplanChoice"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "formulas": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AgentplanCheck"
+            },
+            "type": "array"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObjectiveLimit"
+            },
+            "type": "array"
+          },
+          "matches": {
+            "type": "boolean"
+          },
+          "max_steps": {
+            "type": "integer"
+          },
+          "measure": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "protection": {
+            "$ref": "#/components/schemas/AgentObjectiveProtection"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/AgentplanRecord"
+            },
+            "type": "array"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "total_rows": {
             "type": "integer"
           }
         },
@@ -7604,13 +7899,32 @@
         ]
       },
       "post": {
-        "description": "Use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. Use share or withdraw with a revision id and team. Use preview, adopt or dismiss with a suggestion id. For team actions send team and id. Use check_default with a published revision. Send the review version for preview_review or endorse with a candidate id, publish or cancel_endorsement with a pending id, unpublish with the current id, or rollback with the previous id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
+        "description": "With view=plan send PlanInspection for an owned private reply. Follow-up checks require its current snapshot. Save a bounded comparison only with remember. A changed search returns 409. Otherwise use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. Use share or withdraw with a revision id and team. Use preview, adopt or dismiss with a suggestion id. For team actions send team and id. Use check_default with a published revision. Send the review version for preview_review or endorse with a candidate id, publish or cancel_endorsement with a pending id, unpublish with the current id, or rollback with the previous id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
         "operationId": "managePersonalMetric",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "enum": [
+                "plan"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentMetricCommand"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentMetricCommand"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PlanInspection"
+                  }
+                ]
               }
             }
           },
@@ -7622,6 +7936,9 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlanInspectionView"
+                    },
                     {
                       "$ref": "#/components/schemas/AgentMetric"
                     },
@@ -7711,7 +8028,7 @@
                 }
               }
             },
-            "description": "The saved metric or requested action result."
+            "description": "The saved metric, plan inspection or requested action result."
           },
           "400": {
             "content": {

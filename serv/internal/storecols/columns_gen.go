@@ -1029,6 +1029,7 @@ var Messages = struct {
 	RunID        gql.Column[string]
 	CatalogIds   gql.Column[string]
 	ResponseJSON gql.Column[string]
+	PlanChecks   gql.Column[string]
 	AccountID    gql.Column[string]
 	OwnerID      gql.Column[string]
 	CreatedAt    gql.Column[string]
@@ -1045,6 +1046,7 @@ var Messages = struct {
 	RunID:        "run_id",
 	CatalogIds:   "catalog_ids",
 	ResponseJSON: "response_json",
+	PlanChecks:   "plan_checks",
 	AccountID:    "account_id",
 	OwnerID:      "owner_id",
 	CreatedAt:    "created_at",

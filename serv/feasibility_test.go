@@ -156,7 +156,8 @@ func TestLiveFeasibilityLead(t *testing.T) {
 					report = d.Data.Feasibility
 				}
 			}
-			if report == nil || resp.Answer != feasibilityAnswer(*report) {
+			replayed := assertPlanReplay(t, f, c.question, resp.Response)
+			if report == nil || mustMarshalString(report) != mustMarshalString(replayed) {
 				t.Fatal("answer was not grounded in the verified joint search")
 			}
 			checkFeasibilityCase(t, f, i, report, resp.Answer)

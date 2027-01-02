@@ -27,6 +27,9 @@ type feasibilityRuntime struct {
 	question string
 	mu       sync.Mutex
 	report   *core.FeasibilityReport
+	mode     string
+	answer   string
+	review   json.RawMessage
 }
 
 type feasibilityWorker struct {
@@ -37,7 +40,7 @@ type feasibilityWorker struct {
 // Only the server can turn a private question into a bounded search. The
 // worker sees names and units, never the owner's registry or revision IDs.
 func (r leadRunner) planObjectives(ctx context.Context, req gjagent.Request, d gjagent.DelegateRequest) (gjagent.Response, error) {
-	if !d.Feasibility || !d.ReadOnly || d.Proposal || d.StatedChange || d.Goal || d.Compare || d.Objective || d.KeepOpen || d.ReplyTo != nil || req.Namespace != "" || !r.comparisonsEnabled(ctx, req) || !r.service.hasObjectiveActions() {
+	if d.PlanMode != "" && d.PlanMode != "protect" && d.PlanMode != "explain_plan" || !d.Feasibility || !d.ReadOnly || d.Proposal || d.StatedChange || d.Goal || d.Compare || d.Objective || d.KeepOpen || d.ReplyTo != nil || req.Namespace != "" || !r.comparisonsEnabled(ctx, req) || !r.service.hasObjectiveActions() {
 		return gjagent.Response{}, errObjectiveUnavailable
 	}
 	names, err := r.service.visibleObjectiveNames(ctx)
@@ -55,7 +58,7 @@ func (r leadRunner) planObjectives(ctx context.Context, req gjagent.Request, d g
 	if err != nil {
 		return gjagent.Response{}, err
 	}
-	rt := &feasibilityRuntime{serviceAgentRuntime: base.(*serviceAgentRuntime), allowed: map[string]string{}, question: req.Instruction}
+	rt := &feasibilityRuntime{serviceAgentRuntime: base.(*serviceAgentRuntime), allowed: map[string]string{}, question: req.Instruction, mode: d.PlanMode}
 	units := map[string]string{}
 	for _, name := range mentioned {
 		rev, e := r.service.outcomeRevision(ctx, "", names[name])
@@ -77,13 +80,31 @@ func (r leadRunner) planObjectives(ctx context.Context, req gjagent.Request, d g
 	if rec, _ := ctx.Value(contextInspectorKey{}).(*runAuditRecorder); rec != nil {
 		rec.record(context.WithValue(ctx, auditDryRunKey{}, true), core.ExecutionAudit{Operation: "query", Partial: true})
 	}
+	instruction := req.Instruction
+	if d.PlanMode == "protect" {
+		instruction += "\nThis is a read-only availability simulation. The host already knows the permitted assignments. An unavailable record is a constraint for this search. Supply its literal ID as a string in objectives.unavailable alongside objectives.measures. No table name, row lookup, edit, or approval is needed. Core checks that each ID matches a candidate. Only omit unavailable if no record is excluded. Include all names in metrics_and_units with their requested limits."
+	}
 	resp, err := checkpointWorker(ctx, d, feasibilityWorker{worker, rt}, gjagent.Request{
-		Operating: req.Operating.Worker(), Capabilities: req.Capabilities, Observer: d.Observer, FeasibilityOnly: true,
+		Operating: req.Operating.Worker(), Capabilities: req.Capabilities, Observer: d.Observer, FeasibilityOnly: true, PlanMode: d.PlanMode,
 		Context:     map[string]any{"metrics_and_units": units},
-		Instruction: req.Instruction + "\nRun one read-only joint feasibility search. Use execute_graphql with objectives only. Include every name from inputs.context.metrics_and_units exactly once. Use quoted integer values in those units. Ask for clarification if any required metric or unit is missing. Use result.data.feasibility.answer as the verified answer. Record IDs identify the assignments. No names or titles are needed.",
+		Instruction: instruction + "\nRun one read-only joint feasibility search. Use execute_graphql with objectives only. Include every name from inputs.context.metrics_and_units exactly once. Use quoted integer values in those units. For an explicit request for arithmetic, contributing records or rejected alternatives also set objectives.explain to true. When a numbered record is unavailable for new assignments, put ONLY its digits as a quoted string in objectives.unavailable. The noun describing the record is not part of its ID. Use the actual text key for an explicitly quoted string ID. Ask for clarification if any required metric or unit is missing. Use result.data.feasibility.answer as the verified answer. Record IDs identify the assignments. No names or titles are needed.",
 	})
 	if err != nil {
 		return gjagent.Response{}, err
+	}
+	// A resumed read must still match the private source evidence.
+	if resp.Status == gjagent.StatusAnswered && rt.report == nil && len(resp.PlanReview) > 0 {
+		var saved planReview
+		if json.Unmarshal(resp.PlanReview, &saved) != nil || saved.Binding != rt.binding(ctx, saved.Spec) {
+			return gjagent.Response{}, errObjectiveUnavailable
+		}
+		expected, err := json.Marshal(saved)
+		if err != nil {
+			return gjagent.Response{}, errObjectiveUnavailable
+		}
+		if _, err = rt.PlanObjectives(ctx, saved.Spec); err != nil || rt.answer != resp.Answer || !bytes.Equal(rt.review, expected) {
+			return gjagent.Response{}, errObjectiveUnavailable
+		}
 	}
 	if !rt.current(ctx) {
 		return gjagent.Response{}, errObjectiveUnavailable
@@ -118,7 +139,11 @@ func (w feasibilityWorker) Run(ctx context.Context, req gjagent.Request) (gjagen
 		return gjagent.Response{Status: gjagent.StatusNeedsClarification, Answer: "I couldn't verify a joint plan. Check the saved metric names, units and limits.", Usage: resp.Usage}, nil
 	}
 	resp.Data = map[string]any{"feasibility": w.rt.report}
-	resp.Answer = feasibilityAnswer(*w.rt.report)
+	resp.Answer = w.rt.answer
+	if w.rt.report.Status == "limited" {
+		resp.Answer = feasibilityAnswer(*w.rt.report)
+	}
+	resp.PlanReview = w.rt.review
 	return resp, nil
 }
 
@@ -158,15 +183,7 @@ func (r *feasibilityRuntime) PlanObjectives(ctx context.Context, input any) (any
 	if !r.current(ctx) {
 		return nil, errObjectiveUnavailable
 	}
-	var spec struct {
-		Measures []struct {
-			Name    string `json:"metric_name"`
-			Op      string `json:"op"`
-			Value   string `json:"value"`
-			Prefer  string `json:"prefer"`
-			Reserve string `json:"reserve"`
-		} `json:"measures"`
-	}
+	var spec planSpec
 	raw, err := json.Marshal(input)
 	if err != nil || len(raw) > 4096 {
 		return nil, errFeasibilityInput
@@ -176,67 +193,47 @@ func (r *feasibilityRuntime) PlanObjectives(ctx context.Context, input any) (any
 	if dec.Decode(&spec) != nil || len(spec.Measures) == 0 || len(spec.Measures) != len(r.allowed) {
 		return nil, errFeasibilityInput
 	}
-	q := core.ObjectiveSearch{Reserve: map[string]string{}}
-	seen := map[string]bool{}
-	// A reserve is an extra input. A ceiling alone is not evidence for
-	// setting aside that amount. Never count numbers in worker instructions.
-	amounts := statedAmounts(r.question)
-	for _, m := range spec.Measures {
-		amounts[m.Value]--
+	// Persist the effective request so a review can reproduce the precise
+	// answer even if the choice of worker guide changes in a later release.
+	spec.Explain = spec.Explain || r.mode != "" || len(spec.Unavailable) > 0
+	if len(spec.Unavailable) > 4 {
+		return nil, errFeasibilityInput
 	}
-	for i, m := range spec.Measures {
-		key := metricKey(m.Name)
-		id := r.allowed[key]
-		if id == "" || seen[id] || m.Prefer != "" && m.Prefer != "min" && m.Prefer != "max" {
-			return nil, errFeasibilityInput
-		}
-		seen[id] = true
-		if m.Op == "" {
-			if m.Prefer == "" || m.Reserve != "" || m.Value != "" {
-				return nil, errFeasibilityInput
-			}
-		} else if _, e := metricTarget(m.Value); e != nil || m.Op != "gte" && m.Op != "lte" {
-			return nil, errFeasibilityInput
-		}
-		rev, e := r.service.outcomeRevision(ctx, "", id)
-		if e != nil {
-			return nil, errObjectiveUnavailable
-		}
-		if i == 0 {
-			q.Source = rev.Rule.Database
-		}
-		if q.Source != rev.Rule.Database {
-			return nil, errObjectiveUnavailable
-		}
-		read, e := rev.outcomeRead(m.Op, m.Value, nil)
-		if e != nil {
-			return nil, errFeasibilityInput
-		}
-		name := fmt.Sprintf("m%d", i+1)
-		if m.Reserve != "" {
-			if _, e := metricTarget(m.Reserve); e != nil || strings.HasPrefix(m.Reserve, "-") {
-				return nil, errFeasibilityInput
-			}
-			if amounts[m.Reserve] <= 0 {
-				return nil, errors.New("reserve requires a separate integer amount in the original question. For a question about spare capacity omit reserve and read headroom")
-			}
-			amounts[m.Reserve]--
-			q.Reserve[name] = m.Reserve
-		}
-		q.Measures = append(q.Measures, core.ScenarioMeasure{Name: name, Label: rev.Rule.Name, Unit: rev.Rule.Unit, Outcome: read, Prefer: m.Prefer})
-	}
-	ctx, err = r.service.measureContext(ctx, true)
-	if err != nil {
-		return nil, errObjectiveUnavailable
-	}
-	ctx, err = core.WithPhysicalDatabaseCallBudget(ctx, workerDatabaseCallsPerOperation)
+	q, formulas, err := r.compilePlan(ctx, spec, true)
 	if err != nil {
 		return nil, err
 	}
-	report, err := r.service.gj().PlanObjectives(ctx, q)
+	var change core.ObjectiveVariation
+	for _, id := range spec.Unavailable {
+		if !analysisLiteral(r.question, id) {
+			return nil, errFeasibilityInput
+		}
+		change.Unavailable = append(change.Unavailable, core.ObjectiveRow{ID: id})
+	}
+	ctx, err = r.planningContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	x, err := r.service.gj().ExploreObjectives(ctx, q, change, "")
+	if errors.Is(err, core.ErrObjectiveVariation) {
+		return nil, errors.New("unavailable needs distinct, unambiguous candidate IDs. For a numbered record use only its digits, without the noun or prefix. Use only IDs from the original question")
+	}
 	if err != nil || !r.current(ctx) {
 		return nil, errObjectiveUnavailable
 	}
+	report := x.Report
+	answer := feasibilityAnswer(report)
+	if report.Status != "limited" {
+		saved := planReview{Spec: spec, Binding: r.binding(ctx, spec), Fingerprint: x.Evidence.Fingerprint}
+		if spec.Explain {
+			answer = planExplanation(x, formulas) + answer
+		}
+		r.review, err = json.Marshal(saved)
+		if err != nil {
+			return nil, errObjectiveUnavailable
+		}
+	}
+	r.answer = answer
 	// Keep only the needed action references, never guard values, mutation
 	// payloads, source names or evidence for unrelated losing candidates.
 	keep := map[string]bool{"baseline": true, report.Best: true}
@@ -262,8 +259,93 @@ func (r *feasibilityRuntime) PlanObjectives(ctx context.Context, input any) (any
 	// structured report with the host for the lead and its evidence. This
 	// also avoids round-tripping integer keys through JavaScript numbers.
 	return map[string]any{"data": map[string]any{"feasibility": map[string]string{
-		"status": report.Status, "answer": feasibilityAnswer(report),
+		"status": report.Status, "answer": answer,
 	}}}, nil
+}
+
+type planSpec struct {
+	Explain     bool     `json:"explain,omitempty"`
+	Unavailable []string `json:"unavailable,omitempty"`
+	Measures    []struct {
+		Name    string `json:"metric_name"`
+		Op      string `json:"op"`
+		Value   string `json:"value"`
+		Prefer  string `json:"prefer"`
+		Reserve string `json:"reserve"`
+	} `json:"measures"`
+}
+
+func (r *feasibilityRuntime) compilePlan(ctx context.Context, spec planSpec, fromQuestion bool) (core.ObjectiveSearch, map[string]string, error) {
+	formulas := map[string]string{}
+	q := core.ObjectiveSearch{Reserve: map[string]string{}}
+	seen := map[string]bool{}
+	// A reserve is an extra input. A ceiling alone is not evidence for
+	// setting aside that amount. Never count numbers in worker instructions.
+	amounts := statedAmounts(r.question)
+	for _, m := range spec.Measures {
+		amounts[m.Value]--
+	}
+	for i, m := range spec.Measures {
+		key := metricKey(m.Name)
+		id := r.allowed[key]
+		if id == "" || seen[id] || m.Prefer != "" && m.Prefer != "min" && m.Prefer != "max" {
+			return q, nil, errFeasibilityInput
+		}
+		seen[id] = true
+		if m.Op == "" {
+			if m.Prefer == "" || m.Reserve != "" || m.Value != "" {
+				return q, nil, errFeasibilityInput
+			}
+		} else if _, e := metricTarget(m.Value); e != nil || m.Op != "gte" && m.Op != "lte" {
+			return q, nil, errFeasibilityInput
+		}
+		rev, e := r.service.outcomeRevision(ctx, "", id)
+		if e != nil {
+			return q, nil, errObjectiveUnavailable
+		}
+		if i == 0 {
+			q.Source = rev.Rule.Database
+		}
+		if q.Source != rev.Rule.Database {
+			return q, nil, errObjectiveUnavailable
+		}
+		read, e := rev.outcomeRead(m.Op, m.Value, nil)
+		if e != nil {
+			return q, nil, errFeasibilityInput
+		}
+		name := fmt.Sprintf("m%d", i+1)
+		formulas[name] = rev.Rule.description()
+		if m.Reserve != "" {
+			if _, e := metricTarget(m.Reserve); e != nil || strings.HasPrefix(m.Reserve, "-") {
+				return q, nil, errFeasibilityInput
+			}
+			if fromQuestion && amounts[m.Reserve] <= 0 {
+				return q, nil, errors.New("reserve requires a separate integer amount in the original question. For a question about spare capacity omit reserve and read headroom")
+			}
+			amounts[m.Reserve]--
+			q.Reserve[name] = m.Reserve
+		}
+		q.Measures = append(q.Measures, core.ScenarioMeasure{Name: name, Label: rev.Rule.Name, Unit: rev.Rule.Unit, Outcome: read, Prefer: m.Prefer})
+	}
+	if fromQuestion {
+		for _, id := range spec.Unavailable {
+			if _, err := metricTarget(id); err == nil {
+				if amounts[id] <= 0 {
+					return q, nil, errFeasibilityInput
+				}
+				amounts[id]--
+			}
+		}
+	}
+	return q, formulas, nil
+}
+
+func (r *feasibilityRuntime) planningContext(ctx context.Context) (context.Context, error) {
+	ctx, err := r.service.measureContext(withAgentCaller(ctx), true)
+	if err != nil {
+		return nil, errObjectiveUnavailable
+	}
+	return core.WithPhysicalDatabaseCallBudget(ctx, workerDatabaseCallsPerOperation)
 }
 
 // Keep the numerical answer tied to Core even if the worker or lead summarizes

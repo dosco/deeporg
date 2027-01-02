@@ -141,6 +141,10 @@ Owners can open **Edit history** to see the last ten edits. The account-scoped `
 
 Owners can archive a private document from Documents and restore the same revision from Archived. Remove sharing, schedules and maintenance first. Saving a report schedule advances the document’s `schedule_version` in the same Core change set. An archive checks the previous token, so a concurrent schedule cannot be stranded on a hidden document. Ordinary reads exclude archived heads. Only the owner can list archived heads within the same account, membership and source scope. The service rechecks evidence before displaying titles or restoring a document. Archive and restore require update and delete access. The existing `restore` operation still saves a past document version. `unarchive` makes an archived document visible again.
 
+### Private plan comparisons
+
+The nullable `messages.plan_checks` field holds a [bounded list of what-if comparisons](PLAN-EVIDENCE.md#rechecking-and-debugging). It is outside the transcript projection. Only the owner's private inspection path reads it, under current thread and source access. A guarded update checks the previous value, so simultaneous comparisons cannot overwrite one another silently. Deleting the message removes its list. No backfill is needed for older messages.
+
 ## Reproducing migration recovery checks
 
 The Build workflow runs the same migration and process recovery tests on SQLite, PostgreSQL 15, MySQL 8.0 and MariaDB 10.11. Install `redis-server` or `valkey-server` on your path. The three server backends also need local Docker. From the repository root, run

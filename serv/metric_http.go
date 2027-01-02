@@ -222,6 +222,14 @@ func (s1 *HttpService) AgentMetrics(ah auth.HandlerFunc, ns *string) http.Handle
 				fail(415, "Expected JSON")
 				return
 			}
+			if r.URL.Query().Get("view") == "plan" {
+				if namespace != "" {
+					fail(404, "This plan is unavailable.")
+					return
+				}
+				s.servePlanInspection(ctx, w, r)
+				return
+			}
 			var cmd metricCommand
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
 			dec.DisallowUnknownFields()

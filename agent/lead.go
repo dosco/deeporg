@@ -156,6 +156,7 @@ type DelegateRequest struct {
 	// Objective sets up a standing watch on named saved measures.
 	Objective   bool
 	Analysis    string // Host-bound private impact or metric_history delegation.
+	PlanMode    string // Optional private explain_plan or protect request.
 	Feasibility bool   // Private, advisory joint planning.
 	// Compare requests only rollback trials on previously investigated records.
 	Compare bool
@@ -528,7 +529,11 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 	if l.Feasibility && !run.codeOnlyReads() {
 		instructions += `
-For a one-time feasibility question about meeting goals together, competing limits, capacity to spare or the minimum change needed, use ask_graphjin({mode:"feasibility",questions:[inputs.instruction]}) directly. Include the user's exact saved metric names. This mode finds joint plans across registered actions. Finish from its verified answer and the returned record IDs. Avoid extra lookups for names or titles unless requested. It cannot change data. Use compare for choosing one particular record and objective only to schedule ongoing checks.`
+For one-time planning across registered actions, call ask_graphjin once with questions:[inputs.instruction] and the first matching mode below, even when the request also mentions goals, limits or priorities.
+- "protect" when a record is unavailable for a future assignment or the person asks which records are essential. Use impact for a change to stored values.
+- "explain_plan" when asked to show the arithmetic, verify a plan or explain a rejected alternative.
+- "feasibility" for the remaining questions about joint limits, spare capacity or a minimum change.
+Keep the original question intact. Finish from the verified answer. No lookup of names or titles is needed unless requested. These modes cannot change records. Use compare for choosing one particular record and objective only to schedule ongoing checks.`
 	}
 	if l.Comparisons && !run.codeOnlyReads() {
 		instructions += "\n" + leadComparisonRules
@@ -1478,6 +1483,7 @@ type leadDelegation struct {
 	err            error
 	preserveAnswer bool
 	analysis       string
+	planMode       string
 	feasibility    bool
 	comparison     bool
 	parent         int
@@ -1502,7 +1508,7 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 		modes += " Use metric_history for changes in named measures between two past instants."
 	}
 	if r.lead != nil && r.lead.Feasibility && !r.codeOnlyReads() {
-		modes += " Use feasibility for joint planning, infeasible limits or spare capacity with named saved metrics."
+		modes += " Use explain_plan for calculations and rejected choices, protect for essential records or unavailable IDs, feasibility for joint planning, infeasible limits or spare capacity with named saved metrics."
 	}
 	if r.lead != nil && r.lead.Comparisons && !r.codeOnlyReads() {
 		modes += " Use compare directly for a recommendation under limits. It includes investigation and rollback trials. Optionally target an investigation already kept open using reply_to."
@@ -1579,7 +1585,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		if len(questions) != 1 || r.lead == nil || mode == "impact" && (!r.lead.Impact || r.codeOnlyReads()) || mode == "metric_history" && !r.lead.MetricHistory {
 			return nil, errors.New("metric analysis requires one authorized private question")
 		}
-	case "feasibility":
+	case "feasibility", "explain_plan", "protect":
 		if len(questions) != 1 || r.lead == nil || !r.lead.Feasibility || r.codeOnlyReads() {
 			return nil, errors.New("joint planning needs one private feasibility question")
 		}
@@ -1639,7 +1645,11 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	if mode != "" || keep || reply != nil {
 		r.investigating = true
 	}
-	feasibility := mode == "feasibility"
+	planMode := ""
+	if mode == "explain_plan" || mode == "protect" {
+		planMode = mode
+	}
+	feasibility := mode == "feasibility" || planMode != ""
 	analysis := ""
 	if mode == "impact" || mode == "metric_history" {
 		analysis = mode
@@ -1657,7 +1667,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	scoped := reply != nil || keep
 	readOnly = readOnly || scoped || (r.investigating && !proposal && !objective)
 	for i, question := range questions {
-		if prior, ok := r.answered[leadQuestionKey(question)]; ok && !scoped && prior.feasibility == feasibility && prior.analysis == analysis {
+		if prior, ok := r.answered[leadQuestionKey(question)]; ok && !scoped && prior.feasibility == feasibility && prior.planMode == planMode && prior.analysis == analysis {
 			view := prior.modelView()
 			view["already_asked"] = true
 			out[i] = view
@@ -1713,7 +1723,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 			defer func() { <-sem }()
 			results[i] = r.runDelegate(ctx, DelegateRequest{
 				Index: first + i, Question: question, ReadOnly: readOnly,
-				Objective: objective, Analysis: analysis, Feasibility: feasibility, Compare: mode == "compare", ReplyTo: reply, KeepOpen: keep,
+				Objective: objective, Analysis: analysis, PlanMode: planMode, Feasibility: feasibility, Compare: mode == "compare", ReplyTo: reply, KeepOpen: keep,
 				Proposal: proposal, Goal: mode == "propose_goal" || mode == "plan_goal",
 			})
 		}(i, question)
@@ -1803,7 +1813,7 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 	request.Question = lookup
 	request.Observer = func(event ActionEvent) { event.Delegate = index; r.forward(event) }
 	resp, err := r.lead.delegate(ctx, request)
-	d := leadDelegation{index: index, question: question, resp: resp, err: err, analysis: request.Analysis, comparison: request.Compare || request.Feasibility || request.Analysis != "", feasibility: request.Feasibility}
+	d := leadDelegation{index: index, question: question, resp: resp, err: err, analysis: request.Analysis, planMode: request.PlanMode, comparison: request.Compare || request.Feasibility || request.Analysis != "", feasibility: request.Feasibility}
 	if request.ReplyTo != nil {
 		d.parent = request.ReplyTo.Index
 	}
@@ -1985,6 +1995,9 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 		}
 		if last, ok := r.lastComparison(); ok && (last.feasibility || last.analysis != "") && last.preserveAnswer && !resp.PermissionContext {
 			resp.Answer = last.resp.Answer
+			if last.feasibility {
+				resp.PlanReview = last.resp.PlanReview
+			}
 		} else if preserveAnswer && !r.comparing {
 			resp.Answer = strings.Join(answers, "\n\n")
 		}
