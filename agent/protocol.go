@@ -767,6 +767,24 @@ func (r *protocolRuntime) planObjectives(ctx context.Context, args map[string]an
 	return out, err
 }
 
+func (r *protocolRuntime) analyzeMetrics(ctx context.Context, args map[string]any) (any, error) {
+	host, ok := r.base.(interface {
+		AnalyzeMetrics(context.Context, any) (any, error)
+	})
+	if !ok || !r.readOnly || r.namespace != "" || r.state.hasPolicyFinalBlockingViolation() || len(args) != 1 || args["analysis"] == nil {
+		return nil, errors.New("use only analysis on an authorized metric analysis worker")
+	}
+	action := r.state.startAction("model", toolExecuteGraphQL, args)
+	out, err := host.AnalyzeMetrics(ctx, args["analysis"])
+	r.state.finishAction(action, toolExecuteGraphQL, args, out, err)
+	if err == nil && mapValue(out)["data"] != nil {
+		r.state.modelDiscoveryAction = true
+		item := r.state.recordExecution(toolExecuteGraphQL, args, out)
+		item["metric_analysis"] = true
+	}
+	return out, err
+}
+
 func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
 	ctx = core.WithoutDataCache(ctx)
 	r.addNamespace(args)
@@ -2943,7 +2961,7 @@ func redactArgs(args map[string]any) map[string]any {
 	out := map[string]any{}
 	for key, value := range args {
 		switch key {
-		case "variables", "headers", "context", "objectives":
+		case "variables", "headers", "context", "objectives", "analysis":
 			out[key] = "[redacted]"
 		case "query":
 			out[key] = truncateString(fmt.Sprint(value), actionQueryTraceLimit)

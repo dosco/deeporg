@@ -233,6 +233,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	comparisons := r.comparisonsEnabled(ctx, req)
 	permissions := r.permissionTools(ctx, req)
 	delegate := func(ctx context.Context, d gjagent.DelegateRequest) (gjagent.Response, error) {
+		if d.Analysis != "" {
+			return r.analyzeMetrics(ctx, req, d)
+		}
 		if d.Feasibility {
 			return r.planObjectives(ctx, req, d)
 		}
@@ -355,6 +358,8 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		lead.Permissions = permissions
 	}
 	lead.Comparisons = comparisons
+	lead.Impact = comparisons && req.Namespace == ""
+	lead.MetricHistory = r.historyEnabled(ctx, req)
 	lead.Feasibility = comparisons && req.Namespace == "" && r.service.hasObjectiveActions()
 	lead.Objectives = comparisons && req.Namespace == "" && r.service.watchesEnabled()
 	lead.DraftBlueprint = blueprintDraft

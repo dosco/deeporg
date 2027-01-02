@@ -333,24 +333,31 @@ func (s *graphjinService) watchMetricInput(ctx context.Context, raw any) (watchM
 }
 
 func (s *graphjinService) visibleObjectiveNames(ctx context.Context) (map[string]string, error) {
+	names, _, err := s.visibleMetricRevisions(ctx)
+	return names, err
+}
+
+func (s *graphjinService) visibleMetricRevisions(ctx context.Context) (map[string]string, map[string]metricRevision, error) {
 	book, err := s.readMetricBook(ctx, "")
 	if err != nil {
-		return nil, errMetricUnavailable
+		return nil, nil, errMetricUnavailable
 	}
 	shared, err := s.eligibleWorkMetrics(ctx, "")
 	if err != nil {
-		return nil, errMetricUnavailable
+		return nil, nil, errMetricUnavailable
 	}
 	choices := book.Active
 	for _, p := range shared {
 		choices = append(choices, p.metricRevision)
 	}
 	names := map[string]string{}
+	revs := map[string]metricRevision{}
 	for _, m := range choices {
 		k := metricKey(m.Rule.Name)
 		if !s.visibleMetricRule(ctx, m.Rule) {
 			continue
 		}
+		revs[m.ID] = m
 		if id, seen := names[k]; seen && id != m.ID {
 			names[k] = ""
 		} else {
@@ -358,7 +365,7 @@ func (s *graphjinService) visibleObjectiveNames(ctx context.Context) (map[string
 		}
 	}
 	if !core.SourceAccessStillCurrent(ctx) {
-		return nil, errMetricUnavailable
+		return nil, nil, errMetricUnavailable
 	}
-	return names, nil
+	return names, revs, nil
 }

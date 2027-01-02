@@ -96,6 +96,9 @@ func (r *leadRun) checkComparison(resp *Response) {
 	if d, ok := r.lastComparison(); ok && resp.Status == StatusAnswered && (d.status() != StatusAnswered || d.resp.Data == nil || len(d.resp.Errors) > 0) {
 		resp.Status = StatusNeedsClarification
 		resp.Answer = "I couldn't verify a recommendation against the requested limits. Please check the candidate records and saved measures."
+		if d.analysis != "" {
+			resp.Answer = "I couldn't verify the requested metric changes. Please check the saved measures and the edit or history window."
+		}
 		if d.status() == StatusNeedsClarification && d.resp.Answer != "" {
 			resp.Answer = d.resp.Answer
 		}
