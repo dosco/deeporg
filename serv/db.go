@@ -29,14 +29,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const (
-	logLevelNone int = iota
-	logLevelInfo
-	logLevelWarn
-	logLevelError
-	logLevelDebug
-)
-
 type dbConf struct {
 	driverName string
 	connString string

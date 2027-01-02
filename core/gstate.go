@@ -557,10 +557,6 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 		s.writeStatus = SourceWriteApplied
 	}
 
-	if s.gj.conf.Debug {
-		s.debugLogStmt()
-	}
-
 	if len(s.data) == 0 {
 		return
 	}

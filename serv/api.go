@@ -84,9 +84,8 @@ type graphjinService struct {
 	dispatch                    *taskDispatch
 	artifactProjectionRefreshes atomic.Int64
 
-	log      *zap.SugaredLogger // logger
-	zlog     *zap.Logger        // faster logger
-	logLevel int                // log level
+	log  *zap.SugaredLogger // logger
+	zlog *zap.Logger        // faster logger
 
 	// rt holds what a config apply swaps: the config, the engine, the
 	// connections and the system databases. Read it through the accessors in
@@ -761,8 +760,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 			}
 		}()
 	}
-
-	initLogLevel(s)
 
 	if err := s.initRuntimeObservability(); err != nil {
 		s.log.Warnf("runtime observability init error: %s", err)

@@ -28,7 +28,6 @@ func (s *graphjinService) stagedView() *graphjinService {
 	view := &graphjinService{
 		log:                    s.log,
 		zlog:                   s.zlog,
-		logLevel:               s.logLevel,
 		startupReadOnlySources: s.startupReadOnlySources,
 		disc:                   s.disc,
 		discovery:              s.discovery,

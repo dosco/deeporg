@@ -255,7 +255,7 @@ func (s1 *HttpService) apiV1GraphQL(ns *string) http.Handler {
 
 		if span.IsRecording() {
 			span.SetAttributes(
-				attribute.String("http.path", r.RequestURI),
+				attribute.String("http.path", r.URL.Path),
 				attribute.String("http.method", r.Method))
 		}
 
@@ -373,7 +373,7 @@ func (s1 *HttpService) apiV1Rest(ns *string) http.Handler {
 
 		if span.IsRecording() {
 			span.SetAttributes(
-				attribute.String("http.path", r.RequestURI),
+				attribute.String("http.path", r.URL.Path),
 				attribute.String("http.method", r.Method))
 		}
 
@@ -419,8 +419,8 @@ func (s *graphjinService) responseHandler(ct context.Context,
 
 	rt := time.Since(start).Milliseconds()
 
-	if s.logLevel >= logLevelInfo {
-		s.reqLog(res, rc, rt, err)
+	if err != nil {
+		s.logQueryFailure(res, rc, rt, err)
 	}
 
 	if s.conf().ServerTiming {
@@ -430,45 +430,23 @@ func (s *graphjinService) responseHandler(ct context.Context,
 	}
 }
 
-// reqLog logs the request details
-func (s *graphjinService) reqLog(res *core.Result, rc core.RequestConfig, resTimeMs int64, err error) {
-	var fields []zapcore.Field
-	var sql string
+func (s *graphjinService) logQueryFailure(res *core.Result, rc core.RequestConfig, resTimeMs int64, err error) {
+	fields := []zapcore.Field{zap.Int64("responseTimeMs", resTimeMs), zap.Error(err)}
 
 	if res != nil {
-		sql = res.SQL()
-		fields = []zapcore.Field{
+		fields = append(fields,
 			zap.String("op", res.OperationName()),
 			zap.String("name", res.QueryName()),
 			zap.String("role", res.Role()),
-			zap.Int64("responseTimeMs", resTimeMs),
 			zap.Bool("cacheHit", res.CacheHit()),
-		}
+		)
 	}
 
 	if ns, ok := rc.GetNamespace(); ok {
 		fields = append(fields, zap.String("namespace", ns))
 	}
 
-	if res != nil && res.Vars != nil && s.conf().LogVars {
-		var vars map[string]interface{}
-		err := json.Unmarshal(res.Vars, &vars)
-		if err != nil {
-			s.log.Error("failed to unmarshal sql vars", zap.Error(err))
-		}
-		fields = append(fields, zap.Any("vars", vars))
-	}
-
-	if sql != "" && s.logLevel >= logLevelDebug {
-		fields = append(fields, zap.String("sql", sql))
-	}
-
-	if err != nil {
-		fields = append(fields, zap.Error(err))
-		s.zlog.Error("query failed", fields...)
-	} else {
-		s.zlog.Info("query", fields...)
-	}
+	s.zlog.Error("query failed", fields...)
 }
 
 // setHeaderVars sets the header variables

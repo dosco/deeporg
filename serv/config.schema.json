@@ -2441,8 +2441,9 @@
 		"log_vars": {
 			"type": "boolean",
 			"title": "Log Variables",
-			"description": "Log SQL Query variable values",
-			"default": false
+			"description": "Deprecated: Accepted for compatibility. Query variables are no longer logged.",
+			"default": false,
+			"deprecated": true
 		},
 		"subs_poll_duration": {
 			"type": "integer",

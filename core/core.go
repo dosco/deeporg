@@ -250,24 +250,6 @@ func (r *Result) CacheHit() bool {
 	return r.cacheHit
 }
 
-// debugLogStmt logs the query statement for debugging
-func (s *gstate) debugLogStmt() {
-	st := s.cs.st
-
-	if st.qc == nil {
-		return
-	}
-
-	for _, sel := range st.qc.Selects {
-		if sel.SkipRender == qcode.SkipTypeUserNeeded {
-			s.gj.log.Printf("Field skipped, requires $user_id or table not added to anon role: %s", sel.FieldName)
-		}
-		if sel.SkipRender == qcode.SkipTypeBlocked {
-			s.gj.log.Printf("Field skipped, blocked: %s", sel.FieldName)
-		}
-	}
-}
-
 // Starts tracing with the given name
 func (gj *graphjinEngine) spanStart(c context.Context, name string) (context.Context, Spaner) {
 	return gj.trace.Start(c, name)

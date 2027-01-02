@@ -14,22 +14,6 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 )
 
-// initLogLevel initializes the log level
-func initLogLevel(s *graphjinService) {
-	switch s.conf().LogLevel {
-	case "debug":
-		s.logLevel = logLevelDebug
-	case "error":
-		s.logLevel = logLevelError
-	case "warn":
-		s.logLevel = logLevelWarn
-	case "info":
-		s.logLevel = logLevelInfo
-	default:
-		s.logLevel = logLevelNone
-	}
-}
-
 // initConfig initializes the configuration
 func (s *graphjinService) initConfig() error {
 	c := s.conf()

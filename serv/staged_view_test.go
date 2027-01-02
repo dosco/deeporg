@@ -16,7 +16,6 @@ var stagedViewFields = map[string]string{
 	"artifactProjectionRefreshes": "fresh",
 	"log":                         "copy",
 	"zlog":                        "copy",
-	"logLevel":                    "copy",
 	"columnValuesMu":              "fresh",
 	"columnValuesSampled":         "copy",
 	"columnValues":                "copy",

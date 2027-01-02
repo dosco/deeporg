@@ -600,7 +600,11 @@ Supply the installation key through the process environment. DeepORG derives its
 | `enable_camelcase` | boolean | `false` | Convert camelCase to snake_case |
 | `mock_db` | boolean | `false` | Return mock data without database |
 | `debug` | boolean | `false` | Enable debug logging |
-| `log_vars` | boolean | `false` | Log SQL query variable values |
+| `log_vars` | boolean | `false` | Deprecated. Accepted for compatibility. |
+
+Successful GraphQL and saved-query requests are silent in service logs. Query
+failures still log operational details. Use the thread's recorded actions to
+inspect the queries an agent ran.
 
 ### Example
 
@@ -615,7 +619,6 @@ disable_agg_functions: false
 disable_functions: false
 enable_camelcase: true
 debug: false
-log_vars: false
 ```
 
 The generated `intro.json` has no caller identity, so it omits role-scoped
