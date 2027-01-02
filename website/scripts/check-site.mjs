@@ -17,6 +17,8 @@ const documentScreens = [
 ].map(name => `assets/documents/${name}.webp`);
 const blueprintScreens = ['blueprint-setup', 'blueprint-finance-review', 'blueprint-verdict']
   .map(name => `assets/product/${name}.webp`);
+const watchScreens = ['watch-ticket-setup', 'watch-ticket-reading', 'watch-ticket-alert']
+  .map(name => `assets/product/${name}.webp`);
 
 const requiredRoutes = [
   'environment/index.html',
@@ -41,6 +43,7 @@ const requiredRoutes = [
   'assets/product/conversation-people-and-bots.webp',
   'assets/product/conversation-audience.webp',
   ...blueprintScreens,
+  ...watchScreens,
   'assets/product/permissions.webp',
   'assets/product/permissions-review.webp',
   'assets/product/pulse.webp',
@@ -541,6 +544,11 @@ const requiredRenderedContent = [
   ['blueprints/index.html', 'Teams can share the Revenue Operations Blueprint.'],
   ['blueprints/index.html', 'Running count assignments keep their original version.'],
   ['blueprints/index.html', 'signed report files for offline transfers between installations.'],
+  ...watchScreens.map(src => ['watch/index.html', `/${src}`]),
+  ['watch/index.html', 'id=scheduled-ticket-check'],
+  ['watch/index.html', 'id=ticket-check-reading'],
+  ['watch/index.html', 'id=ticket-check-alert'],
+  ['watch/index.html', 'Get an alert when the case opens'],
   ['bots/index.html', 'Pin that skill to Dash'],
   ['bots/index.html', '@Penny Can we refund Sam’s shipping fee?'],
   ['bots/index.html', 'New chats start with your primary bot'],
@@ -1327,7 +1335,8 @@ const watchLandingPath = path.join(publicRoot, 'watch', 'index.html');
 if (await exists(watchLandingPath)) {
   const watchLanding = await readFile(watchLandingPath, 'utf8');
   for (const required of [
-    'Leave a question running. DeepORG tells you when the answer changes.',
+    'Keep checking after you close the console.',
+    'Review the first reading',
     // The window story the homepage used to show in full.
     'No shipment scan in four hours',
     'absence window elapsed',
@@ -1335,8 +1344,8 @@ if (await exists(watchLandingPath)) {
     'approval pending',
     'It can watch for something not happening',
     'It filters the noise first',
-    'An alert always gets through.',
-    'An action never runs unapproved.',
+    'If the optional AI step fails, DeepORG sends the plain notification.',
+    'A proposed change waits for the approval it requires.',
     'Recover from failures',
     'Notice what did not happen',
     'Database polls, not model calls',
@@ -1346,14 +1355,14 @@ if (await exists(watchLandingPath)) {
       failures.push(`Watch landing missing copy: ${required}`);
     }
   }
-  for (const href of ['/agentic/watch-automation/', '/start/demos/#coffee-roastery', '/start/demos/']) {
+  for (const href of ['#scheduled-ticket-check', '/agentic/watches/', '/agentic/watch-automation/', '/start/demos/#coffee-roastery', '/start/demos/']) {
     const escaped = href.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const hrefPattern = new RegExp(`href=(?:"${escaped}"|'${escaped}'|${escaped})(?=\\s|>)`);
     if (!hrefPattern.test(watchLanding)) {
       failures.push(`Watch landing missing required link: ${href}`);
     }
   }
-  if (!/<h1[^>]*>Leave a question running\./.test(watchLanding)) {
+  if (!/<h1[^>]*>Keep checking after you close the console\.<\/h1>/.test(watchLanding) || (watchLanding.match(/<h1\b/g) || []).length !== 1) {
     failures.push('Watch landing does not lead with its own h1');
   }
   // One product name on the pages that sell it. The engine's own name belongs

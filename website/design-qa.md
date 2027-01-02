@@ -153,6 +153,23 @@ its pinned Finance check skill.
    Verify that Shipping’s response omits the private invoice number and
    the dispatch stays queued.
 
+## Watches and Routines walkthrough
+
+The `/watch/` screenshots are crops of a local console in its dark theme.
+Use the bundled **Ticket SLA** Blueprint with a sample support table, a
+Support bot and a pinned SLA review skill. Give the sample user read access
+to the table and a time-limited watch set to `* * * * *` in UTC.
+
+1. Start with two unresolved tickets. Set one deadline in the past and the
+   other in the future. Set the monitor threshold to two, select the existing
+   schedule and choose **Drafts only**. Capture the setup before review.
+2. Preview and start the monitor. Expand **Latest results and requests**
+   to capture the first reading of one breach, zero cases and the next check.
+3. Give the second ticket a deadline just ahead of the next watch run. Wait
+   for the scheduler. Check that the recorded tick opened one case, then
+   capture the **Ticket SLA** notification in **Inbox**. Use **Open** to
+   verify that it links to the running case.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The

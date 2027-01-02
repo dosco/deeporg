@@ -1,8 +1,8 @@
 <section class="home-section watch-automation-section" data-watch-story>
   <div class="home-section-heading">
-    <p class="home-section-label">Questions left running</p>
-    <h1>Leave a question running. DeepORG tells you when the answer changes.</h1>
-    <p>You ask the question once. DeepORG keeps checking the answer against live data, and tells you when it changes, when something you expected never arrives, or when it needs your permission to act.</p>
+    <p class="home-section-label">Illustrative scenario</p>
+    <h2>Combine signals before escalating.</h2>
+    <p>Watches can follow changes or notice missing data. A routine can combine those signals and bring a proposed response to the person who can approve it.</p>
   </div>
   <div class="watch-scene" data-watch-stage="1">
     <div class="ai-window watch-window">
@@ -26,7 +26,7 @@
   <div class="watch-answer-grid" data-watch-stage="2">
     <article><span>How did it know nothing happened?</span><strong>It can watch for something not happening</strong><p>You say how long is too long. A watch that sees no rows in four hours alerts you just as one that sees a thousand would, so a gap in the data does not go unnoticed.</p></article>
     <article><span>Why did it send only one message?</span><strong>It filters the noise first</strong><p>Routine events are dropped or gathered into one summary, and related watches are combined into a single alert. You got one message, not four.</p></article>
-    <article><span>What if the model gets it wrong?</span><strong>It can alert you, but it cannot act alone</strong><p><strong>An alert always gets through.</strong> If the AI step that sorts alerts is unavailable, DeepORG still sends you the plain notification. <strong>An action never runs unapproved.</strong> A workflow waits for the approval it needs, whatever else fails.</p></article>
+    <article><span>What if triage is unavailable?</span><strong>The plain alert can still reach you</strong><p>If the optional AI step fails, DeepORG sends the plain notification. A proposed change waits for the approval it requires.</p></article>
   </div>
 </section>
 
@@ -38,7 +38,7 @@
   </div>
   <div class="watch-answer-grid">
     <article><span>While it runs</span><strong>Database polls, not model calls</strong><p>A watch polls the database. It picks up where it left off, compares the new result with the last one, and stays quiet when nothing changed. No model decides whether something happened.</p></article>
-    <article><span>When you create it</span><strong>One agent session</strong><p>Describe the question in plain words and the agent writes the query for it. That is the only time a model is used, so choosing a bigger model does not make the watch cost more to keep running.</p></article>
+    <article><span>When you create it</span><strong>Ask the agent for help</strong><p>Describe the question in plain words and the agent can write the query. You can also start with a saved calculation or a monitor like Ticket SLA.</p></article>
     <article><span>When it finds something</span><strong>The AI step is optional and capped</strong><p>By default, when a watch finds something it puts the data in your inbox. You can turn on an AI step, watch by watch, that summarizes, scores or filters alerts. It has a daily cap, so a noisy source cannot run up a bill.</p></article>
   </div>
 </section>

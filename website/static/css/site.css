@@ -4494,8 +4494,14 @@ h3 {
   cursor: zoom-in;
 }
 
-.blueprint-walkthrough .document-story {
+.blueprint-walkthrough .document-story,
+.watch-walkthrough .document-story {
   align-items: start;
+}
+
+.watch-walkthrough .product-shot {
+  width: min(100%, 40rem);
+  justify-self: center;
 }
 
 #dispatch-workflow .product-shot,
