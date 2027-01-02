@@ -129,12 +129,8 @@ func (g *GraphJin) objectiveTx(ctx context.Context, engine *graphjinEngine, db *
 		if m.boundOp == "" || i > 0 && o.Measures[i].Prefer != "" || m.historical {
 			return report, ErrObjective
 		}
-		if h := engine.managedQueryHandlers[o.Source]; h != nil {
-			for _, table := range h.ManagedQueryTables() {
-				if strings.EqualFold(table.Name, m.table) {
-					return report, ErrObjective
-				}
-			}
+		if s.managedObjectiveTable(m) {
+			return report, ErrObjective
 		}
 	}
 	primary := s.measures[0]
@@ -318,41 +314,26 @@ func (s *scenarioSnapshot) objectiveActions(ctx context.Context, o Objective) ([
 }
 
 func (s *scenarioSnapshot) tryOpportunity(ctx context.Context, a *goalAction, plan ScenarioPlan, base []outcomeSet) (ScenarioResult, string, error) {
-	var values []outcomeSet
+	var result ScenarioResult
 	var fingerprint string
-	s.doc = a.action.spec.Document
-	err := withMutationSavepoint(ctx, s.tx, s.db.dbtype, func(c context.Context, _ *sql.Tx) error {
-		write := c
-		if a.action.transition != nil {
-			write = context.WithValue(c, stateTransitionKey{}, a.action.transition)
-		}
-		if e := s.trialUpdate(write, a.variables, true, true); e != nil {
-			return e
-		}
-		st, e := s.state(c, a.row.read, a.row.vars)
-		if e != nil {
-			return e
-		}
-		if e = st.authorizeDataRole(c); e != nil {
-			return e
-		}
-		after, e := st.readGoalRow(c, a.row, s.tx)
-		if e != nil {
-			return e
-		}
-		expected := maps.Clone(a.row.current)
-		maps.Copy(expected, a.effects)
-		if !maps.EqualFunc(expected, after, sameGoalValue) {
-			return ErrMatchCount
-		}
-		values, fingerprint, e = s.read(c)
-		if e != nil {
-			return e
-		}
-		return errTrialRollback
+	err := s.simulateAssignment(ctx, []*goalAction{a}, func(_ context.Context, values []outcomeSet, hash string) error {
+		result = s.evaluate(plan, a.action.spec.Name, 1, base, values)
+		fingerprint = hash
+		return nil
 	})
-	if err != errTrialRollback {
+	if err != nil {
 		return ScenarioResult{}, "", err
 	}
-	return s.evaluate(plan, a.action.spec.Name, 1, base, values), fingerprint, nil
+	return result, fingerprint, nil
+}
+
+func (s *scenarioSnapshot) managedObjectiveTable(m outcomeSpec) bool {
+	if h := s.engine.managedQueryHandlers[m.source]; h != nil {
+		for _, table := range h.ManagedQueryTables() {
+			if strings.EqualFold(table.Name, m.table) {
+				return true
+			}
+		}
+	}
+	return false
 }

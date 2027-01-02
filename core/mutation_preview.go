@@ -265,6 +265,10 @@ func (db *dbContext) beginReviewedTransaction(ctx context.Context) (*ownedTransa
 }
 
 func (engine *graphjinEngine) readReviewedData(ctx context.Context, db *dbContext, tx *sql.Tx, proof *reviewProof) (json.RawMessage, error) {
+	return engine.readReviewedBatch(ctx, db, tx, proof, nil)
+}
+
+func (engine *graphjinEngine) readReviewedBatch(ctx context.Context, db *dbContext, tx *sql.Tx, proof *reviewProof, checked map[[2]string]bool) (json.RawMessage, error) {
 	read := proof.review
 	header, err := graph.FastParseBytes([]byte(read.Query))
 	if err != nil {
@@ -294,7 +298,7 @@ func (engine *graphjinEngine) readReviewedData(ctx context.Context, db *dbContex
 			return nil, err
 		}
 	}
-	if db.dbtype != "mongodb" && !s.baseTableRead(ctx) {
+	if db.dbtype != "mongodb" && !s.baseTableReadChecked(ctx, checked) {
 		return nil, errors.New("review selection must use local base tables")
 	}
 	if db.dbtype == "oracle" {

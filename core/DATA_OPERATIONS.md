@@ -19,6 +19,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
 | [Explain a metric and check a target](#explain-a-metric-and-verify-a-change) | `query @outcome` | `gql.Outcome`, `.AtLeast`, `.AtMost` |
+| [Plan joint assignments or diagnose conflicting limits](#coordinate-objectives-and-explain-feasibility) | One current `@outcome` per measure | `PlanObjectives`, `ObjectiveSearch`, `FeasibilityReport` |
 | [Compare and optimize alternative updates](#compare-scenarios) | Supply a filtered update and one to four outcome queries to the host | `CompareScenarios`, `CompareScenariosWithWinner`, `ScenarioSearch`, `WithScenarios`, `ScenarioReport.History` |
 | [Preview an edit against a metric](#preview-and-confirm-an-impact) | Supply one outcome and a mutation to the host | `PreviewImpact`, `ApplyReviewedImpact` |
 | [Protect evidence and restrict actions](#restrict-a-goal-to-a-task-and-protect-evidence) | Host policy on a goal or investigation | `core.WithGoalPolicy` |
@@ -52,6 +53,7 @@ For guides with business examples, `guide.Questions` contains plain-language pro
 | How do we get this order shipped? | `language:directive.goal` | A route through permitted actions, if one exists |
 | Why did revenue drop? | `language:directive.outcome` | Which records account for a difference between two totals. A cause needs separate evidence. |
 | What happens if I issue a credit? | `go:impact` | How a single proposed edit changes a metric |
+| How much extra capacity would make both goals possible? | `go:feasibility` | Joint assignments, minimum changes to limits and alternative plans |
 | Which option protects revenue while reducing overdue balances? | `go:scenarios` | How alternatives compare against several limits |
 | Is the recovery still pending? | `go:scenarios` | How to check a decision and then read the linked approval in a host that provides this view |
 
@@ -211,6 +213,51 @@ Use the same scoped context with `gql.Goal(...).Run`, a prepared query or an out
 Core copies the policy, binds it to the review fingerprint and durable run, and checks visible evidence on the same source as the targets. Use the stored scalar type for each key and value. Up to 128 allowed action names, 16 evidence rows and 128 expected fields are supported. Facts test current values. Include a revision if an intervening change and reversal must invalidate review.
 
 Rebuild the same policy from trusted stored inputs in the same fact order for confirmation, inspection, resume and repair. Each serializable step checks evidence before writing and after the action, including changes made by triggers. A failed check rolls back that step. Earlier committed steps remain committed. Changed or unreadable evidence can also block recovery inspection. Keep the original run and receipts, reconcile committed work and obtain a new review before continuing. Never retry an uncertain external effect.
+
+## Coordinate objectives and explain feasibility
+
+Use `engine.PlanObjectives` to discover combinations of registered actions when multiple objectives compete for the same capacity. For example, the best inspection assignment for either of two queues may leave too little time for the other. Represent their shared time with **one** sum over assigned work, including existing commitments. Measure the quantities for each queue separately. Each trial adds one assignment inside a nested savepoint and reads all the totals together. Core rolls the new assignment back before trying its sibling. It checks earlier assignments again after each addition.
+
+The following Go example mixes a fluent outcome with a raw outcome. Both forms use the same compiler, access checks and snapshot. Use the [inspection configuration](../docs/OBJECTIVES.md#prepare-the-source) with a registered action moving a lot from `queue` to `inspect`. A rush job would consume 20 of 90 available minutes. Reserving them in the search reduces the effective ceiling to 70, without creating an order or a reservation.
+
+```go
+queued, vars, err := gql.Outcome(gql.From("pcb_lots").Database("app").
+    Where(gql.Eq("station", "queue")).Select("sum_panels")).AtMost(44).Build()
+if err != nil {
+    return err
+}
+report, err := engine.PlanObjectives(ctx, core.ObjectiveSearch{
+    Source: "app", MaxSteps: 2, MaxTrials: 32,
+    Reserve: map[string]string{"minutes": "20"},
+    Measures: []core.ScenarioMeasure{
+        {Name: "queue", Prefer: "min", Outcome: core.ReviewQuery{
+            Query: queued.String(), Variables: vars,
+        }},
+        {Name: "minutes", Outcome: core.ReviewQuery{
+            Query: `query @outcome(at_most:90) {
+                pcb_lots(where:{station:{eq:"inspect"}}) @database(name:"app") {
+                    sum_machine_minutes
+                }
+            }`,
+        }},
+    },
+})
+if err != nil {
+    return err
+}
+// Check report.Status before reading Best or Limits.
+```
+
+* `feasible` selects `Best` by name in `Choices`. The unchanged `baseline` can win. Hard bounds come first. Among eligible choices Core compares the requested `min` and `max` totals in measure order, then registered action cost, number of steps and stable enumeration order. A measure can have just a bound, just a preference or both. Use a common unit for action costs. No weights or unit conversions are inferred.
+* `infeasible` leaves `Best` empty. Each group in `Conflicts` is an inclusion-minimal set of limits that cannot hold together in this search. Every proper subset has a witness. This can reveal a three-way conflict even if every pair works.
+* Each `Limits` entry holds all other bounds fixed and maximizes a floor's total or minimizes a ceiling's total. `Witness` points to the choice achieving `Attainable`. A positive `Gap` is the smallest adjustment to that single bound. With no witness the other bounds already conflict. For a met limit `Headroom` measures the largest margin. The witnesses can differ. Do not add margins together.
+* `Reserve` uses nonnegative integer strings in stored units. It raises a floor or lowers a ceiling. `Original` records the original bound. `RequiredLimit` includes the reserve. `MaxReserve` is absent when even zero would fail. A hypothetical gap never changes a policy or permits an action.
+* `Frontier` lists the choices where improving one preference requires sacrificing another. On infeasibility it instead lists the undominated vectors of shortfalls. Equivalent vectors collapse to a single witness. The calculation compares exact integers within each measure.
+* `limited` gives no winner, conflicts or gaps. Failed authorizations, malformed inputs, failed trials and exhausted call budgets return an error with no report. A missing feasible plan only describes the supplied action model, current visible rows and step limit.
+
+Use one SQL source and one to four current, single-root counts or integer sums. Every measured table must have a single key and be explicitly `scenario_safe`. Core considers up to 64 visible rows per table, including rows outside a filtered total, and up to 32 nonempty combinations of at most four distinct rows. The defaults are those maximums. The baseline costs no trial. A combination makes at most one assignment per row in deterministic order. Every action must be initially eligible. A nil `Actions` allows every eligible action under the caller's policy, an empty list checks only the baseline. Goal policies with additional prerequisite facts are rejected. For dependent transitions on the same row use [goal planning](#plan-from-registered-actions).
+
+The comparison checks final totals. Model constraints that must hold between writes as transactional invariants. Each outcome is limited to 1,000 contributors. The search uses at most 1,024 budgeted database calls and respects tighter caller budgets. Use only rollback-safe local updates without external effects. A projection cannot authorize changes. There is no joint execution or multi-source transaction. See [private agent questions, trade-offs and tests](../docs/FEASIBILITY.md).
 
 ## Compare scenarios
 

@@ -174,10 +174,8 @@ func (r *ScenarioReport) rank(p ScenarioPlan) {
 			if m.Prefer == "" {
 				continue
 			}
-			x, _ := new(big.Int).SetString(a.Metrics[i].Total, 10)
-			y, _ := new(big.Int).SetString(b.Metrics[i].Total, 10)
-			if cmp := x.Cmp(y); cmp != 0 {
-				return (cmp < 0) == (m.Prefer == "min")
+			if cmp := compareTotals(a.Metrics[i].Total, b.Metrics[i].Total, m.Prefer); cmp != 0 {
+				return cmp < 0
 			}
 		}
 		if len(a.Members) != len(b.Members) {

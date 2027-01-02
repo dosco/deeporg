@@ -4,6 +4,14 @@ package catalog
 // taken from a caller's catalog. Leave IDs, access and business rules to the
 // host. Questions describe what a user wants, not the syntax they must know.
 var guideQuestions = map[string][]string{
+	"go:feasibility": {
+		"Which objectives can we meet together with shared capacity?",
+		"Why are these limits infeasible and which constraints conflict?",
+		"How many more inspection minutes would make this feasible?",
+		"Which study reports can we review together with the available staff time?",
+		"How much roasting capacity could we reserve for a rush order?",
+		"Can we reconcile these entries together without a negative balance?",
+	},
 	"go:objectives": {
 		"Keep inspection backlog below 45 panels.",
 		"Find opportunities to improve roast capacity every morning.",

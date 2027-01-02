@@ -78,6 +78,44 @@ func TestOutcomeSQL(t *testing.T) {
 			}
 		}
 	})
+	t.Run("JointObjectives", func(t *testing.T) {
+		if _, err := db.Exec("INSERT INTO outcome_cases (id,phase,amount,account_id) VALUES (4,'open',300,'ours'),(5,'open',200,'ours')"); err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec("DELETE FROM outcome_cases WHERE id IN (4,5)")
+		done, vars, err := gql.Outcome(gql.From("outcome_cases").Where(gql.Eq("phase", "done")).Select("sum_amount")).AtMost(600).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		search := core.ObjectiveSearch{Source: "app", Measures: []core.ScenarioMeasure{
+			{Name: "waiting", Prefer: "min", Outcome: core.ReviewQuery{Query: `query @outcome(at_most:400){outcome_cases(where:{phase:{eq:"open"}}){sum_amount}}`}},
+			{Name: "assigned", Outcome: core.ReviewQuery{Query: done.String(), Variables: vars}},
+		}}
+		for _, reserve := range []string{"0", "1", "0"} {
+			search.Reserve = map[string]string{"assigned": reserve}
+			r, e := g.PlanObjectives(ctx, search)
+			if e != nil || r.Trials != 7 || len(r.Choices) != 8 || r.Choices[0].Metrics[0].Total != "900" || len(r.Limits) != 2 || r.Limits[1].Attainable != "600" || r.Limits[1].Gap != reserve {
+				t.Fatal(r, e)
+			}
+			if reserve == "0" {
+				found := false
+				for _, c := range r.Choices {
+					if c.Name == r.Best {
+						found = len(c.Steps) == 2 && string(c.Steps[0].ID) == "4" && string(c.Steps[1].ID) == "5" && c.Metrics[0].Total == "400" && c.Metrics[1].Total == "600"
+					}
+				}
+				if r.Status != "feasible" || !found {
+					t.Fatal(r)
+				}
+			} else if r.Status != "infeasible" || r.Best != "" || len(r.Conflicts) != 1 || len(r.Conflicts[0]) != 2 || len(r.Frontier) != 2 {
+				t.Fatal(r)
+			}
+			var open int
+			if e = db.QueryRow("SELECT count(*) FROM outcome_cases WHERE phase='open'").Scan(&open); e != nil || open != 4 {
+				t.Fatal("trial leaked", open, e)
+			}
+		}
+	})
 	t.Run("Scenarios", func(t *testing.T) { testScenariosSQL(t, ctx, g, db) })
 	verify := func(res *core.Result, err error) core.OutcomeReport {
 		t.Helper()
