@@ -1,0 +1,86 @@
+.chart-surface {
+  --chart-surface: light-dark(#f4f8f9, #0c1b25);
+  --chart-grid: light-dark(#dce7eb, #233744);
+  --chart-baseline: light-dark(#b9cbd2, #435866);
+  background: radial-gradient(ellipse at 15% 0%, color-mix(in srgb, var(--viz-1) 6%, transparent), transparent 75%), var(--chart-surface);
+  border: 1px solid var(--chart-grid);
+  border-radius: var(--corner-panel);
+  padding: 0.625rem;
+}
+
+.chart-bars {
+  padding: 0.875rem;
+}
+
+.chart-track {
+  background: var(--chart-grid);
+  border-radius: 999px;
+}
+
+.chart-bar {
+  height: 0.625rem;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--viz-1) 65%, var(--chart-surface)), var(--viz-1));
+}
+
+.chart-legend {
+  padding: 0.25rem 0.375rem 0;
+}
+
+.chart-axis,
+.chart-end-value {
+  fill: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-end-value {
+  fill: var(--heading);
+  font-weight: 650;
+}
+
+.chart-grid { stroke: var(--chart-grid); }
+.chart-baseline { stroke: var(--chart-baseline); }
+.chart-cursor { stroke: var(--muted-foreground); stroke-dasharray: 3 3; }
+.chart-depth-floor { fill: color-mix(in srgb, var(--viz-1) 7%, var(--chart-surface)); stroke: var(--chart-grid); }
+.chart-depth-mesh { stroke: var(--chart-grid); opacity: 0.55; }
+.chart-depth-label {
+  font-size: 0.75rem;
+  font-weight: 650;
+  paint-order: stroke;
+  stroke: var(--chart-surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.chart-view {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--chart-grid);
+  border-radius: var(--corner-small);
+  background: color-mix(in srgb, var(--chart-grid) 60%, var(--chart-surface));
+}
+
+.chart-view button {
+  min-width: 2.5rem;
+  min-height: 1.75rem;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chart-view button[aria-pressed="true"] {
+  background: light-dark(var(--raised), color-mix(in srgb, var(--muted-foreground) 24%, var(--chart-surface)));
+  color: var(--heading);
+}
+
+@media (pointer: coarse) {
+  .chart-view button { min-width: 2.75rem; min-height: 2.75rem; }
+}
+
+@media (min-width: 640px) {
+  .chart-surface { padding: 0.875rem; }
+}

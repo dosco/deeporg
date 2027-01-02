@@ -99,7 +99,7 @@ function PointDetails({point}) {
   </div>;
 }
 
-function SectionContent({point,id,cell,onCell,showName,side,chart,barMax}) {
+function SectionContent({point,id,cell,onCell,showName,side,chart,valueDomain}) {
   const block=findBlock(point,id);
   if (!block) return <div className="doc-absent"><span className="doc-mobile-side">{side}</span>Absent from this version</div>;
   const data=result(point,block), review=point.snapshot?.review;
@@ -111,7 +111,7 @@ function SectionContent({point,id,cell,onCell,showName,side,chart,barMax}) {
       block.sheet ? <CellTrace point={point} block={block} cell={cell} onCell={onCell} /> :
       block.control ? <p>{point.capture ? value(point.snapshot.inputs?.[block.control.variable]) : "Default · "+value(block.control.default)}</p> :
       block.form ? <p className="doc-muted">Form · {block.form.title || block.id}</p> :
-      block.kind==="markdown" || data ? <Block block={block} result={data} chart={chart} barMax={barMax} workspace/> :
+      block.kind==="markdown" || data ? <Block block={block} result={data} chart={chart} valueDomain={valueDomain} workspace/> :
       <p className="doc-muted">{block.kind==="metric" ? "Metric" : block.kind==="chart" ? block.mark==="bar" ? "Bar chart" : "Line chart" : "Table"}</p>}
     {data?.at_limit && <p className="doc-muted">Only the first {data.rows.length} rows were saved.</p>}
       {review?.rule.metric===block.id && <div className="grid gap-1 border-t pt-2">
@@ -164,11 +164,15 @@ function HistorySection({first,second,id}) {
     const data=b?.kind==="chart" && result(frame,b);
     return data?.rows?.length ? chartView(b,data) : null;
   });
-  // Independently scaled bars would make a drop from two to one look flat.
+  // Compare matching saved measures on a single scale, even when the ranges differ.
   const [a,b]=charts.map(chart=>chart?.plan);
-  const barMax=a?.chart==="bar" && b?.chart==="bar" && a.measure.name===b.measure.name &&
-    a.measure.currency===b.measure.currency && a.measure.unit===b.measure.unit && query(first,left)===query(second,right)
-    ? Math.max(a.max,b.max) : undefined;
+  const aMeasure=a?.measure || a?.series?.[0], bMeasure=b?.measure || b?.series?.[0];
+  let valueDomain;
+  if (a?.chart && a.chart===b?.chart && aMeasure.name===bMeasure.name &&
+      aMeasure.currency===bMeasure.currency && aMeasure.unit===bMeasure.unit && query(first,left)===query(second,right)) {
+    const min=Math.min(a.domain.min,b.domain.min), max=Math.max(a.domain.max,b.domain.max);
+    if (Number.isFinite(max-min)) valueDomain={min,max};
+  }
   return <section className="doc-history-section" data-doc-block={id}>
     {(title || change || keys.length>0) && <div className="doc-section-title">
       {title && !renamed && <h3>{title}</h3>}
@@ -187,7 +191,7 @@ function HistorySection({first,second,id}) {
     </div>}
     <div className="doc-sides">
       {sides.map((point,i)=><SectionContent key={i} point={point} id={id} cell={cell} showName={renamed}
-        onCell={setAddress} chart={charts[i]} barMax={barMax} side={sides.length>1 && (i ? "After" : "Before")}/>)}
+        onCell={setAddress} chart={charts[i]} valueDomain={valueDomain} side={sides.length>1 && (i ? "After" : "Before")}/>)}
     </div>
   </section>;
 }
