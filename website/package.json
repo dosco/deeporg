@@ -11,7 +11,7 @@
     "ascii": "node ./scripts/render-ascii-stills.mjs",
     "index": "pagefind --site public --output-path public/pagefind --include-characters '@/._-+#'",
     "build": "npm run sync:install-script && npm run ascii && npm run hugo && npm run og && npm run index",
-    "check": "node ./scripts/check-site.mjs"
+    "check": "node ./scripts/check-site.mjs && node --test ./scripts/system-map.test.mjs"
   },
   "devDependencies": {
     "@fontsource/inter": "^5.3.0",

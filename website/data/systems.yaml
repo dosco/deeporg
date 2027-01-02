@@ -1,0 +1,807 @@
+# Each capability links to the system that supplies the next part of the work.
+- id: setup
+  name: Onboarding
+  summary: Connect your first source, choose a model and invite the people who will use it.
+  guide: /start/quick-start/
+  link: Set up DeepORG
+  parts:
+    - name: First source
+      to: sources
+      text: Paste a database address or use the sample company. DeepORG tests the connection and shows you the tables it found.
+    - name: Model setup
+      to: bots
+      text: Choose a model and enter your provider key. DeepORG checks the key with a small request before you start chatting.
+    - name: Team profile
+      to: context
+      alias: chat
+      text: Describe your team’s work during guided setup. DeepORG can suggest a profile and local terms for you to review before they shape future answers.
+    - name: Invitations
+      to: access
+      text: Invite a teammate by email and choose a team and access label. Joining the team alone gives them no access to your data.
+
+- id: chat
+  name: Conversations
+  summary: Talk directly with teammates and bring a bot into the conversation when you need it.
+  guide: /agentic/sharing/
+  link: Preview a read-only chat link
+  parts:
+    - name: Team chat
+      to: setup
+      text: Start a conversation with people in your account. You can reply to each other while a bot is still checking a question.
+    - name: Bot mentions
+      to: bots
+      text: Add an available bot and mention it in a message. Its reply points back to the question, even if the conversation has moved on.
+    - name: Private replies
+      to: access
+      text: A shared answer needs data everyone in the conversation can read. Ask privately when only you should see the result.
+    - name: Daily updates
+      to: reports
+      alias: automation
+      text: Link a scheduled count to a conversation. Your team can see the published count while approval requests stay in the owner’s Inbox.
+
+- id: bots
+  name: AI bots
+  summary: Your primary bot can call on specialists for data, documents and permissions.
+  guide: /bots/
+  link: Try three specialist bots
+  parts:
+    - name: Primary bot
+      to: lead
+      alias: chat
+      text: New chats start with your primary bot. Mention a specialist for a single question, then continue with your usual bot.
+    - name: Data worker
+      to: worker
+      alias: engine
+      text: Your bot sends a data worker a specific question. The worker finds the right tables and sends a query to the engine so your database does the math.
+    - name: Document agent
+      to: author
+      alias: docs
+      text: Ask the document agent to turn a result into a handoff. It can use the same query for a chart and a table so the figures agree.
+    - name: Permissions Agent
+      to: policy
+      alias: access
+      text: Ask what a teammate needs to open a report once. The Permissions Agent can draft the request and show you who can approve it.
+
+- id: access
+  name: Permissions
+  summary: Decide who can see data, what a bot may change and when that permission ends.
+  guide: /start/accounts/
+  link: Set team access
+  parts:
+    - name: Team access
+      to: setup
+      text: An admin chooses which sources the account can use. Access labels narrow that list for each person, and database rules limit rows and columns.
+    - name: Access checks
+      to: policy
+      alias: bots
+      text: Ask the Permissions Agent what would stop working if Support lost write access. Review the dependencies it can verify before changing the policy.
+    - name: One-time access
+      to: docs
+      text: Give a teammate one hour to open a published report once. That permission expires without changing their usual access.
+    - name: Approvals
+      to: reviews
+      alias: automation
+      text: A bot can request permission to raise an order’s priority. The reviewer sees the proposed change in Inbox and DeepORG checks the order again before acting.
+
+- id: sources
+  name: Data sources
+  summary: Ask one question across the databases, APIs, files and code you already use.
+  guide: /why/every-system/
+  link: See supported sources
+  parts:
+    - name: Databases
+      to: federation
+      alias: engine
+      text: Connect a database or warehouse. DeepORG reads its schema so a worker can follow the relationship between an order and its customer.
+    - name: APIs
+      to: catalog
+      alias: access
+      text: Describe an HTTP service with OpenAPI. Choose which operations to expose and who can call them.
+    - name: Files
+      to: docs
+      text: Make a folder available as a source. A worker can find a policy document alongside the records you want to check.
+    - name: Code
+      to: bots
+      text: Ask where your application uses a customer’s email address. A worker can look for references in the code you connect.
+
+- id: docs
+  name: Universal Documents
+  summary: People and agents can edit the same document while its charts follow live data.
+  guide: /documents/
+  link: Explore Universal Documents
+  parts:
+    - name: Live reports
+      to: engine
+      text: Save a chat answer as a document. Charts and tables can read current figures with each reader’s own permissions.
+    - name: Shared editing
+      to: chat
+      text: Edit a handoff together and see each other’s cursors. Add owners, photos and status tags, then switch between a table and a gallery of the same records.
+    - name: Spreadsheets
+      to: author
+      alias: bots
+      text: Select a cell and ask how the formula works in a private chat. You can also let the agent edit just that cell for one request.
+    - name: Report history
+      to: reports
+      alias: automation
+      text: Schedule a report for each shift. Open two saved reports to see what changed, then return to the live document.
+
+- id: engine
+  name: GraphQL core
+  summary: Workers use GraphQL to ask for related data and let the database compute the answer.
+  guide: /core/compiler/
+  link: See how the compiler works
+  parts:
+    - name: Discovery
+      to: catalog
+      alias: sources
+      text: A worker searches a catalog of the tables, fields and relationships you can use. It can follow a path from customers to invoices across sources.
+    - name: Aggregates
+      to: worker
+      alias: bots
+      text: Ask which warehouse has the most late orders. The database groups, counts and ranks the orders before the worker sees the result.
+    - name: Past values
+      to: changes
+      alias: docs
+      text: On tables that track when each value was valid, a query can look up the shipping rate that applied on the day of an order.
+    - name: Action plans
+      to: goals
+      alias: access
+      text: For a goal like shipping an order, the engine can plan a route through actions your application has registered. You can review the proposed steps before they run.
+
+- id: plans
+  name: Blueprints
+  summary: Save how a bot does a job so another team can run it with its own data and rules.
+  guide: /blueprints/
+  link: Try the shipping Blueprint
+  parts:
+    - name: Saved checks
+      to: designer
+      alias: bots
+      text: Start with a count that worked in chat. The Blueprint Agent helps you name the check, choose a target and test it against your data.
+    - name: Team library
+      to: setup
+      text: Publish a reviewed version for a team. Each person can choose a bot and a target. Existing tasks keep the version their owner reviewed.
+    - name: Team decisions
+      to: access
+      text: Shipping can ask Finance whether an order is paid. Finance checks its own records and shares the verdict while keeping the invoice details private.
+    - name: Recurring work
+      to: tasks
+      alias: automation
+      text: Ask a bot to open a case when more than 20 orders are waiting. It can close the case after two hourly checks in a row find 10 or fewer.
+
+- id: automation
+  name: Automation
+  summary: Give a bot a recurring job and tell it when to involve a person.
+  guide: /watch/
+  link: See a running check
+  parts:
+    - name: Watches
+      to: watches
+      alias: sources
+      text: Watch for a change or for something that never arrived. DeepORG can alert you when a warehouse stops sending updates.
+    - name: Routines
+      to: workflows
+      alias: plans
+      text: Ask a bot to check for unanswered tickets every morning. You can give the job a schedule and instructions for investigating what it finds.
+    - name: Inbox
+      to: inbox
+      alias: access
+      text: Send an exception to the person who can decide. They can inspect the proposed change and approve or decline it.
+    - name: Task checks
+      to: tasks
+      alias: engine
+      text: Attach a saved query to a task. When the task closes, DeepORG runs it as the owner and records whether the data confirms the outcome.
+
+- id: learning
+  name: Evaluation
+  summary: Use real questions to test a change to your agent before your team relies on it.
+  guide: /experience/
+  link: See how testing works
+  parts:
+    - name: Corrections
+      to: chat
+      text: Mark an answer wrong and explain what you expected. DeepORG keeps the correction with the question and the queries the agent ran.
+    - name: Answer checks
+      to: engine
+      text: Save a query that computes the right answer. It can check the agent again next month even if the number has changed.
+    - name: Model tests
+      to: training
+      alias: bots
+      text: Run the same questions against two models. Compare which answers they got right before choosing one for your team.
+    - name: RL environment
+      to: rl
+      alias: sources
+      text: Use a demo company as a practice environment. A model can try tasks repeatedly and the database checks each attempt.
+
+- id: hub
+  name: DeepORG
+  title: One job across DeepORG
+  summary: Follow a shipping team from its first question to a daily check.
+  guide: /blueprints/
+  link: See the shipping example
+  parts:
+    - name: Ask the team
+      to: chat
+      text: “Which orders are still waiting to ship?” Mention the shipping bot in your team conversation. People can keep talking while it checks.
+    - name: Count orders
+      to: engine
+      text: A data worker finds the orders you can read. The database counts the ones still waiting and DeepORG checks who can see the answer.
+    - name: Save the method
+      to: plans
+      text: Start a Blueprint from a verified count in private chat. Give a bot the job of checking the queue each morning.
+    - name: Review a change
+      to: access
+      text: If the queue grows, the bot can ask you to raise its priority. Review the change in Inbox. DeepORG checks the backlog again before applying it.
+
+# Agents and reinforcement learning
+- id: lead
+  name: Lead agent
+  summary: The lead follows the conversation and splits a question into pieces that workers can check in parallel.
+  guide: /agentic/lead-agent/
+  link: See how the lead delegates
+  parts:
+    - name: Follow-ups
+      to: chat
+      text: Ask “What about last month?” The lead fills in the customer and dates so a worker can answer without seeing your conversation.
+    - name: Parallel work
+      to: worker
+      text: To explain a drop in sales, the lead can ask for returns, missed shipments and new orders at the same time.
+    - name: Evidence
+      to: engine
+      text: The lead checks the figures it quotes against worker results and calculations. You can open the queries behind the answer.
+    - name: Bot profile
+      to: bots
+      text: Choose a specialist for a chat. The lead gets that bot’s brief and the instructions available to it while the data worker keeps its own job.
+
+- id: worker
+  name: Data worker
+  summary: A worker takes one question, finds the relevant records and runs a query with your access.
+  guide: /agentic/server-agent/
+  link: Read the agent guide
+  parts:
+    - name: Catalog search
+      to: catalog
+      text: Ask which renewals are at risk. The worker can look up how customers, invoices and subscriptions fit together before it writes the query.
+    - name: Query planning
+      to: engine
+      text: For a regional ranking, the worker asks the database to group and sort the full set. It can return just the top five regions.
+    - name: Investigation
+      to: metrics
+      text: Ask why a target slipped. The lead can run the worker in read-only mode to check which records account for the gap.
+    - name: Write preview
+      to: changes
+      text: Before a proposed update, the worker can check the current values and identify the exact records for the owner to review.
+
+- id: author
+  name: Document agent
+  summary: The document agent builds live reports and can keep selected parts of a shared document up to date.
+  guide: /documents/
+  link: See a live document
+  parts:
+    - name: Live sections
+      to: docs
+      text: Turn a result into a chart and a table that share a query. Your team can write its handoff alongside the figures.
+    - name: Cell edits
+      to: chat
+      text: Ask about a formula in a private conversation attached to a cell. Give the agent permission to edit that cell for this request.
+    - name: Weekly reports
+      to: reports
+      text: Keep one report for the week. As new figures arrive, the agent can update its notes while preserving sections your team maintains.
+    - name: Trial runs
+      to: reviews
+      text: Replay a proposed maintenance rule against an earlier report. Review the changes it would have made before scheduling the rule.
+
+- id: rl
+  name: RL environment
+  summary: DeepORG turns your database into a practice world for reinforcement learning. The database scores each attempt.
+  guide: /environment/quickstart/
+  link: Run a practice episode
+  parts:
+    - name: Isolated worlds
+      to: worlds
+      text: Each attempt starts with its own copy of the same company. A model can change an order, see the result and start fresh on the next try.
+    - name: Hidden answers
+      to: engine
+      text: A hidden query computes the right answer on the same data. A model that guesses the right number without doing the lookup earns zero.
+    - name: Reward checks
+      to: learning
+      text: For an update, DeepORG checks which rows changed as well as the final values. An unsafe change earns zero under the training rules.
+    - name: Training loop
+      to: training
+      text: Use a model endpoint, supply each response from a trainer or bring your own agent. DeepORG records the actions and score for each attempt.
+
+- id: policy
+  name: Permissions Agent
+  summary: Ask what someone can do, why a request failed or what would change if you removed access.
+  guide: /start/accounts/
+  link: See how account access works
+  parts:
+    - name: Access review
+      to: access
+      text: Check which data a teammate can reach through their account, role and access label. The agent can explain a missing permission in a private reply.
+    - name: Bot access
+      to: memory
+      text: Ask which of your bots can read your personal notes. The agent checks the memory choices you made for those bots.
+    - name: Limited grants
+      to: tasks
+      text: Draft a one-use check for one ticket, task and bot. The owner can approve a deadline and receive just the verdict on whether the ticket is overdue.
+    - name: Policy preview
+      to: reviews
+      text: Preview a proposed rule and inspect the work it could affect. The person with authority over the change still decides whether to apply it.
+
+- id: designer
+  name: Blueprint Agent
+  summary: Show the Blueprint Agent a check that worked. It helps turn that example into a job another team can repeat.
+  guide: /blueprints/
+  link: Try the Blueprint editor
+  parts:
+    - name: Learn a check
+      to: plans
+      text: Start from a verified count. The agent proposes a name and a limit, then DeepORG tests the draft against the example you supplied.
+    - name: Local setup
+      to: sources
+      text: When a team adopts a Blueprint, it can match the check to its own records and try it locally before starting the job.
+    - name: Skill review
+      to: skills
+      text: If a shared bot needs a skill, its owner can review the proposed instructions and test cases in Inbox before the skill is published.
+    - name: Case rules
+      to: watches
+      text: Describe when a case should open and how many good readings should close it. Review the proposed schedule and limits before starting it.
+
+- id: worlds
+  name: Practice worlds
+  summary: Give a model realistic database tasks without letting it change the company’s live records.
+  guide: /environment/your-own-graph/
+  link: Build a practice company
+  parts:
+    - name: Schema copy
+      to: catalog
+      text: DeepORG reads table definitions and relationships from your catalog. It generates sample rows locally without copying production rows.
+    - name: Test questions
+      to: learning
+      text: Generate questions from the schema. DeepORG runs each answer key against the practice database and drops questions it cannot check.
+    - name: Fixed dates
+      to: rl
+      text: Freeze the date for the model and the sample records. A question about the past 30 days then covers the same window on every run.
+    - name: Test split
+      to: training
+      text: Set aside some questions before training begins. Test the model on those unseen questions to find out what it learned.
+
+- id: training
+  name: Model training
+  summary: Connect DeepORG to Hugging Face TRL, verl or Tinker to train a model on database work.
+  guide: /environment/training/
+  link: Follow the training guide
+  parts:
+    - name: Worked examples
+      to: worker
+      text: Ask a stronger model to demonstrate how to find the data, write a query and answer. Export successful attempts as examples for a smaller model.
+    - name: Best attempts
+      to: rl
+      text: Let the smaller model try each task several times. Keep its successful attempts for another round of training.
+    - name: Group scores
+      to: worlds
+      text: Give the model several tries at the same task. A training method called GRPO uses the differences in scores to favor better attempts.
+    - name: Model checks
+      to: learning
+      text: Compare results on questions held back from training. Repeat the test to see how much the score varies from run to run.
+
+- id: skills
+  name: Skills
+  summary: Save the instructions behind a useful answer and choose which bots should follow them.
+  guide: /agentic/lead-agent/#skills
+  link: Write a reusable skill
+  parts:
+    - name: Import
+      to: bots
+      text: Write the steps for a weekly review or import a Markdown file. Pin the skill to a bot that should use it on every turn.
+    - name: Discovery
+      to: lead
+      text: The lead sees the names and descriptions of available skills. It can load the instructions for a matching job and record which skills it used.
+    - name: Publication
+      to: reviews
+      text: Recommend a personal skill to your team. An admin reviews that version and chooses its audience. Later edits stay private until approved.
+    - name: Assignments
+      to: plans
+      text: A Blueprint assignment can pair a primary bot with a skill or use a specialist that already has it. The task keeps track of the choice.
+
+- id: memory
+  name: Bot memory
+  summary: Decide what each bot remembers about you and which personal notes it can use.
+  guide: /bots/
+  link: Set up a specialist bot
+  parts:
+    - name: Private notes
+      to: bots
+      text: A shared bot starts with separate notes for each person. A preference you save with a support bot stays between you and that bot.
+    - name: Selected notes
+      to: policy
+      text: Allow a specialist to read just your time zone or a few other personal notes. You can turn recall off while keeping those notes.
+    - name: Past replies
+      to: chat
+      text: DeepORG checks access again before bringing a past reply into a new turn. An old answer can depend on a note you have since made private.
+    - name: Background jobs
+      to: automation
+      text: A routine can use its bot’s own notes. The personal memories you made available in ordinary chats stay out of scheduled runs.
+
+# Operations
+- id: tasks
+  name: Tasks
+  summary: Give work an owner, a goal and a record that survives the chat where it started.
+  guide: /agentic/tasks/
+  link: Set up a task
+  parts:
+    - name: Assignment
+      to: plans
+      text: Assign a bot to run a particular version of a Blueprint. The owner can see which skill and rules the bot is using.
+    - name: Task history
+      to: chat
+      text: Return to an investigation in a later conversation. DeepORG brings back the goal and recent steps and records the next run in the same history.
+    - name: Follow-up
+      to: watches
+      text: Link a watch to a task so a new event can bring the bot back to the same job after everyone has left the conversation.
+    - name: Proof of work
+      to: artifacts
+      text: Specify a saved query and the result you expect. When the task closes, DeepORG runs the check as its owner and records what it found.
+
+- id: inbox
+  name: Inbox
+  summary: Bring exceptions, decisions and proposed changes back to the person who can act on them.
+  guide: /agentic/mission-control/
+  link: Follow a task or alert
+  parts:
+    - name: Alerts
+      to: watches
+      text: Open an alert to see which watch caught the change and the evidence behind it. Snooze an interruption while keeping the event unread.
+    - name: Decisions
+      to: reviews
+      text: A bot can post a count in a shared conversation while sending the decision about changing an order privately to its owner.
+    - name: Questions
+      to: knowledge
+      text: When a routine is missing a local fact, review the draft question and choose a team. You decide what to share before it goes out.
+    - name: Task updates
+      to: tasks
+      text: Follow a notice back to the task and its history. Check what the bot tried and whether a saved query confirmed the outcome.
+
+- id: watches
+  name: Watches
+  summary: Keep a question running and catch both changes and events that never arrived.
+  guide: /agentic/watch-automation/
+  link: Build a watch
+  parts:
+    - name: Missing events
+      to: live
+      text: Set an alert if a warehouse sends no scan for four hours. A watch can detect the silence even when no new row arrives.
+    - name: Triage
+      to: inbox
+      text: Preview how a rule or model would handle sample readings. It can discard routine noise, group updates into a digest or interrupt you.
+    - name: Combined alerts
+      to: metrics
+      text: Watch two signals together. A missed shipment and low inventory can produce a single warning for the operations team.
+    - name: Action review
+      to: workflows
+      text: A notification can lead to a supplier escalation. Approve the exact workflow separately before letting the watch run it on future events.
+
+- id: metrics
+  name: Metrics
+  summary: Agree on how to calculate a number, find what moved it and check whether an action helped.
+  guide: /agentic/lead-agent/#personal-metrics
+  link: Define a metric
+  parts:
+    - name: Definitions
+      to: knowledge
+      text: Teach DeepORG which subscriptions count as overdue. Save the calculation for yourself or propose it as the team’s shared definition.
+    - name: Explain a gap
+      to: worker
+      text: Ask why overdue revenue exceeds the target. The worker can show the gap and the individual subscriptions that add up to the total.
+    - name: Test an edit
+      to: changes
+      text: For a supported database edit, preview how the total would change and roll the trial back. The owner can review a proposal that meets the target.
+    - name: Check later
+      to: watches
+      text: Measure the same definition again at the agreed time. A watch can keep checking whether the improvement lasts.
+
+- id: workflows
+  name: Workflows
+  summary: Turn a procedure into named steps with defined inputs, permissions and time limits.
+  guide: /agentic/workflows/
+  link: Run a named workflow
+  parts:
+    - name: Inputs
+      to: catalog
+      text: Publish a nightly report workflow with the inputs it accepts. A worker can discover the procedure and inspect what it needs before a run.
+    - name: Execution
+      to: engine
+      text: A workflow can run GraphQL and call the tools you allow. Each run checks the caller’s access to the sources it needs.
+    - name: Checkpoints
+      to: reviews
+      text: Pause a workflow at a team decision. A reviewer can supply the answer the next step needs without sharing the team’s private records.
+    - name: Trigger
+      to: watches
+      text: Attach the workflow to a watch. If the approved steps or inputs change, the owner reviews the new version before it can run automatically.
+
+- id: context
+  name: Operating context
+  summary: Tell DeepORG which dates, terms and reporting rules your organization uses.
+  guide: /agentic/lead-agent/
+  link: See what the lead uses
+  parts:
+    - name: Team profile
+      to: setup
+      text: Preview which source names and terms the setup guide can see. Review its private draft of your team’s profile before applying anything.
+    - name: Calendar
+      to: automation
+      text: Set a reporting time zone and record calendar events so the agent can interpret dates against the same clock as the organization.
+    - name: Local terms
+      to: knowledge
+      text: Explain what your team means by a shift or a renewal. A reviewer can publish that meaning for people who share the same access label.
+    - name: Source units
+      to: sources
+      text: Keep the units in your source separate from personal preferences. A request to display dollars cannot establish the currency of a stored amount.
+
+- id: knowledge
+  name: Shared knowledge
+  summary: Let the people closest to the work explain the terms, columns and calculations a bot should use.
+  guide: /agentic/annotations/
+  link: Add a catalog note
+  parts:
+    - name: Ask a team
+      to: inbox
+      text: If the agent finds an amount in cents with no currency, it can draft a private question. You choose what to send and who should answer.
+    - name: Catalog notes
+      to: catalog
+      text: Add a note to a table or field, such as which date sets a shipment deadline. A reviewer can make that explanation available to other users.
+    - name: Team terms
+      to: context
+      text: A group can publish local practices even before connecting a table. A suggested correction waits for review while the current version stays available.
+    - name: Calculations
+      to: metrics
+      text: Save a query with the definition of a business term. The definition stays the same while the database produces a current answer each time.
+
+- id: reviews
+  name: Approvals
+  summary: Show the person responsible what a bot wants to do and which records it would affect.
+  guide: /why/human-in-the-loop/
+  link: See how approvals work
+  parts:
+    - name: Record checks
+      to: changes
+      text: Look at the proposed update in Inbox. If the records have changed since the preview, DeepORG can require a fresh review before writing.
+    - name: Team verdicts
+      to: plans
+      text: A shipping task can ask Finance to confirm payment. Finance can return the decision while keeping the invoice rows within its own team.
+    - name: Bounded access
+      to: policy
+      text: Limit a grant to a named task and bot with an expiry and a use count. DeepORG checks those limits when the bot acts.
+    - name: External tools
+      to: connectors
+      text: When a shared connector allows writes, the chat owner reviews each proposed call. DeepORG checks the connection and permissions again before sending it.
+
+- id: reports
+  name: Live reports
+  summary: Keep a shared report current while preserving earlier editions for comparison.
+  guide: /documents/
+  link: Explore a shared report
+  parts:
+    - name: Live controls
+      to: docs
+      text: Let a reader choose a date or filter that changes what a chart shows. The query still runs with that reader’s access.
+    - name: Scheduled runs
+      to: automation
+      text: Choose when to refresh a saved report. Keep an edition from each shift so the team can see what was known at handoff.
+    - name: Compare
+      to: author
+      text: Open two editions together and ask the document agent to investigate a change. Keep your notes alongside the updated figures.
+    - name: Forms
+      to: reviews
+      text: A form can collect inputs for an allowed action. The server checks the proposed operation and asks for approval when the action requires it.
+
+- id: artifacts
+  name: Saved work
+  summary: Keep the queries, procedures and notes you want to use again in your account.
+  guide: /agentic/artifacts/
+  link: Learn about saved artifacts
+  parts:
+    - name: Saved queries
+      to: engine
+      text: Save the query behind a useful answer. Run it later with new inputs and your current permissions.
+    - name: Fragments
+      to: catalog
+      text: Save a reusable group of GraphQL fields. A worker can find that fragment in your catalog when it needs the same set of details.
+    - name: Procedures
+      to: workflows
+      text: Store a private version of a named workflow. You can try your version while other people continue to use the shared one.
+    - name: Proof
+      to: tasks
+      text: Reuse a saved query as a completion check. A task can record the actual result alongside the condition you expected it to meet.
+
+# Data and APIs
+- id: catalog
+  name: Catalog
+  summary: Give workers a searchable map of the fields, relationships and saved operations they can use.
+  guide: /agentic/catalog-graph/
+  link: Explore the catalog
+  parts:
+    - name: Discovery
+      to: sources
+      text: Connect a database and DeepORG reads its tables, keys and relationships. A worker can follow an order back to the customer who placed it.
+    - name: Meaning
+      to: knowledge
+      text: With semantic search enabled, a worker can find likely tables from the wording of a question. It checks the actual fields and joins before using them.
+    - name: Query help
+      to: worker
+      text: Workers can look up examples of supported query features while working. They can check how to group results or follow a relationship.
+    - name: Saved work
+      to: artifacts
+      text: The catalog includes your saved queries, fragments and workflows. Opening an item retrieves its full definition under your account.
+
+- id: connectors
+  name: Connectors
+  summary: Let a bot use selected tools from an external service in your chat.
+  guide: /bots/
+  link: Explore bot capabilities
+  parts:
+    - name: Tool choice
+      to: bots
+      text: Connect a tool server using the Model Context Protocol, or MCP. Choose which tools to make available and which bots can use them.
+    - name: Sign-in
+      to: chat
+      text: If a question needs an allowed connection, the lead can offer a sign-in card. Return to the conversation to select tools and resend the question.
+    - name: Write review
+      to: reviews
+      text: Enable writes for a shared connector under an approval policy. A proposed call waits for the chat owner to confirm the exact action.
+    - name: Activity
+      to: security
+      text: Review the tool name, outcome and elapsed time. The activity record leaves out the prompt, arguments, result and credentials.
+
+- id: goals
+  name: Goal planning
+  summary: Describe how a record should end up. The engine looks for a sequence of allowed actions that can get it there.
+  guide: /core/mutations/
+  link: Read about database changes
+  parts:
+    - name: Allowed steps
+      to: access
+      text: Define which changes a role can make. A ticket might have to move from normal to high priority before it can become urgent.
+    - name: Route search
+      to: engine
+      text: The engine reads the current state and compares permitted routes by cost, then by step count. A ticket already at the target needs no change.
+    - name: Plan approval
+      to: reviews
+      text: The owner sees the proposed actions before they run. A plan can explain how to reach a goal without making any changes.
+    - name: Recovery
+      to: changes
+      text: If the record changes after review, DeepORG can plan again from its current state. The replacement needs its own approval.
+
+- id: federation
+  name: Federation
+  summary: Combine results from separate databases and services in a single GraphQL response.
+  guide: /integrations/multi-database/
+  link: Query multiple databases
+  parts:
+    - name: Routing
+      to: sources
+      text: Read customers from the main database and events from a warehouse in one request. DeepORG sends each part to the right connection.
+    - name: Remote joins
+      to: catalog
+      text: Link a customer ID to a selected OpenAPI lookup. A query can return local account details alongside tickets from a support service.
+    - name: Apollo
+      to: clients
+      text: Expose DeepORG as part of an Apollo Federation graph. Configure the keys that identify records and the fields other services may use.
+    - name: Access rules
+      to: security
+      text: Apply the caller’s permissions to each source. A read-only reporting database can supply figures alongside an application database that permits edits.
+
+- id: live
+  name: Live queries
+  summary: Follow a changing result in a dashboard, a report or a background watch.
+  guide: /core/subscriptions/
+  link: Try a subscription
+  parts:
+    - name: Subscriptions
+      to: clients
+      text: Open a GraphQL subscription over HTTP. The server streams updated results under the account and access rules used for ordinary queries.
+    - name: Reconnect
+      to: watches
+      text: Save the position returned by a subscription. After a disconnect, a watch can resume from that position instead of starting from the beginning.
+    - name: List updates
+      to: reports
+      text: For a supported ordered query, the engine can tell an application which rows to add, move, change or remove to bring its list up to date.
+    - name: Change log
+      to: changes
+      text: On a source configured to record committed writes, a consumer can keep its place in the event log and catch up after a restart.
+
+- id: changes
+  name: Safe writes
+  summary: On supported databases, protect an edit against stale data and check what happened after an interruption.
+  guide: /core/mutations/
+  link: Explore mutations
+  parts:
+    - name: Preconditions
+      to: goals
+      text: Require exactly one open order at the revision you reviewed. The engine rejects the change if someone has already updated it.
+    - name: Merge and undo
+      to: engine
+      text: With history enabled, compare revisions, combine edits to separate fields or undo a change after checking the current version.
+    - name: Transactions
+      to: reviews
+      text: Group related writes in one database transaction. A failed check rolls the changes back together so an order cannot be left half updated.
+    - name: Receipts
+      to: workflows
+      text: On a database configured for receipts, a lost reply can be checked against the original request. The caller can find out whether the write committed.
+
+- id: security
+  name: Security
+  summary: Inspect the rules a running installation enforces and check how they affect a request.
+  guide: /agentic/security-graph/
+  link: Read the security report
+  parts:
+    - name: Identity
+      to: access
+      text: DeepORG checks the signed-in person’s membership in the selected account. Switching accounts changes which sources and private work are available.
+    - name: Data policy
+      to: policy
+      text: Apply role rules to rows and columns. Two people can ask the same bot a question and receive different results based on their access.
+    - name: Findings
+      to: deployment
+      text: When the security report is enabled, an authorized admin can filter findings by severity and inspect the evidence behind a recommendation.
+    - name: Source limits
+      to: sources
+      text: Review which operations the installation allows for each source. A worker can discover a warehouse without being able to write to it.
+
+- id: clients
+  name: APIs & MCP
+  summary: Reach DeepORG from a coding assistant, your application, the terminal or an embedded Go service.
+  guide: /agentic/mcp/
+  link: Connect a coding assistant
+  parts:
+    - name: MCP
+      to: lead
+      text: Connect Codex or Claude Code through the Model Context Protocol. Ask the lead a plain-language question while its worker handles the database query.
+    - name: Agent API
+      to: chat
+      text: Start a turn from your application, follow the response or cancel it. A thread ID lets the lead pick up the conversation on a later request.
+    - name: Go library
+      to: engine
+      text: Embed the compiler in a Go application. Supply your own database connections and policies and build operations with the Go query builder.
+    - name: CLI
+      to: deployment
+      text: Use the command line to query a server or run a named workflow. The server checks the account and credentials behind the request.
+
+- id: cache
+  name: Caching
+  summary: Reuse query results and schema discovery across requests or multiple DeepORG servers.
+  guide: /configure/caching-redis/
+  link: Configure the cache
+  parts:
+    - name: Invalidation
+      to: changes
+      text: Track which tables and keys a result depends on. A write through the engine can invalidate the affected results before they expire.
+    - name: Fresh reads
+      to: worker
+      text: A worker can bypass saved results for a new investigation. A query can also explicitly request a fresh read.
+    - name: Shared schema
+      to: catalog
+      text: One server can publish the current schema and search index to Redis or Valkey. Other servers check the snapshot and keep a local copy.
+    - name: Refresh
+      to: deployment
+      text: When several servers encounter the same stale response, one can take a short turn refreshing it. Another can take over if that server stops.
+
+- id: deployment
+  name: Deployment
+  summary: Run DeepORG locally or on your own servers and choose how to connect data and models.
+  guide: /start/deploy/
+  link: Deploy DeepORG
+  parts:
+    - name: Demo companies
+      to: setup
+      text: Start with a sample business such as a coffee roastery. Try a real query and a watch before connecting your own sources.
+    - name: Model choice
+      to: lead
+      text: Use a different model for the conversation and the data worker. You can point DeepORG at your own server if it speaks the OpenAI API.
+    - name: Settings
+      to: security
+      text: Use Setup or export and apply versioned configuration from the terminal. A revision check prevents one admin from silently overwriting another’s edit.
+    - name: Replicas
+      to: cache
+      text: Run several DeepORG servers with shared storage and a shared cache. New instances can load the published schema without a shared directory.

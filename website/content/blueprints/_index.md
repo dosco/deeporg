@@ -33,7 +33,21 @@ Portland’s live orders, private conversations, credentials and permissions wou
 
 {{< endband >}}
 
-{{< band id="revenue" wide="true" label="Revenue operations" title="A Blueprint could cover a whole business function." >}}
+{{< band id="revenue" wide="true" label="Scheduled checks" title="When should a bot open or close a case?" >}}
+
+You can schedule any published count you can use in a Blueprint. For example, a warehouse could check every hour for orders waiting to ship. It could open a case when the count rises above 20 and close it after two hourly checks in a row at 10 or fewer. DeepORG tells you in Inbox when the case opens and when the count recovers.
+
+In **My Blueprints**, choose **Draft a recurring Blueprint** to describe the schedule and the changes together. The Blueprint Agent looks for a published count you can read and a bot with the right skill.
+
+> Have the Shipping team bot use Order review to check Waiting orders every hour. If more than 20 orders are waiting, open a case. Close it after two checks in a row at 10 or fewer. For orders in the west region with status ready, raise priority from normal to high. Ask me about up to five orders a day and 30 in total for two weeks.
+
+You can name the count, bot and skill directly. If your organization enables matching by description, you can also describe the work in your own words. When several choices fit, the agent asks you to choose.
+
+You can change the selections and review the current count, schedule and action policy together. Saving creates a private Blueprint, a reusable policy and a 30-day schedule. You decide when to start monitoring and approve each proposed change in Inbox.
+
+{{< endband >}}
+
+{{< band wide="true" label="Revenue operations" title="A Blueprint could cover a whole business function." >}}
 
 Suppose a company wants to keep the share of receivables more than 30 days overdue below 5%. A single Blueprint could give three bots responsibility for that goal.
 

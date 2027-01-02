@@ -3,6 +3,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { systemIDs } from '../assets/js/map-cells.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const siteRoot = path.resolve(here, '..');
@@ -139,6 +140,7 @@ const requiredRoutes = [
 // detail that used to live under #mcp, #security-model, #codesql,
 // #capabilities and #how moved to the /why/ pages and is asserted there.
 const requiredAnchors = [
+  'system-map',
   'problem',
   'loop',
   'agent',
@@ -467,6 +469,11 @@ const requiredRenderedContent = [
   // claims that moved, so shortening the homepage cannot quietly lose them.
   ['index.html', 'One AI agent for your whole organization.'],
   ['index.html', 'Every answer shows the queries behind it'],
+  ['index.html', 'An agentic operating system for your organization.'],
+  ['index.html', 'You decide what each bot can see and do.'],
+  ['index.html', 'Universal Documents'],
+  ['index.html', 'Permissions Agent'],
+  ['index.html', 'Document agent'],
   ['index.html', 'The agent writes a query. Your database runs it.'],
   ['index.html', 'How the parts fit together.'],
   ['index.html', 'You can make a bot for each job.'],
@@ -495,6 +502,8 @@ const requiredRenderedContent = [
   ['blueprints/index.html', 'Revenue operations'],
   ['blueprints/index.html', 'the Blueprint Exchange are planned features'],
   ['blueprints/index.html', 'Portland’s live orders, private conversations, credentials and permissions'],
+  ['blueprints/index.html', 'When should a bot open or close a case?'],
+  ['blueprints/index.html', 'Draft a recurring Blueprint'],
   ['bots/index.html', 'Pin that skill to Dash'],
   ['bots/index.html', '@Penny Can we refund Sam’s shipping fee?'],
   ['bots/index.html', 'New chats start with your primary bot'],
@@ -758,6 +767,51 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   }
   if (stylesheetVersion && scriptVersion && stylesheetVersion !== scriptVersion) {
     failures.push('Homepage stylesheet and script asset versions do not match');
+  }
+  // Compare the published guide with the actual map and linked example.
+  const systems = new Set([...systemIDs, 'hub']);
+  const details = [...home.matchAll(/<details id=["']?map-([a-z]+)["']?>([\s\S]*?)<\/details>/g)];
+  if (systems.size !== systemIDs.length + 1 || details.map(m => m[1]).sort().join() !== [...systems].sort().join()) {
+    failures.push('Homepage system map and the guide disagree');
+  }
+  const finder = home.match(/<select aria-label="Find a system">([\s\S]*?)<\/select>/)?.[1] ?? '';
+  const options = [...finder.matchAll(/<option value=["']?([a-z]+)/g)].map(m => m[1]);
+  if (options.sort().join() !== [...systemIDs].sort().join()) {
+    failures.push('Find system must list each mapped system exactly once');
+  }
+  for (const [id, {steps, example}] of Object.entries({
+    shipping: {steps:['chat','bots','access','engine','docs','plans','automation'], example:'/blueprints/#revenue'},
+    rl: {steps:['worlds','rl','learning','training','worlds'], example:'/environment/quickstart/'},
+    permissions: {steps:['automation','tasks','inbox','reviews','access'], example:'/why/your-rules/'},
+  })) {
+    const start = home.search(new RegExp(`id=["']?journey-${id}["']?\\s`));
+    const script = home.slice(start,home.indexOf('</div>',start));
+    const destinations = [...script.matchAll(/<a href=["']?#map-([a-z]+)/g)].map(m => m[1]);
+    if (!new RegExp(`href=["']?#journey-${id}["']?>`).test(home) || start < 0 || destinations.join() !== steps.join()
+      || destinations.some(name => !systemIDs.includes(name))) {
+      failures.push(`Missing or disconnected ${id} map tour`);
+    }
+    const action = script.match(/<a class=["']?map-example["']? href=["']?([^"' >]+)["']?>([^<]+)<\/a>/);
+    if (action?.[1] !== example || !action[2].trim()) failures.push(`Missing ${id} tour example at ${example}`);
+  }
+  for (const [, id, content] of details) {
+    const targets = [...content.matchAll(/<dt data-to=["']?([a-z]+)["']? /g)].map(m => m[1]);
+    if (targets.length !== 4 || new Set(targets).size !== 4 || targets.some(t => !systems.has(t) || t === id)) {
+      failures.push(`System map ${id} needs four distinct connections to other systems`);
+    }
+    for (const target of targets) {
+      if (!content.includes(`map-${id}-${target}`)) failures.push(`Missing map destination ${id}-${target}`);
+    }
+    const aliases = [...content.matchAll(/data-alias=["']?([a-z]+)/g)].map(m => m[1]);
+    if (new Set([...aliases, ...targets]).size !== targets.length + aliases.length) {
+      failures.push(`Ambiguous system map links in ${id}`);
+    }
+    if (!content.includes('<a href=') || !content.includes('data-name=')) {
+      failures.push(`System map ${id} needs a label and guide`);
+    }
+  }
+  for (const asset of ['/js/system-map.', '/css/system-map.']) {
+    if (!home.includes(asset)) failures.push(`Missing homepage map asset ${asset}`);
   }
   const header = home.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
   if (header.includes('data-search-scope-toggle')) {
@@ -1866,8 +1920,13 @@ if (await exists(benchmarkDataPath)) {
     // The hero quotes no benchmark counts (the board in #proof carries them and
     // is checked above). Its figure is one wide scene with a stacked one for
     // small screens; losing the second leaves a phone with an unreadable strip.
-    const heroEnd = home.search(/id=["']?agent\b/);
-    const hero = heroEnd >= 0 ? home.slice(home.indexOf('dx-hero'), heroEnd) : '';
+    const heroStart = home.indexOf('dx-hero');
+    const mapStart = home.search(/id=["']?system-map\b/);
+    const tourStart = home.search(/id=["']?agent\b/);
+    if (heroStart < 0 || mapStart <= heroStart || mapStart >= tourStart) {
+      failures.push('The system map must follow the homepage hero and precede the product tour');
+    }
+    const hero = home.slice(heroStart, mapStart);
     if (!hero) {
       failures.push('Homepage hero not found ahead of the product tour');
     } else {

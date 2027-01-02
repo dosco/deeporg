@@ -34,6 +34,12 @@
     {{ $foundation := resources.Get "css/foundations.css" | minify | fingerprint }}
     <link rel="stylesheet" href="{{ $foundation.RelPermalink }}">
     <link rel="stylesheet" href="{{ "css/site.css" | relURL }}?v={{ $assetVersion }}">
+    {{ if .HasShortcode "system-map" }}
+      {{ $mapCSS := resources.Get "css/system-map.css" | minify | fingerprint }}
+      {{ $mapJS := resources.Get "js/system-map.js" | js.Build (dict "minify" true) | fingerprint }}
+      <link rel="stylesheet" href="{{ $mapCSS.RelPermalink }}">
+      <script src="{{ $mapJS.RelPermalink }}" defer></script>
+    {{ end }}
     {{ if .HasShortcode "bot-demo" }}
       {{ $bots := resources.Get "css/bots.css" | minify | fingerprint }}
       <link rel="stylesheet" href="{{ $bots.RelPermalink }}">

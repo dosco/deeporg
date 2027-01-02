@@ -1,0 +1,117 @@
+<section id="system-map" aria-label="DeepORG system map">
+  <div class="map-intro dx-value-copy">
+    <p class="dx-kicker"><b>System map</b><i></i><span>{{ sub (len hugo.Data.systems) 1 }} systems</span></p>
+    <h2>An agentic operating system for your organization.</h2>
+    <p>Your team can ask a bot which orders are late, turn the answer into a live report and set up a daily check. You decide what each bot can see and do.</p>
+    <div class="dx-links" aria-label="Guided tours">
+      {{ range hugo.Data.journeys }}<a class="dx-more" href="#journey-{{ .id }}">{{ .name }}</a>{{ end }}
+    </div>
+  </div>
+  <div class="map-index">
+    {{ range hugo.Data.journeys }}
+      <div class="map-script" id="journey-{{ .id }}" data-name="{{ .name }}">
+        <h3>{{ .title }}</h3>
+        <ol>
+          {{ range .steps }}
+            {{ $system := index (where hugo.Data.systems "id" .system) 0 }}
+            <li><a href="#map-{{ .system }}">{{ $system.name }}</a> <span>{{ .text }}</span></li>
+          {{ end }}
+        </ol>
+        <a class="map-example" href="{{ .example }}">{{ .action }}</a>
+      </div>
+    {{ end }}
+    {{ range hugo.Data.systems }}
+      <details id="map-{{ .id }}">
+        <summary data-name="{{ .name }}">{{ .title | default .name }}</summary>
+        <p>{{ .summary }}</p>
+        <dl>
+          {{ $system := .id }}
+          {{ range .parts }}
+            <dt data-to="{{ .to }}" id="map-{{ $system }}-{{ .to }}"{{ with .alias }} data-alias="{{ . }}"{{ end }}>{{ .name }}</dt>
+            <dd>{{ .text }}</dd>
+          {{ end }}
+        </dl>
+        <a href="{{ .guide }}">{{ .link }}</a>
+      </details>
+    {{ end }}
+  </div>
+  <div class="map-console" hidden>
+    <div class="map-view">
+      <div class="map-terminal">
+        <div class="map-tools" role="group" aria-label="Map controls">
+          <select aria-label="Find a system">
+            <option value="">Find system</option>
+            {{ range sort hugo.Data.systems "name" }}
+              {{ if ne .id "hub" }}<option value="{{ .id }}">{{ .title | default .name }}</option>{{ end }}
+            {{ end }}
+          </select>
+          <select aria-label="Guided tours" class="map-journeys">
+            <option value="">Guided tours</option>
+            {{ range hugo.Data.journeys }}<option value="{{ .id }}">{{ .name }}</option>{{ end }}
+          </select>
+          <button type="button" data-out aria-label="Zoom out" disabled>−</button>
+          <span class="map-zoom">100%</span>
+          <button type="button" data-in aria-label="Zoom in">+</button>
+          <button type="button" data-reset aria-label="Reset map" disabled>Reset</button>
+        </div>
+        <div class="map-scene">
+          <div class="map-plane">
+            <canvas aria-hidden="true"></canvas>
+            <div class="map-nodes" role="group" aria-label="Systems"></div>
+          </div>
+        </div>
+        <div class="map-bar">
+          <button type="button" data-back><span aria-hidden="true">&lt;</span> <b>All systems</b></button>
+          <p class="map-readout">
+            <span class="map-hint">Zoom in or select a system.</span>
+            <span class="map-preview" aria-hidden="true" hidden><strong></strong><span></span></span>
+          </p>
+          <button type="button" data-motion>Pause</button>
+          <button type="button" data-expand>Full map</button>
+        </div>
+      </div>
+      <div class="map-info" hidden>
+        <div class="map-cover">
+          <svg aria-hidden="true" viewBox="0 0 240 120" fill="none">
+            <defs>
+              <linearGradient id="map-ink">
+                <stop stop-color="#79cdf9" stop-opacity="0"/>
+                <stop offset=".46" stop-color="#73e6df"/>
+                <stop offset="1" stop-color="#b2a8ff" stop-opacity=".28"/>
+              </linearGradient>
+            </defs>
+            <g stroke="url(#map-ink)" stroke-width=".7">
+              {{ range $i := seq 1 26 }}
+              <path d="M0 {{ add 26 (mul 3 $i) }} C90 {{ sub 146 (mul 4 $i) }} 116 {{ sub (mul 2 $i) 66 }} 167 {{ add 8 (mul 2 $i) }} S226 {{ add 48 (mul 3 $i) }} 260 {{ sub 80 (mul 4 $i) }}"/>
+              {{ end }}
+            </g>
+          </svg>
+          <div class="map-serial"><span></span><button type="button" data-close aria-label="Close system details">×</button></div>
+          <h2></h2>
+        </div>
+        <p class="map-summary"></p>
+        <div class="map-track" role="group" aria-label="Tour steps" hidden></div>
+        <div class="map-part">
+          <div class="map-part-nav">
+            <span></span>
+            <button type="button" data-prev aria-label="Previous capability">←</button>
+            <button type="button" data-next aria-label="Next capability">→</button>
+            <button type="button" data-play-tour></button>
+          </div>
+          <div aria-live="polite" aria-atomic="true">
+            <h3></h3>
+            <p></p>
+          </div>
+          <button type="button" data-related><span></span><i class="ti ti-arrow-right" aria-hidden="true"></i></button>
+          <div data-example hidden></div>
+        </div>
+        <div class="map-guide"><a></a></div>
+        <div class="map-player" hidden>
+          <button type="button" data-rewind>← Previous</button>
+          <button type="button" data-continue></button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <dialog aria-label="Expanded system map"></dialog>
+</section>
