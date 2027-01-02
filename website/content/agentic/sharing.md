@@ -20,6 +20,8 @@ Mention an active bot when you want it to answer. DeepORG checks that everyone i
 
 For a read-only handoff from an existing private chat, use the steps below. To work together on a report or spreadsheet, open [Universal Documents](/documents/#share-sections).
 
+See two teammates and two bots work through a real sample handoff in the [Shared Conversations walkthrough](/conversations/).
+
 ## Send the part they need
 
 1. Open a saved chat in DeepORG and choose **Share**. Pick a teammate in the same [account](/start/accounts/) by local email or membership ID.

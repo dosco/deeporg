@@ -118,6 +118,22 @@ Check both homepage links, the three example controls, phone image selection,
 Escape and keyboard focus, the alert settings on narrow screens and the copied
 request. The homepage product tour uses the same controls and dialog.
 
+## Shared Conversations walkthrough
+
+The screenshots on /conversations/ show a real conversation in a local
+installation with sample ticket data and two fictional users. Queue bot
+and Incident bot both ran with OpenAI `gpt-6-luna`. The transcript and
+the two panels are crops of the console at 1152 × 792 in the dark theme.
+
+To refresh the screenshots, give both users the same read access to the
+sample ticket source. Publish both bots to that account and add them
+to the conversation. Ask Queue bot how many tickets are open and urgent.
+Ask Incident bot for the title of the urgent open ticket. Check the counts
+and title against the ticket rows, and open the conversation as each user
+to verify that both can read the replies. Keep the initials and bot icons
+visible on the left when capturing the thread. Open **People and bots**
+and **Who can see this?** on the queue reply for the two panel captures.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The

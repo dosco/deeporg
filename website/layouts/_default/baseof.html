@@ -80,7 +80,7 @@
     </div>
 
     {{ $docsSections := slice "start" "story" "core" "integrations" "agentic" "configure" "reference" }}
-    {{ $productPages := slice "product" "permissions" "pulse" "documents" "bots" "blueprints" "watch" "agentic/sharing" }}
+    {{ $productPages := slice "product" "permissions" "pulse" "documents" "conversations" "bots" "blueprints" "watch" "agentic/sharing" }}
     {{ $sectionLinks := slice
       (dict "label" "Product" "href" "/product/" "active" (in $productPages $slug))
       (dict "label" "Why DeepORG" "href" "/why/" "active" (eq $section "why"))

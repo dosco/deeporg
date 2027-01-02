@@ -37,6 +37,30 @@ function mount(handler) {
   };
 }
 
+it("shows initials on the left for people and a distinct avatar for a bot", async () => {
+  const messages = [
+    { id: "a", seq: "1", author_id: "7", content: "Check the handoff." },
+    { id: "b", seq: "2", author_id: "8", content: "I’ll check the queue." },
+    { id: "c", seq: "3", author_id: "8", content: "Here is my follow-up." },
+    { id: "d", seq: "4", author_id: "7", bot_id: "warehouse", content: "One order is ready." },
+  ];
+  mount((uri) => uri.pathname.endsWith("/messages")
+    ? Response.json({ ...room, head: "4", seen: "4", messages })
+    : Response.json({ conversations: [room] }));
+
+  await screen.findByText("One order is ready.");
+  const rows = within(screen.getByRole("log")).getAllByRole("article");
+  const avatars = rows.map(row => row.querySelector('[data-slot="message-avatar"]'));
+  expect(avatars[0]).toHaveTextContent("J");
+  expect(avatars[1]).toHaveTextContent("S");
+  expect(avatars[2]).toBeNull();
+  expect(avatars[3].querySelector("svg")).toBeInTheDocument();
+  for (const avatar of avatars.filter(Boolean)) {
+    expect(avatar.parentElement).toBe(avatar.closest("article").firstElementChild);
+    expect(avatar).toHaveAttribute("aria-hidden", "true");
+  }
+});
+
 it("lets people keep typing and sending while an address to a bot is pending", async () => {
   const calls = [];
   let acknowledge;
@@ -95,6 +119,7 @@ it("removes withdrawn bot text during incremental sync and keeps a draft", async
   await wake();
   expect(await screen.findByText("This reply is no longer available.")).toBeVisible();
   expect(screen.queryByText("Private proof")).toBeNull();
+  expect(screen.getByRole("log").querySelector('[data-slot="message-avatar"]')).toBeNull();
   expect(input).toHaveValue("Keep this");
 });
 

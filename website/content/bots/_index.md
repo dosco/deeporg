@@ -35,6 +35,8 @@ New chats start with your primary bot unless you choose a specialist. You can ch
 
 Open **Bots → Capabilities** to find specialists your organization offers. Your admin can add a bot to everyone’s list or let people add it themselves. A required bot stays on your list. You choose when to use it.
 
+When your teammates need to see the answer and ask follow-up questions, invite a bot into a [shared conversation](/conversations/).
+
 {{< endband >}}
 
 {{< band label="Sharing" title="Who can use my bot?" >}}

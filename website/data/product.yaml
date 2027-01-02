@@ -11,8 +11,8 @@
   image: assets/product/pulse.webp
   description: "See which decision needs you and which recent work has evidence of completion."
 - title: "Shared conversations"
-  href: /agentic/sharing/
-  description: "Work in a shared thread with teammates and bots, or send a reviewed excerpt of a private chat."
+  href: /conversations/
+  description: "Bring teammates and bots into one conversation and check who can read each reply."
 - title: "Bots and Blueprints"
   href: /bots/
   description: "Give a bot a specialized job and save a procedure your team can reuse."

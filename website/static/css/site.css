@@ -4494,6 +4494,24 @@ h3 {
   cursor: zoom-in;
 }
 
+.conversation-showcase {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 64rem);
+  margin-inline: auto;
+  gap: 1.5rem;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.conversation-showcase .dx-value-copy {
+  max-width: 45rem;
+}
+
+.conversation-panel-shot {
+  justify-self: center;
+  width: min(100%, 28rem);
+}
+
 .document-pair {
   display: grid;
   gap: 0.75rem;

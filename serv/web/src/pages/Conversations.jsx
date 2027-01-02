@@ -3,6 +3,7 @@ import React from "react";
 import { PrivateAnswer, usePrivateReplies } from "./ConversationPrivate";
 import { Link, useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUp, Bot, MessagesSquare, Plus, Users, X } from "@/components/icons";
+import { MessageAvatar } from "@/components/ui/message";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,15 @@ const states = {
 
 function post(url, body, account) {
   return fetchJSON(url, { account, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+function ConversationAvatar({ name, bot }) {
+  if (bot) {
+    return <MessageAvatar aria-hidden="true" className="bg-teal/15 text-teal ring-1 ring-inset ring-teal/25"><Bot className="size-4" /></MessageAvatar>;
+  }
+  const initials = name.trim().split(/[\s._-]+/).filter(Boolean).slice(0, 2)
+    .map(word => Array.from(word)[0].toUpperCase()).join("");
+  return <MessageAvatar aria-hidden="true" className="bg-secondary text-secondary-foreground ring-1 ring-inset ring-border">{initials || "?"}</MessageAvatar>;
 }
 
 function mergeMessages(first, second) {
@@ -219,7 +229,8 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
   const seenSent = React.useRef("");
   const queue = outbox.items.filter((item) => item.room === id);
   const messageMap = new Map(view?.messages.map((message) => [message.id, message]));
-  const displayName = (member) => member === view?.me ? "You" : view?.members?.find(({ id }) => id === member)?.name || "Former participant";
+  const memberName = (member) => view?.members?.find(({ id }) => id === member)?.name || "Former participant";
+  const displayName = (member) => member === view?.me ? "You" : memberName(member);
   function botName(id) {
     const member = roster.find(bot => bot.id === id);
     if (id?.startsWith("primary_")) {
@@ -349,53 +360,61 @@ function Room({ id, account, drafts, outbox, onRoomChange, initialMessage }) {
             return <MessageScrollerItem key={message.id} id={message.id}>
               {firstUnread !== null && newer(message.seq, firstUnread) && previous && !newer(previous.seq, firstUnread) &&
                 <div className="mb-2 border-t border-brand pt-1 text-xs text-brand">New messages</div>}
-              <article className={highlight === message.id ? "rounded-md bg-muted px-2 py-1" : ""}>
-                {!grouped && message.author_id && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                  {message.bot_id && <Bot className="size-4" aria-label="Bot" />}{description}
-                  {message.created_at && <time className={quiet + " font-normal"} dateTime={message.created_at}>
-                    {messageTime(message.created_at)}
-                  </time>}
-                </div>}
-                {message.reply_to && <button type="button" className={"block max-w-full truncate text-left underline " + quiet}
-                  onClick={() => setJump(message.reply_to)}>{messageMap.get(message.reply_to)?.author_id ? "↳ " + messageMap.get(message.reply_to).content : "↳ View original message"}</button>}
-                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                  {message.mentions?.map((member) => <strong className="mr-1 text-brand" key={member}>@{displayName(member)}</strong>)}{message.content}
+              <article className="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-2.5 sm:gap-3">
+                <div>
+                  {!grouped && message.author_id && <ConversationAvatar name={memberName(message.author_id)} bot={Boolean(message.bot_id)} />}
                 </div>
-                {message.author_id && <Button variant="ghost" size="sm" onClick={() => {
-                  write({ ...draft, parent: message.id, replace: null, audience: draft.audience || view.version });
-                  input.current?.focus();
-                }}>Reply</Button>}
-                {message.author_id && <WhoCanSee key={view.version} load={signal => fetchJSON(
-                  endpoint + "/visibility?" + new URLSearchParams({ message: message.id }), { account, signal }
-                )} />}
-                {message.bot_id && privateAnswer(message.request_id, message.bot_id)}
-                {requests.get(message.id)?.map((request) => privateReplies.has(request.id) && !answered.has(request.id)
-                  ? privateAnswer(request.id, request.bot_id) : request.state !== "answered" && <div className="flex flex-wrap items-center gap-2" key={request.id}>
-                  <span className={quiet}>{request.bot_name || botName(request.bot_id)} · {states[request.state] || request.state}</span>
-                  {pendingRequest(request) && message.author_id === view.me && <>
-                    <Button size="sm" variant="ghost" onClick={() => command("/requests/" + request.id + "/stop", { version: request.version })}>Stop</Button>
-                    <Button size="sm" variant="ghost" onClick={() => {
-                      write({ ...draft, parent: message.id, replace: request, targets: [], audience: draft.audience || view.version });
-                      input.current?.focus();
-                    }}>Correct request</Button>
-                  </>}
-                </div>)}
+                <div className={highlight === message.id ? "min-w-0 rounded-md bg-muted px-2 py-1" : "min-w-0"}>
+                  {!grouped && message.author_id && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                    <span>{message.bot_id && <span className="sr-only">Bot </span>}{description}</span>
+                    {message.created_at && <time className={quiet + " font-normal"} dateTime={message.created_at}>
+                      {messageTime(message.created_at)}
+                    </time>}
+                  </div>}
+                  {message.reply_to && <button type="button" className={"block max-w-full truncate text-left underline " + quiet}
+                    onClick={() => setJump(message.reply_to)}>{messageMap.get(message.reply_to)?.author_id ? "↳ " + messageMap.get(message.reply_to).content : "↳ View original message"}</button>}
+                  <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                    {message.mentions?.map((member) => <strong className="mr-1 text-brand" key={member}>@{displayName(member)}</strong>)}{message.content}
+                  </div>
+                  {message.author_id && <Button variant="ghost" size="sm" onClick={() => {
+                    write({ ...draft, parent: message.id, replace: null, audience: draft.audience || view.version });
+                    input.current?.focus();
+                  }}>Reply</Button>}
+                  {message.author_id && <WhoCanSee key={view.version} load={signal => fetchJSON(
+                    endpoint + "/visibility?" + new URLSearchParams({ message: message.id }), { account, signal }
+                  )} />}
+                  {message.bot_id && privateAnswer(message.request_id, message.bot_id)}
+                  {requests.get(message.id)?.map((request) => privateReplies.has(request.id) && !answered.has(request.id)
+                    ? privateAnswer(request.id, request.bot_id) : request.state !== "answered" && <div className="flex flex-wrap items-center gap-2" key={request.id}>
+                    <span className={quiet}>{request.bot_name || botName(request.bot_id)} · {states[request.state] || request.state}</span>
+                    {pendingRequest(request) && message.author_id === view.me && <>
+                      <Button size="sm" variant="ghost" onClick={() => command("/requests/" + request.id + "/stop", { version: request.version })}>Stop</Button>
+                      <Button size="sm" variant="ghost" onClick={() => {
+                        write({ ...draft, parent: message.id, replace: request, targets: [], audience: draft.audience || view.version });
+                        input.current?.focus();
+                      }}>Correct request</Button>
+                    </>}
+                  </div>)}
+                </div>
               </article>
             </MessageScrollerItem>;
           })}
           {queuedRows.map((item) => <MessageScrollerItem key={item.request.client_id} id={item.request.client_id}>
-            <div className="text-sm">
-              <div className="font-semibold">You <span className={quiet}>{item.error ? "Couldn’t send" : item.receipt ? "Sent" : "Sending…"}</span></div>
-              <p className="whitespace-pre-wrap break-words">{item.request.content}</p>
-              {item.error && <div className={errorStyle}>{item.error.message}
-                <Button size="sm" variant="ghost" onClick={() => outbox.retry(item.request.client_id)}>Retry</Button>
-                {[409, 422, 429].includes(item.error.status) && <Button size="sm" variant="ghost" onClick={() => {
-                  if (draft.text) return;
-                  outbox.remove(item.request.client_id);
-                  write({ ...blankDraft, text: item.request.content, audience: view.version });
-                  input.current?.focus();
-                }}>Restore as draft</Button>}
-              </div>}
+            <div className="flex min-w-0 gap-2.5 text-sm sm:gap-3">
+              <ConversationAvatar name={memberName(view.me)} />
+              <div className="min-w-0">
+                <div className="font-semibold">You <span className={quiet}>{item.error ? "Couldn’t send" : item.receipt ? "Sent" : "Sending…"}</span></div>
+                <p className="whitespace-pre-wrap break-words">{item.request.content}</p>
+                {item.error && <div className={errorStyle}>{item.error.message}
+                  <Button size="sm" variant="ghost" onClick={() => outbox.retry(item.request.client_id)}>Retry</Button>
+                  {[409, 422, 429].includes(item.error.status) && <Button size="sm" variant="ghost" onClick={() => {
+                    if (draft.text) return;
+                    outbox.remove(item.request.client_id);
+                    write({ ...blankDraft, text: item.request.content, audience: view.version });
+                    input.current?.focus();
+                  }}>Restore as draft</Button>}
+                </div>}
+              </div>
             </div>
           </MessageScrollerItem>)}
           {view.hasNewer && <Button variant="ghost" onClick={() => refresh.current(true)}>Jump to latest</Button>}
