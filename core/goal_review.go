@@ -13,7 +13,9 @@ type goalStepCheckKey struct{}
 
 // WithGoalStepCheck installs a trusted host precondition inside each step's
 // serializable transaction, including resumed and repaired runs. The check
-// must be read-only. Return an error to stop before the receipt and mutation.
+// must leave the transaction unchanged and have no external effects. Use
+// reads or VerifyOpportunityTx, which rolls back each trial. Return an error
+// to stop before the receipt and mutation.
 func WithGoalStepCheck(ctx context.Context, check func(context.Context, *sql.DB, *sql.Tx, GoalStep) error) context.Context {
 	return context.WithValue(ctx, goalStepCheckKey{}, check)
 }

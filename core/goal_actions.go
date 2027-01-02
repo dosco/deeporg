@@ -58,6 +58,10 @@ func (s *gstate) discoverGoalActions(ctx context.Context, r *goalRow, vis metada
 	if len(r.candidates) == 0 {
 		return nil
 	}
+	return s.filterGoalPermissions(ctx, r)
+}
+
+func (s *gstate) filterGoalPermissions(ctx context.Context, r *goalRow) error {
 	req, err := s.gj.documentRequest(r.read, r.vars, s.r.requestconfig)
 	if err != nil {
 		return err

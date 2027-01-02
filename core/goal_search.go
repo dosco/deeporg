@@ -68,16 +68,9 @@ func (m *goalModel) solve(ctx context.Context) error {
 		if projected[r] == nil {
 			projected[r] = maps.Clone(r.current)
 		}
-		before := maps.Clone(a.guards)
-		for col := range a.effects {
-			before[col] = projected[r][col]
-		}
+		m.plan.Steps = append(m.plan.Steps, a.step(projected[r]))
 		maps.Copy(projected[r], a.effects)
 		m.choices = append(m.choices, a)
-		m.plan.Steps = append(m.plan.Steps, GoalStep{
-			Target: r.name, Source: r.db.name, Schema: r.table.Schema, Table: r.table.Name, ID: r.id,
-			Action: a.action.spec.Name, Before: before, After: a.effects, Cost: a.action.goalCost,
-		})
 	}
 	return nil
 }
@@ -149,4 +142,16 @@ func (r *goalRow) component(excluded []string, choices map[string]*goalAction) p
 	}
 	slices.SortFunc(part.Actions, func(a, b planner.Action) int { return strings.Compare(a.Name, b.Name) })
 	return part
+}
+
+func (a *goalAction) step(current goalValues) GoalStep {
+	r := a.row
+	before := maps.Clone(a.guards)
+	for col := range a.effects {
+		before[col] = current[col]
+	}
+	return GoalStep{
+		Target: r.name, Source: r.db.name, Schema: r.table.Schema, Table: r.table.Name, ID: r.id,
+		Action: a.action.spec.Name, Before: before, After: a.effects, Cost: a.action.goalCost,
+	}
 }

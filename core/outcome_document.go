@@ -22,6 +22,7 @@ var errOutcomeShape = errors.New("@outcome requires one aggregate or two compara
 var errOutcomeFilter = errors.New("use scalar column comparisons or and/or groups in an outcome filter")
 
 type outcomeSpec struct {
+	historical                             bool
 	read                                   ReviewQuery
 	source, schema, table, key, op, column string
 	labels                                 []string
@@ -153,6 +154,7 @@ func (s *gstate) outcomeDocument(vis *metadataVisibility, partial bool, d dataDi
 				}
 				filters = append(filters, "where:"+where)
 			case "as_of":
+				spec.historical = true
 				if vis != nil {
 					temporal, ok := r.db.qcodeCompiler.TemporalPolicy(schema, r.table.Name)
 					if !ok || !r.readable(*vis, temporal.From) || !r.readable(*vis, temporal.To) {

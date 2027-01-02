@@ -80,8 +80,9 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 	// recovered delegation can feed the same document draft without rerunning it.
 	type checkpoint struct {
 		gjagent.Response
-		Reads    []documentRead `json:"document_reads,omitempty"`
-		Evidence []proposalRead `json:"proposal_reads,omitempty"`
+		Reads       []documentRead `json:"document_reads,omitempty"`
+		Evidence    []proposalRead `json:"proposal_reads,omitempty"`
+		ObjectiveID string         `json:"objective_id,omitempty"`
 	}
 	parent := turnDocumentReads(ctx)
 	evidence := workerReads(ctx)
@@ -96,6 +97,13 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 	}
 	if d.ReplyTo != nil {
 		key = append(key, "reply", d.ReplyTo.Index, documentHash(req.Context))
+	}
+	setup, _ := ctx.Value(objectiveSetupKey{}).(*objectiveRuntime)
+	if d.Objective {
+		if setup == nil {
+			return gjagent.Response{}, errWatchObjective
+		}
+		key = append(key, "objective", documentHash(req.Instruction, req.Context, setup.allowed))
 	}
 	if d.Compare {
 		w, ok := runner.(comparisonWorker)
@@ -116,16 +124,24 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		}
 		var resp gjagent.Response
 		var err error
-		// Keep the proposal with the lead. Older worker replicas cannot
-		// enforce the explicit approval and measurement requirement.
-		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.KeepOpen && d.ReplyTo == nil && !d.Compare && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+		// Keep proposals and objective setup with the lead. Remote workers
+		// do not carry the private approval, measurement or setup guards.
+		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.KeepOpen && d.ReplyTo == nil && !d.Compare && !d.Objective && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
 			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
 		} else {
 			resp, err = runner.Run(l.j.lane(ctx, name), req)
 		}
-		return checkpoint{resp, turnDocumentReads(ctx).snapshot(), workerReads(ctx).snapshot()}, err
+		saved := checkpoint{Response: resp, Reads: turnDocumentReads(ctx).snapshot(), Evidence: workerReads(ctx).snapshot()}
+		if d.Objective {
+			saved.ObjectiveID, _ = setup.saved.Load().(string)
+		}
+		return saved, err
 	})
 	if err == nil {
+		if d.Objective && result.ObjectiveID != "" {
+			setup.saved.Store(result.ObjectiveID)
+			setup.submitted.Store(true)
+		}
 		parent.add(result.Reads...)
 		evidence.add(result.Evidence...)
 	}

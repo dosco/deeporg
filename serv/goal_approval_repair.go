@@ -22,7 +22,7 @@ type goalApprovalResult struct {
 
 func repairableGoal(row map[string]any) (goalApprovalResult, bool) {
 	status := stringMapValue(row, "status")
-	if !isGoalApproval(row) || (status != approvalStatusFailed && status != approvalStatusExpired) {
+	if isObjectiveApproval(row) || !isGoalApproval(row) || (status != approvalStatusFailed && status != approvalStatusExpired) {
 		return goalApprovalResult{}, false
 	}
 	var stored goalApprovalResult

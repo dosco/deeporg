@@ -36,13 +36,14 @@ var watchMetricOps = map[string]bool{
 // ("orders.0.count_id"), or, with Key and Value, a list of grouped rows
 // ("orders" + key "region" + value "avg_ship_hours").
 type watchMetric struct {
-	MetricID  string `json:"metric_id,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Key       string `json:"key,omitempty"`
-	Value     string `json:"value,omitempty"`
-	Op        string `json:"op"`
-	Threshold any    `json:"threshold,omitempty"`
-	Fire      string `json:"fire,omitempty"`
+	Objective *watchObjective `json:"objective,omitempty"`
+	MetricID  string          `json:"metric_id,omitempty"`
+	Path      string          `json:"path,omitempty"`
+	Key       string          `json:"key,omitempty"`
+	Value     string          `json:"value,omitempty"`
+	Op        string          `json:"op"`
+	Threshold any             `json:"threshold,omitempty"`
+	Fire      string          `json:"fire,omitempty"`
 }
 
 func (m watchMetric) grouped() bool { return m.Key != "" }
@@ -50,6 +51,7 @@ func (m watchMetric) grouped() bool { return m.Key != "" }
 func (m watchMetric) edgeTriggered() bool { return m.Fire != "every_tick" }
 
 type watchMetricState struct {
+	Objective     *watchObjectiveState `json:"objective,omitempty"`
 	reportAccess  *routineReportAccess
 	LastValue     any                              `json:"last_value,omitempty"`
 	HasValue      bool                             `json:"has_value,omitempty"`
@@ -104,9 +106,9 @@ func parseWatchMetricInput(raw any) (watchMetric, bool, error) {
 	}
 	for key := range value {
 		switch key {
-		case "metric_id", "path", "key", "value", "op", "threshold", "fire":
+		case "objective", "metric_id", "path", "key", "value", "op", "threshold", "fire":
 		default:
-			return watchMetric{}, false, fmt.Errorf("metric has unknown field %q; supported fields are metric_id, path, key, value, op, threshold and fire", key)
+			return watchMetric{}, false, fmt.Errorf("metric has unknown field %q; supported fields are objective, metric_id, path, key, value, op, threshold and fire", key)
 		}
 	}
 	str := func(key string) string {
@@ -116,6 +118,13 @@ func parseWatchMetricInput(raw any) (watchMetric, bool, error) {
 	m := watchMetric{
 		Path: str("path"), Key: str("key"), Value: str("value"),
 		Op: strings.ToLower(str("op")), Threshold: value["threshold"], Fire: strings.ToLower(str("fire")),
+	}
+	if v, ok := value["objective"]; ok {
+		spec, err := parseWatchObjective(v)
+		if err != nil || str("metric_id") == "" || m.Fire != "" && m.Fire != "crossing" {
+			return watchMetric{}, false, errWatchObjective
+		}
+		m.Objective = spec
 	}
 	if _, pinned := value["metric_id"]; pinned {
 		m.MetricID = str("metric_id")
@@ -633,6 +642,16 @@ func (h watchControlPlane) probeWatchMetric(ctx context.Context, query, variable
 	probeCtx, err := h.service.watchOperatingContext(probeCtx, !m.grouped())
 	if err != nil {
 		return watchMetricState{}, err
+	}
+	if m.Objective != nil {
+		if query != "" || variablesJSON != "" && variablesJSON != "{}" && variablesJSON != "null" {
+			return watchMetricState{}, errWatchObjective
+		}
+		report, err := h.service.scanObjective(probeCtx, m)
+		if err != nil {
+			return watchMetricState{}, err
+		}
+		return objectiveReading(report, now), nil
 	}
 	if m.MetricID != "" {
 		obs, err := h.service.savedWatchObservation(probeCtx, m, query, variablesJSON)

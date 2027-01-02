@@ -4,6 +4,8 @@ Use a scenario when an operator needs to choose between several changes. Each op
 
 For an integration that needs the actual record identifier, call `report, key, err := engine.CompareScenariosWithWinner(ctx, targets, plan)`. Build `targets` with the table's primary key columns. Core returns those key columns as a map from the authorized pre-update row in the same snapshot. A human-readable option name can differ from the record ID. A baseline, no eligible choice, multiple winning rows, an incomplete search or an error returns a nil key. The ordinary `CompareScenarios` report and approval receipts stay unchanged.
 
+For recurring checks with no list of candidate changes, use [standing objectives](OBJECTIVES.md). Core finds eligible registered actions, measures each one and asks the owner to review a correction or an improvement.
+
 ## A worked decision
 
 Suppose a team is correcting a subscription balance. The overdue subscription has 520,000 cents outstanding. Active subscriptions contribute another 1,460,000 cents. The team wants overdue revenue at or below 300,000 cents while retaining at least 1,700,000 cents of total revenue. Assume the two candidate amounts have independent supporting evidence.
