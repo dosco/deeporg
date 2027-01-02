@@ -31,6 +31,12 @@ func comparisonFixture(t *testing.T, d scenarioDomain, ids string) (context.Cont
 	if len(catalog.metrics) != 2 || catalog.revisions["m1"] != saved[0].ID || catalog.revisions["m2"] != saved[1].ID {
 		t.Fatalf("wrong measures %+v", catalog)
 	}
+	for i, metric := range catalog.metrics {
+		filters := saved[i].Rule.Filters
+		if len(filters) == 0 || mustMarshalString(metric.StoredFilters) != mustMarshalString(filters) {
+			t.Fatal("missing exact stored filter values")
+		}
+	}
 	op := func(m domainMeasure) string {
 		if m.bound == "at_least" {
 			return "gte"
@@ -58,7 +64,7 @@ func TestLeadScenarioComparison(t *testing.T) {
 			if got := mustMarshalString(rt.details["winning_record"]); got != fmt.Sprintf(`{"id":%d}`, d.winner) {
 				t.Fatal(got)
 			}
-			if strings.Contains(mustMarshalString(rt.details["measures"]), " where ") {
+			if strings.Contains(mustMarshalString(rt.details["measures"]), " where ") || strings.Contains(mustMarshalString(rt.details), "stored_filters") {
 				t.Fatal("returned private filters")
 			}
 			for _, id := range rt.catalog.revisions {
@@ -137,6 +143,23 @@ func TestLeadScenarioMetricScope(t *testing.T) {
 	}
 	if catalog, err := rt.service.comparisonCatalog(ctx, "", proof); err != nil || len(catalog.metrics) != 2 {
 		t.Fatalf("%+v %v", catalog, err)
+	}
+	// A second read for just the favorite should never hide the earlier
+	// list. Evidence belonging to a different scope cannot inflate it.
+	reads := proof.snapshot()
+	narrow, other := reads[0], reads[0]
+	narrow.Rows = narrow.Rows[:1]
+	other.Scope = "unrelated"
+	other.Rows = []string{"x", "y", "z"}
+	proof.add(narrow, other)
+	catalog, err := rt.service.comparisonCatalog(ctx, "", proof)
+	if err != nil || len(catalog.metrics) != 2 {
+		t.Fatal(err)
+	}
+	for _, m := range catalog.metrics {
+		if m.LargestRead != 2 || strings.Contains(mustMarshalString(m), narrow.Rows[0]) {
+			t.Fatal(m)
+		}
 	}
 	for _, test := range []struct {
 		name string

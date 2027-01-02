@@ -34,6 +34,12 @@ On the example data, lot 1 would reduce the queue further but take inspection ti
 
 The interactive path requires an owner chat, enabled metrics, mandatory write approval, permitted updates and an explicitly safe table. It excludes shared conversations, unattended runs, task context, access history and selected documents. It considers at most 16 matching definitions, excluding measures with a variable currency column. A comparison creates no approval or monitoring schedule. Ask separately to propose a change. Proposals and recovery still require human review. Core itself uses no language model.
 
+For a one-time comparison, keep the full list of candidates through the investigation. Even an entry that looks likely to overdraw the balance belongs in the trial if it matches the starting group. If a summary contains only a preliminary winner, the worker can see the largest row count from the addressed investigation and read the candidates again. This count can include several states. Only the original evidence can prove the targets. The worker should ask to narrow an incomplete list. A complete Core report covers the supplied alternatives. It cannot establish that the worker found every relevant record.
+
+Distinguish a requirement from a preference. “Get the matched balance as close to zero as possible without going negative” sets a floor of zero (`gte`) and ranks eligible balances from smallest to largest (`min`). “Maximize output up to 75” uses `lte` and `max`. A negative balance fails the first request even if it is numerically smaller.
+
+The private comparison worker receives the stored filter values and types for authorized definitions on the investigated tables. If a report group is stored as `team`, use that code even when the user calls it “the review team”. Ask when the destination is ambiguous. Only send actual alternatives. Core includes doing nothing in every comparison.
+
 ## Ask the worker
 
 Assume the account has saved definitions of overdue balance and revenue and the investigation has verified the available credits. Try asking the worker in ordinary language.

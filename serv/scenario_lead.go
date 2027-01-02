@@ -33,10 +33,12 @@ func (r leadRunner) comparisonsEnabled(ctx context.Context, req gjagent.Request)
 }
 
 type comparisonMetric struct {
-	Ref     string `json:"metric_id"`
-	Name    string `json:"name"`
-	Formula string `json:"formula"`
-	Unit    string `json:"unit"`
+	Ref           string         `json:"metric_id"`
+	Name          string         `json:"name"`
+	Formula       string         `json:"formula"`
+	StoredFilters []metricFilter `json:"stored_filters,omitempty"`
+	LargestRead   int            `json:"largest_read_rows"`
+	Unit          string         `json:"unit"`
 }
 
 type comparisonCatalog struct {
@@ -70,9 +72,16 @@ func (s *graphjinService) comparisonCatalog(ctx context.Context, ns string, proo
 	for _, m := range choices {
 		d := m.Rule
 		scope := proposalScope(ctx, d.Database, d.Table, ns)
-		if !slices.ContainsFunc(reads, func(read proposalRead) bool {
-			return read.Scope == scope && read.Schema == d.Schema && len(read.Rows) > 0
-		}) || d.Measure.CurrencyColumn != "" || !s.visibleMetricRule(ctx, d) {
+		// A model summary can contain only its favorite record even when
+		// the addressed investigation read more. Give the worker a signal
+		// to recheck the source. Never expose digests or sum overlapping reads.
+		largest := 0
+		for _, read := range reads {
+			if read.Scope == scope && read.Schema == d.Schema {
+				largest = max(largest, len(read.Rows))
+			}
+		}
+		if largest == 0 || d.Measure.CurrencyColumn != "" || !s.visibleMetricRule(ctx, d) {
 			continue
 		}
 		formula := workFormula(d)
@@ -91,7 +100,7 @@ func (s *graphjinService) comparisonCatalog(ctx context.Context, ns string, proo
 		}
 		seen[name] = formula
 		ref := fmt.Sprintf("m%d", len(out.metrics)+1)
-		out.metrics = append(out.metrics, comparisonMetric{ref, d.Name, d.description(), d.Unit})
+		out.metrics = append(out.metrics, comparisonMetric{Ref: ref, Name: d.Name, Formula: d.description(), Unit: d.Unit, StoredFilters: slices.Clone(d.Filters), LargestRead: largest})
 		out.revisions[ref] = m.ID
 		out.tables = append(out.tables, [3]string{d.Database, d.Schema, d.Table})
 	}
