@@ -1324,6 +1324,9 @@
           "page_size": {
             "type": "integer"
           },
+          "plan": {
+            "$ref": "#/components/schemas/AgentDocumentPlan"
+          },
           "records": {
             "$ref": "#/components/schemas/AgentDocumentRecords"
           },
@@ -1549,6 +1552,12 @@
           "replay": {
             "$ref": "#/components/schemas/AgentDocumentReplayRequest"
           },
+          "reserves": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "restore_revision": {
             "type": "integer"
           },
@@ -1771,6 +1780,136 @@
             "type": "string"
           },
           "to": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPlan": {
+        "additionalProperties": false,
+        "description": "DocumentPlan pins metric revisions and intent.",
+        "properties": {
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentPlanMeasure"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPlanChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScenarioMetric"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentPlanStep"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPlanMeasure": {
+        "additionalProperties": false,
+        "properties": {
+          "metric_id": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string"
+          },
+          "prefer": {
+            "type": "string"
+          },
+          "reserve": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPlanMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPlanResult": {
+        "additionalProperties": false,
+        "properties": {
+          "best": {
+            "type": "string"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentPlanChoice"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "frontier": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObjectiveLimit"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "trials": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPlanStep": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "table": {
             "type": "string"
           }
         },
@@ -3200,6 +3339,39 @@
         ],
         "type": "object"
       },
+      "AgentObjectiveLimit": {
+        "additionalProperties": false,
+        "properties": {
+          "attainable": {
+            "type": "string"
+          },
+          "gap": {
+            "type": "string"
+          },
+          "headroom": {
+            "type": "string"
+          },
+          "max_reserve": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "original": {
+            "type": "string"
+          },
+          "required_limit": {
+            "type": "string"
+          },
+          "reserve": {
+            "type": "string"
+          },
+          "witness": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentOperatingEdit": {
         "additionalProperties": false,
         "properties": {
@@ -3366,6 +3538,24 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentOutcomeCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "gap": {
+            "type": "string"
+          },
+          "met": {
+            "type": "boolean"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "target": {
             "type": "string"
           }
         },
@@ -4380,6 +4570,36 @@
           "id",
           "status"
         ],
+        "type": "object"
+      },
+      "AgentScenarioMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/AgentOutcomeCheck"
+          },
+          "delta": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "metric_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefer": {
+            "type": "string"
+          },
+          "total": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AgentSelectionConfig": {
@@ -6778,7 +6998,7 @@
         ]
       },
       "post": {
-        "description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Owners use replay with id, revision, capture and replay containing the proposed private edit rule, head, expected schedule version, timezone and one to eight capture ids in captures. For fixed dates use the template baseline or an earlier baseline id. For rolling use the saved window name in rolling and its recorded timezone. Set draft to true with a single capture to generate preview notes. Replay cannot apply edits or issue approvals. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Owners use timeline to list recent revision and checkpoint labels. For older points pass before_revision as a revision number or before_capture as a capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Use visibility with id, revision, block and optional capture to explain who can see a section. Only owners get names. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Live grants automatically filter sections by reader permissions. An optional nonempty sharing.sections array of block IDs and sharing.shared_title further limit a live grant. Use preview_share with the same inputs to see the current title and eligible sections without granting access. Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict. Send uploads as a map of file IDs to base64 bytes with application/vnd.deeporg.document-upload+json on create or edit. Fetch file with id, revision, file and optional capture. Resolve a person with id, revision and an exact account email in person.",
+        "description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Owners use replay with id, revision, capture and replay containing the proposed private edit rule, head, expected schedule version, timezone and one to eight capture ids in captures. For fixed dates use the template baseline or an earlier baseline id. For rolling use the saved window name in rolling and its recorded timezone. Set draft to true with a single capture to generate preview notes. Replay cannot apply edits or issue approvals. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Owners use timeline to list recent revision and checkpoint labels. For older points pass before_revision as a revision number or before_capture as a capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use plan_metrics with id and the current revision to list saved metrics in the editor. Include block to look up the metrics for an existing Compare plans block. Use compare_plans with id, current revision, block and optional reserves keyed by saved metric revision. Each reserve is a decimal string. A comparison previews current data without creating an approval or committing changes. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Use visibility with id, revision, block and optional capture to explain who can see a section. Only owners get names. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Live grants automatically filter sections by reader permissions. An optional nonempty sharing.sections array of block IDs and sharing.shared_title further limit a live grant. Use preview_share with the same inputs to see the current title and eligible sections without granting access. Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict. Send uploads as a map of file IDs to base64 bytes with application/vnd.deeporg.document-upload+json on create or edit. Fetch file with id, revision, file and optional capture. Resolve a person with id, revision and an exact account email in person.",
         "operationId": "manageDocument",
         "requestBody": {
           "content": {
@@ -6821,6 +7041,15 @@
                     },
                     {
                       "$ref": "#/components/schemas/AgentDocumentReplay"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentDocumentPlanResult"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/AgentDocumentPlanMetric"
+                      },
+                      "type": "array"
                     },
                     {
                       "properties": {

@@ -105,7 +105,7 @@ func sameSectionBinding(a, b gjagent.DocumentBlock) bool {
 			return false
 		}
 	}
-	return documentHash(a.Control, a.Form, a.Image) == documentHash(b.Control, b.Form, b.Image)
+	return documentHash(a.Control, a.Form, a.Image, a.Plan) == documentHash(b.Control, b.Form, b.Image, b.Plan)
 }
 
 // Resolve the selection before executing queries, assembling chat context,
@@ -145,6 +145,9 @@ func (s *graphjinService) visibleDocument(owner, viewer context.Context, ns stri
 			continue
 		}
 		if b.Form != nil && !s.documentFormVisible(viewer, b) {
+			continue
+		}
+		if b.Plan != nil && (!s.documentPlanVisible(owner, ns, b.Plan) || !s.documentPlanVisible(viewer, ns, b.Plan)) {
 			continue
 		}
 		allowed[b.ID] = true

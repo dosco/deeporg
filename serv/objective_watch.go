@@ -338,11 +338,15 @@ func (s *graphjinService) visibleObjectiveNames(ctx context.Context) (map[string
 }
 
 func (s *graphjinService) visibleMetricRevisions(ctx context.Context) (map[string]string, map[string]metricRevision, error) {
-	book, err := s.readMetricBook(ctx, "")
+	return s.visibleMetricRevisionsIn(ctx, "")
+}
+
+func (s *graphjinService) visibleMetricRevisionsIn(ctx context.Context, ns string) (map[string]string, map[string]metricRevision, error) {
+	book, err := s.readMetricBook(ctx, ns)
 	if err != nil {
 		return nil, nil, errMetricUnavailable
 	}
-	shared, err := s.eligibleWorkMetrics(ctx, "")
+	shared, err := s.eligibleWorkMetrics(ctx, ns)
 	if err != nil {
 		return nil, nil, errMetricUnavailable
 	}

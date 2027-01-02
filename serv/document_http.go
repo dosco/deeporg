@@ -15,6 +15,7 @@ import (
 
 type documentCommand struct {
 	Block       string                       `json:"block,omitempty"`
+	Reserves    map[string]string            `json:"reserves,omitempty"`
 	File        string                       `json:"file,omitempty"`
 	Uploads     map[string]string            `json:"uploads,omitempty"`
 	Person      string                       `json:"person,omitempty"`
@@ -46,7 +47,13 @@ type documentCommand struct {
 }
 
 func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
-	if (c.Block != "") != (c.Action == "visibility") || (c.File != "") != (c.Action == "file") || (c.Person != "") != (c.Action == "person") || c.Uploads != nil && c.Action != "edit" && c.Action != "create" {
+	if c.Block == "" && (c.Action == "visibility" || c.Action == "compare_plans") ||
+		c.Block != "" && c.Action != "visibility" && c.Action != "compare_plans" && c.Action != "plan_metrics" ||
+		c.Reserves != nil && c.Action != "compare_plans" ||
+		(c.File != "") != (c.Action == "file") || (c.Person != "") != (c.Action == "person") || c.Uploads != nil && c.Action != "edit" && c.Action != "create" {
+		return nil, errDocumentAccess
+	}
+	if (c.Action == "plan_metrics" || c.Action == "compare_plans") && (c.Patch != nil || c.Definitions != nil || c.Digest != "") {
 		return nil, errDocumentAccess
 	}
 	if (c.Replay != nil) != (c.Action == "replay") || (c.Maintenance != nil) != (c.Action == "maintenance") || (c.ApprovalID != "") != (c.Action == "proposal") {
@@ -118,6 +125,10 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	switch c.Action {
 	case "visibility":
 		return s.documentVisibility(ctx, ns, v, c)
+	case "plan_metrics":
+		return s.documentPlanMetrics(ctx, ns, v, c)
+	case "compare_plans":
+		return s.compareDocumentPlans(ctx, ns, v, c)
 	case "form_access":
 		if isAgentCaller(ctx) || v.Head != c.Revision || c.Revision <= 0 || !v.Access.editable() {
 			return nil, errDocumentAccess
@@ -172,6 +183,9 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 			v.uploads = c.Uploads
 			saved, err := s.saveDocumentEdit(ctx, ns, v, d)
 			return saved.forReader(), err
+		}
+		if err = s.checkDocumentPlanChanges(ctx, ns, gjagent.WorkDocument{}, d); err != nil {
+			return nil, err
 		}
 		v, err = s.previewDocument(ctx, ns, d, nil)
 		v.uploads = c.Uploads
@@ -349,6 +363,8 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 			fail(422, err.Error())
 		case errors.Is(err, errDocumentRead):
 			fail(422, errDocumentRead.Error())
+		case errors.Is(err, errDocumentPlan):
+			fail(422, errDocumentPlan.Error())
 		case err != nil:
 			fail(422, "Could not apply this document request")
 		default:
