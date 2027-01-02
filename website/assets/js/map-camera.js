@@ -3,6 +3,33 @@
 export const home = { zoom:1, x:0, y:0 };
 export const maxZoom = 5;
 
+// The card fills the bottom of a narrow screen or covers the left side.
+export function visibleMap(scene, card) {
+  const below = card && card.width > scene.width * .6;
+  const left = card && !below ? card.right - scene.left : 0;
+  const height = below ? card.top - scene.top : scene.height;
+  return {left, width:scene.width-left, height};
+}
+
+// The rim may need more room than a manual pan allows. Keep this
+// temporary framing independent of the visitor's own zoom and pan.
+export function frameTarget(target, zoom, rx, ry, scene, space) {
+  const x = space.left / 2;
+  const y = space.height / 2 - scene.height * .485;
+  return {zoom, x:target.x - x / (rx * zoom), y:target.y - y / (ry * zoom)};
+}
+
+// Interpolate screen translations rather than disc centers. This keeps
+// the selected label on a straight path, even when zooming to the rim.
+export function interpolateCamera(from, to, t) {
+  const progress = t*t*(3-2*t);
+  const mix = (a,b) => a + (b-a)*progress;
+  const zoom = mix(from.zoom, to.zoom);
+  const x = mix(from.x*from.zoom, to.x*to.zoom) / zoom;
+  const y = mix(from.y*from.zoom, to.y*to.zoom) / zoom;
+  return {x,y,zoom};
+}
+
 export function moveCamera(view, zoom, from = home, to = from) {
   zoom = Math.min(maxZoom, Math.max(1,zoom));
   if (zoom === 1) return home;
@@ -23,6 +50,7 @@ export function enableCamera(panel, board, clearHover) {
   const overviewHint = hint.textContent;
   const pointers = new Map();
   let dragging = false;
+  const exploring = () => panel.hasAttribute('data-expanded') && !panel.hasAttribute('data-detail');
 
   function update(view, smooth = false) {
     clearHover();
@@ -45,15 +73,10 @@ export function enableCamera(panel, board, clearHover) {
   reset.addEventListener('click', () => update(home, true));
 
   scene.addEventListener('wheel', event => {
-    if (panel.hasAttribute('data-detail') || !event.deltaY) return;
+    if (!exploring() || !event.deltaY) return;
     const view = board.camera();
-    // At the overview, wheel down continues through the home page.
-    // Zoom in over the glass, or anywhere inside the expanded map.
-    const expanded = panel.hasAttribute('data-expanded');
-    if (!expanded && !event.ctrlKey && view.zoom === 1 && (event.deltaY > 0 || !board.at(event))) return;
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 300 : 1);
     const next = moveCamera(view, view.zoom*Math.exp(-delta*(event.ctrlKey ? .01 : .0025)), board.point(event));
-    if (next.zoom === view.zoom && !event.ctrlKey && !expanded) return;
     event.preventDefault();
     update(next);
   }, {passive:false});
@@ -67,13 +90,8 @@ export function enableCamera(panel, board, clearHover) {
     };
   }
 
-  // At the smallest scale a single finger can still scroll the page.
-  // Reserve a second finger for the map before the browser starts a pan.
-  scene.addEventListener('touchmove', e => {
-    if (!panel.hasAttribute('data-detail') && e.touches.length > 1 && e.cancelable) e.preventDefault();
-  }, {passive:false});
   scene.addEventListener('pointerdown', e => {
-    if (panel.hasAttribute('data-detail') || e.button !== 0 || pointers.size >= 2) return;
+    if (!exploring() || e.button !== 0 || pointers.size >= 2) return;
     if (!pointers.size) dragging = false;
     pointers.set(e.pointerId,e);
     if (pointers.size === 2) dragging = true;
@@ -101,7 +119,7 @@ export function enableCamera(panel, board, clearHover) {
   // A drag ending on a label must not open that system. Keyboard and
   // programmatic activation have detail zero and remain available.
   scene.addEventListener('click', e => {
-    if (dragging && e.detail && !panel.hasAttribute('data-detail')) {
+    if (dragging && e.detail && exploring()) {
       e.stopImmediatePropagation();
       e.preventDefault();
     }

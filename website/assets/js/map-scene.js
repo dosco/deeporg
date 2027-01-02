@@ -1,6 +1,6 @@
 import { cloud, glassRenderer } from './map-glass.js';
 import { createCells, drift, spring } from './map-cells.js';
-import { home, moveCamera } from './map-camera.js';
+import { frameTarget, home, interpolateCamera, moveCamera, visibleMap } from './map-camera.js';
 import { connections, drawPaths, placePin } from './map-paths.js';
 
 // Integrate the smoothstep speed over this frame, including any time at
@@ -58,91 +58,100 @@ const landmarks = {
 };
 
 export function createScene(container, tick) {
+  const plane = container.querySelector('.map-plane');
   const canvas = container.querySelector('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   let glass;
   const radii = new Float32Array(sides+1);
-  let w, h, dpr, rx, ry, regions, cells, active, hovered, visible, frame, last;
+  let w, h, dpr, rx, ry, regions, active, hovered, visible, frame, last;
   const clock = { time:0, ramp:0 };
   let playing = false;
-  let primary, detail, transition;
-  let tour, tourView, litAt = 0;
+  const cells = createCells();
+  let primary, transition, blur = 0;
+  let tour, litAt = 0;
   const pins = new Map();
   let camera = home;
   let zoom = 1, ox, oy;
-  let labelZoom;
+  let labelView, space;
 
-  function layout(items, system, journey) {
+  function layout(items, journey, card, smooth) {
     w = container.clientWidth;
     h = container.clientHeight;
     if (!w || !h) return;
     dpr = Math.min(devicePixelRatio, 2);
-    canvas.width = Math.round(w*dpr);
-    canvas.height = Math.round(h*dpr);
+    // Assigning even the same canvas dimensions clears its backing store.
+    if (canvas.width !== Math.round(w*dpr)) canvas.width = Math.round(w*dpr);
+    if (canvas.height !== Math.round(h*dpr)) canvas.height = Math.round(h*dpr);
     ctx.setTransform(canvas.width/w, 0, 0, canvas.height/h, 0, 0);
     ctx.lineJoin = 'round';
 
-    detail = !!system;
     tour = journey;
-    pins.clear();
-    const aspect = tour ? Math.min(1.32, w*.433/(h*.418)) : !detail && w <= 512 ? .815 : 1.32;
-    primary = detail ? undefined : items.find(item => item.id === 'plans');
+    primary = items.find(item => item.id === 'plans');
+    const rect = container.getBoundingClientRect();
+    space = visibleMap(rect, card);
+    const aspect = w <= 512 ? .815 : 1.32;
     rx = Math.min(w*.433, h*.418*aspect);
     ry = rx/aspect;
-    // Keep the whole journey legible in the shorter mobile map without
-    // changing the visitor's own zoom or pan.
-    if (tour?.id === 'rl') {
-      tourView = {x:.46, y:.45, zoom:w <= 512 ? 3.1 : 2.55};
-    } else if (tour?.id === 'permissions') {
-      tourView = {x:.56, y:-.24, zoom:w <= 512 ? 2.45 : 2.6};
-    } else {
-      tourView = {x:0, y:0, zoom:Math.max(1, Math.min(1.55, 208/rx))};
-    }
-    container.toggleAttribute('data-closeup', !!tour && tourView.zoom > 1);
-    cells = createCells(detail);
+    container.toggleAttribute('data-closeup', !!card);
     regions = items.map((item,i) => {
       const cell = cells[i], {button} = item;
       const name = item.title || item.name;
-      const short = !detail && landmarks[item.id];
+      const short = landmarks[item.id];
       const words = name.split(/\s+/);
       const longest = Math.max(...words.map(word => word.length));
       const size = labelSize(cell,rx,ry,longest,words.length);
       const single = labelSize(cell,rx,ry,name.length,1);
       const brief = short ? labelSize(cell,rx,ry,short.length,1) : 0;
       button.toggleAttribute('data-primary', item === primary);
-      button.toggleAttribute('data-large', detail || !!short);
+      button.toggleAttribute('data-large', !!short);
       const waypoint = !!tour?.steps.some(step => step.id === item.id);
       button.toggleAttribute('data-waypoint', waypoint);
-      pins.set(item.id,{});
+      if (!pins.has(item.id)) pins.set(item.id,{});
       return {item, cell, short, name, longest, single, size, brief, waypoint};
     });
-    labelZoom = undefined;
-    draw();
+    if (!smooth) labelView = undefined;
+    if (tour) {
+      // Fit the route into the space beside the card without changing
+      // projection when a visitor opens a waypoint or resumes the tour.
+      const fit = Math.min(space.width*.433/rx, space.height*.418/ry);
+      const narrow = space.width <= 512;
+      const view = tour.id === 'rl' ? {x:.46, y:.45, zoom:narrow ? 3.1 : 2.55}
+        : tour.id === 'permissions' ? {x:.56, y:-.24, zoom:narrow ? 2.45 : 2.6}
+        : {x:0, y:0, zoom:Math.max(1, Math.min(1.55, 208/(rx*fit)))};
+      move(frameTarget(view, view.zoom*fit, rx, ry, rect, space), smooth);
+    } else if (!smooth) draw();
     schedule();
   }
 
+  // Swap numbers and names just once at peak blur. The label positions
+  // still follow the live cells every frame, including during a reversal.
   function labels() {
-    if (labelZoom === zoom) return;
-    labelZoom = zoom;
+    if (transition && transition.progress < .5 && labelView) return;
+    const view = transition?.to || camera;
+    if (labelView === view) return;
+    labelView = view;
+    const zoom = view.zoom;
     for (const {item,cell,short,name,longest,single,size,brief,waypoint} of regions) {
       const button = item.button;
       const compact = short && (size*zoom < 11 || (tour && w < 360 && item.id === 'bots'));
-      const max = detail ? 22 : compact ? 13 : short ? 18 : 14;
+      const max = compact ? 13 : short ? 18 : 14;
       const text = compact ? short : name;
       const tooSmall = short ? compact && brief*zoom < 10 : zoom < 1.16 || size*zoom < 12;
-      let marker = !detail && !waypoint && (tooSmall || (!!tour && w <= 512));
+      let marker = !waypoint && (tooSmall || (!!tour && w <= 512));
       const line = compact ? brief : single;
       const wrap = !compact && line*zoom < max && line < size*.87;
       const fit = (wrap ? size : line)*zoom;
-      const font = Math.max(10.5, Math.min(max, fit*(short || detail ? .9 : .82)));
+      const font = Math.max(10.5, Math.min(max, fit*(short ? .9 : .82)));
       const width = (wrap ? longest : text.length)*.6 + .25;
       // A close-up can leave a fragment of a neighboring name in the
       // fade. Use its number there, based on its resting position.
-      if (tour && zoom > 1 && !waypoint && !marker) {
-        const center = project(cell.center);
-        const x = ox + rx*zoom*center.x, y = oy + ry*zoom*center.y;
-        marker = Math.min(x,w-x) < width*font/2 + 24 || Math.min(y,h-y) < font + 24;
+      if (zoom > 1 && !waypoint && !marker && item !== active) {
+        const [u,v] = onSurface(project(cell.center));
+        const x = w/2 + ((u-ox)/camera.zoom - view.x*rx)*zoom;
+        const y = h*.485 + ((v-oy)/camera.zoom - view.y*ry)*zoom;
+        marker = Math.min(x-space.left,w-x) < width*font/2 + 20 ||
+          Math.min(y,space.height-y) < font + 20;
       }
       const title = button.querySelector('b');
       const display = marker ? name : text;
@@ -182,15 +191,15 @@ export function createScene(container, tick) {
   function drawCells() {
     drift(cells,clock.time,rx*zoom,ry*zoom);
     const dots = new Path2D();
-    const dot = detail || zoom >= 1.5 ? 2 : 1.45;
+    const dot = zoom >= 1.5 ? 2 : 1.45;
     // Each shared seam gets one pass from each neighboring cell.
-    ctx.strokeStyle = detail || zoom > 1.3 ? '#b6d7ef58' : '#b6d7ef42';
+    ctx.strokeStyle = zoom > 1.3 ? '#b6d7ef58' : '#b6d7ef42';
     ctx.lineWidth = 1;
     for (const region of regions) {
       const { cell, item } = region;
       const { polygon } = cell;
       region.area = cellPath(polygon);
-      if (!detail && (tour ? region.waypoint : hovered?.parts?.some(part => part.id === item.id))) {
+      if (tour ? region.waypoint : hovered?.parts?.some(part => part.id === item.id)) {
         ctx.fillStyle = tour ? '#5fcac11c' : '#52cfc825';
         ctx.fill(region.area);
       }
@@ -219,17 +228,16 @@ export function createScene(container, tick) {
 
   function draw() {
     if (!regions || !visible || !w || !h) return;
-    const view = detail ? home : tour ? tourView : camera;
-    zoom = view.zoom;
-    ox = w/2 - view.x*rx*zoom;
-    oy = h*.485 - view.y*ry*zoom;
-    labels();
+    zoom = camera.zoom;
+    ox = w/2 - camera.x*rx*zoom;
+    oy = h*.485 - camera.y*ry*zoom;
     const shape = cloud(clock.time);
     const surface = path(circle.map(([x,y],i) => {
       const radius = radii[i] = shape.radius(x,y);
       return [ox+rx*x*radius*zoom, oy+ry*y*radius*zoom];
     }));
     radii[sides] = radii[0];
+    labels();
     ctx.clearRect(0,0,w,h);
     ctx.save();
     ctx.clip(surface);
@@ -237,7 +245,7 @@ export function createScene(container, tick) {
     glass ??= glassRenderer();
     glass(ctx, shape.field, ox, oy, rx*zoom, ry*zoom, dpr/zoom);
     drawCells();
-    if (!detail && (tour || hovered?.parts)) {
+    if (tour || hovered?.parts) {
       const elapsed = clock.time-litAt;
       if (!tour && playing) ctx.globalAlpha = Math.min(1,elapsed/.25);
       drawPaths(ctx, pins, connections(hovered,tour), elapsed, tour?.id);
@@ -283,10 +291,16 @@ export function createScene(container, tick) {
     const panning = !!transition;
     if (transition) {
       const {from,to,start} = transition;
-      const t = Math.min(1,Math.max(0,(now-start)/275));
-      const lerp = key => to[key] + (from[key]-to[key])*(1-t)**3;
-      camera = {zoom:lerp('zoom'), x:lerp('x'), y:lerp('y')};
-      if (t === 1) transition = undefined;
+      const t = transition.progress = Math.min(1,Math.max(0,(now-start)/400));
+      camera = t === 1 ? to : interpolateCamera(from,to,t);
+      // Couple the blur to the camera, so a new click can reverse a move
+      // without a white flash or a second animation racing the first.
+      blur = t === 1 ? 0 : Math.min(1.65, transition.blur*(1-t) + 1.65*Math.sin(Math.PI*t)**2);
+      plane.style.filter = t === 1 ? '' : 'blur('+blur.toFixed(2)+'px)';
+      if (t === 1) {
+        transition = undefined;
+        container.removeAttribute('data-moving');
+      }
     }
     if (panning || now-last >= 1000/30-1) {
       const redraw = panning || playing || clock.ramp;
@@ -309,9 +323,10 @@ export function createScene(container, tick) {
   function play(enabled, immediate = false) {
     if (last !== undefined) advance(performance.now());
     playing = enabled;
+    if (!playing && transition) move(transition.to, false);
     if (immediate || !visible || document.hidden) {
       clock.ramp = enabled ? 1 : 0;
-      if (!enabled && cells) {
+      if (!enabled) {
         for (const cell of cells) cell.hover = cell.velocity = 0;
         draw();
       }
@@ -356,23 +371,28 @@ export function createScene(container, tick) {
 
   function move(view, smooth) {
     if (smooth && playing && visible && !document.hidden) {
-      transition = {from:camera, to:view, start:performance.now()};
+      container.setAttribute('data-moving','');
+      transition = {from:camera, to:view, start:performance.now(), progress:0, blur};
       schedule();
     } else {
       transition = undefined;
+      container.removeAttribute('data-moving');
+      blur = 0;
+      plane.style.filter = '';
       camera = view;
       draw();
     }
   }
 
-  function centered(item, level) {
+  function centered(item, level, focus = false) {
     const region = regions.find(region => region.item === item);
     const position = project(region.cell.center);
-    // The outer sites follow the moving rim. Use their actual location
-    // when zooming to a system by name.
-    const [u,v] = onSurface(position);
-    const x = visible ? (u-ox)/(rx*zoom) : position.x;
-    const y = visible ? (v-oy)/(ry*zoom) : position.y;
+    // A bookmarked card can open before the first canvas frame.
+    const angle = Math.atan2(position.y,position.x);
+    const radius = cloud(clock.time).radius(Math.cos(angle), Math.sin(angle));
+    const scale = 1 + position.r**2 * (radius-1);
+    const x = position.x*scale, y = position.y*scale;
+    if (focus) return frameTarget({x,y}, level, rx, ry, container.getBoundingClientRect(), space);
     return moveCamera({x,y,zoom:level},level);
   }
 

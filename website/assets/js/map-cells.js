@@ -20,7 +20,6 @@ const sites = {
   clients: [.456,.806], cache: [-.536,.713], deployment: [.822,.37],
 };
 export const systemIDs = Object.keys(sites);
-const detail = [[-.5,-.5,.075], [.5,-.5,0], [-.5,.5,0], [.5,.5,.075]];
 
 // Clip to the disc before applying the glass distortion. Negative edge IDs
 // mark the outer membrane, the other IDs identify neighboring systems.
@@ -71,11 +70,10 @@ function neighbors(polygon) {
   return bits + Number(polygon.some(point => point[2] < 0));
 }
 
-export function createCells(system = false) {
-  const anchors = system ? detail : Object.values(sites);
-  const cells = anchors.map(([x,y,weight = 0],id) => ({
+export function createCells() {
+  const cells = Object.values(sites).map(([x,y,weight = 0],id) => ({
     id, anchorPos:[x,y], x, y, weight, baseWeight:weight,
-    maxDrift:system ? .035 : .032,
+    maxDrift:.032,
     phase: .53*x + .38*y, hover:0, velocity:0,
   }));
   for (const cell of cells) {

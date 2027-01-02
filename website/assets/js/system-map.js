@@ -1,5 +1,5 @@
 import { systemIDs } from './map-cells.js';
-import { enableCamera, home } from './map-camera.js';
+import { enableCamera, home, maxZoom } from './map-camera.js';
 import { createScene } from './map-scene.js';
 import { readTours, tourAt, tourControls, tourHash } from './map-tour.js';
 
@@ -16,7 +16,10 @@ const hint = panel.querySelector('.map-hint');
 const preview = panel.querySelector('.map-preview');
 const previewTitle = preview.querySelector('strong');
 const previewSummary = preview.querySelector('span');
-const back = panel.querySelector('[data-back]');
+const launch = panel.querySelector('[data-launch]');
+const resume = panel.querySelector('[data-return]');
+const close = info.querySelector('[data-close]');
+const hero = document.querySelector('.dx-hero-art a[href$="#system-map"]');
 const related = panel.querySelector('[data-related]');
 const expand = panel.querySelector('[data-expand]');
 const motion = panel.querySelector('[data-motion]');
@@ -47,15 +50,18 @@ const player = tourControls(info, byID, {
   finish: leaveCard,
   resume() { board.schedule(); },
 });
-let current, items, hover, selected;
+let current, hover, selected, opener;
+let overview = home;
 let returnID = 'plans';
-let camera;
+let camera, lastWidth, lastHeight;
 let paused = reduced.matches;
 const number = i => String(i + 1).padStart(2, '0');
+const items = systemIDs.map(id => node(byID.get(id)));
 
 function setPaused(value, immediate = false) {
   paused = value;
   if (paused) player.pause();
+  panel.toggleAttribute('data-paused', paused);
   motion.textContent = paused ? 'Play' : 'Pause';
   motion.setAttribute('aria-label', motion.textContent + ' animation');
   board.play(!paused, immediate);
@@ -71,36 +77,45 @@ function showPreview(item) {
 }
 
 function highlight(item) {
-  if (tour) return;
-  if (item === hover) return;
+  if (current || tour || item === hover) return;
   hover = item;
   scene.toggleAttribute('data-hover',!!item);
-  board.highlight(hover || items[selected], !!hover);
-  showPreview(current ? null : hover);
+  board.highlight(hover, !!hover);
+  showPreview(hover);
 }
 
-function layout() {
-  board.layout(items, current, tour);
-  if (!tour) board.highlight(hover || items[selected], !!hover);
+function layout(smooth = false) {
+  lastWidth = scene.clientWidth;
+  lastHeight = scene.clientHeight;
+  const card = info.hidden ? undefined : info.getBoundingClientRect();
+  board.layout(items, tour, card, smooth);
+  if (tour) return;
+  const id = current?.id === 'hub' ? current.parts[selected].id : current?.id;
+  const active = items.find(item => item.id === id);
+  board.highlight(active || hover, !!hover);
+  if (active) {
+    const level = Math.min(maxZoom, Math.max(overview.zoom * 1.2, scene.clientWidth <= 512 ? 2.55 : 2.1));
+    board.move(board.centered(active, level, true), smooth);
+  }
 }
 
 function selectPart(i) {
-  selected = i;
-  const part = current.parts[i];
-  current.parts.forEach((_, n) => items[n].button.setAttribute('aria-pressed', n === i));
+  const count = current.parts.length;
+  selected = (i + count) % count;
+  const part = current.parts[selected];
   info.querySelector('h3').textContent = part.name;
-  info.querySelector('.map-part-nav span').textContent = 'Capability ' + number(i) + ' / ' + number(current.parts.length - 1);
+  info.querySelector('.map-part-nav span').textContent = 'Example ' + (selected+1) + ' of ' + count;
   info.querySelector('.map-part p').textContent = part.text;
   related.querySelector('span').textContent = 'Explore ' + byID.get(part.id).name;
-  board.highlight(items[i], items[i] === hover);
 }
 
 function choosePart(i) {
   selectPart(i);
-  setFragment('#map-' + current.id + '-' + items[i].id, true);
+  if (current.id === 'hub') layout(true);
+  setFragment('#map-' + current.id + '-' + current.parts[selected].id, true);
 }
 
-function node(item, i) {
+function node(item) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'map-node';
@@ -108,16 +123,13 @@ function node(item, i) {
   const title = document.createElement('b');
   title.textContent = item.title || item.name;
   label.append(title);
-  label.dataset.number = number(current ? i : systemIDs.indexOf(item.id));
+  label.dataset.number = number(systemIDs.indexOf(item.id));
   button.setAttribute('aria-label', label.textContent);
   button.append(label);
-  if (!current) button.setAttribute('aria-description', item.summary);
+  button.setAttribute('aria-description', item.summary);
   button.addEventListener('click', () => {
-    if (!current) return navigate(item.id);
-    choosePart(i);
-    if (info.getBoundingClientRect().top >= scene.getBoundingClientRect().bottom - 1) {
-      info.scrollIntoView({block:'nearest'});
-    }
+    if (current === item) leaveCard();
+    else navigate(item.id);
   });
   const entry = { ...item, button };
   button.addEventListener('focus', event => {
@@ -127,7 +139,7 @@ function node(item, i) {
       const view = board.camera();
       const x = parseFloat(button.style.left), y = parseFloat(button.style.top);
       const atEdge = x < 75 || x > scene.clientWidth-75 || y < 35 || y > scene.clientHeight-35;
-      if (keyboard && event.relatedTarget !== finder && view.zoom > 1 && atEdge) {
+      if (keyboard && event.relatedTarget !== finder && !info.contains(event.relatedTarget) && view.zoom > 1 && atEdge) {
         camera.update(board.centered(entry,view.zoom));
       }
     }
@@ -143,78 +155,71 @@ function targetAt(event) {
   return items.find(item => item.button.contains(event.target)) || board.at(event);
 }
 scene.addEventListener('pointermove', event => {
-  if (event.pointerType === 'mouse' && !camera?.dragging()) highlight(targetAt(event));
+  if (info.hidden && event.pointerType === 'mouse' && !camera?.dragging()) highlight(targetAt(event));
 });
 scene.addEventListener('pointerleave', () => highlight());
 scene.addEventListener('click', event => {
-  if (!event.target.closest('button')) targetAt(event)?.button.click();
+  if (!dialog.open || event.target.closest('button')) return;
+  // In a close-up the glass fills the screen. Leave its unlabeled areas
+  // free for dismissal, while a neighboring name opens that card directly.
+  const target = info.hidden && board.at(event);
+  if (target) target.button.click();
+  else if (current || tour) leaveCard();
 });
 
-function render(system, focus = false, part = 0, journey) {
-  // Following links between cards leaves the camera on the original system.
-  // Restore its tab stop as well as its position when the visitor returns.
-  const leavingTour = !system && !journey ? tour : undefined;
-  if (system && !current) {
-    returnTour = tour && tourHash(tour);
-    if (!tour && system.id !== 'hub') returnID = system.id;
+dialog.addEventListener('click', event => {
+  if (!info.hidden && !event.target.closest('button, select, .map-info, .map-scene')) leaveCard();
+});
+
+function render(system, {part = 0, journey, smooth = false} = {}) {
+  const opening = info.hidden;
+  const leavingTour = tour && !system && !journey;
+  if (!current && !tour && (system || journey)) {
+    overview = board.camera();
+    if (system && system.id !== 'hub') returnID = system.id;
   }
+  if (system && tour) returnTour = tourHash(tour);
   if (!system) returnTour = undefined;
-  tour = journey;
+  resume.hidden = !returnTour;
   current = system;
-  hover = selected = undefined;
+  tour = journey;
+  hover = undefined;
   showPreview();
-  panel.toggleAttribute('data-detail', !!(system || tour));
-  panel.toggleAttribute('data-tour', !!tour);
-  back.querySelector('b').textContent = returnTour ? 'Back to tour' : 'All systems';
-  info.querySelector('[data-close]').setAttribute('aria-label', tour ? 'Close tour' : 'Close system details');
-  group.replaceChildren();
   scene.removeAttribute('data-hover');
-  group.setAttribute('aria-label', system ? system.title + ' capabilities' : 'All systems');
-  items = (system ? system.parts : systemIDs.map(id => byID.get(id))).map(node);
-  if (!system) {
-    for (const item of items) item.button.tabIndex = item.id === returnID ? 0 : -1;
-  }
   info.hidden = !system && !tour;
+  panel.toggleAttribute('data-detail', !info.hidden);
+  panel.toggleAttribute('data-tour', !!tour);
+  for (const item of items) item.button.tabIndex = info.hidden && item.id === returnID ? 0 : -1;
+  close.setAttribute('aria-label', tour ? 'Close tour' : 'Close system details');
+  player.start(tour);
   if (system) {
     info.querySelector('.map-serial span').textContent = system.id === 'hub'
       ? 'DeepORG / Example' : 'DeepORG / System ' + number(systemIDs.indexOf(system.id));
     info.querySelector('h2').textContent = system.title;
     info.querySelector('.map-summary').textContent = system.summary;
     info.querySelector('.map-guide a').replaceWith(system.guide.cloneNode(true));
-    selected = part;
+    selectPart(part);
   }
-  layout();
-  player.start(tour);
-  if (system) selectPart(part);
-  if (focus) {
-    const target = tour ? info.querySelector('[data-play-tour]')
-      : leavingTour ? (dialog.open ? tourFinder : root.querySelector('.map-intro a[href="#journey-' + leavingTour.id + '"]'))
-      : (system ? items[part] : items.find(i => i.button.tabIndex === 0))?.button;
-    target?.focus({preventScroll:true});
-    reveal();
-    // On a stacked layout the tour links sit above the panel. Keep the
-    // returning focus below the site's sticky header.
-    if (leavingTour && !dialog.open) target?.scrollIntoView({block:'nearest'});
-    if (!paused && !reduced.matches) {
-      scene.animate([
-        { opacity: .25, transform: system ? 'scale(.94)' : 'scale(1.04)' },
-        { opacity: 1, transform: 'scale(1)' },
-      ], { duration: 310, easing: 'cubic-bezier(.2,.7,.3,1)' });
-      if (system || tour) info.animate([
-        {opacity:0, transform:'translateX(-12px)'}, {opacity:1, transform:'translateX(0)'},
-      ], {duration:300, easing:'ease-out'});
+  info.scrollTop = 0;
+  layout(smooth);
+  if (info.hidden) {
+    camera.update(overview, smooth);
+    const target = leavingTour ? tourFinder : items.find(i => i.id === returnID).button;
+    target.focus({preventScroll:true});
+  } else {
+    const target = tour ? info.querySelector('[data-play-tour]') : close;
+    target.focus({preventScroll:true});
+    if (smooth && !paused && !reduced.matches && !opening) {
+      // Keep the shell solid when switching tiles or leaving a tour.
+      info.querySelector('.map-part').animate(
+        [{opacity:.65}, {opacity:1}],
+        {duration:170, easing:'ease-out'});
     }
   }
 }
 
-function reveal() {
-  if (dialog.open) dialog.scrollTop = 0;
-  else panel.scrollIntoView({block: panel.offsetHeight > innerHeight - 80 ? 'start' : 'center'});
-}
-
-// Only entering or leaving a system adds a Back step. The current
-// capability is still shareable. Keep the map usable if a browser limits
-// repeated history updates or embeds the page in a restricted frame.
+// Examples share a history entry with their system. Keep the map usable
+// if a browser limits history updates or embeds it in a restricted frame.
 function setFragment(hash, replace = false) {
   if (location.hash === hash) return;
   try {
@@ -226,31 +231,21 @@ function setFragment(hash, replace = false) {
 }
 
 function navigate(id) {
-  setFragment(id ? '#map-' + id : '#system-map');
-  const target = !current && !tour && items.find(item => item.id === id);
-  if (target && location.hash === '#map-' + id && !paused && !reduced.matches) {
-    // Move into the selected territory before revealing the four details.
-    const origin = target.button.style.left + ' ' + target.button.style.top;
-    const flight = scene.querySelector('.map-plane').animate([
-      {opacity:1, transform:'scale(1)', transformOrigin:origin},
-      {opacity:.1, transform:'scale(1.75)', transformOrigin:origin},
-    ], {duration:190, easing:'ease-in'});
-    flight.onfinish = () => {
-      if (location.hash === '#map-' + id && !current) render(byID.get(id),true);
-    };
-  } else render(byID.get(id),true);
+  setFragment('#map-' + id);
+  render(byID.get(id), {smooth:true});
 }
 
-function startTour(hash) {
+function startTour(hash, trigger) {
   const journey = tourAt(tours,hash);
   if (!journey) return;
+  openFull(trigger);
   setFragment(hash);
-  render(undefined,true,0,journey);
+  render(undefined, {journey, smooth:true});
 }
 
 function leaveCard() {
-  if (returnTour) startTour(returnTour);
-  else navigate();
+  setFragment('#full-map', true);
+  render(undefined, {smooth:true});
 }
 
 function locate(id) {
@@ -260,52 +255,78 @@ function locate(id) {
   camera.update(board.centered(item,level),true);
   item.button.focus({preventScroll:true});
   highlight(item);
-  // On phones the finder can be on screen while the map is below the fold.
-  if (!dialog.open) panel.scrollIntoView({block:'nearest'});
+}
+
+function openFull(trigger) {
+  if (dialog.open) return;
+  opener = trigger;
+  root.style.minHeight = root.offsetHeight + 'px';
+  dialog.append(panel);
+  panel.setAttribute('data-expanded','');
+  for (const item of items) item.button.tabIndex = item.id === returnID ? 0 : -1;
+  launch.hidden = true;
+  scene.querySelector('.map-plane').inert = false;
+  expand.textContent = 'Close full map';
+  dialog.showModal();
+  layout();
+  finder.focus({preventScroll:true});
+}
+
+function launchMap(event) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  highlight();
+  openFull(event.currentTarget);
+  setFragment('#full-map');
+}
+
+function closeFull(updateHash = true) {
+  if (!dialog.open) return;
+  if (updateHash) setFragment(opener && opener === hero ? location.pathname + location.search : '#system-map', true);
+  overview = home;
+  if (current || tour) render();
+  camera.update(home);
+  dialog.close();
+  root.insertBefore(panel, dialog);
+  root.style.minHeight = '';
+  panel.removeAttribute('data-expanded');
+  scene.querySelector('.map-plane').inert = true;
+  launch.hidden = false;
+  expand.textContent = 'Open full map';
+  layout();
+  (opener || launch).focus({preventScroll:true});
+  if (!opener && updateHash) root.scrollIntoView({block:'center'});
 }
 
 function fromHash() {
   const journey = tourAt(tours,location.hash);
-  if (journey) {
-    render(undefined,false,0,journey);
-    reveal();
-    return;
-  }
   const [, id, target] = /^#map-([a-z]+)(?:-([a-z]+))?$/.exec(location.hash) || [];
   const system = byID.get(id);
-  const part = target ? Math.max(0, system?.parts.findIndex(item => item.id === target || item.alias === target) ?? 0) : 0;
-  if (!items || tour || system !== current || (system && selected !== part)) render(system, false, part);
-  // Preserve bookmarks to the former tabs as destinations on this map.
   const legacy = {'#systems-agents':'rl', '#systems-operations':'metrics', '#systems-data':'catalog'};
-  if (legacy[location.hash]) locate(legacy[location.hash]);
-  if (system || legacy[location.hash]) reveal();
+  const destination = legacy[location.hash];
+  if (!journey && !system && !destination && location.hash !== '#full-map') return closeFull(false);
+  openFull();
+  const part = target ? Math.max(0, system?.parts.findIndex(item => item.id === target || item.alias === target) ?? 0) : 0;
+  if (system || journey || current || tour) render(system, {part, journey});
+  if (destination) locate(destination);
 }
 
-function toggleExpanded() {
-  if (dialog.open) {
-    dialog.close();
-    root.insertBefore(panel, dialog);
-    root.style.minHeight = '';
-  } else {
-    root.style.minHeight = root.offsetHeight + 'px';
-    dialog.append(panel);
-    dialog.showModal();
-  }
-  panel.toggleAttribute('data-expanded', dialog.open);
-  expand.textContent = dialog.open ? 'Close full map' : 'Full map';
-  expand.focus({preventScroll:true});
-  if (!dialog.open) reveal();
-}
-
-back.addEventListener('click', leaveCard);
-info.querySelector('[data-close]').addEventListener('click', leaveCard);
-info.querySelector('[data-prev]').addEventListener('click', () => choosePart((selected + items.length - 1) % items.length));
-info.querySelector('[data-next]').addEventListener('click', () => choosePart((selected + 1) % items.length));
+launch.addEventListener('click', launchMap);
+expand.addEventListener('click', event => dialog.open ? closeFull() : launchMap(event));
+close.addEventListener('click', leaveCard);
+resume.addEventListener('click', () => startTour(returnTour));
+info.querySelector('[data-prev]').addEventListener('click', () => choosePart(selected - 1));
+info.querySelector('[data-next]').addEventListener('click', () => choosePart(selected + 1));
+info.addEventListener('keydown', event => {
+  if (!current || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  choosePart(selected + (event.key === 'ArrowLeft' ? -1 : 1));
+});
 related.addEventListener('click', () => navigate(tour ? tour.steps[tour.index].id : current.parts[selected].id));
-expand.addEventListener('click', toggleExpanded);
 // One Tab stop for the map. Arrow keys move spatially, panning on focus.
 group.addEventListener('keydown', event => {
-  if (tour) return;
+  if (current || tour) return;
   if (!event.key.startsWith('Arrow') || event.altKey || event.metaKey || event.ctrlKey) return;
   const horizontal = event.key === 'ArrowRight' || event.key === 'ArrowLeft';
   const sign = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
@@ -329,6 +350,7 @@ group.addEventListener('keydown', event => {
   }
 });
 panel.addEventListener('keydown', event => {
+  if (!dialog.open) return;
   if (event.key !== 'Escape') {
     if (current || tour || event.target.tagName === 'SELECT' || event.ctrlKey || event.metaKey || event.altKey) return;
     // Keep the focused system in view even when it is near the rim.
@@ -342,28 +364,30 @@ panel.addEventListener('keydown', event => {
     return;
   }
   event.preventDefault();
-  if (dialog.open) toggleExpanded();
-  else if (current || tour) leaveCard();
-  else camera.update(home,true);
+  if (current || tour) leaveCard();
+  else closeFull();
 });
 dialog.addEventListener('cancel', event => {
   event.preventDefault();
-  toggleExpanded();
+  if (current || tour) leaveCard();
+  else closeFull();
 });
 
 if (board) {
+  hero?.addEventListener('click', launchMap);
   camera = enableCamera(panel,board,() => highlight());
   root.querySelectorAll('.map-intro a').forEach(link => link.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    startTour(link.hash);
+    startTour(link.hash,link);
   }));
   tourFinder.addEventListener('change', () => {
     startTour('#journey-' + tourFinder.value);
     tourFinder.value = '';
   });
   finder.addEventListener('change', () => {
-    locate(finder.value);
+    if (current || tour) navigate(finder.value);
+    else locate(finder.value);
     finder.value = '';
   });
   index.hidden = true;
@@ -372,6 +396,11 @@ if (board) {
   motion.addEventListener('click', () => setPaused(!paused));
   reduced.addEventListener('change', () => setPaused(reduced.matches, true));
   window.addEventListener('hashchange', fromHash);
+  layout();
   fromHash();
-  new ResizeObserver(layout).observe(scene);
+  new ResizeObserver(() => {
+    // Moving the canvas into a dialog can notify again even when the
+    // layout has already been measured. Don't interrupt a camera move.
+    if (scene.clientWidth !== lastWidth || scene.clientHeight !== lastHeight) layout();
+  }).observe(scene);
 }
