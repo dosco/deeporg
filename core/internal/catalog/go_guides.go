@@ -4,6 +4,23 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
+		GuideSummary: GuideSummary{"go:objectives", "Standing objectives and automatic opportunity discovery", "Maintain a target over time, detect drift and find achievable improvements under constraints."},
+		Language:     "go", Summary: "DiscoverOpportunities simulates eligible registered actions on an authorized snapshot. DeepORG schedules the checks with gj_watch. The service asks the owner to review a single proposed action. Every decision rechecks the watch, the metrics and the comparison.",
+		Examples: []GuideExample{{Code: `report, err := engine.DiscoverOpportunities(ctx, core.Objective{
+    Source:"main", Improve:true,
+    Measures:[]core.ScenarioMeasure{{Name:"queue", Prefer:"min", Outcome:core.ReviewQuery{
+        Query:"query @outcome(at_most:44) { lots(where:{station:{eq:queue}}){sum_panels} }",
+    }}},
+})`}},
+		Outcome: "Read status, current, trials and recommendation. Drift may have no feasible response. A healthy objective needs no action. An opportunity improves the primary total within all bounds. Limited means the candidate search exceeded a limit.",
+		Limits: []string{
+			`For a requested ongoing objective use execute_graphql with this mutation shape. Replace the names with the user's exact saved metric names or use metric_id for verified revision IDs. Omit constraints if none. mutation { gj_watch(insert:{name:"inspection_target",schedule:{cron:"*/15 * * * *",timezone:"UTC"},metric:{metric_name:"queued panels",op:"lte",threshold:"44",objective:{when:"on_drift",prefer:"min",constraints:[{metric_name:"inspection time",op:"lte",threshold:"90"}]}},delivery_json:{kind:"inbox"}}){id status enabled metric_state next_fire_at} }`,
+			"Use when on_drift for proposals only on missed limits, including when asked to maximize or minimize. Use even_when_healthy only when explicitly asked to seek gains while all targets hold. Use min or max for the desired direction. Bounds are inclusive lte or gte in integer stored units. Below 45 means lte 44. Ask if a name, unit or cadence is unclear.",
+			"Use the private Inbox only. Omit query, variables, digest, workflow and enrichment. Never replace a refused objective with an alert or a direct data write. An alert alone uses a regular metric watch.",
+			"One scenario_safe SQL table, at most 64 visible rows, 32 single-step trials, three extra bounds. The worker may read gj_watch_event.data_json and must check current gj_approval status before describing a linked decision. Projections are simulations. Only the owner can approve.",
+		}, Related: []string{"go:scenarios", "language:directive.outcome", "language:directive.goal"},
+	},
+	{
 		GuideSummary: GuideSummary{"go:scenarios", "Compare scenarios and optimize a choice", "Compare options with doing nothing, monitor every limit, explain a decision or check a recovery proposal."},
 		Language:     "go", Summary: "CompareScenarios runs each binding of a filtered update on one serializable snapshot and rolls it back. Each measure is one @outcome. Use min or max preferences in priority order. WithScenarios binds an owner's selection to all trial evidence for a durable row review. History reconstructs the decision from the saved comparison, receipt and later observation.",
 		Examples: []GuideExample{{Code: `update := gql.From("orders").Where(gql.In("id", gql.Param("ids"))).

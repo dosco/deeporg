@@ -386,6 +386,9 @@ func (s *graphjinService) fireWatchSchedule(
 	var reading *watchMetricReading
 	var reportAccess *routineReportAccess
 	if metric, metered := parseWatchMetricJSON(jsonMapString(row, "metric_json")); metered {
+		if metric.Objective != nil {
+			return s.fireObjective(ctx, ownerCtx, row, def, proposal, metric, sched, due, now, next)
+		}
 		state, crossings, evalErr := s.evaluateWatchMetricTick(ownerCtx, row, def, metric, sched, due)
 		if !watchWorkWithinLease(def.Lifecycle, def.LeaseExpiresAt, time.Now()) {
 			return false, time.Time{}, nil

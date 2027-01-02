@@ -55,6 +55,29 @@ func TestOutcomeSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	t.Run("Objectives", func(t *testing.T) {
+		read, vars, err := gql.Outcome(gql.From("outcome_cases").Where(gql.Eq("phase", "open")).Select("sum_amount")).AtMost(0).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, measure := range []core.ReviewQuery{
+			{Query: `query @outcome(at_most:0){outcome_cases(where:{phase:{eq:"open"}}){sum_amount}}`},
+			{Query: read.String(), Variables: vars},
+		} {
+			o := core.Objective{Source: "app", Measures: []core.ScenarioMeasure{
+				{Name: "waiting", Prefer: "min", Outcome: measure},
+				{Name: "done", Outcome: core.ReviewQuery{Query: `query @outcome(at_most:500){outcome_cases(where:{phase:{eq:"done"}}){sum_amount}}`}},
+			}}
+			r, e := g.DiscoverOpportunities(ctx, o)
+			if e != nil || r.Status != "drift" || r.Trials != 1 || r.Current.Metrics[0].Total != "400" || r.Recommendation == nil || r.Recommendation.Step.Action != "finish" || string(r.Recommendation.Step.ID) != "1" || r.Recommendation.Projected.Metrics[0].Total != "0" || r.Recommendation.Projected.Metrics[1].Total != "500" {
+				t.Fatal(r, e)
+			}
+			var n int
+			if err := db.QueryRowContext(ctx, "SELECT count(*) FROM outcome_cases WHERE phase='open'").Scan(&n); err != nil || n != 2 {
+				t.Fatal("preview changed rows", n, err)
+			}
+		}
+	})
 	t.Run("Scenarios", func(t *testing.T) { testScenariosSQL(t, ctx, g, db) })
 	verify := func(res *core.Result, err error) core.OutcomeReport {
 		t.Helper()

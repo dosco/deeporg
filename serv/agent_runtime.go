@@ -233,6 +233,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	comparisons := r.comparisonsEnabled(ctx, req)
 	permissions := r.permissionTools(ctx, req)
 	delegate := func(ctx context.Context, d gjagent.DelegateRequest) (gjagent.Response, error) {
+		if d.Objective {
+			return r.setupObjective(ctx, req, d)
+		}
 		// Route an explicit request for the protected view to an ordinary
 		// read-only worker. Naming the view conveys no authority. The live
 		// handler independently checks the binding and the caller's scope.
@@ -349,6 +352,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		lead.Permissions = permissions
 	}
 	lead.Comparisons = comparisons
+	lead.Objectives = comparisons && req.Namespace == "" && r.service.watchesEnabled()
 	lead.DraftBlueprint = blueprintDraft
 	if req.DocumentSelection == nil {
 		lead.Store = r.store

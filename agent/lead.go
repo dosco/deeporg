@@ -153,6 +153,8 @@ type DelegateRequest struct {
 	// Proposal requires owner approval even if autonomy would allow an
 	// immediate write. Goal routes verify their requested state in Core.
 	Proposal bool
+	// Objective sets up a standing watch on named saved measures.
+	Objective bool
 	// Compare requests only rollback trials on previously investigated records.
 	Compare bool
 	// ComparisonData is the bounded public result of the addressed read.
@@ -170,6 +172,8 @@ type DelegateFunc func(context.Context, DelegateRequest) (Response, error)
 
 // Lead is the conversational agent over GraphJin workers.
 type Lead struct {
+	// Objectives requires an interactive host with scheduled metric checks.
+	Objectives bool
 	// Comparisons is enabled by hosts that enforce rollback-only comparisons.
 	Comparisons bool
 	// Store supplies the caller's skills and memories; nil runs without them.
@@ -508,6 +512,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		runtime.record = run.turnRecord
 	} else if !run.readOnly {
 		runtime.record = run.proposalRecord
+	}
+	if l.Objectives && !run.codeOnlyReads() {
+		instructions += "\nFor an explicit ongoing objective or recurring search for corrective actions, call ask_graphjin({mode:\"objective\",questions:[inputs.instruction]}) once. This sets up a watch with owner approval for each correction. Preserve all bounds. A one-time comparison or simple alert stays separate. Never apply a correction."
 	}
 	if l.Comparisons && !run.codeOnlyReads() {
 		instructions += "\n" + leadComparisonRules
@@ -1451,13 +1458,13 @@ type leadRun struct {
 }
 
 type leadDelegation struct {
-	index       int
-	question    string
-	resp        Response
-	err         error
-	goalPreview bool
-	comparison  bool
-	parent      int
+	index          int
+	question       string
+	resp           Response
+	err            error
+	preserveAnswer bool
+	comparison     bool
+	parent         int
 }
 
 func (r *leadRun) askTool(ctx context.Context) ax.Tool {
@@ -1469,6 +1476,9 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 		tool.Description += " For access, bot abilities, usage reviews or delegated permissions, use inspect_permissions, plan_permissions or simulate_permissions instead."
 	}
 	modes := "Optional. plan_goal previews a goal. propose_goal creates an approval for a goal when explicitly requested. investigate reads evidence. propose holds a direct edit. Omit for ordinary questions."
+	if r.lead != nil && r.lead.Objectives && !r.codeOnlyReads() {
+		modes += " Use objective for ongoing targets with proposed corrections or opportunities."
+	}
 	if r.lead != nil && r.lead.Comparisons && !r.codeOnlyReads() {
 		modes += " Use compare directly for a recommendation under limits. It includes investigation and rollback trials. Optionally target an investigation already kept open using reply_to."
 	}
@@ -1540,6 +1550,10 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	mode := strings.TrimSpace(stringValue(normalizeValue(args["mode"])))
 	switch mode {
 	case "", "investigate", "plan_goal":
+	case "objective":
+		if len(questions) != 1 || r.lead == nil || !r.lead.Objectives || r.codeOnlyReads() {
+			return nil, errors.New("an objective needs one authorized interactive setup request")
+		}
 	case "compare":
 		if len(questions) != 1 || r.lead == nil || !r.lead.Comparisons || r.codeOnlyReads() {
 			return nil, errors.New("a comparison needs one question in an authorized interactive turn")
@@ -1593,8 +1607,9 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		r.investigating = true
 	}
 	compare := mode == "compare"
+	objective := mode == "objective"
 	proposal := mode == "propose" || mode == "propose_goal"
-	if (compare && (r.proposalStarted || r.proposingConnector || r.connectorApproval != nil || len(r.followUps) > 0)) || (proposal && r.comparing) {
+	if (compare && (r.proposalStarted || r.proposingConnector || r.connectorApproval != nil || len(r.followUps) > 0)) || ((proposal || objective) && r.comparing) {
 		r.mu.Unlock()
 		return nil, errors.New("compare and submit changes in separate turns")
 	}
@@ -1602,7 +1617,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	// Follow-ups are fresh reads scoped to a specific exchange. Never
 	// reuse a regular answer or a write receipt for a retained question.
 	scoped := reply != nil || keep
-	readOnly = readOnly || scoped || (r.investigating && !proposal)
+	readOnly = readOnly || scoped || (r.investigating && !proposal && !objective)
 	for i, question := range questions {
 		if prior, ok := r.answered[leadQuestionKey(question)]; ok && !scoped {
 			view := prior.modelView()
@@ -1632,7 +1647,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		dropped = len(fresh) - remaining
 		fresh, freshAt = fresh[:remaining], freshAt[:remaining]
 	}
-	if proposal && len(fresh) > 0 {
+	if (proposal || objective) && len(fresh) > 0 {
 		if r.proposalStarted {
 			r.mu.Unlock()
 			return nil, errors.New("only one proposal per turn")
@@ -1660,7 +1675,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 			defer func() { <-sem }()
 			results[i] = r.runDelegate(ctx, DelegateRequest{
 				Index: first + i, Question: question, ReadOnly: readOnly,
-				Compare: compare, ReplyTo: reply, KeepOpen: keep,
+				Objective: objective, Compare: compare, ReplyTo: reply, KeepOpen: keep,
 				Proposal: proposal, Goal: mode == "propose_goal" || mode == "plan_goal",
 			})
 		}(i, question)
@@ -1754,10 +1769,14 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 	if request.ReplyTo != nil {
 		d.parent = request.ReplyTo.Index
 	}
+	if request.Objective && err == nil && resp.Status == StatusAnswered && resp.Approval == nil && !resp.PermissionContext {
+		// The host reread the saved cadence and bounds. Keep that confirmation.
+		d.preserveAnswer = true
+	}
 	if request.Goal && err == nil && resp.Status == StatusAnswered && resp.Approval == nil {
 		if answer := goalPreviewAnswer(resp.Evidence); answer != "" {
 			d.resp.Answer = answer
-			d.goalPreview = true
+			d.preserveAnswer = true
 		}
 	}
 	r.mu.Lock()
@@ -1919,14 +1938,14 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	delegations := r.results()
 	if resp.Status == StatusAnswered && resp.Approval == nil && resp.ReportSchedule == nil && capture == "" {
 		var answers []string
-		goalPreview := false
+		preserveAnswer := false
 		for _, d := range delegations {
-			goalPreview = goalPreview || d.goalPreview
+			preserveAnswer = preserveAnswer || d.preserveAnswer && !resp.PermissionContext
 			if d.status() == StatusAnswered && d.resp.Answer != "" {
 				answers = appendUniqueString(answers, d.resp.Answer)
 			}
 		}
-		if goalPreview && !r.comparing {
+		if preserveAnswer && !r.comparing {
 			resp.Answer = strings.Join(answers, "\n\n")
 		}
 	}

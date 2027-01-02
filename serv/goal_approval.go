@@ -221,6 +221,15 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	rc := goalRequestConfig(stringMapValue(row, "namespace"))
 	execCtx = s.goalContext(execCtx)
 	lease := storedApprovalWatchLease(row)
+	if isObjectiveApproval(row) {
+		if lease != nil {
+			return nil, errApprovalStale
+		}
+		execCtx, err = s.objectiveApprovalContext(execCtx, row)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if lease != nil {
 		if lease.Blueprint == nil && !lease.policyGoal() {
 			return nil, errApprovalWatchLease
@@ -260,7 +269,7 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 		}
 		if errors.Is(err, core.ErrReviewedDataChanged) {
 			result := core.GoalExecution{Completed: []core.GoalStep{}}
-			if parent == nil && lease == nil {
+			if parent == nil && lease == nil && !isObjectiveApproval(row) {
 				if fresh, e := s.gj().PlanGoal(prepare, query, vars, rc); e == nil {
 					result.Replan = &fresh
 				}
@@ -337,6 +346,9 @@ func (s *graphjinService) decideGoalApproval(ctx, execCtx context.Context, row m
 	result.Replan = nil
 	if errors.Is(err, core.ErrReviewedDataChanged) {
 		msg = fmt.Sprintf("Stopped after %d confirmed steps. The reviewed route changed. Find a replacement plan from this approval.", len(result.Completed))
+	}
+	if err != nil && isObjectiveApproval(row) {
+		msg = "The proposed change could not be verified. Check the current objective before considering a new proposal."
 	}
 	raw := mustMarshalString(goalApprovalResult{GoalExecution: result, Run: &run})
 	return s.settleGoal(ctx, row, approvalChange{from: approvalStatusApproved, status: status, prior: claim.claimed, result: raw, message: msg})

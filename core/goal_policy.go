@@ -15,6 +15,9 @@ import (
 // AllowedActions leaves the registered set unchanged. An empty non-nil
 // slice permits no actions. Require must hold before and after every step.
 type GoalPolicy struct {
+	// ReviewKey binds additional host evidence to the plan and durable run.
+	// Hosts must still revalidate that evidence using WithGoalStepCheck.
+	ReviewKey      string
 	AllowedActions []string
 	Require        []GoalFact
 }
@@ -74,6 +77,9 @@ func WithGoalPolicy(ctx context.Context, policy GoalPolicy) (context.Context, er
 		p.facts = append(p.facts, fact)
 	}
 	p.digest = goalDigest("goal-policy-v1", p.allowed, p.facts)
+	if policy.ReviewKey != "" {
+		p.digest = goalDigest("goal-policy-review-v1", p.digest, policy.ReviewKey)
+	}
 	if p.digest == "" {
 		return nil, errGoalPolicy
 	}

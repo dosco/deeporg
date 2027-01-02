@@ -182,6 +182,9 @@ func (h watchControlPlane) ExecuteManagedMutation(ctx context.Context, req core.
 }
 
 func (h watchControlPlane) mutateRow(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
+	if ctx.Value(objectiveSetupKey{}) != nil && (root.Table != watchesRootTable || root.Operation != "insert" || hasWatchReviewInput(root.Input)) {
+		return nil, errWatchObjective
+	}
 	switch root.Table {
 	case watchesRootTable:
 		switch root.Operation {
@@ -384,9 +387,12 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	if err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
 	}
-	metric, metered, err := parseWatchMetricInput(root.Input["metric"])
+	metric, metered, err := s.watchMetricInput(ctx, root.Input["metric"])
 	if err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
+	}
+	if ctx.Value(objectiveSetupKey{}) != nil && metric.Objective == nil {
+		return nil, errWatchObjective
 	}
 	if _, guarded := root.Input["edit_revision"]; guarded && !metered {
 		return nil, fmt.Errorf("a metric watch edit requires a metric")
@@ -427,6 +433,9 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		if err != nil {
 			return nil, err
 		}
+	}
+	if existing != nil && ctx.Value(objectiveSetupKey{}) != nil {
+		return nil, errWatchObjective
 	}
 	if existing != nil && !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, fmt.Errorf("gj_watch write denied")
@@ -523,6 +532,9 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		return nil, fmt.Errorf("gj_watch %w", err)
 	}
 	lifecycle := watchLifecycle(stringInput(root.Input, "lifecycle", "durable"))
+	if metric.Objective != nil && (lifecycle != "durable" || delivery.Kind != "inbox" || delivery.Digest.Enabled || taskID != "" || conditionJS != "" || enrichEnabled || existing != nil && !matchesThreadOwner(existing, ownerID, accountID)) {
+		return nil, errWatchObjective
+	}
 	leaseExpiresAt := strings.TrimSpace(stringInput(root.Input, "lease_expires_at", ""))
 	priorReport := watchDocumentReport(existing)
 	if priorReport != nil && watchLifecycle(stringMapValue(existing, "lifecycle")) == "ephemeral" && delivery.Agent.Report == nil {
@@ -738,6 +750,11 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		"last_data_hash": lastDataHash, "last_cursor_json": nullableJSONString(lastCursorJSON), "last_fired_at": nullableJSONString(lastFiredAt), "last_error": lastError, "failure_count": failureCount,
 		"created_at": createdAt, "updated_at": now,
 	}
+	// Allow a malformed request to be corrected before any write. Consume
+	// the setup once at persistence, even if its result is uncertain.
+	if setup, ok := ctx.Value(objectiveSetupKey{}).(*objectiveRuntime); ok && !setup.submitted.CompareAndSwap(false, true) {
+		return nil, errObjectiveSubmitted
+	}
 	input["edit_revision"] = taskRandomHex()
 	var rows []map[string]any
 	if existing == nil && scheduledView != nil {
@@ -795,6 +812,9 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 		return nil, err
 	}
 	if existing == nil {
+		if setup, ok := ctx.Value(objectiveSetupKey{}).(*objectiveRuntime); ok {
+			setup.saved.Store(id)
+		}
 		recordWatchCreated(ctx, id)
 	}
 	s.markWatchChanged("watch mutation")

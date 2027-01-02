@@ -219,6 +219,10 @@ func (s *scenarioSnapshot) state(ctx context.Context, doc Document, vars json.Ra
 // the physical SQL body. A savepoint must never invoke handlers, publish
 // cache invalidations, record events or hand work to an external system.
 func (s *scenarioSnapshot) update(ctx context.Context, vars json.RawMessage, execute bool) error {
+	return s.trialUpdate(ctx, vars, execute, false)
+}
+
+func (s *scenarioSnapshot) trialUpdate(ctx context.Context, vars json.RawMessage, execute, registered bool) error {
 	st, err := s.state(ctx, s.doc, vars)
 	if err != nil {
 		return err
@@ -233,7 +237,7 @@ func (s *scenarioSnapshot) update(ctx context.Context, vars json.RawMessage, exe
 		return err
 	}
 	qc := st.qcode()
-	if qc == nil || len(qc.Mutates) != 1 || len(qc.Roots) != 1 || len(qc.Selects) != 1 || qc.Remotes != 0 || qc.Revision != nil || len(qc.HasuraMutations) != 0 || countDatabaseJoins(qc) != 0 || st.cs.st.match != nil {
+	if qc == nil || len(qc.Mutates) != 1 || len(qc.Roots) != 1 || len(qc.Selects) != 1 || qc.Remotes != 0 || qc.Revision != nil || len(qc.HasuraMutations) != 0 || countDatabaseJoins(qc) != 0 || !registered && st.cs.st.match != nil {
 		return ErrScenario
 	}
 	m := qc.Mutates[0]
@@ -248,17 +252,8 @@ func (s *scenarioSnapshot) update(ctx context.Context, vars json.RawMessage, exe
 			return ErrScenario
 		}
 	}
-	if s.requireSafe {
-		safe := false
-		for _, cfg := range s.engine.conf.Tables {
-			if cfg.Database == s.db.name && cfg.Name == m.Ti.Name && (cfg.Schema == m.Ti.Schema || cfg.Schema == "" && m.Ti.Schema == s.db.dbinfo.Schema) && !cfg.Generated {
-				safe = cfg.ScenarioSafe
-				break
-			}
-		}
-		if !safe {
-			return fmt.Errorf("%w: table needs scenario_safe", ErrScenario)
-		}
+	if s.requireSafe && !s.safeTable(m.Ti.Schema, m.Ti.Name) {
+		return fmt.Errorf("%w: table needs scenario_safe", ErrScenario)
 	}
 	if _, ro := st.readOnlyMutationRoot(); ro {
 		return ErrScenario
@@ -280,7 +275,11 @@ func (s *scenarioSnapshot) update(ctx context.Context, vars json.RawMessage, exe
 		return nil
 	}
 	st.setDefaultVars()
-	return st.execute(context.WithValue(ctx, cacheTransactionKey{}, &cacheTransaction{tx: s.tx}))
+	ctx = context.WithValue(ctx, cacheTransactionKey{}, &cacheTransaction{tx: s.tx})
+	if st.cs.st.match != nil {
+		return st.executeMatch(context.WithValue(ctx, matchTransactionKey{}, s.tx))
+	}
+	return st.execute(ctx)
 }
 
 func scenarioDocument(query, root string) (Document, error) {
@@ -413,47 +412,10 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 			return "", impact, err
 		}
 	}
-	seen := map[string]bool{}
-	for _, m := range plan.Measures {
-		if !graph.ValidName(m.Name) || len(m.Name) > 80 || seen[m.Name] || (m.Prefer != "" && m.Prefer != "min" && m.Prefer != "max") {
-			return "", impact, ErrScenario
-		}
-		seen[m.Name] = true
-		doc, e := ParseDocument(m.Outcome.Query)
-		if e != nil || !doc.IsQuery() {
-			return "", impact, ErrScenario
-		}
-		st, e := s.state(ctx, doc, m.Outcome.Variables)
-		if e != nil {
-			return "", impact, e
-		}
-		d, e := st.dataDirectives()
-		if e != nil || !d.outcome {
-			return "", impact, ErrScenario
-		}
-		var cancel context.CancelFunc
-		ctx, cancel, e = d.goalContext(ctx)
-		if e != nil {
-			return "", impact, e
-		}
-		defer cancel()
-		spec, e := st.resolveOutcomeOn(ctx, false, d, tx)
-		if e != nil {
-			return "", impact, e
-		}
-		if spec.source != r.Source || len(spec.labels) != 1 || spec.want != nil {
-			return "", impact, ErrScenario
-		}
-		table, e := db.schema.Find(spec.schema, spec.table)
-		if e != nil || !db.baseRelationIn(ctx, table, tx) {
-			return "", impact, ErrScenario
-		}
-		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
-			if e = requireInnoDB(ctx, tx, table); e != nil {
-				return "", impact, e
-			}
-		}
-		s.measures = append(s.measures, spec)
+	ctx, cancel, err := s.bindMeasures(ctx, plan.Measures)
+	defer cancel()
+	if err != nil {
+		return "", impact, err
 	}
 	scope, err := mutationReviewScope(ctx, nil)
 	if err != nil {
@@ -592,4 +554,67 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 		*review.report = report
 	}
 	return digest, impact, nil
+}
+
+// Keep every measure's budget and timeout active through the last trial.
+func (s *scenarioSnapshot) bindMeasures(ctx context.Context, measures []ScenarioMeasure) (context.Context, context.CancelFunc, error) {
+	db, tx := s.db, s.tx
+	var cancels []context.CancelFunc
+	cancelAll := func() {
+		for _, c := range cancels {
+			c()
+		}
+	}
+	seen := map[string]bool{}
+	for _, m := range measures {
+		if !graph.ValidName(m.Name) || len(m.Name) > 80 || seen[m.Name] || (m.Prefer != "" && m.Prefer != "min" && m.Prefer != "max") {
+			return ctx, cancelAll, ErrScenario
+		}
+		seen[m.Name] = true
+		doc, e := ParseDocument(m.Outcome.Query)
+		if e != nil || !doc.IsQuery() {
+			return ctx, cancelAll, ErrScenario
+		}
+		st, e := s.state(ctx, doc, m.Outcome.Variables)
+		if e != nil {
+			return ctx, cancelAll, e
+		}
+		d, e := st.dataDirectives()
+		if e != nil || !d.outcome {
+			return ctx, cancelAll, ErrScenario
+		}
+		var cancel context.CancelFunc
+		ctx, cancel, e = d.goalContext(ctx)
+		if e != nil {
+			return ctx, cancelAll, e
+		}
+		cancels = append(cancels, cancel)
+		spec, e := st.resolveOutcomeOn(ctx, false, d, tx)
+		if e != nil {
+			return ctx, cancelAll, e
+		}
+		if spec.source != s.target.Source || len(spec.labels) != 1 || spec.want != nil {
+			return ctx, cancelAll, ErrScenario
+		}
+		table, e := db.schema.Find(spec.schema, spec.table)
+		if e != nil || !db.baseRelationIn(ctx, table, tx) {
+			return ctx, cancelAll, ErrScenario
+		}
+		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+			if e = requireInnoDB(ctx, tx, table); e != nil {
+				return ctx, cancelAll, e
+			}
+		}
+		s.measures = append(s.measures, spec)
+	}
+	return ctx, cancelAll, nil
+}
+
+func (s *scenarioSnapshot) safeTable(schema, table string) bool {
+	for _, cfg := range s.engine.conf.Tables {
+		if cfg.Database == s.db.name && cfg.Name == table && (cfg.Schema == schema || cfg.Schema == "" && schema == s.db.dbinfo.Schema) && !cfg.Generated {
+			return cfg.ScenarioSafe
+		}
+	}
+	return false
 }

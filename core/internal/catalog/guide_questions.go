@@ -4,7 +4,14 @@ package catalog
 // taken from a caller's catalog. Leave IDs, access and business rules to the
 // host. Questions describe what a user wants, not the syntax they must know.
 var guideQuestions = map[string][]string{
+	"go:objectives": {
+		"Keep inspection backlog below 45 panels.",
+		"Find opportunities to improve roast capacity every morning.",
+		"Maintain our review workload within its limits and flag drift.",
+		"Watch the matched balance and propose corrections for my approval.",
+	},
 	"go:scenarios": {
+		"Which assignment clears most of the backlog within the available hours?",
 		"Which option keeps revenue above our minimum while reducing overdue balances?",
 		"Would a full credit, a partial credit or no change meet both limits?",
 		"Which combination of changes works best within our constraints?",
