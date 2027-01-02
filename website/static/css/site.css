@@ -862,6 +862,48 @@ pre code {
   font-size: 1em;
 }
 
+.deploy-prompt figcaption {
+  font-weight: 600;
+  gap: 0.5rem;
+}
+
+.deploy-prompt .copy-code-button {
+  min-height: var(--target);
+  white-space: nowrap;
+  background: var(--action-fill);
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+
+.deploy-prompt .copy-code-button:hover {
+  background: color-mix(in srgb, var(--accent) 75%, white);
+}
+
+.deploy-prompt pre,
+.deploy-prompt code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.deploy-prompt pre {
+  font: inherit;
+  line-height: 1.65;
+}
+
+.deploy-prompt code {
+  font-family: inherit;
+}
+
+.install-option {
+  margin-top: 0.5rem;
+}
+
+.install-option summary {
+  min-height: var(--target);
+  padding-block: 0.5rem;
+  cursor: pointer;
+}
+
 .chroma {
   background: transparent !important;
   color: var(--code-ink);
@@ -3689,8 +3731,7 @@ h3 {
   margin-top: 1.25rem;
 }
 
-.content-home .dx-links > a,
-.content-home .quickstart-more > a {
+.content-home .dx-links > a {
   display: inline-flex;
   align-items: center;
   min-height: var(--target);
@@ -3707,8 +3748,7 @@ h3 {
   background: var(--glass);
 }
 
-.content-home .dx-links > a:hover,
-.content-home .quickstart-more > a:hover {
+.content-home .dx-links > a:hover {
   background: color-mix(in srgb, var(--accent) 16%, var(--glass));
 }
 
@@ -4579,46 +4619,8 @@ h3 {
   margin: 0;
 }
 
-/* What happens after the two commands: the three setup screens, in order. */
-.quickstart-steps {
-  display: grid;
-  gap: 0.75rem;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: quickstart-step;
-  color: var(--muted);
-  font-size: 1rem;
-}
-
-.quickstart-steps li {
-  display: grid;
-  grid-template-columns: 1.6rem minmax(0, 1fr);
-  column-gap: 0.5rem;
-  counter-increment: quickstart-step;
-}
-
-.quickstart-steps li::before {
-  content: counter(quickstart-step);
-  color: var(--accent-readable);
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  font-weight: 700;
-  line-height: 1.75;
-}
-
-.quickstart-steps li b {
-  color: var(--heading);
-  font-weight: 600;
-}
-
-/* The one link under the get-started buttons, to the page with every screen. */
-.quickstart-more {
-  margin: 0;
-}
-
-.quickstart-more .dx-more {
-  margin-top: 1.25rem;
+.dx-start .quickstart-simple .dx-links {
+  margin-top: 0;
 }
 
 /* A screenshot between paragraphs of a docs page. */

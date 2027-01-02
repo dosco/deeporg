@@ -5,14 +5,16 @@ description: Plan, configure, or troubleshoot a DeepORG 4 server deployment and 
 
 # Deploy DeepORG
 
-Check the installed version with `deeporg version`. Use a release that provides `deeporg tick` for external scheduling. For a deployment plan, establish whether compute stays awake between requests, whether users need continuous data-change watches, and where the installation store and source databases live. Confirm the target account and environment before changing live infrastructure.
+Ask where the user wants to run DeepORG if they have not specified. For a local trial, use the native CLI on loopback and offer the sample data during setup. For a team deployment, confirm the hosting platform, target account and expected costs before creating resources or changing live infrastructure. Establish where the installation store and source databases will live, whether compute stays awake between requests, and whether users need continuous data-change watches.
+
+Check the installed version with `deeporg version`. If the native CLI is missing, use the [official installation instructions](https://deeporg.io/start/install/#install-the-cli). For external scheduling, use a release that provides `deeporg tick`.
 
 ## Store, start, and sign in
 
 - Set `DEEPORG_STORE` to a persistent SQLite file for one host or to a writable PostgreSQL, MySQL, or MariaDB database for ephemeral hosts and independent replicas. The installation store holds accounts, settings, schedules and execution state. Business sources are configured separately in Setup. Use one store per installation. DeepORG 4 needs a fresh store when coming from v3. [Production configuration](https://deeporg.io/configure/environment-production/), [account migration](https://deeporg.io/start/accounts/#starting-fresh-with-deeporg-4).
 - Generate `DEEPORG_SECRET_KEY` once with `openssl rand -hex 32` and supply the same value on every start, replica and scheduled job. Keep it in a secret manager and retain it with the store backup. Use separate credentials for the installation store and business sources. Start with read-only source access when the work only reads data.
 - Start the binary with `deeporg serve` or use a pinned tag of the `dosco/deeporg` server image. The binary defaults to loopback and the server image defaults to `0.0.0.0:8080`. Match `DEEPORG_LISTEN` to the platform's ingress port when needed. Put shared deployments behind HTTPS.
-- Open the setup link from the startup logs over the deployment's HTTPS origin. Treat the link as a credential. Create the admin, connect a source and configure a model for agent routines. [Setup walkthrough](https://deeporg.io/start/deploy/).
+- Check that the server responds on the intended local or HTTPS URL. Direct the user to the setup link the server printed so they can create the admin login, choose data and verify a read in their browser. Treat that link as a credential and keep it out of shared logs and chat transcripts. The user can configure a model in Setup when they want agent routines. [Setup walkthrough](https://deeporg.io/start/deploy/).
 
 ## Choose what wakes scheduled work
 

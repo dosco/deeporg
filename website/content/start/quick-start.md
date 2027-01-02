@@ -10,7 +10,7 @@ This page takes you from nothing to a first answer from your own data. It takes 
 
 ## 1. Install and start
 
-[Install the CLI](/start/install/), then run it:
+Run the following in a terminal, or [set up with a coding agent](/start/install/#set-up-with-a-coding-agent).
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash

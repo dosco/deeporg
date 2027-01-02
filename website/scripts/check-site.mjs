@@ -59,6 +59,7 @@ const requiredRoutes = [
   'compare/deeporg-vs-text-to-sql/index.html',
   'rollout/index.html',
   'install.sh',
+  'skills/deeporg-deploy/SKILL.md',
   '404.html',
   'favicon.svg',
   'favicon.ico',
@@ -662,6 +663,24 @@ for (const route of requiredRoutes) {
   }
 }
 
+{
+  const published = path.join(publicRoot, 'skills/deeporg-deploy/SKILL.md');
+  if (await exists(published)) {
+    const bundled = path.join(repoRoot, 'cmd/tmpl/skills/deeporg-deploy/SKILL.md');
+    const [websiteSkill, bundledSkill] = await Promise.all([readFile(published), readFile(bundled)]);
+    if (!websiteSkill.equals(bundledSkill)) failures.push('Published deployment skill differs from the bundled skill');
+  }
+  const install = path.join(publicRoot, 'start/install/index.html');
+  if (await exists(install)) {
+    const html = (await readFile(install, 'utf8')).replaceAll('"', '');
+    const order = ['id=set-up-with-a-coding-agent', 'Copy prompt', 'npx skills add https://deeporg.io/skills/deeporg-deploy/SKILL.md', 'id=install-the-cli'];
+    const positions = order.map(marker => html.indexOf(marker));
+    if (positions.some((position, i) => position < 0 || i > 0 && position <= positions[i - 1])) {
+      failures.push('Install page must offer the coding-agent prompt, optional npx command and manual install in that order');
+    }
+  }
+}
+
 for (const file of requiredContent) {
   if (!(await exists(path.join(contentRoot, file)))) {
     failures.push(`Missing content page: ${file}`);
@@ -750,7 +769,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   // The homepage no longer ends in a grid of docs links (the footer and the docs
   // sidebar carry those). The phrases that grid held are pinned on the pages
   // that own them, in requiredRenderedContent.
-  for (const required of ['A made-up answer is blocked.', 'Or start with a demo company.', 'has to come from a query the agent actually ran', 'Run it in two minutes.']) {
+  for (const required of ['A made-up answer is blocked.', 'Or start with a demo company.', 'has to come from a query the agent actually ran']) {
     if (!home.includes(required)) {
       failures.push(`Homepage missing required enriched copy: ${required}`);
     }
@@ -779,35 +798,23 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     'You do not need the biggest model, because DeepORG does the hard part.',
     'including the ones that did badly',
     'Tested with models served by',
-    'Try it in 2 minutes',
     'See the full exam',
   ]) {
     if (!home.includes(required)) {
       failures.push(`Homepage missing benchmark copy: ${required}`);
     }
   }
-  // Getting started is two commands and a setup page in the browser. The
-  // section says what the three setup steps are, and does not send a newcomer
-  // through a model key file, a port number or an MCP command first.
-  for (const required of [
-    'A setup page opens in your browser',
-    'There is no config file to write.',
-    'Create your account.',
-    'Connect your data.',
-    'Choose a model.',
-    'Connect Claude Code',
-  ]) {
-    if (!home.includes(required)) {
-      failures.push(`Homepage missing get-started copy: ${required}`);
-    }
-  }
   {
     const start = home.search(/id=["']?quickstart(?=["'\s>])/);
     const end = home.search(/id=["']?demos(?=["'\s>])/);
     const getStarted = start >= 0 && end > start ? home.slice(start, end) : '';
-    if (!getStarted) failures.push('Homepage #quickstart section not found ahead of #demos');
+    const prompt = getStarted.indexOf('Copy prompt');
+    const manual = getStarted.indexOf('/start/install/#install-the-cli');
+    if (prompt < 0 || manual < prompt || !getStarted.includes('https://deeporg.io/skills/deeporg-deploy/SKILL.md')) {
+      failures.push('Homepage #quickstart must offer the deployment prompt before the manual install link');
+    }
     for (const banned of ['.env', '8083', 'mcp add', 'serve --demo']) {
-      if (getStarted.includes(banned)) failures.push(`Homepage get-started steps mention ${banned}; they should be install, run, and the setup page`);
+      if (getStarted.includes(banned)) failures.push(`Homepage install section introduces ${banned} before setup`);
     }
   }
   for (const href of [
@@ -817,8 +824,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     '/documents/',
     '/why/',
     '/start/quick-start/',
-    '/start/quick-start/#connect-claude-code',
-    '/start/deploy/',
+    '/start/install/',
     '/releases/',
     '/benchmarks/deeporg/',
     '/benchmarks/deeporg/methodology/',

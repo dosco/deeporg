@@ -37,6 +37,10 @@ canonifyURLs = false
   target = "static"
 
 [[module.mounts]]
+  source = "../cmd/tmpl/skills/deeporg-deploy/SKILL.md"
+  target = "static/skills/deeporg-deploy/SKILL.md"
+
+[[module.mounts]]
   source = "../VISION.md"
   target = "assets/root-docs/vision.md"
 

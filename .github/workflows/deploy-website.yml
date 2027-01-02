@@ -5,11 +5,13 @@ on:
     branches: [master]
     paths:
       - "website/**"
+      - "cmd/tmpl/skills/deeporg-deploy/SKILL.md"
       - ".github/workflows/deploy-website.yml"
   pull_request:
     branches: [master]
     paths:
       - "website/**"
+      - "cmd/tmpl/skills/deeporg-deploy/SKILL.md"
       - ".github/workflows/deploy-website.yml"
   workflow_dispatch:
 

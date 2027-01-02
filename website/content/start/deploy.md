@@ -6,7 +6,7 @@ doc_kind: "guide"
 weight: 22
 ---
 
-This page shows every screen you see when you set DeepORG up. Part 1 is your own computer and takes about five minutes. Part 2 puts it on a server so your team can use it. Do Part 1 first even if a server is where you are heading, because the steps on a server are the same ones.
+Part 1 shows how to run DeepORG on your laptop and finish setup in the browser. Part 2 shows how to run it on a server, then complete the same browser setup for your team.
 
 **Coming from DeepORG 3?** Version 4 requires a fresh store for accounts and users. Follow [the instructions for a new store]({{< relref "/start/accounts" >}}#starting-fresh-with-deeporg-4) before you start the new server.
 
