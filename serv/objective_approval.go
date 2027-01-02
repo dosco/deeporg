@@ -117,11 +117,7 @@ func (s *graphjinService) objectiveApprovalContext(exec context.Context, row map
 		if err != nil {
 			return err
 		}
-		if current == nil || !watchRowRunnable(current) || !matchesThreadOwner(current, stringMapValue(row, "owner_id"), stringMapValue(row, "account_id")) || objectivePin(current) != b.Pin {
-			return core.ErrReviewedDataChanged
-		}
-		state := parseWatchMetricState(jsonMapString(current, "metric_state_json")).Objective
-		if state == nil || state.Status == "unavailable" || state.ApprovalID != stringMapValue(row, "id") || state.Fingerprint != reviewKey(b.Pin, b.Evidence) {
+		if !b.matchesWatch(row, current) {
 			return core.ErrReviewedDataChanged
 		}
 		m, ok := parseWatchMetricJSON(jsonMapString(current, "metric_json"))
@@ -138,4 +134,12 @@ func (s *graphjinService) objectiveApprovalContext(exec context.Context, row map
 		}
 		return s.gj().VerifyOpportunityTx(ctx, db, tx, o, b.Evidence, step)
 	}), nil
+}
+
+func (b objectiveBinding) matchesWatch(row, current map[string]any) bool {
+	if current == nil || b.Watch != stringMapValue(current, "id") || b.Watch != stringMapValue(row, "watch_id") || !watchRowRunnable(current) || !matchesThreadOwner(current, stringMapValue(row, "owner_id"), stringMapValue(row, "account_id")) || objectivePin(current) != b.Pin {
+		return false
+	}
+	state := parseWatchMetricState(jsonMapString(current, "metric_state_json")).Objective
+	return state != nil && state.Status != "unavailable" && state.ApprovalID == stringMapValue(row, "id") && state.Fingerprint == reviewKey(b.Pin, b.Evidence)
 }

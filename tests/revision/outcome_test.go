@@ -37,24 +37,66 @@ func TestOutcomeSQL(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	// The store DDL builder excludes SQL Server. Use the same portable
 	// fixture DDL on all five drivers, as in TestGoalSQL.
-	if _, err = db.Exec("CREATE TABLE outcome_cases (id INTEGER NOT NULL PRIMARY KEY, phase VARCHAR(40), amount INTEGER, account_id VARCHAR(40))"); err != nil {
+	if _, err = db.Exec("CREATE TABLE outcome_cases (id INTEGER NOT NULL PRIMARY KEY, phase VARCHAR(40), amount INTEGER, account_id VARCHAR(40), valid_from INTEGER, valid_to INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	defer db.Exec("DROP TABLE outcome_cases")
 	// Both tenants are seeded before the engine opens under one identity.
-	if _, err = db.Exec("INSERT INTO outcome_cases (id,phase,amount,account_id) VALUES (1,'open',400,'ours'),(2,'open',800,'theirs'),(3,'done',100,'ours')"); err != nil {
+	if _, err = db.Exec("INSERT INTO outcome_cases (id,phase,amount,account_id,valid_from,valid_to) VALUES (1,'open',400,'ours',0,10),(2,'open',800,'theirs',0,NULL),(3,'done',100,'ours',10,NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(t.Context(), core.UserIDKey, "alex")
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]any{"account_id": "ours"})
 	cfg := core.Config{Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: kind, Default: true, Access: core.SourceAccessConfig{Read: "account", Write: "account"}}}}
-	cfg.Tables = []core.Table{{Name: "outcome_cases", Source: "app", ScenarioSafe: true}}
+	cfg.Tables = []core.Table{{Name: "outcome_cases", Source: "app", ScenarioSafe: true, Temporal: &core.TemporalPolicy{From: "valid_from", To: "valid_to"}}}
 	machine := core.StateMachine{Source: "app", Table: "outcome_cases", Column: "phase", Initial: "open", Transitions: []core.StateTransition{{Name: "finish", From: "open", To: "done"}}}
 	g, err := core.NewGraphJin(&cfg, db, core.OptionSetDBSchemaWatcherDisabled(true), core.OptionSetResponseCache(testCaches(t)()), core.OptionSetStateMachines(machine))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	t.Run("MetricAnalysis", func(t *testing.T) {
+		q := gql.From("outcome_cases")
+		read, vars, e := gql.Outcome(q.Select("sum_amount").Where(gql.Eq("phase", "open"))).AtMost(0).Build()
+		if e != nil {
+			t.Fatal(e)
+		}
+		reg := core.MetricRegistry{Measures: []core.ScenarioMeasure{
+			{Name: "open", Outcome: core.ReviewQuery{Query: read.String(), Variables: vars}},
+			{Name: "all_rows", Outcome: core.ReviewQuery{Query: "query @outcome {outcome_cases{sum_amount}}"}},
+		}}
+		doc, bindings, e := q.Where(gql.Eq("id", gql.Param("id"))).Update(gql.Values{"phase": gql.Param("next")}).Returning("id").Build(gql.Vars{"id": 1, "next": "done"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		target, e := gql.ScenarioTargets(doc, "app", "", []string{"id"}, []string{"id", "phase", "amount"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		target.Variables = bindings
+		if p, e := g.AnalyzeImpact(ctx, target, doc.String(), reg); e == nil || p.Metrics != nil {
+			t.Fatal("state machine bypass", p, e)
+		}
+		doc, bindings, e = q.Where(gql.Eq("id", gql.Param("id"))).Update(gql.Values{"amount": gql.Param("next")}).Returning("id").Build(gql.Vars{"id": 1, "next": 0})
+		if e != nil {
+			t.Fatal(e)
+		}
+		target, e = gql.ScenarioTargets(doc, "app", "", []string{"id"}, []string{"id", "phase", "amount"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		target.Variables = bindings
+		for range 2 {
+			p, e := g.AnalyzeImpact(ctx, target, doc.String(), reg)
+			if e != nil || p.Metrics[0].Report.Delta != "-400" || !p.Metrics[0].Report.Check.Met || p.Metrics[1].Status != "changed" || p.Metrics[1].Report.Current.Total != "100" {
+				t.Fatal(p, e)
+			}
+			h, e := g.ExplainMetricHistory(ctx, "app", "", reg, core.HistoryWindow{From: "9", To: "10"})
+			if e != nil || h.Metrics[0].Report.Delta != "-400" || h.Metrics[1].Report.Delta != "-300" || h.Metrics[1].Report.Baseline.Total != "400" || h.Metrics[1].Report.Current.Total != "100" || len(h.Metrics[1].Report.Contributions) != 2 {
+				t.Fatal(h, e)
+			}
+		}
+	})
 	t.Run("Objectives", func(t *testing.T) {
 		read, vars, err := gql.Outcome(gql.From("outcome_cases").Where(gql.Eq("phase", "open")).Select("sum_amount")).AtMost(0).Build()
 		if err != nil {

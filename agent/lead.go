@@ -155,7 +155,8 @@ type DelegateRequest struct {
 	Proposal bool
 	// Objective sets up a standing watch on named saved measures.
 	Objective   bool
-	Feasibility bool // Private, advisory joint planning.
+	Analysis    string // Host-bound private impact or metric_history delegation.
+	Feasibility bool   // Private, advisory joint planning.
 	// Compare requests only rollback trials on previously investigated records.
 	Compare bool
 	// ComparisonData is the bounded public result of the addressed read.
@@ -174,8 +175,9 @@ type DelegateFunc func(context.Context, DelegateRequest) (Response, error)
 // Lead is the conversational agent over GraphJin workers.
 type Lead struct {
 	// Objectives requires an interactive host with scheduled metric checks.
-	Objectives  bool
-	Feasibility bool // Host supports joint, rollback-only search.
+	Objectives            bool
+	Impact, MetricHistory bool
+	Feasibility           bool // Host supports joint, rollback-only search.
 	// Comparisons is enabled by hosts that enforce rollback-only comparisons.
 	Comparisons bool
 	// Store supplies the caller's skills and memories; nil runs without them.
@@ -517,6 +519,12 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 	if l.Objectives && !run.codeOnlyReads() {
 		instructions += "\nFor an explicit ongoing objective or recurring search for corrective actions, call ask_graphjin({mode:\"objective\",questions:[inputs.instruction]}) once. This sets up a watch with owner approval for each correction. Preserve all bounds. A one-time comparison or simple alert stays separate. Never apply a correction."
+	}
+	if l.Impact && !run.codeOnlyReads() {
+		instructions += "\nFor what would change if one specific record were edited, including affected saved metrics, watches and pending decisions, directly call ask_graphjin({mode:\"impact\",questions:[inputs.instruction]}). Report the verified projection. No proposal or write."
+	}
+	if l.MetricHistory {
+		instructions += "\nFor a historical change in a named saved metric between two instants, directly call ask_graphjin({mode:\"metric_history\",questions:[inputs.instruction]}). Explain the verified row contributions. Do not infer causes or actors."
 	}
 	if l.Feasibility && !run.codeOnlyReads() {
 		instructions += `
@@ -1469,6 +1477,7 @@ type leadDelegation struct {
 	resp           Response
 	err            error
 	preserveAnswer bool
+	analysis       string
 	feasibility    bool
 	comparison     bool
 	parent         int
@@ -1485,6 +1494,12 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 	modes := "Optional. plan_goal previews a goal. propose_goal creates an approval for a goal when explicitly requested. investigate reads evidence. propose holds a direct edit. Omit for ordinary questions."
 	if r.lead != nil && r.lead.Objectives && !r.codeOnlyReads() {
 		modes += " Use objective for ongoing targets with proposed corrections or opportunities."
+	}
+	if r.lead != nil && r.lead.Impact && !r.codeOnlyReads() {
+		modes += " Use impact for the consequences of a specific hypothetical edit."
+	}
+	if r.lead != nil && r.lead.MetricHistory {
+		modes += " Use metric_history for changes in named measures between two past instants."
 	}
 	if r.lead != nil && r.lead.Feasibility && !r.codeOnlyReads() {
 		modes += " Use feasibility for joint planning, infeasible limits or spare capacity with named saved metrics."
@@ -1560,6 +1575,10 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	mode := strings.TrimSpace(stringValue(normalizeValue(args["mode"])))
 	switch mode {
 	case "", "investigate", "plan_goal":
+	case "impact", "metric_history":
+		if len(questions) != 1 || r.lead == nil || mode == "impact" && (!r.lead.Impact || r.codeOnlyReads()) || mode == "metric_history" && !r.lead.MetricHistory {
+			return nil, errors.New("metric analysis requires one authorized private question")
+		}
 	case "feasibility":
 		if len(questions) != 1 || r.lead == nil || !r.lead.Feasibility || r.codeOnlyReads() {
 			return nil, errors.New("joint planning needs one private feasibility question")
@@ -1621,7 +1640,11 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		r.investigating = true
 	}
 	feasibility := mode == "feasibility"
-	compare := mode == "compare" || feasibility
+	analysis := ""
+	if mode == "impact" || mode == "metric_history" {
+		analysis = mode
+	}
+	compare := mode == "compare" || feasibility || analysis != ""
 	objective := mode == "objective"
 	proposal := mode == "propose" || mode == "propose_goal"
 	if (compare && (r.proposalStarted || r.proposingConnector || r.connectorApproval != nil || len(r.followUps) > 0)) || ((proposal || objective) && r.comparing) {
@@ -1634,7 +1657,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	scoped := reply != nil || keep
 	readOnly = readOnly || scoped || (r.investigating && !proposal && !objective)
 	for i, question := range questions {
-		if prior, ok := r.answered[leadQuestionKey(question)]; ok && !scoped && prior.feasibility == feasibility {
+		if prior, ok := r.answered[leadQuestionKey(question)]; ok && !scoped && prior.feasibility == feasibility && prior.analysis == analysis {
 			view := prior.modelView()
 			view["already_asked"] = true
 			out[i] = view
@@ -1690,7 +1713,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 			defer func() { <-sem }()
 			results[i] = r.runDelegate(ctx, DelegateRequest{
 				Index: first + i, Question: question, ReadOnly: readOnly,
-				Objective: objective, Feasibility: feasibility, Compare: mode == "compare", ReplyTo: reply, KeepOpen: keep,
+				Objective: objective, Analysis: analysis, Feasibility: feasibility, Compare: mode == "compare", ReplyTo: reply, KeepOpen: keep,
 				Proposal: proposal, Goal: mode == "propose_goal" || mode == "plan_goal",
 			})
 		}(i, question)
@@ -1780,11 +1803,11 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 	request.Question = lookup
 	request.Observer = func(event ActionEvent) { event.Delegate = index; r.forward(event) }
 	resp, err := r.lead.delegate(ctx, request)
-	d := leadDelegation{index: index, question: question, resp: resp, err: err, comparison: request.Compare || request.Feasibility, feasibility: request.Feasibility}
+	d := leadDelegation{index: index, question: question, resp: resp, err: err, analysis: request.Analysis, comparison: request.Compare || request.Feasibility || request.Analysis != "", feasibility: request.Feasibility}
 	if request.ReplyTo != nil {
 		d.parent = request.ReplyTo.Index
 	}
-	if (request.Objective || request.Feasibility) && err == nil && resp.Status == StatusAnswered && resp.Approval == nil && !resp.PermissionContext {
+	if (request.Objective || request.Feasibility || request.Analysis != "") && err == nil && resp.Status == StatusAnswered && resp.Approval == nil && !resp.PermissionContext {
 		// Preserve the host-verified confirmation or joint search result.
 		d.preserveAnswer = true
 	}
@@ -1960,7 +1983,7 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 				answers = appendUniqueString(answers, d.resp.Answer)
 			}
 		}
-		if last, ok := r.lastComparison(); ok && last.feasibility && last.preserveAnswer && !resp.PermissionContext {
+		if last, ok := r.lastComparison(); ok && (last.feasibility || last.analysis != "") && last.preserveAnswer && !resp.PermissionContext {
 			resp.Answer = last.resp.Answer
 		} else if preserveAnswer && !r.comparing {
 			resp.Answer = strings.Join(answers, "\n\n")

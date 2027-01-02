@@ -4,6 +4,34 @@ package catalog
 // for GraphQL syntax or attempt to execute them as application actions.
 var goGuides = []Guide{
 	{
+		GuideSummary: GuideSummary{"go:impact_analysis", "Analyze impact across saved metrics", "Measure direct and indirect effects, watch thresholds, objectives and pending decision limits."},
+		Language:     "go", Summary: "AnalyzeImpact runs a filtered update in a rollback-only snapshot and measures all registered outcomes. A dependency identifies a condition to check. Only a measured difference establishes a change.",
+		Examples: []GuideExample{{Code: `targets.Variables = bindings
+report, err := engine.AnalyzeImpact(ctx, targets, update.String(), core.MetricRegistry{
+    Measures: []core.ScenarioMeasure{{Name:"load", Outcome:core.ReviewQuery{Query:"query @outcome {batches(where:{shift:{eq:1}}){sum_grams}}"}}},
+    Dependencies: []core.MetricDependency{{Measure:"load", Kind:"watch", Ref:"morning", Operator:"gt", Target:"12000"}},
+})`}},
+		Outcome: "Read the projected totals and changed keys, including offsetting contributions. Before and After are predicate matches, not proof of delivery or approval.",
+		Limits: []string{
+			`Private impact worker only. Use execute_graphql({analysis:{table:"batches",id:"3",set:{shift:"1"}}}). Replace every example value. Use exactly one table from inputs.context.tables, the record ID and the new column values explicitly given in the original question. Quote every value including integers. Do not include the key in set. No query, mutation, metrics, approvals or other arguments.`,
+			"Ask for clarification if the record, field or new value is uncertain. The host measures eligible saved metrics on one source. Report the verified answer, scope and omissions. A projection never changes a record, sends an alert or approves a decision.",
+			"Requires a scenario_safe table and 1–16 local outcomes. For choosing among alternatives see go:scenarios. For past observations use go:metric_history.",
+		}, Related: []string{"go:metric_history", "go:scenarios", "language:directive.outcome"},
+	},
+	{
+		GuideSummary: GuideSummary{"go:metric_history", "Explain historical metric changes by row", "Reconcile two temporal readings, including entries, exits and offsetting contributions."},
+		Language:     "go", Summary: "ExplainMetricHistory applies one definition and current permissions to both recorded validity instants. Compare physical primary keys and exact integer differences.",
+		Examples: []GuideExample{{Code: `report, err := engine.ExplainMetricHistory(ctx, "main", "", core.MetricRegistry{
+    Measures: []core.ScenarioMeasure{{Name:"balance", Outcome:core.ReviewQuery{Query:"query @outcome {entries{sum_cents}}"}}},
+}, core.HistoryWindow{From:"100", To:"200"})`}},
+		Outcome: "Read the baseline, current total and signed groups. A recomposed total has different contributions with zero net change.",
+		Limits: []string{
+			`Private metric_history worker only. Use execute_graphql({analysis:{from:"100",to:"200"}}). Copy the two exact instants from the user's question in increasing order, as quoted integers or whole UTC seconds such as "2025-01-02T00:00:00Z". No metric IDs, query, edits or other arguments. The host selects the named saved metrics.`,
+			"Use only verified temporal data. Ask for missing instants or a saved metric name. Current rows cannot stand in for a missing snapshot. Entered and left refer to the selection and physical key. Never infer deletion, who made an edit or why it happened.",
+			"Requires readable validity columns and 1–16 local outcomes. For a hypothetical edit see go:impact_analysis. For approval history use the decision record.",
+		}, Related: []string{"go:impact_analysis", "language:directive.outcome"},
+	},
+	{
 		GuideSummary: GuideSummary{"go:feasibility", "Coordinate objectives and explain feasibility", "Find joint plans, competing constraints, capacity headroom and the smallest change to one limit."},
 		Language:     "go", Summary: "PlanObjectives discovers permitted assignments and measures combinations in one rollback-only snapshot. It checks hard bounds before comparing preferences in priority order. There is no authorization to apply a plan.",
 		Examples: []GuideExample{{Code: `report, err := engine.PlanObjectives(ctx, core.ObjectiveSearch{
