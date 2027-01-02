@@ -6,12 +6,14 @@ import { InboxRoutineReport } from "./RoutineTeamDelivery";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
-import { useNavigate, useSearchParams } from "@/app/router";
+import { Link, useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert, Users } from "@/components/icons";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader } from "../components/ui";
 import { openAccount } from "../services/accounts";
 import { fetchApproval } from "../services/agent";
+import { pulseResultLink, usePulse } from "../services/pulse";
+import { PulseResult } from "./PulseResults";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import {
   useInboxNotifications,
@@ -29,7 +31,8 @@ import { cn } from "@/lib/utils";
 // approval, answers routines posted, runs that stopped. New ones arrive live
 // through a scoped list stream while this page is open.
 const Inbox = () => {
-  const identityKey = operatorIdentityKey(useOperatorIdentity());
+  const identity = useOperatorIdentity();
+  const identityKey = operatorIdentityKey(identity);
   const { bootstrap } = useConsole();
   const accounts = bootstrap?.directory?.accounts;
   const unified = Boolean(bootstrap?.directory);
@@ -37,6 +40,7 @@ const Inbox = () => {
   const noticeAccounts = accounts?.filter((account) => account.inbox_notifications);
   const showReviews = unified ? Boolean(reviewAccounts?.length) : workspaceServes(bootstrap, "user", "gj_review");
   const showNotices = unified ? Boolean(noticeAccounts?.length) : workspaceServes(bootstrap, "user", "gj_notification");
+  const canFollow = workspaceServes(bootstrap, "user", "pulse") && workspaceServes(bootstrap, "user", "gj_approval");
   const reviews = useReviews(identityKey, "", showReviews, reviewAccounts);
   const rules = useInboxRules(identityKey, showReviews, reviewAccounts);
   const hasReviews = showReviews && (reviews.data?.length > 0 || rules.data.length > 0);
@@ -112,7 +116,10 @@ const Inbox = () => {
       ) : (
         <ol className="grid gap-3" aria-label="Notifications">
           {notifications.map((item) => (
-            <NotificationItem queued={reviews.data?.some((row) => row.id === "approval_" + item.ref_id && row.workspace_id === item.workspace_id)} key={item.workspace_id + ":" + item.id} item={item} onOpen={() => open(item)} onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen, account: item.workspace_id })} onDecided={refresh} />
+            <NotificationItem key={item.workspace_id + ":" + item.id} item={item} onOpen={() => open(item)}
+              queued={reviews.data?.some((row) => row.id === "approval_" + item.ref_id && row.workspace_id === item.workspace_id)}
+              resultAccount={canFollow && (!unified || item.workspace_id === identity.accountId) ? identity.accountId : null}
+              onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen, account: item.workspace_id })} onDecided={refresh} />
           ))}
         </ol>
       )}
@@ -121,6 +128,36 @@ const Inbox = () => {
     </div>
   );
 };
+
+function FocusedInboxReview({ id, account, from, after }) {
+  const identity = useOperatorIdentity();
+  const enabled = (account || "") === identity.accountId;
+  const query = usePulse("?" + new URLSearchParams({ review: id }), enabled);
+  const row = query.data?.review;
+  const back = from === "pulse-queue"
+    ? "/user/pulse?view=queue" + (enabled && after ? "&after=" + encodeURIComponent(after) : "")
+    : "/user/pulse";
+  let state;
+  if (enabled && (query.isLoading || query.expired)) {
+    state = <LoadingState label="Checking the current review" />;
+  } else if (enabled && (query.error || query.data?.partial)) {
+    state = <DataErrorState error={query.error || new Error("Couldn’t check this review.")} unavailableMessage="Couldn’t check this review." />;
+  } else if (enabled && row?.id === id) {
+    // A claim for receipt recovery can keep the proposal hash. Reset the
+    // confirmation when the decision changes, even with the same hash.
+    state = <ReviewInbox autoContinue={false} key={row.kind === "write" ? row.actions?.join(",") : row.kind}
+      query={{ data: [{ ...row, workspace_id: account || undefined }] }} />;
+  } else if (enabled && query.data?.result?.id === id) {
+    state = <PulseResult key={id} result={query.data.result} account={account} inbox />;
+  } else {
+    state = <p role="status" className="text-sm text-muted-foreground">This review is no longer waiting for you in this account.</p>;
+  }
+  return <div className="ui-stack max-w-3xl">
+    <PageHeader title="Inbox" description="Review from Pulse" actions={<Button as={Link} to={back} variant="outline" size="sm">Back to Pulse</Button>} />
+    {state}
+    <div><Button as={Link} to="/user/inbox" variant="quiet" size="inline">Open full Inbox <ArrowUpRight aria-hidden="true" /></Button></div>
+  </div>;
+}
 
 // Each kind of notification keeps one icon and section colour.
 const notificationLooks = {
@@ -148,7 +185,7 @@ export function inboxSummary(unseen, total) {
   return undefined;
 }
 
-export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided }) {
+export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided, resultAccount }) {
   const waiting = !queued && item.kind === "approval_pending" && !item.seen;
   const look = notificationLooks[item.kind] || { icon: Bot, tone: "blue" };
   const Icon = look.icon;
@@ -182,6 +219,8 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
         )}
         {waiting && <PendingApproval account={item.workspace_id} approvalID={item.ref_id} onDecided={onDecided} />}
         <div className="-ml-2 flex flex-wrap items-center gap-1 text-xs">
+          {resultAccount != null && item.ref_kind === "approval" && item.ref_id && ["outcome_hit", "outcome_miss"].includes(item.kind) &&
+            <Button as={Link} to={pulseResultLink("approval_" + item.ref_id, resultAccount)} variant="ghost" size="sm">View result</Button>}
           {item.link && (
             <Button type="button" variant="ghost" size="sm" onClick={onOpen}>
               <ArrowUpRight aria-hidden="true" />
@@ -237,4 +276,11 @@ export function relativeTime(value, now = Date.now()) {
   return "just now";
 }
 
-export default Inbox;
+export default function InboxPage() {
+  const [params] = useSearchParams();
+  const id = params.get("review");
+  const from = params.get("from");
+  return id && (from === "pulse" || from === "pulse-queue")
+    ? <FocusedInboxReview id={id} account={params.get("review-account")} from={from} after={params.get("after")} />
+    : <Inbox />;
+}

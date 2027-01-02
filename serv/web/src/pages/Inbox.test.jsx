@@ -98,3 +98,22 @@ it("resolves an older approval notice to the original message in its account", a
     expect(fetch).toHaveBeenCalledTimes(2);
   } finally { cleanup(); client.clear(); vi.unstubAllGlobals(); }
 });
+
+it("links a measured result only in its selected account and keeps the original destination", async () => {
+  const client = new QueryClient();
+  const bootstrap = {
+    account: { id: "22" }, workspaces: [{ id: "user", capabilities: ["pulse", "gj_approval"] }],
+    directory: { accounts: ["22", "33"].map(id => ({ id, inbox_notifications: true })) },
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    notifications: ["22", "33"].map(id => ({
+      id, workspace_id: id, kind: "outcome_miss", title: "Follow-up", ref_kind: "approval", ref_id: "apr_" + id,
+      seen: true, created_at: new Date().toISOString(), link: "/user/agent?thread=th_" + id,
+    })),
+  })));
+  try {
+    render(<QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap }}><MemoryRouter><Inbox /></MemoryRouter></ConsoleProvider></QueryClientProvider>);
+    expect(await screen.findByRole("link", { name: "View result" })).toHaveAttribute("href", "/user/pulse?view=explore&section=decisions&result=approval_apr_22&account=22");
+    expect(screen.getAllByRole("button", { name: "Open" })).toHaveLength(2);
+  } finally { cleanup(); client.clear(); vi.unstubAllGlobals(); }
+});

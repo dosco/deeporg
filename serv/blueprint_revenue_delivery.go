@@ -19,6 +19,18 @@ type standingDelivery struct {
 	Workflow                     string `json:",omitempty"`
 }
 
+func standingApprovalDelivery(row map[string]any) *standingDelivery {
+	var intent connectorIntent
+	if json.Unmarshal([]byte(stringMapValue(row, "query")), &intent) != nil || intent.Revenue == nil ||
+		intent.Account != stringMapValue(row, "account_id") || intent.Run != stringMapValue(row, "id") {
+		return nil
+	}
+	if intent.Revenue.Workflow == "" {
+		intent.Revenue.Workflow = revenueRelease
+	}
+	return intent.Revenue
+}
+
 func standingTool(w standingWorkflow, v extensionView, g connectorGrant) (connectorTool, bool) {
 	if v.Kind == "mcp" && v.Scope != "personal" && v.WriteMode == "approval" && v.permitsTool(w.Tool) && slices.Contains(v.Tools, w.Tool) {
 		for _, t := range g.Catalog {

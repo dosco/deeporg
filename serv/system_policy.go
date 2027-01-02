@@ -37,6 +37,8 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 		return action == systemActionRead && system(featurecap.KeySecurityRead)
 	case "gj_runtime":
 		return action == systemActionRead && system(featurecap.KeyRuntimeRead)
+	case pulseRoot:
+		return action == systemActionRead && system(featurecap.KeyPulseRead)
 	case "gj_config":
 		if action == systemActionRead {
 			return system(featurecap.KeyConfigRead)
@@ -125,9 +127,8 @@ func registeredSystemRoots(conf *Config) []string {
 	all := featurecap.SystemRoots()
 	out := make([]string, 0, len(all))
 	for _, root := range all {
-		// Documents use the central role policy, but their typed commands
-		// are REST-only. Never register a virtual GraphQL table for them.
-		if root != "gj_document" && systemRootRegistered(conf, root) {
+		// These console surfaces use the central role policy through REST.
+		if root != "gj_document" && root != pulseRoot && systemRootRegistered(conf, root) {
 			out = append(out, root)
 		}
 	}

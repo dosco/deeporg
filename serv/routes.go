@@ -112,6 +112,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 			mux.Handle(setupOperating, s1.operatingHTTP(ah, true))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
 			mux.Handle(routeConsoleEvents, s1.consoleEvents(ah))
+			mux.Handle(routePulse, s1.pulseHTTP(ah, nil))
 			if workspaceDirectoryEnabled(s.conf()) {
 				mux.Handle(routeAccounts, s1.workspaceAccountsHTTP(ah))
 				mux.Handle(routeAccounts+"/", workspaceRoute(mux))
@@ -190,6 +191,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		} else {
 			mux.Handle(routeGraphQL, s1.GraphQLWithNS(ah, *ns))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrapWithNS(ah, *ns))
+			mux.Handle(routePulse, s1.pulseHTTP(ah, ns))
 			if evalReportsConfigured(s.conf()) {
 				mux.Handle(routeEvalScore, s1.EvalScoreWithNS(ah, *ns))
 				mux.Handle(routeEvalReports, s1.EvalReportsWithNS(ah, *ns))

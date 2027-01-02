@@ -48,6 +48,7 @@ export function useDecision(row) {
     onSettled: async (result, error, { action }) => {
       if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule", "assist_organization", "validate_organization"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
+      await client.invalidateQueries({ queryKey: ["pulse"] });
       if (row.kind === "blueprint_skill") {
         for (const key of ["bot-directory", "agent-skills", "skill-management", "bot-management", "notifications", "notifications-count"]) {
           client.invalidateQueries({ queryKey: [key] });
@@ -305,7 +306,7 @@ export function RoutinePlan({ plan }) {
   </div>;
 }
 
-function Question({ row, routes, pending, inbox }) {
+function Question({ row, routes, pending, inbox, autoContinue = true }) {
   const { detail, actions, status, direction } = row;
   const [sharing, setSharing] = React.useState(false);
   routes = detail.routes || routes;
@@ -318,11 +319,11 @@ function Question({ row, routes, pending, inbox }) {
   const send = (action, extra = {}) => decision.mutate({ action, ...extra });
   const continued = React.useRef(false);
   React.useEffect(() => {
-    if (!detail.knowledge && status === "ready" && direction === "outgoing" && !detail.manual_only && actions?.includes("continue") && !pending && !continued.current) {
+    if (autoContinue && !detail.knowledge && status === "ready" && direction === "outgoing" && !detail.manual_only && actions?.includes("continue") && !pending && !continued.current) {
       continued.current = true;
       decision.mutate({ action: "continue" });
     }
-  }, [status, direction, detail.manual_only, actions, pending, decision.mutate]);
+  }, [autoContinue, status, direction, detail.knowledge, detail.manual_only, actions, pending, decision.mutate]);
   const outgoing = direction === "outgoing";
   const writing = mode === "ask_context" || allowed("context");
   const options = detail.options || [];
@@ -492,7 +493,7 @@ function SharedSkillReview({ row }) {
   </article>;
 }
 
-export function ReviewInbox({ query }) {
+export function ReviewInbox({ query, autoContinue = true }) {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const status = useQuery({
     queryKey: ["agent-status", identityKey], queryFn: agentStatus,
@@ -520,7 +521,7 @@ export function ReviewInbox({ query }) {
             ? <BusinessDefinitions community={!row.detail.card_id} card={row.detail.card_id ? { id: row.detail.card_id } : undefined}
                 reviewVersion={row.version} identity={[identityKey, row.workspace_id, row.id]} account={row.workspace_id} accessRevision={row.detail.access_revision} />
             : row.kind === "question"
-            ? <Question inbox row={row} routes={row.detail?.routes || status.data?.review_routes || []} />
+            ? <Question inbox autoContinue={autoContinue} row={row} routes={row.detail?.routes || status.data?.review_routes || []} />
             : <ExistingReview row={row} />}
         </div>)}
       </section>;

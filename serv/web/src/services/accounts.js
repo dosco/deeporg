@@ -3,7 +3,7 @@ import { navigate } from "@/app/history";
 // This preference belongs to this tab. The server authorizes the numeric
 // account in every request, including when an old link or tab is reopened.
 const preferenceKey = "deeporg.v4.account";
-const scopedResources = /^(graphql|console\/bootstrap|agent|access\/(?:requests|grants)|watches|watch-events|notifications|routines|rest)(?:[/?]|$)/;
+const scopedResources = /^(graphql|console\/(?:bootstrap|pulse)|agent|access\/(?:requests|grants)|watches|watch-events|notifications|routines|rest)(?:[/?]|$)/;
 const numericID = /^[1-9][0-9]*$/;
 let activeAccount = "";
 
@@ -39,7 +39,7 @@ export function accountURL(url, account = activeAccount) {
     ? "/api/v1/accounts/" + account + "/" + path : url;
 }
 
-export function openAccount(account, path = "/user/agent") {
+export function openAccount(account, path = "/") {
   if (!numericID.test(account || "")) return;
   window.location.assign(accountPage(account, path));
 }

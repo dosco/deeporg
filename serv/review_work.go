@@ -15,6 +15,10 @@ func taskReviewPin(row map[string]any, owner, account string) string {
 	if !matchesThreadOwner(row, owner, account) || !taskStatusActive(stringMapValue(row, "status")) {
 		return ""
 	}
+	return taskDefinitionPin(row)
+}
+
+func taskDefinitionPin(row map[string]any) string {
 	return reviewKey(stringMapValue(row, "id"), stringMapValue(row, "created_at"), stringMapValue(row, "goal"),
 		jsonMapString(row, "snapshot_json"), jsonMapString(row, "verify_json"))
 }

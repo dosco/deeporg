@@ -162,6 +162,12 @@ func approvalHash(query, variablesJSON, namespace, ownerID, ownerRole string, di
 	return hex.EncodeToString(sum[:])
 }
 
+func storedApprovalHash(row map[string]any) string {
+	digest := reviewedEffectDigest(approvalDigest(row), storedApprovalWatchLease(row))
+	return approvalHash(stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
+		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), metricDecisionDigest(digest, approvalExpectationText(row)))
+}
+
 // ProposeWrite dry-runs a held write and stores it as a pending approval. The
 // dry run goes through ExecuteGraphQL, so a write that would fail returns the
 // same failure the real write would have, and nothing is stored.
@@ -458,6 +464,10 @@ func (r *serviceAgentRuntime) prepareBoundProposal(ctx context.Context, args map
 	expires := now.Add(s.approvalTTL())
 	actionsJSON, _ := json.Marshal(actions)
 	details := map[string]any{"text": summary, "table": table, "database": database, "actions": actions}
+	if expectation != nil {
+		// An old observation belongs to the data scope that proposed it.
+		details["outcome_scope"] = proposalScope(ctx, database, table, namespace)
+	}
 	if metricCheck {
 		details["metric_expectation"], expectJSON = expectJSON, metricExpectationRef
 	}
@@ -1031,8 +1041,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return nil, fmt.Errorf("approval %s is %s, not pending", id, status)
 	}
 	if strings.TrimSpace(expectedHash) == "" || expectedHash != stringMapValue(row, "hash") ||
-		approvalHash(stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
-			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), metricDecisionDigest(reviewedEffectDigest(approvalDigest(row), storedApprovalWatchLease(row)), approvalExpectationText(row))) != expectedHash {
+		storedApprovalHash(row) != expectedHash {
 		return nil, errApprovalStale
 	}
 	if reason, _ := ctx.Value(scenarioReasonKey{}).(string); reason != "" && (len(reason) > 512 || storedScenario(row) == nil || decision != "approve" && decision != "reject") {
@@ -1082,14 +1091,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			return nil, err
 		}
 	}
-	// A write a service-identity run proposed runs as that identity; the
-	// owner only decides it. Either way it is the agent's write, so it gets no
-	// more than the agent could do itself.
-	execCtx := ctx
-	if runAs := stringMapValue(row, "run_as_id"); runAs != "" {
-		execCtx = s.runOwnerContext(ctx, stringMapValue(row, "owner_id"), stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"), runAs)
-	}
-	execCtx = withAgentCaller(execCtx)
+	execCtx := s.approvalActor(ctx, row)
 	if s.conf().AccessUsageDays > 0 {
 		execCtx = withApprovalUsage(execCtx, row)
 	}
@@ -1194,6 +1196,17 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		s.continueAfterDecision(ctx, id)
 	}
 	return settled, err
+}
+
+func (s *graphjinService) approvalActor(ctx context.Context, row map[string]any) context.Context {
+	// A write a service-identity run proposed runs as that identity; the
+	// owner only decides it. Either way it is the agent's write, so it gets no
+	// more than the agent could do itself.
+	execCtx := ctx
+	if runAs := stringMapValue(row, "run_as_id"); runAs != "" {
+		execCtx = s.runOwnerContext(ctx, stringMapValue(row, "owner_id"), stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"), runAs)
+	}
+	return withAgentCaller(execCtx)
 }
 
 // approvalStillPermitted re-checks, at decision time, everything that let the
@@ -1326,8 +1339,14 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 	if errors.Is(err, core.ErrMatchCount) {
 		return nil, errApprovalDecided
 	}
-	if err != nil || !final {
+	if err != nil {
 		return nil, err
+	}
+	// A claim can change the available action without changing the proposal
+	// hash or touching a notification. Only the current owner needs this hint.
+	s.consoleChanged(ctx, "reviews", account, owner)
+	if !final {
+		return nil, nil
 	}
 	s.markNotificationSeenByKey(ctx, owner, account, approvalPendingKey(id))
 	settled := maps.Clone(row)
@@ -1621,6 +1640,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 	if details, ok := summary.(map[string]any); ok {
 		delete(details, "target_digest")
 		delete(details, "metric_expectation")
+		delete(details, "outcome_scope")
 		delete(details, "scenario_decision")
 		delete(details, "scenario_checks")
 		delete(details, "usage_actor")

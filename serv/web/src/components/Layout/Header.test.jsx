@@ -213,3 +213,11 @@ describe("console header", () => {
     expect(screen.getByRole("button", { name: "Expand menu" })).toBeInTheDocument();
   });
 });
+
+it("keeps Pulse and Agent one tap away on phones and sends the logo home", () => {
+  renderHeader({ workspaces: [{ id: "user", capabilities: ["pulse", "conversations", "gj_review"] }] });
+  expect(screen.getByRole("link", { name: "DeepORG console home" })).toHaveAttribute("href", "/user/pulse");
+  const nav = within(screen.getByRole("navigation", { name: "User workspace" }));
+  expect(nav.getByRole("link", { name: "Pulse" })).toHaveAttribute("href", "/user/pulse");
+  expect(nav.getByRole("link", { name: "Agent" })).toHaveAttribute("href", "/user/agent");
+});

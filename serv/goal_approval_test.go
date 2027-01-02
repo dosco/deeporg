@@ -327,6 +327,10 @@ func TestGoalApprovalFailedPrefix(t *testing.T) {
 	if err := json.Unmarshal([]byte(stringMapValue(row, "result_json")), &result); err != nil || len(result.Completed) != 1 || result.Verified {
 		t.Fatalf("prefix %+v %v", result, err)
 	}
+	pulse := pulseResultFor(t, svc, ctx, approval.ID)
+	if pulse.Execution != "partial" || pulse.Steps != 1 || pulse.Verified || pulse.Outcome != "" {
+		t.Fatalf("partial change overstated %+v", pulse)
+	}
 	for _, text := range []string{approvalOutcomeText(row), approvalContinuationInstruction(row)} {
 		if !strings.Contains(text, "1 confirmed") || strings.Contains(text, "nothing was applied") {
 			t.Fatalf("misleading outcome %s", text)
@@ -732,6 +736,13 @@ func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
 		t.Fatalf("unexpected offer: %+v", offer)
 	}
 	diff := mapFromAny(preview["repair"])
+	brief := svc.personalPulse(ctx, "", "user_1", "", "", false, time.Now())
+	if brief.Lead == nil || brief.Lead.ID != "approval_"+newID || !brief.Lead.Urgent || brief.MoreUrgent == nil || *brief.MoreUrgent != 0 || *brief.More != 0 {
+		t.Fatalf("expected one actionable recovery %+v %+v", brief, brief.Lead)
+	}
+	if got := pulseResultFor(t, svc, ctx, approval.ID); got.ReviewID != "approval_"+newID || got.State != "partial" {
+		t.Fatalf("missing recovery review %+v", got)
+	}
 	if len(items(diff["completed"])) != 1 || len(items(diff["removed"])) != 1 {
 		t.Fatalf("missing route changes: %+v", diff)
 	}
@@ -787,6 +798,9 @@ func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
 		t.Fatalf("the original approval remained repairable: %v", err)
 	}
 	original, err := svc.approvalRow(ctx, approval.ID)
+	if got := pulseResultFor(t, svc, ctx, approval.ID); got.ReviewID != "" || got.State != "partial" || got.Recovery == nil || got.Recovery.State != "executed" {
+		t.Fatalf("missing separate replacement result %+v", got)
+	}
 	var stored goalApprovalResult
 	if err != nil || json.Unmarshal([]byte(stringMapValue(original, "result_json")), &stored) != nil ||
 		!stored.Retired || stored.Run == nil || stored.RepairID != newID {

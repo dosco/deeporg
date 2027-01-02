@@ -72,6 +72,7 @@ func (s *graphjinService) consoleAudience(ctx context.Context, selected string) 
 		}
 		if s.reviewAllowed(ctx, systemActionRead) {
 			a.add("reviews", account, "")
+			a.add("reviews", account, owner)
 		}
 		return a, nil
 	}
@@ -97,6 +98,7 @@ func (s *graphjinService) consoleAudience(ctx context.Context, selected string) 
 		}
 		if s.reviewAllowed(scoped, systemActionRead) {
 			a.add("reviews", m.account(), "")
+			a.add("reviews", m.account(), m.owner())
 		}
 		if m.Role == "admin" || s.workspaceInstallationAdmin(ctx, p) {
 			a.add("invites", m.account(), "")

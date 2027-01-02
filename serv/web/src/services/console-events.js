@@ -5,12 +5,12 @@ import { readEvents } from "./sse";
 // This stream carries only server-selected topic names. The open Inbox
 // follows its own authorized list. Hints also refresh the HTTP fallback.
 const topics = {
-  notifications: ["notifications", "notifications-count", "inbox-routine-report", "approval"],
-  reviews: ["reviews", "routine-setup-review", "personal-metrics", "mrr-walkthrough"],
-  tasks: [["mission", "tasks"], ["mission", "task"], ["mission", "task-entries"]],
-  watches: [["mission", "watches"], "mrr-walkthrough", "routine-team-delivery", "inbox-routine-report"],
-  artifacts: [["mission", "annotations"], "agent-memories", "agent-skills", "skill-management", "personal-metrics", "agent-feedback", "agent-profiles", "bot-directory", "lead-extensions", "catalog-explorer"],
-  runs: ["thread-run-audit", "agent-threads", "agent-status"],
+  notifications: ["notifications", "notifications-count", "inbox-routine-report", "approval", "pulse"],
+  reviews: ["reviews", "routine-setup-review", "personal-metrics", "mrr-walkthrough", "pulse"],
+  tasks: [["mission", "tasks"], ["mission", "task"], ["mission", "task-entries"], "pulse"],
+  watches: [["mission", "watches"], "mrr-walkthrough", "routine-team-delivery", "inbox-routine-report", "pulse"],
+  artifacts: [["mission", "annotations"], "agent-memories", "agent-skills", "skill-management", "personal-metrics", "agent-feedback", "agent-profiles", "bot-directory", "lead-extensions", "catalog-explorer", "pulse"],
+  runs: ["thread-run-audit", "agent-threads", "agent-status", "pulse"],
   extensions: ["lead-extensions", "agent-profiles", "bot-directory", "bot-memory", "bot-publication"],
   invites: ["account-invites", "account-access-history"],
 };
