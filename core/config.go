@@ -1358,8 +1358,8 @@ type Config struct {
 	// Log warnings and other debug information
 	Debug bool `jsonschema:"title=Debug,default=false"`
 
-	// Log SQL Query variable values
-	LogVars bool `mapstructure:"log_vars" json:"log_vars" yaml:"log_vars" jsonschema:"title=Log Variables,default=false"`
+	// Deprecated: Accepted for compatibility. Query variables are no longer logged.
+	LogVars bool `mapstructure:"log_vars" json:"log_vars" yaml:"log_vars" jsonschema:"title=Log Variables,default=false" jsonschema_extras:"deprecated=true"`
 
 	// Database polling duration (in seconds) used by subscriptions to
 	// query for updates.

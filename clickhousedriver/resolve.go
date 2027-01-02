@@ -5,12 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"sync"
 )
-
-var debugSQL = os.Getenv("CH_DEBUG_SQL") != ""
 
 // Statement is one SQL execution unit handed to an Executor.
 type Statement struct {
@@ -33,9 +30,6 @@ type Executor interface {
 type sqlExecutor struct{ db *sql.DB }
 
 func (e *sqlExecutor) Query(ctx context.Context, stmt Statement) (ResultSet, error) {
-	if debugSQL {
-		fmt.Fprintf(os.Stderr, "CHSQL: %s | args=%v\n", stmt.SQL, stmt.Args)
-	}
 	rows, err := e.db.QueryContext(ctx, stmt.SQL, stmt.Args...)
 	if err != nil {
 		return ResultSet{}, err
