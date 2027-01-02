@@ -138,19 +138,22 @@ jobs:
         run: make test-packages-except-shards
 
   package-shards:
-    name: ${{ matrix.package }} tests ${{ matrix.shard }}/3
+    name: ${{ matrix.package }} tests ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        package: [cmd, serv]
-        shard: [1, 2, 3]
         include:
-          - package: cmd
-            cache: cmd
-          - package: serv
-            cache: pkg
+          - { package: cmd, cache: cmd, shard: 1, shards: 3 }
+          - { package: cmd, cache: cmd, shard: 2, shards: 3 }
+          - { package: cmd, cache: cmd, shard: 3, shards: 3 }
+          - { package: serv, cache: pkg, shard: 1, shards: 6 }
+          - { package: serv, cache: pkg, shard: 2, shards: 6 }
+          - { package: serv, cache: pkg, shard: 3, shards: 6 }
+          - { package: serv, cache: pkg, shard: 4, shards: 6 }
+          - { package: serv, cache: pkg, shard: 5, shards: 6 }
+          - { package: serv, cache: pkg, shard: 6, shards: 6 }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -174,9 +177,10 @@ jobs:
         env:
           TEST_PACKAGE: ./${{ matrix.package }}
           TEST_SHARD: ${{ matrix.shard }}
+          TEST_SHARDS: ${{ matrix.shards }}
           # Let Go report test stacks before GitHub reaches its job timeout.
           GO_TEST_TIMEOUT: 25m
-        run: bash scripts/test-shard.sh "$TEST_PACKAGE" "$TEST_SHARD" 3
+        run: bash scripts/test-shard.sh "$TEST_PACKAGE" "$TEST_SHARD" "$TEST_SHARDS"
 
   chat-recovery:
     name: Chat recovery (${{ matrix.db }})
