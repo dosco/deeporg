@@ -58,6 +58,7 @@ type DocumentDefinition struct {
 }
 
 type DocumentBlock struct {
+	Plan      *DocumentPlan    `json:"plan,omitempty"`
 	Image     *DocumentFile    `json:"image,omitempty"`
 	Records   *DocumentRecords `json:"records,omitempty"`
 	Subscribe bool             `json:"subscribe,omitempty"`
@@ -144,6 +145,9 @@ func (b DocumentBlock) validate(root queryshape.Root) error {
 	if b.Kind != "spreadsheet" && b.Sheet != nil {
 		return errors.New("only spreadsheets can have cells")
 	}
+	if b.Kind != "compare_plans" && b.Plan != nil {
+		return errors.New("only Compare plans blocks accept plan criteria")
+	}
 	if b.Image != nil || b.Records != nil {
 		if b.Source != "" || b.Field != "" || !noChart || len(b.Fields) > 0 || strings.TrimSpace(b.Title) == "" {
 			return errors.New("invalid document media or table")
@@ -157,6 +161,10 @@ func (b DocumentBlock) validate(root queryshape.Root) error {
 		return errors.New("unexpected image or record data")
 	}
 	switch b.Kind {
+	case "compare_plans":
+		if b.Plan != nil && !b.Subscribe && b.Source == "" && b.Text == "" && b.Field == "" && noChart && len(b.Fields) == 0 && strings.TrimSpace(b.Title) != "" {
+			return b.Plan.Validate()
+		}
 	case "form":
 		if b.Form != nil && b.Source == "" && b.Text == "" && b.Field == "" && noChart && len(b.Fields) == 0 && strings.TrimSpace(b.Title) != "" {
 			return b.Form.validate()

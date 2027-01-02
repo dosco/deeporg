@@ -76,6 +76,9 @@ func (s *graphjinService) prepareDocumentDraft(ctx context.Context, ns string, e
 			return empty, errDocumentAccess
 		}
 	}
+	if err := s.checkDocumentPlanChanges(ctx, ns, head.Document, draft); err != nil {
+		return empty, err
+	}
 	v, err := s.previewDocument(ctx, ns, draft, nil)
 	if err != nil {
 		return empty, err

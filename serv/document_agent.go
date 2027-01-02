@@ -418,8 +418,13 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 	if draft.Failure != "" {
 		return reply, errors.New(draft.Failure)
 	}
-	if action == systemActionInsert && !s.checkDocumentEvidence(ctx, draft.Document, draft.Evidence) {
-		return reply, errDocumentAccess
+	if action == systemActionInsert {
+		if !s.checkDocumentEvidence(ctx, draft.Document, draft.Evidence) {
+			return reply, errDocumentAccess
+		}
+		if err := s.checkDocumentPlanChanges(ctx, t.ns, gjagent.WorkDocument{}, draft.Document); err != nil {
+			return reply, err
+		}
 	}
 	if draft.Grant != base.Access.Grant {
 		return reply, errDocumentAccess

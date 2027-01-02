@@ -249,6 +249,43 @@ Set `whole` to true and omit `block`, `cell`, text offsets and `edit` for a whol
 
 The service resolves the selection against the saved revision and checks the caller's current permissions. A whole-document question includes only sections visible to the reader. A change in access can make an earlier selection or reply unavailable. A question about a section runs only that section’s data definition. Cell context includes the raw input or formula, computed value, format, any error and up to 32 directly referenced cell values from the formula engine. Chart and query table context includes up to ten rows of displayed fields. Editable table context includes up to 30 rows. Large sections may be shortened or omitted from whole-document answers. A partial sample cannot establish totals. Selection context is limited to 48 KiB. Only replies for the same authorized location and filters can supply earlier selection answers to the lead. See [identity checks](IDENTITY.md) and the [service tests](../serv/document_chat_test.go).
 
+## Compare plans
+
+Use **Add Compare plans** in a live document to test which registered actions can meet several limits together. For a PCB inspection plan, choose **Queued panels** with an upper limit of 44 and **Inspection time** with an upper limit of 90 minutes. Set the queue preference to **Minimize**. Save the criteria, set **Reserve for Inspection time** to 20 minutes, and choose **Compare plans**. If the best qualifying inspection workload needs 80 minutes, the block shows that the requested reserve requires a 100-minute shift or that the current shift can reserve at most 10 minutes.
+
+Select one to four active saved count or integer-sum metrics from one SQL source. A limit is inclusive. A preference ranks plans that meet all limits, with earlier preferences taking priority. A reserve uses the metric's stored units and moves its effective limit inward. For example, reserving 20 minutes against a ceiling of 90 leaves a ceiling of 70 for the tested assignments. **Capacity and limit details** shows how much one limit could move while the others stay fixed and, when available, the plan that demonstrates that result.
+
+A roastery can set minimum morning and afternoon batch weights and maximize the morning load. An accounting team can set a floor of zero on the matched balance and a minimum number of reconciled entries. The balance floor still applies if the team also chooses **Minimize**.
+
+The document revision saves the metric revision IDs, limits, preferences and default reserves. Each reader can try different reserves in their own view and run the comparison again against current data. These trial inputs and results stay in the open view. Frozen reports retain the criteria and link readers back to the live document for a fresh comparison. Choose **Edit plan criteria** to revise the saved inputs or replace a retired metric.
+
+Sharing a document doesn't grant access to its saved metrics or source. Collaborators need access to the same metric revisions, such as published definitions available to both people. The service uses the reader's current authorization to discover the eligible assignments, so collaborators can see different results. A reader who cannot resolve the pinned definitions sees only the other sections they can access.
+
+The comparison runs GraphJin Core's deterministic planner on a fresh snapshot. Trials roll back and cannot reserve capacity, submit approvals or apply a plan. The block reports a limited search as unknown. See [joint planning setup and limits](FEASIBILITY.md) for rollback-safe tables, registered actions and supported sources.
+
+### Compare plans API
+
+Use the regular document create or edit API with a block shaped like this.
+
+```json
+{
+  "id": "inspection_plan",
+  "kind": "compare_plans",
+  "title": "Can we accept a rush job?",
+  "plan": {
+    "measures": [
+      {"metric_id": "QUEUE_REVISION", "op": "lte", "value": "44", "prefer": "min"},
+      {"metric_id": "TIME_REVISION", "op": "lte", "value": "90", "reserve": "20"}
+    ]
+  }
+}
+```
+
+- POST `{"action":"plan_metrics","id":"DOCUMENT","revision":2}` from the unfiltered editor to list eligible saved metric revisions. Include `"block":"inspection_plan"` to look up just that visible block's metric names and units.
+- POST `{"action":"compare_plans","id":"DOCUMENT","revision":2,"block":"inspection_plan","reserves":{"TIME_REVISION":"10"}}` to calculate a preview for the current revision. Omit a reserve override to use the saved value. Use an empty string to clear a saved reserve for this run. Metric bounds and reserves are decimal strings. Only a saved metric with a bound accepts a reserve.
+- A feasible response includes the pinned criteria's baseline, the projected metrics and the selected plan or unchanged baseline. Other feasible trade-offs and plans that witness a limit are referenced by name. The response includes action names and authorized record keys as strings. An incomplete search does not return a partial recommendation.
+- The service tests exercise ordinary document commands and the real Core planner using review workloads, coffee roasting, PCB inspection and ledger reconciliation. Run `go test ./serv -run '^TestDocumentPlan'` and, from `serv/web`, `npm test -- src/pages/DocumentPlans.test.jsx src/pages/DocumentSheet.test.jsx`.
+
 ## Interactive controls
 
 In a saved chat, try “Create a private document called Order lookup. Start with a Status dropdown offering open and closed, initially open. Add a metric called Matching orders that counts orders with the selected status.”

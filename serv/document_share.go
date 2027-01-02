@@ -150,6 +150,9 @@ func (s *graphjinService) documentReader(owner, viewer context.Context, ns strin
 	}
 	whole := reader.allows(v.dependencies)
 	for _, b := range v.Document.Blocks {
+		if b.Plan != nil && whole {
+			whole = s.documentPlanVisible(owner, ns, b.Plan) && s.documentPlanVisible(viewer, ns, b.Plan)
+		}
 		if b.Form == nil {
 			continue
 		}

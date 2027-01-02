@@ -25,6 +25,7 @@ import { DocumentMaintenance, SaveCheckpoint } from "./DocumentMaintenance";
 import { DocumentSharing, accessLabel } from "./DocumentSharing";
 import { SelectNoteText } from "./DocumentSelection";
 import { DocumentAction, DocumentTable } from "./DocumentActions";
+import { DocumentPlanBlock, DocumentPlanEditor } from "./DocumentPlans";
 import "./documents.css";
 
 const DocumentHistory = React.lazy(() => import("./DocumentHistory"));
@@ -88,7 +89,7 @@ export function Results({ view, live, staged, target, workspace, onSelect, onRev
       </p>}
       {doc.blocks.map((block) => {
         const result = snapshot.results[block.source];
-        const attach = onSelect && ((location={}, edit=false) => onSelect({
+        const attach = !block.plan && onSelect && ((location={}, edit=false) => onSelect({
           id:doc.id, revision:doc.revision, block:block.id, ...location, edit,
           grant:view.access?.grant, inputs:snapshot.inputs, period:snapshot.period,
         }, doc.title+" · "+(block.title || block.id)));
@@ -111,8 +112,8 @@ export function Results({ view, live, staged, target, workspace, onSelect, onRev
           {chartToggle && <Button size="sm" variant="ghost" onClick={() => setTables(previous => ({...previous,[block.id]:!previous[block.id]}))}>
             {tables[block.id] ? "Show chart" : "Show table"}
           </Button>}
-          {onRevise && !(view.access?.limited && (block.image || (block.source && !block.title))) && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.image ? "Edit image" : block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
-          {onRemove && (block.image || block.records) && <Button size="sm" variant="ghost" onClick={() => onRemove(block)}>Delete {block.image ? "image" : "table"}</Button>}
+          {onRevise && !(view.access?.limited && (block.image || block.plan || (block.source && !block.title))) && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.plan ? "Edit plan criteria" : block.image ? "Edit image" : block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
+          {onRemove && (block.image || block.records || block.plan) && <Button size="sm" variant="ghost" onClick={() => onRemove(block)}>Delete {block.plan ? "plan comparison" : block.image ? "image" : "table"}</Button>}
           {attach && <>
             <Button size="sm" variant="ghost" onClick={() => attach()}>{workspace ? "Ask privately" : "Attach section"}</Button>
             {canEditInChat && <Button size="sm" variant="ghost" onClick={() => attach({}, true)}>Edit in chat</Button>}
@@ -156,6 +157,9 @@ export function Results({ view, live, staged, target, workspace, onSelect, onRev
               <LiveNote block={block} live={live} peers={peers} />
             ) : block.image ? (
               <ImageBlock view={view} block={block} onFailure={onFailure}/>
+            ) : block.plan ? (
+              <DocumentPlanBlock key={JSON.stringify([doc.id, doc.revision, view.head, view.capture, view.access?.grant, view.access?.visibility])}
+                doc={doc} block={block} frozen={Boolean(view.capture || snapshot.mode !== "live" || view.head && view.head !== doc.revision)} onFailure={onFailure} />
             ) : block.records ? (
               <DocumentRecords view={view} block={block} save={(!draft || draft===block.id) && saveRecord} onDraft={onDraft} onFailure={onFailure}/>
             ) : block.form ? (
@@ -547,6 +551,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       {!frozen && canWrite && !limited && <>
         <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={16}/>Add table</Button>
         <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon/>Add image</Button>
+        <Button size="sm" variant="ghost" disabled={!canRevise} onClick={e=>insertBlock(e,"plan")}><ArrowRightLeft size={16}/>Add Compare plans</Button>
       </>}
       {!workspace && <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>}
       {(!workspace || !owner) && <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>}
@@ -649,17 +654,19 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
               saveRecord={(canRevise || !!recordDraft) && saveRecord} draft={recordDraft}
               onDraft={id=>{setRecordDraft(id);if(!id && recordDraft) setError("");}}
               onRemove={!limited && canRevise && doc.blocks.length>1 && removeBlock}
-              onRevise={canRevise && (block => block.image ? setInsert(block) : setEditing({block, title:block.title || "", text:block.text || ""}))}
+              onRevise={canRevise && (block => block.image || block.plan ? setInsert(block) : setEditing({block, title:block.title || "", text:block.text || ""}))}
               patches={patches} onSheet={!writing && !editing && !insert && !recordDraft && (current || dirty && !busy) && canWrite && changeSheet}
               canPage={current && !invalid && !error} onFailure={clearAccess}
               onApplied={!writing && current && canWrite && !dirty && !invalid && !error && refresh}
               onInput={!frozen && !locked && !insert && !recordDraft && ((name, value) => change(period, { ...inputs, [name]: value }))} />
             {insert==="table" && <NewTable save={saveRecord} close={cancelInsert}/>}
             {(insert==="image" || insert?.image) && <ImageEditor block={insert?.image && insert} save={saveRecord} close={cancelInsert}/>}
+            {(insert==="plan" || insert?.plan) && <DocumentPlanEditor doc={doc} block={insert?.plan ? insert : undefined} busy={busy} save={saveRecord} close={cancelInsert}/>}
             </RecordSaveError.Provider>
             {workspace && !frozen && canWrite && !limited && <div className="record-insert">
               <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={15}/>Add table</Button>
               <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon size={15}/>Add image</Button>
+              <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"plan")}><ArrowRightLeft size={15}/>Add Compare plans</Button>
             </div>}
             {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">{comparison.capture ? "Compared report · "+comparison.document.title : "Current data"}</h3><Results view={comparison} /></div>}
             </>}
