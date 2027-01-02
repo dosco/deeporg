@@ -1,5 +1,7 @@
 # What would change? What changed?
 
+An edit can leave all current readings unchanged and still eliminate an assignment. [Check the plans that would remain](PLAN-EVIDENCE.md#test-a-real-proposed-edit-without-applying-it) when the question concerns future choices.
+
 An edit can solve one problem and create another. A roasting team might move a batch to fill the morning shift and leave too little work for the afternoon. A stable total can also hide turnover. Two different lots can each contribute 40 panels to a queue at different times.
 
 GraphJin Core answers both questions by comparing the visible contributors to each registered measure. It computes exact totals and checks the arithmetic in a single database transaction. It uses no language model. A DeepORG agent can translate a question into a request. The host supplies the definitions, verifies access and formats the answer from Core's result.

@@ -118,6 +118,8 @@ For an explicit request to submit the partial credit, repeat the entire comparis
 
 ## Use Core directly
 
+For exact contributions to each measured option, [explain the scenarios](PLAN-EVIDENCE.md#embed-in-go) with `ExplainScenarios` and check the arithmetic. For the effect of a proposed edit on *other possible plans*, use `ProjectObjectives`.
+
 The application owns the SQL connection, identity, policy, lifetime and single-use claim. Core owns the isolated trials, exact arithmetic and review digest. Here is the raw form for the same example. It assumes an initialized `engine` and authorized `ctx`.
 
 ```go

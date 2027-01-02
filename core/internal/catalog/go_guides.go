@@ -2,7 +2,43 @@ package catalog
 
 // Go-only capabilities have their own names so clients never mistake them
 // for GraphQL syntax or attempt to execute them as application actions.
+// Bind these instructions only to an isolated private planning worker.
+// Keep sample numbers out of the runtime skill.
+const privatePlanInput = `Call execute_graphql once with {objectives:{measures:[...]}}. Include every name in metrics_and_units once as {metric_name:"exact saved name",op:"lte",value:"integer"}. Use gte for floors and lte for ceilings. Convert strict integer limits to inclusive ones. Use quoted base-ten integers in stored units. Set prefer to min or max only for requested priorities, highest first. For ranking alone omit op and value. Omit reserve unless the person explicitly sets aside a separate integer amount. No queries, sources, metric IDs, approvals or writes.`
+const privatePlanResult = "Use result.data.feasibility.answer exactly. The host verifies each calculation. Limited means unknown. A plan is advisory within the visible records and permitted assignments. Do not turn a hypothetical exclusion into an update or claim that data changed."
+
 var goGuides = []Guide{
+	{
+		GuideSummary: GuideSummary{"go:plan_evidence", "Verify a plan and show its arithmetic", "Use VerifyObjectives to check a recommendation by record, reproduce each sum and inspect rejected alternatives."},
+		Language:     "go", Summary: "ExplainObjectives and ExplainScenarios retain the exact visible contributions to each measured choice. Calculation returns a full outcome. VerifyArithmetic checks its arithmetic. VerifyObjectives repeats a search under current access.",
+		Examples: []GuideExample{{Code: `report, proof, err := engine.ExplainObjectives(ctx, search)
+if err == nil && report.Best != "" {
+    reading, err := proof.Calculation(report.Best, "pages")
+    if err == nil { err = reading.VerifyArithmetic() }
+}`}},
+		Outcome: "Compare choices and check the formula, contributors, inclusive bounds, order of preferences, cost and rejected alternatives. A fingerprint detects a different search. It grants no access.",
+		Limits:  []string{privatePlanInput, "Use explain_plan for showing the arithmetic behind a recommendation. Ask for exact saved names and limits when missing. Report only recorded evidence. The private chat can verify again and inspect other choices.", privatePlanResult}, Related: []string{"go:explore_objectives", "go:protect_objectives", "go:feasibility"},
+	},
+	{
+		GuideSummary: GuideSummary{"go:explore_objectives", "Explore alternative limits", "Recalculate eligible choices with a revised floor or ceiling."},
+		Language:     "go", Summary: "ExploreObjectives runs an authorized search. Adjust existing limits in their original units. Inspect a choice only within the returned snapshot.",
+		Examples: []GuideExample{{Code: `view, err := engine.ExploreObjectives(ctx, search, core.ObjectiveVariation{
+    Limits: map[string]string{"minutes":"120"},
+}, proof.Fingerprint)`}},
+		Outcome: "The report reranks all permitted plans. Inspect the original and revised limits including any explicit reserve.",
+		Limits:  []string{"A private chat can change limits or inspect a specific choice through the plan review. For a fresh standalone question name all metrics and limits. Never rely on private evidence from a prior turn. A changed fingerprint requires a new verification.", "Only bounds on existing constrained metrics can change. The aggregate, filters, eligibility rules and ranking priorities stay fixed."}, Related: []string{"go:plan_evidence", "go:protect_objectives"},
+	},
+	{
+		GuideSummary: GuideSummary{"go:protect_objectives", "Protect future feasibility", "Use ProjectObjectives to find required records, conflicts between exclusions and ways to restore the last feasible plan."},
+		Language:     "go", Summary: "ExploreObjectives excludes future assignments on unavailable records. ProjectObjectives instead simulates an actual filtered edit and rediscovers actions in one rollback-only transaction.",
+		Examples: []GuideExample{{Code: `view, err := engine.ExploreObjectives(ctx, search, core.ObjectiveVariation{
+    Unavailable: []core.ObjectiveRow{{Table:"lots",ID:"2"},{Table:"lots",ID:"4"}},
+}, "")
+projection, err := engine.ProjectObjectives(ctx, targets, update.String(), search)`}},
+		Outcome: "Read Protection.Before, Remaining, Required, Conflicts and Restore. Every release group is a separate alternative. Unknown means the search was limited.",
+		Limits:  []string{privatePlanInput, `For a record excluded from NEW assignments, the person supplies the record ID. This is enough to run the simulation. Do not ask for the current state, action, definition or table. Use execute_graphql({objectives:{unavailable:["<ID from question>"],measures:[{metric_name:"<exact name>",op:"lte",value:"<integer>",prefer:"min"}]}}) with all supplied measures and their actual directions. An infeasible answer with zero remaining plans is a successful search. Report it exactly. Use an array of quoted primary keys from the original request, at most four. For a numbered record use only the digits. Drop the noun before the number. Keep explicitly quoted text IDs intact. Omit the field when asking which records are essential with all candidates available. Do not supply a table name, invent an ID, remove existing amounts, or use a limit as an ID. A request to change stored quantities is a different question.`, privatePlanResult}, Related: []string{"go:plan_evidence", "go:explore_objectives", "go:impact_analysis"},
+	},
+
 	{
 		GuideSummary: GuideSummary{"go:impact_analysis", "Analyze impact across saved metrics", "Measure direct and indirect effects, watch thresholds, objectives and pending decision limits."},
 		Language:     "go", Summary: "AnalyzeImpact runs a filtered update in a rollback-only snapshot and measures all registered outcomes. A dependency identifies a condition to check. Only a measured difference establishes a change.",
@@ -32,7 +68,7 @@ report, err := engine.AnalyzeImpact(ctx, targets, update.String(), core.MetricRe
 		}, Related: []string{"go:impact_analysis", "language:directive.outcome"},
 	},
 	{
-		GuideSummary: GuideSummary{"go:feasibility", "Coordinate objectives and explain feasibility", "Find joint plans, competing constraints, capacity headroom and the smallest change to one limit."},
+		GuideSummary: GuideSummary{"go:feasibility", "Coordinate objectives and explain feasibility", "Find joint plans for coordinated objectives, competing constraints, capacity headroom and the smallest change to one limit."},
 		Language:     "go", Summary: "PlanObjectives discovers permitted assignments and measures combinations in one rollback-only snapshot. It checks hard bounds before comparing preferences in priority order. There is no authorization to apply a plan.",
 		Examples: []GuideExample{{Code: `report, err := engine.PlanObjectives(ctx, core.ObjectiveSearch{
     Source:"main", MaxSteps:2,
@@ -44,11 +80,12 @@ report, err := engine.AnalyzeImpact(ctx, targets, update.String(), core.MetricRe
 		Outcome: "Best identifies a feasible choice, including baseline. Frontier retains undominated preferences or, when infeasible, deficit vectors. Conflicts are minimal incompatible sets of limits. An absent witness means changing that limit alone cannot work. Limited means unknown.",
 		Limits: []string{
 			`In a private feasibility delegation only, call execute_graphql({objectives:{measures:[{metric_name:"queued panels",op:"lte",value:"44",prefer:"min"},{metric_name:"inspection time",op:"lte",value:"90"}]}}). Replace the example with every supplied saved name and the user's actual limits. No query, variables, IDs, approvals or writes.`,
+			"If asked for arithmetic, contributing records or why an alternative was rejected, add explain:true beside measures. If the person explicitly excludes records from future assignments, add unavailable beside measures with a list of quoted primary keys. For a numbered record send only the digits, without the noun. These are read-only comparisons.",
 			"Each measure has an inclusive floor gte or ceiling lte with a quoted integer value in stored units. Below 45 means lte 44. Without going negative means gte 0. Only add prefer min or max when requested. Put preferences in priority order. For a ranking without a bound omit op and value together.",
 			"How much can we spare? Omit reserve and read headroom from the result. Only add the reserve field when explicitly asked to hold back a separate amount within a limit. Keep the original limit in value and copy the extra amount from the question as a quoted nonnegative integer in stored units. If the required amount is unclear, ask.",
 			"The host fixes the search limits. Do not supply a step or trial count. One to four measures, up to four distinct rows, at most 32 nonempty combinations of initially eligible actions on scenario_safe tables in one SQL source.",
 			"Report the chosen actions and totals or the incompatible limits and conditional gaps. A gap is the smallest adjustment to one bound holding the others fixed. Each witness is a separate alternative. Headroom is the most spare capacity with the other limits held fixed. Never add headrooms together or claim a change was made.",
-		}, Related: []string{"go:objectives", "go:scenarios", "language:directive.outcome"},
+		}, Related: []string{"go:objectives", "go:scenarios", "language:directive.outcome", "go:plan_evidence", "go:explore_objectives", "go:protect_objectives"},
 	},
 	{
 		GuideSummary: GuideSummary{"go:objectives", "Standing objectives and automatic opportunity discovery", "Maintain a target over time, detect drift and find achievable improvements under constraints."},

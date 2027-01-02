@@ -133,6 +133,49 @@ func TestOutcomeSQL(t *testing.T) {
 			{Name: "waiting", Prefer: "min", Outcome: core.ReviewQuery{Query: `query @outcome(at_most:400){outcome_cases(where:{phase:{eq:"open"}}){sum_amount}}`}},
 			{Name: "assigned", Outcome: core.ReviewQuery{Query: done.String(), Variables: vars}},
 		}}
+		t.Run("DecisionEvidence", func(t *testing.T) {
+			r, proof, err := g.ExplainObjectives(ctx, search)
+			if err != nil || r.Best == "" {
+				t.Fatal(r, err)
+			}
+			if _, _, err = g.VerifyObjectives(ctx, search, proof.Fingerprint); err != nil {
+				t.Fatal(err)
+			}
+			for _, choice := range r.Choices {
+				for _, m := range choice.Metrics {
+					calc, err := proof.Calculation(choice.Name, m.Name)
+					if err != nil || calc.VerifyArithmetic() != nil || m.Total != calc.Current.Total {
+						t.Fatal(choice.Name, m.Name, err)
+					}
+					for _, row := range calc.Contributions {
+						if string(row.ID) == "2" {
+							t.Fatal("hidden contributor")
+						}
+					}
+				}
+			}
+			variation := core.ObjectiveVariation{Unavailable: []core.ObjectiveRow{{ID: "4"}}}
+			x, err := g.ExploreObjectives(ctx, search, variation, proof.Fingerprint)
+			if err != nil || x.Protection.Status != "blocked" || len(x.Protection.Restore) != 1 {
+				t.Fatal(x.Protection, err)
+			}
+			doc, v, err := gql.From("outcome_cases").Where(gql.Eq("id", gql.Param("id"))).Update(gql.Values{"amount": gql.Param("next")}).Returning("id").Build(gql.Vars{"id": 4, "next": 310})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := gql.ScenarioTargets(doc, "app", "", []string{"id"}, []string{"id", "phase", "amount"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target.Variables = v
+			projection, err := g.ProjectObjectives(ctx, target, doc.String(), search)
+			if err != nil || projection.Protection.Status != "blocked" || projection.After.Limits[1].Gap != "10" {
+				t.Fatal(projection.Protection, projection.After.Limits, err)
+			}
+			if _, _, err = g.VerifyObjectives(ctx, search, proof.Fingerprint); err != nil {
+				t.Fatal("edit escaped rollback", err)
+			}
+		})
 		for _, reserve := range []string{"0", "1", "0"} {
 			search.Reserve = map[string]string{"assigned": reserve}
 			r, e := g.PlanObjectives(ctx, search)
