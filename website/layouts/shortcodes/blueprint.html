@@ -1,21 +1,21 @@
 {{- if .Page.IsHome -}}
 <section id="blueprints" class="dx-value" aria-labelledby="blueprints-title">
   <div class="dx-value-copy">
-    <p class="dx-kicker"><b>DeepORG Blueprints</b><i></i><span>Design preview</span></p>
-    <h2 id="blueprints-title">What if you could share how a team works?</h2>
-    <p>A Blueprint would bring together a team’s bots, skills, goals and checks. Another company could use it in its own DeepORG installation, connect its systems and decide what each bot can do.</p>
-    <div class="dx-links"><a class="dx-more" href="/blueprints/">Try the shipping example</a></div>
+    <p class="dx-kicker"><b>DeepORG Blueprints</b></p>
+    <h2 id="blueprints-title">Turn a check that works into a Blueprint</h2>
+    <p>Save how your bot checks overdue invoices or open tickets. Share the method inside DeepORG so teammates can run it with their own data and permissions.</p>
+    <div class="dx-links"><a class="dx-more" href="/blueprints/">Explore Blueprints</a></div>
   </div>
   <div class="dx-value-art">
-    <a class="dx-art-link" href="/blueprints/" aria-label="Explore the order fulfillment Blueprint">
+    <a class="dx-art-link" href="/blueprints/#today" aria-label="See the overdue invoice check">
       <div class="bp-sheet bp-plan">
-        <div class="bp-heading"><div><span>Example Blueprint</span><strong>Order fulfillment</strong></div>
-          <div class="bp-agents" aria-hidden="true">{{ partial "bot-pixel.html" (dict "name" "Penny") }}{{ partial "bot-pixel.html" (dict "name" "Dash") }}</div>
+        <div class="bp-heading"><div><span>Example Blueprint</span><strong>Overdue invoice check</strong></div>
+          <div class="bp-agents" aria-hidden="true">{{ partial "bot-pixel.html" (dict "name" "Penny") }}</div>
         </div>
         <ol class="bp-steps">
-          <li><span><b>Penny checks payment.</b> Finance shares a yes or no with Shipping.</span></li>
-          <li><span><b>Dash requests approval.</b> The warehouse lead decides whether to release the order.</span></li>
-          <li><span><b>Dash checks for a pickup scan.</b> A missed pickup goes back to the lead.</span></li>
+          <li><span><b>Choose a published count.</b> Finance decides which unpaid invoices to include.</span></li>
+          <li><span><b>Set the target.</b> Flag more than five invoices due before the chosen date.</span></li>
+          <li><span><b>Preview and save the check.</b> The result goes to your chat with the bot.</span></li>
         </ol>
       </div>
     </a>
@@ -25,14 +25,14 @@
 <header class="why-hero">
   <div class="why-hero-inner">
     <div>
-      <p class="dx-kicker"><a href="/why/">Why DeepORG</a><i></i><b>Design preview</b></p>
+      <p class="dx-kicker"><a href="/why/">Why DeepORG</a></p>
       <h1>{{ .Page.Title }}</h1>
-      <p class="why-lede">Imagine you could take the way a team runs shipping or collects overdue invoices and share it with another company. A Blueprint would package the bots, their skills, the goals they work toward and the tests that show they’re doing the job.</p>
-      <p class="why-lede">Try the same shipping Blueprint at two warehouses. The order is packed. Change the payment status or the warehouse to see what Dash can do next.</p>
+      <p class="why-lede">A Blueprint saves how a job should be done, including the skills it needs and the checks that show it worked. Start with a report your bot already runs. Share a reviewed version with your team so they can adapt the check to their work.</p>
+      <p class="why-lede">Try the shipping preview. Both warehouses belong to the same company. Change what Dash knows about payment or what the team allows it to do.</p>
       <div class="dx-links"><a class="dx-more" href="#today">What you can use today</a></div>
     </div>
     <div class="bp-sheet bp-demo" data-pagefind-ignore>
-      <div class="bp-heading"><div><span>Sample order #1042</span><strong>Can this order ship?</strong></div>{{ partial "bot-pixel.html" (dict "name" "Dash") }}</div>
+      <div class="bp-heading"><div><span>Design preview · Order #1042</span><strong>Can this order ship?</strong></div>{{ partial "bot-pixel.html" (dict "name" "Dash") }}</div>
       <fieldset>
         <legend>What do we know about payment?</legend>
         <div class="bp-options">

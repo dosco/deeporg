@@ -131,9 +131,11 @@ func blueprintSkillCases(rule standingCountRule) ([4]blueprintSkillTest, error) 
 		if sample.open {
 			mon.Case = "test"
 			mon.Outcomes = []standingOutcome{{Number: 1}}
-			situation = fmt.Sprintf("Open case with %d consecutive recovery checks so far.", sample.previous)
-			if sample.previous == 1 {
-				situation = "Open case with one recovery check so far."
+			// The same count can mean either keep or close. Make the total
+			// explicit without telling the trial the required number of checks.
+			situation = "Open case. If this reading meets the recovery target, it will be the first qualifying check."
+			if sample.previous > 0 {
+				situation = fmt.Sprintf("Open case. If this reading meets the recovery target, that makes %d consecutive qualifying checks including this one.", sample.previous+1)
 			}
 		}
 		r := standingReading{Count: strconv.Itoa(sample.value), scheduled: true}

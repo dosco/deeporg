@@ -1218,6 +1218,18 @@ scripts/agent-permissions-eval.sh --compare
 
 The corresponding switches for documents, reviews and catalog discovery are `GJ_AGENT_SELECTION_DOCUMENTS`, `GJ_AGENT_SELECTION_REVIEWS` and `GJ_AGENT_SELECTION_ENABLED`.
 
+### Blueprint matching
+
+In [recurring Blueprint drafts](serv/blueprints/README.md#draft-a-recurring-blueprint-and-policy-together), exact names and manual choices work without a selection model. With `agent.selection.enabled`, the configured decision model can also compare the request to candidate names. Mode `catalog` covers published counts, `skills` covers eligible bot and skill pairs, and `both` covers both groups. The service sends no record samples, formulas, bot instructions or skill contents from the directory. The request itself goes to the model, so keep private data out of the request.
+
+Selection uses the existing startup time and context limits and accepts up to 64 candidates across unresolved choices. If selection is unavailable, uncertain or exceeds those limits, the owner can narrow the choices. The drafting model still prepares the monitor and policy together for review.
+
+Drafting a new skill for a recurring Blueprint uses the same lead model and requires no additional configuration. The owner can request it directly even when selection is disabled. The trial uses a separate call with the proposed skill text and synthetic counts. It has no tools and receives no live readings or directory entries. The draft and trial both use the existing model budget and usage tracking when enabled.
+
+Shared bot requests use the existing Inbox, Skills and bot publishing permissions. A bot must have an active owner and an audience within this account. Read-only bots and bots running as a service identity are ineligible. The bot owner approves the skill and a publisher confirms publication if the owner lacks that permission.
+
+When someone requests a skill improvement, the lead tests the selected instructions against the proposed recurring monitor and action policy. If a check fails, a separate call receives the current instructions, validated rules and failed examples. A fresh trial checks the revision. Each call uses the same usage tracking and budget. No new model configuration is required. The skill owner approves any revision in Inbox. Shared skills retain their audience and publishing rules.
+
 ### Task and routine reviews
 
 For task reviews, enable `tasks.enabled` and allow the owner to read

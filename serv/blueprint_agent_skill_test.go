@@ -266,6 +266,29 @@ func TestBlueprintAgentSkillRollback(t *testing.T) {
 	}
 }
 
+func TestBlueprintAgentSkillConsecutiveChecks(t *testing.T) {
+	// Equal readings must be distinguishable even when the trial sees
+	// neither the monitor definition nor the expected decisions.
+	for _, rule := range []standingCountRule{
+		{Direction: "above", Threshold: 10, Recovery: 5, Checks: 2},
+		{Direction: "below", Threshold: 2, Recovery: 5, Checks: 2},
+	} {
+		cases, err := blueprintSkillCases(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, progress := range []string{"first qualifying check", "2 consecutive qualifying checks including this one"} {
+			v := cases[i+2]
+			if !strings.Contains(v.Situation, progress) || !strings.Contains(v.Situation, "Scheduled count is 5.") || strings.Contains(v.Situation, v.Expected) {
+				t.Fatal("ambiguous history or exposed answer", v)
+			}
+		}
+		if cases[2].Expected != "keep" || cases[3].Expected != "close" {
+			t.Fatal(cases)
+		}
+	}
+}
+
 func TestBlueprintAgentSkillCases(t *testing.T) {
 	for _, rule := range []standingCountRule{
 		{Direction: "below", Threshold: 3, Recovery: 5, Checks: 1},
