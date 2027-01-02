@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -316,6 +317,65 @@ func TestPulseHTTPIsPrivateAndReadOnly(t *testing.T) {
 	h.ConsoleBootstrap(nil).ServeHTTP(boot, httptest.NewRequest(http.MethodGet, routeConsoleBootstrap, nil).WithContext(approvalUserCtx("user_1")))
 	if strings.Contains(boot.Body.String(), `"pulse"`) || !strings.Contains(boot.Body.String(), `"default_path":"/user/agent"`) {
 		t.Fatalf("bootstrap advertised disabled Pulse: %s", boot.Body.String())
+	}
+}
+
+func TestPulseSQLiteRefreshBackpressure(t *testing.T) {
+	_, s, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	_, ap, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite})
+	if err != nil || ap == nil {
+		t.Fatal(err)
+	}
+	h := &HttpService{}
+	h.Store(s)
+	handler := h.pulseHTTP(nil, nil)
+	read := func(ctx context.Context, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, routePulse+path, nil).WithContext(ctx))
+		return w
+	}
+
+	// Hold the initial refreshes just before they read the store. Only
+	// those requests block, so a focused review can execute normally.
+	started := make(chan struct{}, pulseSQLiteRefreshLimit)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	s.agentNow = func() time.Time {
+		if calls.Add(1) <= pulseSQLiteRefreshLimit {
+			started <- struct{}{}
+			<-release
+		}
+		return time.Now()
+	}
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer close(release)
+	for range pulseSQLiteRefreshLimit {
+		readers.Go(func() { read(ctx, "") })
+	}
+	deadline := time.After(3 * time.Second)
+	for range pulseSQLiteRefreshLimit {
+		select {
+		case <-started:
+		case <-deadline:
+			t.Fatal("home refreshes did not start")
+		}
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, path := range []string{"", "?view=explore&section=activity"} {
+		if w := read(stopped, path); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), ap.ID) {
+			t.Fatalf("canceled refresh returned %d %s", w.Code, w.Body.String())
+		}
+	}
+	if calls.Load() != pulseSQLiteRefreshLimit {
+		t.Fatal("canceled refresh began reading")
+	}
+	w := read(ctx, "?review=approval_"+ap.ID)
+	var got pulseSnapshot
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Review["id"] != "approval_"+ap.ID {
+		t.Fatalf("queued refreshes blocked review: %d %s", w.Code, w.Body.String())
 	}
 }
 

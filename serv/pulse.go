@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	routePulse     = "/api/v1/console/pulse"
-	pulseRoot      = "gj_pulse"
-	pulseScanLimit = 500
-	pulsePageSize  = 15
+	routePulse              = "/api/v1/console/pulse"
+	pulseRoot               = "gj_pulse"
+	pulseScanLimit          = 500
+	pulsePageSize           = 15
+	pulseSQLiteRefreshLimit = 8
 )
 
 type pulseProgress struct {
@@ -59,6 +60,10 @@ type pulseReviews struct {
 }
 
 func (s1 *HttpService) pulseHTTP(ah auth.HandlerFunc, ns *string) http.Handler {
+	// Simultaneous automatic refreshes can make SQLite open and parse
+	// the entire schema on a new connection for every reader. Bound
+	// background reads without delaying a focused review or result.
+	refreshes := make(chan struct{}, pulseSQLiteRefreshLimit)
 	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -87,12 +92,26 @@ func (s1 *HttpService) pulseHTTP(ah auth.HandlerFunc, ns *string) http.Handler {
 			workspaceError(w, http.StatusBadRequest, "Invalid Pulse selection")
 			return
 		}
+		view, section := params.Get("view"), params.Get("section")
+		home := view != "queue" && view != "explore" && focus == ""
+		chart := view == "explore" && section == "activity" && result == ""
+		if _, kind, _, ok := s.artifactDB(); ok && kind == "sqlite" && (home || chart) {
+			// Queue time is part of the same four-second budget. Acquire
+			// before sampling the clock so waiting never extends a decision.
+			select {
+			case refreshes <- struct{}{}:
+				defer func() { <-refreshes }()
+			case <-ctx.Done():
+				workspaceError(w, http.StatusServiceUnavailable, "Pulse is busy. Try again shortly.")
+				return
+			}
+		}
 		var out pulseSnapshot
 		now := s.operatingNow()
-		if params.Get("view") == "explore" {
-			out = s.explorePulse(ctx, namespace, owner, params.Get("section"), result, params.Get("day"), params.Get("investigate") == "1", now)
+		if view == "explore" {
+			out = s.explorePulse(ctx, namespace, owner, section, result, params.Get("day"), params.Get("investigate") == "1", now)
 		} else {
-			out = s.personalPulse(ctx, namespace, owner, focus, cursor, params.Get("view") == "queue", now)
+			out = s.personalPulse(ctx, namespace, owner, focus, cursor, view == "queue", now)
 		}
 		if !core.SourceAccessStillCurrent(caller) || s.gj() != s1.Load().(*graphjinService).gj() {
 			workspaceError(w, http.StatusConflict, "Pulse access changed")
@@ -297,11 +316,22 @@ func pulseClosureTotals(rows []map[string]any) (verified, unchecked int64) {
 // of the current second explicitly. Earlier seconds compare normally.
 func pulseTimeWindow(field string, start, now time.Time) gql.Predicate {
 	now = now.UTC()
+	const second = "2006-01-02T15:04:05"
+	lower := gql.Gte(field, start.UTC().Format(second))
+	// Completed calendar days end just before the next whole second.
+	// A single exclusive bound covers every fractional spelling.
+	if next := now.Add(time.Nanosecond); next.Nanosecond() == 0 {
+		return gql.And(lower, gql.Lt(field, next.Format(second)))
+	}
 	prefixes := make([]string, 0, 10)
 	for unit := time.Second; unit > 0; unit /= 10 {
-		prefixes = append(prefixes, now.Truncate(unit).Format(time.RFC3339Nano))
+		at := now.Truncate(unit)
+		prefixes = append(prefixes, at.Format(time.RFC3339Nano))
+		if at.Equal(now) {
+			break
+		}
 	}
-	return gql.And(gql.Gte(field, start.UTC().Format("2006-01-02T15:04:05")),
+	return gql.And(lower,
 		gql.Or(gql.Lt(field, now.Format("2006-01-02T15:04:05.000000000")), gql.In(field, prefixes)))
 }
 
