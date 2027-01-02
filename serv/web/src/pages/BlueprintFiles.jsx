@@ -1,6 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Button } from "@/components/ui/button";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { fetchJSON } from "../services/graphql";
@@ -42,6 +43,7 @@ export function useBlueprintAction(name) {
       }
       if (cmd.action === "apply") {
         client.invalidateQueries({ queryKey: ["blueprint-options", scope, name] });
+        client.invalidateQueries({ queryKey: ["blueprint-exchange", scope] });
       }
       if (!result.task) return;
       client.invalidateQueries({ queryKey: ["blueprint-running", scope] });
@@ -59,17 +61,17 @@ function ActionState({ action }) {
   return null;
 }
 
-export function FileReview({ text }) {
+export function FileReview({ text, decision }) {
   const file = JSON.parse(text);
   const b = file.blueprint;
   return <div className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
-    <strong className="break-all">{b.name} · {b.version}</strong>
-    <p>Choose a {b.role.id} bot with a {b.role.skill.replaceAll("-", " ")} skill and a published count of {b.metric.id.replaceAll("-", " ")}{b.metric.window === "before" ? " before a date you choose" : ""}. The suggested maximum is {file.maximum}.</p>
-    <p>{file.examples.length} synthetic checks passed. No business data was read. Saving a draft won’t run the report.</p>
-    <details className="min-w-0">
-      <summary className="cursor-pointer">Review the complete file and dependencies</summary>
-      <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-background p-2 text-xs">{text}</pre>
-    </details>
+    <p><strong className="break-all">{b.name}</strong> · Suggested maximum {file.maximum}</p>
+    {decision}
+    <BlueprintDetails label="Review the complete file and dependencies">
+      <p>Version {b.version} · {b.role.id} bot · {b.role.skill.replaceAll("-", " ")} skill.</p>
+      <p>Uses a published count of {b.metric.id.replaceAll("-", " ")}{b.metric.window === "before" ? " before a date you choose" : ""}. {file.examples.length} sample checks passed.</p>
+      <pre className="max-h-64 overflow-auto rounded-lg bg-background p-2 text-xs">{text}</pre>
+    </BlueprintDetails>
   </div>;
 }
 
@@ -104,11 +106,13 @@ export function BlueprintImport({ drafts = [] }) {
       {error && <p role="alert">{error}</p>}
       <ActionState action={action} />
       {result && action.variables.action === "inspect" && <>
-        <p>Publisher unverified. Check the file before saving it to your private catalog.</p>
-        <FileReview text={result.file} />
-        {drafts.some(d => d.blueprint.name === result.name && (d.retired || d.digest !== JSON.parse(result.file).digest))
-          ? <p role="status">This name is already in your catalog. Open that report and manage its releases to review changes.</p>
-          : <Button size="sm" className="justify-self-start" onClick={() => action.mutate({ action: "install", file: result.file, review: result.review })}>Save private draft</Button>}
+        <FileReview text={result.file} decision={
+          drafts.some(d => d.blueprint.name === result.name && (d.retired || d.digest !== JSON.parse(result.file).digest))
+            ? <p role="status">Open the existing Blueprint and choose Manage releases to compare this file.</p>
+            : <BlueprintDecision effect="Publisher unverified. Save as a private draft and choose your bot and data during setup.">
+              <Button size="sm" disabled={action.isPending} onClick={() => action.mutate({ action: "install", file: result.file, review: result.review })}>Save private draft</Button>
+            </BlueprintDecision>
+        } />
       </>}
       {result && action.variables.action === "install" && <p className="break-all" role="status">{result.name} {result.existing ? "is already in your catalog." : "was saved as a private draft."} Choose Try here to connect it to your data.</p>}
     </div>
@@ -134,9 +138,11 @@ export function BlueprintExport({ name }) {
       onClick={() => review ? action.reset() : action.mutate({ action: "review", name })}>{review ? "Close file review" : "Review export"}</Button>
     <ActionState action={action} />
     {review && <>
-      <FileReview text={review.file} />
-      <p>Only the report method, name, target and synthetic checks travel with this file. Review the name and target for private information.</p>
-      <Button className="justify-self-start" size="sm" onClick={download}>Approve and download</Button>
+      <FileReview text={review.file} decision={
+        <BlueprintDecision effect="Download the name, count method, target and sample checks. Review the name and target before sharing the file.">
+          <Button size="sm" disabled={action.isPending} onClick={download}>Approve and download</Button>
+        </BlueprintDecision>
+      } />
       {action.variables.action === "export" && <p role="status">Download requested.</p>}
     </>}
   </div>;

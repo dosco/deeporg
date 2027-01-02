@@ -5,13 +5,14 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { CalendarClock, Inbox, ListTodo, RefreshCw, ShieldCheck, Gauge } from "@/components/icons";
-import { RecordActionPolicy, PolicySection, policyDate } from "@/components/RecordActionPolicy";
+import { RecordActionPolicy, RecordActionPolicySummary, PolicySection, policyDate } from "@/components/RecordActionPolicy";
 import { CADENCES } from "@/lib/watchCadences";
 import { Link } from "@/app/router";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { fetchJSON } from "../services/graphql";
 import { blueprintEndpoint } from "./BlueprintFiles";
 import { Actor, Choice } from "./BlueprintProtocol";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { BlueprintTeamShare } from "./BlueprintTeam";
 
 const stack = "grid min-w-0 gap-3 [overflow-wrap:anywhere]";
@@ -146,17 +147,17 @@ function Budget({ policy, status }) {
 
 export function CountTargets({ rule: c, clock, zone, progress }) {
   const above = c.direction === "above";
-  return <dl className="grid gap-3 border-t pt-3 @lg:grid-cols-3">
+  return <dl className="grid grid-cols-2 gap-3 border-t pt-3 @lg:grid-cols-3">
     <div><dt className="text-xs text-muted-foreground">Open a case</dt><dd className="mt-1 font-semibold">{above ? "Above" : "Below"} {c.threshold}</dd></div>
     <div><dt className="text-xs text-muted-foreground">Recover</dt><dd className="mt-1 font-semibold">{c.recovery} or {above ? "lower" : "higher"}</dd>
       <dd className="mt-0.5 text-xs">{progress != null ? progress + " of " + c.checks + " recovery checks" : c.checks === 1 ? "One check" : c.checks + " consecutive checks"}</dd></div>
-    <div><dt className="text-xs text-muted-foreground">Schedule</dt><dd className="mt-1 font-semibold">{scheduleLabel(clock) || zone}</dd>
+    <div className="col-span-2 @lg:col-span-1"><dt className="text-xs text-muted-foreground">Schedule</dt><dd className="mt-1 font-semibold">{scheduleLabel(clock) || zone}</dd>
       {clock?.expires_at && <dd className="mt-0.5 text-xs">Until {when(clock.expires_at)}</dd>}
       {clock?.next && <dd className="mt-0.5 text-xs">Next possible check {when(clock.next)} local time</dd>}</div>
   </dl>;
 }
 
-function CountSummary({ view, mapping, current, actions, clock, preview, check }) {
+function CountSummary({ view, mapping, current, actions, clock, preview, check, decision }) {
   const c = mapping.count;
   const selected = c.grant && actions?.find(a => a.id === c.grant.id && a.authority === c.grant.authority);
   const { policy, action_status: status } = preview ? view : current;
@@ -183,22 +184,29 @@ function CountSummary({ view, mapping, current, actions, clock, preview, check }
       </div>}
     </div>
     {preview ? <>
-      {selected ? <div className="grid min-w-0 gap-3">
-        <h4 className="text-base font-semibold text-heading">{selected.name}</h4>
+      {selected?.action_policy && <RecordActionPolicySummary policy={selected.action_policy} scope={selected.scope} limit={selected.limit} />}
+      {selected && !selected.action_policy && <p>Ask for approval to change {selected.scope.table} record {selected.scope.record}. Set {selected.scope.fields[0]} from {selected.scope.from} to {selected.scope.to}.</p>}
+      {!selected && <p>{c.grant ? "Permission unavailable. Edit settings to choose another action." : "Notify me only. No records will change."}</p>}
+      {decision}
+      {selected && <BlueprintDetails label="Action policy and permission">
+        <h4 className="font-medium text-heading">{selected.name}</h4>
         {selected.action_policy ? <RecordActionPolicy policy={selected.action_policy} scope={selected.scope} limit={selected.limit} expires={selected.expires} /> :
           <FixedChange selected={selected} />}
         {policy && <Budget policy={policy} status={status} />}
-        <p className="text-[0.8125rem] text-muted-foreground">The first check can trigger this action. DeepORG rechecks the count and record before each change.</p>
-      </div> : <p>{c.grant ? "Permission unavailable. Edit settings to choose another action." : "Notify me only. No records will change."}</p>}
+      </BlueprintDetails>}
     </> : <>
-      {policy ? <>
+      {(policy?.pending > 0 || policy?.interrupted > 0 || policy?.unconfirmed > 0) &&
+        <BlueprintDecision effect={policy?.interrupted > 0 ? "Some steps may have committed. Check the original plan." :
+          policy?.pending > 0 ? "This monitor has changes awaiting approval." : "A change is awaiting verification."}>
+          <Button as={Link} to="/user/inbox"><Inbox aria-hidden="true" />Review in Inbox</Button>
+        </BlueprintDecision>}
+      {policy ? <BlueprintDetails label="Case outcomes and policy limits">
         <div className="grid gap-3 @2xl:grid-cols-[2fr_3fr] @2xl:gap-6">
           <PolicySection title="Latest case" icon={ListTodo} className="rounded-xl border bg-raised p-4">
             <dl className="grid gap-2">
               {[[policy.pending, "Awaiting approval"], [policy.verified, "Verified"], [policy.interrupted, "Interrupted plans"], [policy.unconfirmed, "Awaiting verification"], [policy.other, "Other outcomes"]].map(([n, label], i) =>
                 (i < 2 || n > 0) && <div key={label} className="flex items-baseline justify-between gap-3"><dt>{label}</dt><dd className="font-semibold tabular-nums">{n}</dd></div>)}
             </dl>
-            {(policy.pending > 0 || policy.interrupted > 0 || policy.unconfirmed > 0) && <Button as={Link} className="justify-self-start" to="/user/inbox"><Inbox aria-hidden="true" />Review in Inbox</Button>}
           </PolicySection>
           <PolicySection title={policy.name} icon={ShieldCheck} className="rounded-xl border bg-raised p-4">
             <p className="text-[0.8125rem] text-muted-foreground">{policy.automatic ? "Automatic when permitted" : "Inbox approval"} · Shared limits</p>
@@ -206,8 +214,7 @@ function CountSummary({ view, mapping, current, actions, clock, preview, check }
             {policy.expires && <span className="text-xs text-muted-foreground">Expires {policyDate(policy.expires)}</span>}
           </PolicySection>
         </div>
-        {policy.interrupted > 0 && <p>Some steps may have committed. Review the original plan before continuing.</p>}
-      </> : c.grant ? <CountActionStatus status={status} /> : <p>Notifications only</p>}
+      </BlueprintDetails> : c.grant ? <CountActionStatus status={status} /> : <p>Notifications only</p>}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
         <p className="text-xs text-muted-foreground">{view.checks} {plural(view.checks, "check")} · {view.cases} {plural(view.cases, "case")} · {view.recovered} recovered</p>
         <Button variant="outline" type="button" onClick={check}><RefreshCw aria-hidden="true" />Check count now</Button>
@@ -333,6 +340,15 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
   const cron = cadence === "custom" ? customCron.trim() : cadence;
   const countSummary = report && m && (active || preview);
   const unavailable = report && preview && (!clock || (m.count.grant && !options.actions?.some(a => a.id === m.count.grant.id && a.authority === m.count.grant.authority)));
+  const disabled = unavailable || (!report && !roles.length) || roles.some(({ id }) => !config[id]?.skill) || !config.watch;
+  const start = <BlueprintDecision effect={preview && (report
+    ? "Run the first check now and continue on this schedule."
+    : config.mode === "approval"
+      ? "Start scheduled checks. Proposed changes go to Inbox for your approval."
+      : "Start scheduled checks and keep any suggested changes as private drafts.")}>
+    <Button type="submit" disabled={disabled}>{preview ? "Start monitoring" : "Review calculation and policy"}</Button>
+    {preview && <Button variant="outline" type="button" onClick={() => edit({})}>Edit settings</Button>}
+  </BlueprintDecision>;
   return <form className={report ? stack + " @container" : stack} onSubmit={e => {
     e.preventDefault();
     if (!active && !unavailable) {
@@ -344,7 +360,7 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
   }}>
     <fieldset className={report ? stack + " gap-4 text-sm [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:font-medium" : stack} disabled={command.isPending}>
       {report && preview && !clock && <p role="alert">This schedule is unavailable. Edit settings to choose a new one.</p>}
-      {countSummary && <CountSummary view={view} current={options.monitor} mapping={m} actions={options.actions} clock={clock} preview={preview} check={() => send("check")} />}
+      {countSummary && <CountSummary view={view} current={options.monitor} mapping={m} actions={options.actions} clock={clock} preview={preview} decision={start} check={() => send("check")} />}
       {report && active && options.rooms?.length > 0 && <section className="grid gap-2">
         <h4 className="font-medium">Post counts to conversations</h4>
         <p>Each check posts the published name and count. Decisions stay in your Inbox. Review the link again if the participants change.</p>
@@ -373,7 +389,7 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
           {view.outcomes.map(o => <p key={o.number}>Case {o.number} · {o.closed ? "Recovered" : "Open"} · {report ? new Date(o.opened).toLocaleString() : <>{o.payments} verified {plural(o.payments, template.outcome)}</>} · {o.requests} {plural(o.requests, "request")} · ${o.model_cost_usd} model cost</p>)}
           <p>These checks and templates use no model calls. A schedule or provider may have separate costs.</p>
         </details>}
-      {!active && !countSummary && <>
+      {!active && !preview && <>
         {shared && <p>Set up the {template.title} Blueprint shared by {shared.team_name}. Use the suggested targets or choose your own.</p>}
         {roles.length > 1 && <p>Use your access for all {roles.length} roles. You can assign one bot to several roles.</p>}
         {roles.map(({ id, name }) => <div className={stack} key={id}>
@@ -421,8 +437,12 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
         </> : <p>{template.drafts}</p>}
         </>}
       </>}
-      {!!view.requirements?.length && <details className="text-sm" open={preview && !report}>
-        <summary>Access this monitor needs</summary>
+      {!report && preview && reading && <div className="grid gap-1">
+        <p className="font-medium">{reading.percent ? reading.percent + "% overdue" : reading.tickets ? reading.tickets.breached + " breached tickets out of " + reading.tickets.open + " unresolved" : "Latest count " + (reading.count ?? "unavailable")}</p>
+        <p>{template.goal(m)}</p>
+      </div>}
+      {!active && !countSummary && start}
+      {!!view.requirements?.length && <BlueprintDetails label="Access this monitor needs">
         <ul className="grid gap-2 py-2">
           {view.requirements.map(item => <li key={item.operation + item.target}>
             <strong>{item.target.replaceAll("_", " ")}</strong> · {({
@@ -433,21 +453,24 @@ function Monitor({ bots, skills, options, report, shared, onRunning, refresh, ac
             {item.daily_limit > 0 && <p className="text-sm">Up to {item.daily_limit} approval requests per day.</p>}
           </li>)}
         </ul>
-      </details>}
-      {!report && reading && <section className={stack + " rounded-lg bg-muted p-3"}>
-        <h4 className="font-semibold">{reading.day} · {reading.count != null ? "Count of " + reading.count : reading.tickets ? reading.tickets.breached + " breached tickets out of " + reading.tickets.open + " unresolved" : reading.percent ? reading.percent + "% overdue" : "No outstanding balance to measure"}</h4>
+      </BlueprintDetails>}
+      {!report && active && m.mode === "approval" && reading?.drafts?.map(d => (!d.status || ["rejected", "expired", "reserved"].includes(d.status)) &&
+        <BlueprintDecision key={d.ticket || d.invoice} effect={d.message}>
+          <Button type="button" disabled={d.status !== "reserved" && view.used >= m.limit}
+            onClick={() => send("request", { name: d.ticket || d.invoice, review })}>Request approval for {template.record} {d.ticket || d.invoice}</Button>
+        </BlueprintDecision>)}
+      {!report && active && reading?.drafts?.some(d => d.status === "pending") &&
+        <BlueprintDecision effect="This monitor has requests awaiting approval."><Button as={Link} to="/user/inbox">Review in Inbox</Button></BlueprintDecision>}
+      {!report && reading && <BlueprintDetails label={active ? "Latest results and requests" : "Latest calculation"}>
+        <h4 className="font-semibold">{reading.day} · {reading.count != null ? "Count of " + reading.count : reading.tickets ? reading.tickets.breached + " breached / " + reading.tickets.open + " unresolved" : reading.percent ? reading.percent + "% of balances overdue" : "No outstanding balance to measure"}</h4>
         {reading.calculation && <p>{reading.calculation}</p>}
         {reading.percent && <p>{m.currency} {reading.overdue} overdue out of {reading.total} outstanding. {reading.breach ? "The threshold was reached." : "Below the threshold."}</p>}
         {reading.blocked > 0 && <p>{reading.blocked} {plural(reading.blocked, template.record)} need review. {reading.tickets ? "Resolution evidence is missing or incomplete." : "We skip disputes, open cases and uncertain matches."}</p>}
         {reading.drafts?.map(d => <div key={d.ticket || d.invoice} className={stack}>
           <p>{d.message}</p>
-          {d.status && <p>{template.reviewStatus} · {d.status} {d.status === "pending" && <Link to="/user/inbox">Review in Inbox</Link>}</p>}
-          {active && m.mode === "approval" && (!d.status || ["rejected", "expired", "reserved"].includes(d.status)) &&
-            <Button type="button" disabled={d.status !== "reserved" && view.used >= m.limit} onClick={() => send("request", { name: d.ticket || d.invoice, review })}>Request approval for {template.record} {d.ticket || d.invoice}</Button>}
+          {d.status && <p>{template.reviewStatus} · {d.status}</p>}
         </div>)}
-      </section>}
-      {!active && <div className="flex flex-wrap gap-2"><Button type="submit" disabled={unavailable || (!report && !roles.length) || roles.some(({ id }) => !config[id]?.skill) || !config.watch}>{preview ? "Start monitoring" : "Review calculation and policy"}</Button>
-        {report && preview && <Button variant="outline" type="button" onClick={() => edit({})}>Edit settings</Button>}</div>}
+      </BlueprintDetails>}
       {active && <Button className="sm:justify-self-start" type="button" variant={report ? "ghost" : "outline"} onClick={() => send("stop")}>Stop monitoring</Button>}
       {command.error && <div role="alert">{command.error.message} <Button type="button" variant="outline" onClick={() => { command.reset(); refresh(); }}>Refresh monitor</Button></div>}
     </fieldset>

@@ -79,6 +79,8 @@ The **Ticket SLA** Blueprint checks whether support tickets have missed their re
 
 Open **Blueprints** in the console to try the overdue invoice or open ticket report. Choose a bot with a pinned skill and a published count you can read, then preview the result. You can save a private Blueprint from a reviewed check and, if you have publishing rights, share it with your team.
 
+Administrators can manage signed report files for offline transfers between installations.
+
 <div class="home-actions"><a class="button-primary" href="/start/quick-start/">Set up DeepORG</a><a class="button-secondary" href="/bots/">Explore bots and skills</a></div>
 
 {{< endband >}}

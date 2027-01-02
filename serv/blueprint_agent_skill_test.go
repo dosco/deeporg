@@ -167,7 +167,7 @@ func TestBlueprintAgentSkillPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	trial.Conditions[0], trial.Conditions[1] = trial.Conditions[1], trial.Conditions[0]
-	if gap := blueprintSkillPolicyGap([]byte(jsonText(trial)), want); gap != "" {
+	if gap := blueprintSkillPolicyGap([]byte(jsonText(trial)), want.skillContract().blueprintPolicySuggestion); gap != "" {
 		t.Fatal("equivalent filters", gap)
 	}
 	trial.Changes[0], trial.Changes[1] = trial.Changes[1], trial.Changes[0]
@@ -180,7 +180,7 @@ func TestBlueprintAgentSkillPolicy(t *testing.T) {
 		strings.Replace(policyExample, `"total":4`, `"total":40`, 1),
 		strings.Replace(policyExample, `"hours":24`, `"hours":48`, 1),
 	} {
-		if gap := blueprintSkillPolicyGap([]byte(different), want); gap == "" {
+		if gap := blueprintSkillPolicyGap([]byte(different), want.skillContract().blueprintPolicySuggestion); gap == "" {
 			t.Fatal("different policy accepted", different)
 		}
 	}

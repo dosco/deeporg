@@ -18,6 +18,7 @@ import { agentStatus, changeReview, listReviews } from "../services/agent";
 import { weekDays } from "../services/mission";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import SkillTrial from "./BlueprintSkillTrial";
+import { BlueprintDecision } from "@/components/BlueprintDecision";
 import { ProtocolReview } from "./BlueprintProtocol";
 import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
@@ -453,37 +454,88 @@ function ExistingReview({ row }) {
 function SharedSkillReview({ row }) {
   const decision = useDecision(row);
   const [consent, setConsent] = React.useState(false);
-  const { skill, bot, audience, owner_approved, unavailable, revision, private: personal } = row.detail;
+  const effectID = React.useId();
+  const { skill, bot, audience, owner_approved, unavailable, revision, scheduled, private: personal } = row.detail;
   const { chat_thread: chatThread, chat_seq: chatSeq } = row.detail;
   const resumeURL = chatThread && chatSeq
     ? chatArtifactLink(chatThread, chatSeq)
     : "/user/blueprints?skill_request=" + encodeURIComponent(row.id);
   const can = action => row.actions?.includes(action);
   const publish = can("publish_skill") || can("approve_publish_skill");
-  const approve = ["approve_private_skill", "publish_skill", "approve_publish_skill", "approve_skill"].find(can);
+  const approve = ["share_skill", "approve_private_skill", "publish_skill", "approve_publish_skill", "approve_skill"].find(can);
   const act = action => decision.mutate({ action });
   const busy = decision.isPending || decision.isSuccess;
+  const decline = can("decline_skill") && <Button type="button" variant="outline" disabled={busy}
+    onClick={() => act("decline_skill")}>Decline</Button>;
+  if (skill?.previous && approve) {
+    const nextVersion = skill.previous.revision + 1;
+    const nextAudience = audience ? audience.toLowerCase() : "the current audience";
+    let label;
+    let effect;
+    switch (approve) {
+      case "share_skill":
+        label = "Send to skill owner";
+        effect = "Share the proposed instructions, thresholds, policy details and test results with the skill owner.";
+        break;
+      case "approve_private_skill":
+        label = "Save private version " + nextVersion;
+        effect = "Use version " + nextVersion + " for your new assignments.";
+        break;
+      case "approve_skill":
+        label = "Approve for publication";
+        effect = "A publisher can then release version " + nextVersion + " to " + nextAudience + " for new assignments.";
+        break;
+      default:
+        label = (approve === "approve_publish_skill" ? "Approve and publish version " : "Publish version ") + nextVersion;
+        effect = "Make this version available to " + nextAudience + " for new assignments.";
+        break;
+    }
+    const controls = <div className="grid gap-2 py-1">
+      <p id={effectID}>{effect}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" aria-describedby={effectID} disabled={busy} onClick={() => act(approve)}>{label}</Button>
+        {decline}
+      </div>
+      <Failure error={decision.error} />
+    </div>;
+    return <article aria-label={"Skill request for " + skill.name} className="grid min-w-0 gap-3 rounded-xl border bg-raised p-4 text-sm [overflow-wrap:anywhere]">
+      <header className="grid gap-1">
+        <p className={note}>{owner_approved ? "Owner approved" : "Skill update"} · Review by {date(row.expires_at)}</p>
+        <h3 className="text-lg font-semibold text-heading">{skill.name}</h3>
+      </header>
+      <SkillTrial shared={!personal} skill={skill} scheduled={scheduled} decision={controls} />
+    </article>;
+  }
+  const ready = row.status === "ready";
+  const title = revision ? bot + " · Version " + (revision + 1) : bot + " · Shared skill";
+  const status = ready ? personal ? "Saved privately" : "Published"
+    : owner_approved ? "Owner approved" : "Awaiting owner approval";
+  const deadline = ready ? "Finish setup by" : owner_approved ? "Publish by" : "Review by";
   return <article aria-label={"Skill request for " + bot} className="grid min-w-0 gap-3 rounded-xl border p-4 text-sm [overflow-wrap:anywhere]">
     <header className="grid gap-1">
-      <h3 className="text-base font-semibold text-heading">{revision ? skill ? "Review skill revision" : bot + " · Version " + (revision + 1) : bot + " · Shared skill"}</h3>
-      <p className={note}>{row.status === "expired" ? "Expired" : row.status === "ready" ? personal ? "Saved privately · Finish setup by" : "Published · Finish setup by" : owner_approved ? "Owner approved · Publish by" : "Awaiting owner approval · Review by"} {date(row.expires_at)}</p>
+      <h3 className="text-lg font-semibold text-heading">{title}</h3>
+      <p className={note}>{row.status === "expired" ? "Expired" : ready && scheduled
+        ? status + " for new assignments. Running assignments keep their current version."
+        : status + " · " + deadline + " " + date(row.expires_at)}</p>
     </header>
-    {skill && <>
-      <SkillTrial shared={!personal} skill={skill} />
-      {revision ? <p>{personal ? "The skill stays private." : audience + " can use the revised skill."} Running count assignments keep their current version. This change grants no permissions.</p> :
-      <p>{audience} will be able to use the skill. Publishing adds it to this bot and can pause tasks pinned to the previous bot version. It grants no data access and starts no monitoring.</p>}
-      <label className="flex items-start gap-2 font-medium">
-        <Input type="checkbox" disabled={busy} checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5" />
-        {revision ? personal ? "I approve updating my private skill." : publish ? "I approve publishing this revision for the existing audience." : "I approve this revision for publication."
-          : publish ? "I approve publishing this skill and attaching it to this bot." : "I approve this skill for the bot and want to send it to a publisher."}
-      </label>
-    </>}
-    {unavailable && <p role="status">{revision ? "The skill, bot or your access changed." : "This bot or your access changed."} Start a new request from Blueprints.</p>}
+    {skill && <SkillTrial shared={!personal} skill={skill} scheduled={scheduled} decision={
+      <div className="grid gap-2">
+        <p>{publish ? <>Attach <strong>{skill.name}</strong> to {bot} for {audience.toLowerCase()}. Tasks using the prior bot version may pause.</> :
+          <>Approve <strong>{skill.name}</strong> for {bot} and send it to a publisher.</>}</p>
+        <label className="flex items-start gap-2 font-medium">
+          <Input type="checkbox" disabled={busy} checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5" />
+          {publish ? "I approve publishing this skill and attaching it to this bot." : "I approve this skill for the bot and want to send it to a publisher."}
+        </label>
+        <BlueprintDecision>
+          {approve && <Button type="button" disabled={busy || !consent} onClick={() => act(approve)}>
+            {publish ? "Publish and attach" : "Approve and send for publication"}
+          </Button>}
+          {decline}
+        </BlueprintDecision>
+      </div>
+    } />}
+    {unavailable && <p role="status">{scheduled ? "This suggestion is no longer available. Check the assignment and your access in Blueprints." : (revision ? "The skill, bot or your access changed." : "This bot or your access changed.") + " Start a new request from Blueprints."}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      {skill && approve && <Button disabled={busy || !consent} onClick={() => act(approve)}>
-        {personal ? "Save private revision" : publish ? revision ? "Publish version " + (revision + 1) : "Publish and attach" : "Approve and send for publication"}
-      </Button>}
-      {can("decline_skill") && <Button variant="outline" disabled={busy} onClick={() => act("decline_skill")}>Decline</Button>}
       {can("withdraw_skill") && <Button variant="outline" disabled={busy} onClick={() => act("withdraw_skill")}>Withdraw request</Button>}
       {can("resume_skill") && <AccountLink className="font-medium underline" account={row.workspace_id}
         to={resumeURL}>Finish Blueprint setup</AccountLink>}

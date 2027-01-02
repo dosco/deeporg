@@ -25,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function directory({ bots = [team], emptySkills = false, route = "/user/bots", review = false, shared = false, changes = {}, teamPublisher = false, accountPublisher = false, corrections = "", standing = false, ticketSLA = false, history = false, recurring = false, failSetup = "" } = {}) {
+function directory({ exchange = false, bots = [team], emptySkills = false, route = "/user/bots", review = false, shared = false, changes = {}, teamPublisher = false, accountPublisher = false, corrections = "", standing = false, ticketSLA = false, history = false, recurring = false, failSetup = "" } = {}) {
   const user = userEvent.setup();
   const requests = [];
   const invoice = { name: "overdue-invoices", version: "1.0.0", role: { id: "billing", skill: "invoice-review" }, metric: { id: "unpaid-invoices", window: "before" } };
@@ -134,6 +134,16 @@ function directory({ bots = [team], emptySkills = false, route = "/user/bots", r
       sources: [{ id: "count-ref", kind: "metric", default_database: true, name: "Finance · Outstanding bills" },
         { id: "routine-ref", kind: "routine", name: "Weekly backlog" }],
     });
+    if (url.endsWith("?view=exchange")) {
+      const origin = { id: "listed", publisher: "northwind", version: 2, digest: "f".repeat(64), public_key: "a".repeat(64) };
+      const name = "regional-check";
+      const listing = { origin, name, available: true, metric: "unpaid-invoices", maximum: 3, listed_at: "2026-06-08" };
+      if (!options.body) return Response.json({ items: exchange ? [listing] : [], admin: exchange, can_sign: exchange });
+      const report = JSON.parse(portable(payload.name || name));
+      const release = { ...origin, report, terms: "Private adaptation allowed." };
+      if (payload.action === "adopt") drafts.push({ ...report, imported: true, origin });
+      return Response.json({ release, review: "exchange-proof", applied: !!payload.review || payload.action === "report" });
+    }
     if (url.includes("?view=standing&workflow=ticket-sla")) {
       if (!options.body) return Response.json({
         monitor: slaMonitor, watches: [{ id: "clock", name: "Every 15 minutes" }],
@@ -648,7 +658,8 @@ it("sends only the reviewed dispatch reference and assignment", async () => {
   await user.type(number, "7001");
   await user.click(card.getByText("Review question"));
   expect(await card.findByText("Send to team")).toBeInTheDocument();
-  await user.type(number, "2");
+  await user.click(card.getByRole("button", { name: "Edit check" }));
+  await user.type(card.getByLabelText("Dispatch number"), "2");
   expect(card.queryByText("Send to team")).toBeNull();
   await user.click(card.getByText("Review question"));
   await user.click(await card.findByText("Send to team"));
@@ -671,6 +682,7 @@ it("previews a Blueprint with local bindings and saves only the reviewed mapping
   fireEvent.change(report.getByLabelText(/^Due before/), { target: { value: "2026-03-02" } });
   await user.click(report.getByText("Preview count"));
   expect(await report.findByText("One overdue invoice.")).toBeInTheDocument();
+  await user.click(report.getByText("Edit assignment"));
   fireEvent.change(report.getByLabelText(/^Maximum count/), { target: { value: "1" } });
   expect(report.queryByText("Save task and post report")).toBeNull();
   await user.click(report.getByText("Preview count"));
@@ -751,6 +763,7 @@ it("reviews a private portfolio, invalidates a changed review and stops monitori
   await user.click(card.getByText("Review calculation and policy"));
   expect(await card.findByText(/52.9412% overdue/)).toBeVisible();
   expect(card.queryByText(/Request approval/)).toBeNull();
+  await user.click(card.getByText("Edit settings"));
   await user.type(card.getByLabelText("Invoices"), "_us");
   expect(card.queryByText("Start monitoring")).toBeNull();
   await user.click(card.getByText("Review calculation and policy"));
@@ -771,22 +784,88 @@ it("compares updates, resolves conflicting maxima and applies only the reviewed 
   await user.upload(report.getByLabelText(/^Updated Blueprint JSON/), new File(["new"], "two.json", { type: "application/json" }));
   await user.click(report.getByText("Compare releases"));
   expect(await report.findByText(/The source maximum was 1/)).toBeVisible();
-  expect(report.queryByText("Confirm change")).toBeNull();
+  expect(report.queryByText("Update private copy")).toBeNull();
   await user.click(report.getByText("Keep local maximum"));
   expect(await report.findByText(/Maximum 3 → 3/)).toBeVisible();
   await user.click(report.getByText("Reconsider maximum"));
   await user.click(await report.findByText("Use incoming maximum"));
   expect(await report.findByText(/Maximum 3 → 6/)).toBeVisible();
   expect(requests.some(r => r.action === "apply")).toBe(false);
-  await user.click(report.getByText("Confirm change"));
+  await user.click(report.getByText("Update private copy"));
   expect(await screen.findByText(/Suggested maximum 6/)).toBeVisible();
   expect(requests.at(-1)).toEqual({ name: "monthly-bills", action: "apply", change: { operation: "update", resolution: "incoming" }, file: "new", review: "release-proof" });
   const updated = within(screen.getByRole("article", { name: "Monthly bills" }));
   await user.click(updated.getByText("Try here"));
   await user.click(await updated.findByText("Preview with current release"));
   expect(await updated.findByText("Prior count")).toBeVisible();
-  expect(updated.getByLabelText("Maximum count on target")).toHaveValue(4);
+  await user.click(updated.getByText("Count and assignment settings"));
+  expect(updated.getByText(/Maximum 4/)).toBeVisible();
   expect(requests.at(-1)).toEqual({ action: "reuse", name: "monthly-bills", task: "task:old", expected: "v2" });
+});
+it("keeps standing Blueprints available in the Catalog alongside signed file exchange", async () => {
+  const { user } = directory({ route: "/user/bots?extensions=1", exchange: true, ticketSLA: true });
+  await user.click(await screen.findByText("Catalog"));
+  expect(await screen.findByRole("article", { name: "Ticket SLA" })).toBeVisible();
+  expect(screen.getAllByRole("article", { name: "Revenue Operations" })).toHaveLength(1);
+  expect(await screen.findByText("Blueprint Exchange")).toBeVisible();
+});
+
+it("inspects an Exchange release, adopts privately and flags a problem locally", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1", exchange: true });
+  await user.click(await screen.findByText("Catalog"));
+  await user.click(await screen.findByText("Blueprint Exchange"));
+  await user.type(screen.getByLabelText("Search the Exchange"), "northwind");
+  const entry = within(screen.getByRole("article", { name: "regional-check release 2" }));
+  await user.click(entry.getByText("Inspect verified release"));
+  expect(await entry.findByText("Private adaptation allowed.")).toBeVisible();
+  expect(requests).toEqual([{ action: "inspect", id: "listed" }]);
+  await user.click(entry.getByText("Save private copy"));
+  const local = within(await screen.findByRole("article", { name: "Regional check" }));
+  expect(local.getByText(/Source release 2/)).toBeVisible();
+  expect(local.queryByText("Publish to Blueprint Exchange")).toBeNull();
+  expect(requests.at(-1)).toEqual({ action: "adopt", id: "listed", review: "exchange-proof" });
+  await user.click(entry.getByText("Report a problem"));
+  await user.selectOptions(entry.getByLabelText("Reason"), "identity");
+  await user.click(entry.getByText("Report locally"));
+  expect(await entry.findByText(/Reported to this installation/)).toBeVisible();
+  expect(requests.at(-1)).toEqual({ action: "report", reason: "identity", id: "listed" });
+});
+
+it("requires a separately supplied key and review before listing a signed release", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1", exchange: true });
+  await user.click(await screen.findByText("Catalog"));
+  await user.click(await screen.findByText("Blueprint Exchange"));
+  await user.click(screen.getByText("Curate a release or withdrawal"));
+  await user.upload(screen.getByLabelText("Signed Exchange JSON"), new File(["package"], "report.json", { type: "application/json" }));
+  await user.click(screen.getByText("Check signature and examples"));
+  expect(requests).toHaveLength(0);
+  await user.type(screen.getByLabelText("Expected publisher"), "northwind");
+  fireEvent.change(screen.getByLabelText("Verified public key"), { target: { value: "a".repeat(64) } });
+  await user.click(screen.getByText("Check signature and examples"));
+  await user.click(await screen.findByText("List for this installation"));
+  expect(requests.at(-1)).toEqual({ action: "curate", publisher: "northwind", public_key: "a".repeat(64), file: "package", review: "exchange-proof" });
+  expect(await screen.findByText("Catalog updated.")).toBeVisible();
+});
+it("requires a separate external publication review for a taught report", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1", exchange: true });
+  requests.push({ action: "activate" });
+  await user.click(await screen.findByText("Catalog"));
+  const original = within(await screen.findByRole("article", { name: "Overdue invoices" }));
+  await user.click(original.getByText("Try here"));
+  await user.click(await original.findByText("Teach from this check"));
+  await user.type(await original.findByLabelText("Shareable name"), "monthly-bills");
+  await user.type(original.getByLabelText("Corrected maximum"), "3");
+  await user.click(original.getByText("Test correction"));
+  await user.click(await original.findByText("Save corrected draft"));
+  const report = within(await screen.findByRole("article", { name: "Monthly bills" }));
+  await user.click(report.getByText("Publish to Blueprint Exchange"));
+  await user.type(report.getByLabelText("Publisher name"), "northwind");
+  await user.click(report.getByText("Review external publication"));
+  expect(await report.findByText("Private adaptation allowed.")).toBeVisible();
+  expect(requests.at(-1)).toEqual({ action: "publish", name: "monthly-bills", publisher: "northwind" });
+  await user.click(report.getByText("Authorize distribution and sign"));
+  expect(requests.at(-1)).toMatchObject({ action: "publish", review: "exchange-proof" });
+  expect(await report.findByText(/Signed and listed/)).toBeVisible();
 });
 
 it("opens an adopted team report in the ordinary Blueprint setup", async () => {
@@ -824,7 +903,7 @@ it("shares a taught report only after reviewing the chosen team and digest", asy
   await user.click(draft.getByText("Share with a team"));
   await user.click(draft.getByRole("button", { name: "Review team share" }));
   expect(requests.at(-1)).toEqual({ action: "review_team_share", name: "monthly-bills", expected: "v1", team_share: { team: "team:fin" } });
-  await user.click(await draft.findByRole("button", { name: "Confirm team share" }));
+  await user.click(await draft.findByRole("button", { name: "Share with Finance" }));
   expect(await draft.findByText(/Shared with Finance/)).toBeVisible();
   expect(requests.at(-1)).toEqual({ action: "share_team", name: "monthly-bills", expected: "v1", team_share: { team: "team:fin" }, review: "team-proof" });
 });
@@ -891,7 +970,7 @@ it("suggests a correction and upgrades the existing copy with its local maximum"
   await user.click(copy.getByRole("button", { name: "Compare releases" }));
   await user.click(await copy.findByRole("button", { name: "Keep local maximum" }));
   expect(await copy.findByText(/Maximum 5 → 5/)).toBeVisible();
-  await user.click(copy.getByRole("button", { name: "Confirm change" }));
+  await user.click(copy.getByRole("button", { name: "Update private copy" }));
   expect(requests.at(-1)).toMatchObject({
     action: "apply", name: "local-bills", expected: "reviewed-version", change: { operation: "shared_update", resolution: "local" }, review: "upgrade-proof",
   });
@@ -903,7 +982,7 @@ it("publishes a teammate correction after the publisher reviews its contents", a
   const { user, requests } = directory({ route: "/user/blueprints", corrections: "publisher" });
   await user.click(screen.getByRole("button", { name: "Team" }));
   const release = within(await screen.findByRole("article", { name: "monthly bills from Finance" }));
-  await user.click(release.getByText("Review corrections (1)"));
+  expect(release.getByRole("heading", { name: "Suggested corrections (1)" })).toBeVisible();
   await user.click(release.getByRole("button", { name: "Review correction" }));
   const publish = await release.findByRole("button", { name: "Publish correction" });
   expect(requests.at(-1)).toMatchObject({ action: "review_correction", team_share: { id: "team-release", version: "reviewed-version", correction: "suggestion" } });
@@ -936,7 +1015,8 @@ it("reviews a shared standing Blueprint with local bindings and opens its runnin
   await user.click(screen.getByText("Share Blueprint"));
   await user.selectOptions(screen.getByLabelText("Audience"), "account");
   await user.click(screen.getByRole("button", { name: "Review share" }));
-  expect(await screen.findByText(/Suggested limit 8%/)).toBeVisible();
+  await user.click(await screen.findByText("Shared definition and changes"));
+  expect(screen.getByText(/Suggested limit 8%/)).toBeVisible();
   expect(requests.at(-1)).toMatchObject({ action: "review_team_share", standing: true, name: "revenue-operations", expected: "standing-digest" });
 });
 
@@ -970,11 +1050,12 @@ it("reviews, shares and starts a workflow with a handoff before its delegated go
   await user.selectOptions(builder.getByLabelText("What happens next?"), "escalate");
   await user.click(builder.getByRole("button", { name: "Review workflow" }));
   const workflow = { name: "payment-ticket", check: "payment", outcome: "escalate" };
-  expect(await builder.findByText("Verify the ticket belongs to this dispatch")).toBeVisible();
+  await user.click(await builder.findByText("Workflow steps"));
+  expect(builder.getByText("Verify the ticket belongs to this dispatch")).toBeVisible();
   expect(requests.at(-1)).toMatchObject({ action: "review_workflow", workflow });
   await user.click(builder.getByText("Share with a team"));
   await user.click(builder.getByRole("button", { name: "Review team share" }));
-  await user.click(await builder.findByRole("button", { name: "Confirm team share" }));
+  await user.click(await builder.findByRole("button", { name: "Share with Finance" }));
   expect(await builder.findByText(/Shared with Finance/)).toBeVisible();
   expect(requests.at(-1)).toMatchObject({ action: "share_team", workflow, review: "workflow-proof" });
   await user.click(screen.getByRole("button", { name: "Team" }));
@@ -1004,7 +1085,10 @@ it("reviews a published rollback and shows the adopter’s pinned assignment and
   expect(await release.findByText(/Membership 24/)).toBeVisible();
   await user.selectOptions(release.getByLabelText("Shared version"), "earlier-reviewed");
   await user.click(await release.findByRole("button", { name: "Compare with current" }));
-  expect(await release.findByText("7 → 3")).toBeVisible();
+  const comparison = await release.findByText("Compare release settings");
+  expect(release.getByText("7 → 3")).not.toBeVisible();
+  await user.click(comparison);
+  expect(release.getByText("7 → 3")).toBeVisible();
   await user.click(release.getByRole("button", { name: "Publish reviewed version" }));
   expect(await screen.findByText(/Finance · Suggested maximum 3/)).toBeVisible();
   expect(requests.at(-1)).toEqual({ action: "rollback_team", team_share: { id: "team-release", version: "reviewed-version" },
@@ -1083,11 +1167,13 @@ it("reviews a reusable policy and attaches only the permission reference to a co
   expect(monitor.getByText("region")).toBeVisible();
   expect(monitor.getByText(/Each record needs your approval/)).toBeVisible();
   await user.click(monitor.getByText("Review calculation and policy"));
-  expect(await monitor.findByText("1 of 3")).toBeVisible();
+  await user.click(await monitor.findByText("Action policy and permission"));
+  expect(monitor.getByText("1 of 3")).toBeVisible();
   await user.click(monitor.getByText("Start monitoring"));
   expect(requests.at(-1).monitor.count.grant).toEqual({ id: "policy-1", authority: 2 });
   expect(JSON.stringify(requests.at(-1))).not.toContain("region");
-  expect(await monitor.findByText("3 of 3")).toBeVisible();
+  await user.click(await monitor.findByText("Case outcomes and policy limits"));
+  expect(monitor.getByText("3 of 3")).toBeVisible();
   expect(monitor.getByText(/daily limit resets at midnight UTC/)).toBeVisible();
   expect(monitor.getByText("Awaiting approval")).toBeVisible();
   expect(monitor.getByText("Verified")).toBeVisible();
@@ -1105,6 +1191,9 @@ it("reviews ordered steps once and shows interrupted plans separately from verif
   await user.selectOptions(monitor.getByLabelText("When the threshold is breached"), "policy-2");
   await user.click(monitor.getByText("Review calculation and policy"));
   expect(await monitor.findByText("Review monitoring")).toBeVisible();
+  expect(monitor.getByText("support")).not.toBeVisible();
+  expect(monitor.getByRole("button", { name: "Start monitoring" })).toBeEnabled();
+  await user.click(monitor.getByText("Action policy and permission"));
   expect(monitor.getByText("support")).toBeVisible();
   expect(monitor.getByText(/Approve one plan per record/)).toBeVisible();
   const steps = monitor.getAllByRole("listitem");
@@ -1113,7 +1202,8 @@ it("reviews ordered steps once and shows interrupted plans separately from verif
   await user.click(monitor.getByText("Start monitoring"));
   expect(requests.at(-1).monitor.count.grant).toEqual({ id: "policy-2", authority: 4 });
   expect(JSON.stringify(requests.at(-1))).not.toMatch(/support|escalated/);
-  expect(await monitor.findByText("Interrupted plans")).toBeVisible();
+  await user.click(await monitor.findByText("Case outcomes and policy limits"));
+  expect(monitor.getByText("Interrupted plans")).toBeVisible();
   expect(monitor.getByText(/Some steps may have committed/)).toBeVisible();
   expect(monitor.getByRole("link", { name: "Review in Inbox" })).toHaveAttribute("href", "/user/inbox");
 });
@@ -1133,6 +1223,8 @@ it("reviews both parts from one request and waits for confirmation before starti
   expect(agent.getByText("Above 10")).toBeVisible();
   expect(agent.getByText("5 or lower")).toBeVisible();
   expect(agent.getByText("2 consecutive checks")).toBeVisible();
+  expect(agent.getByText("Changes in order")).not.toBeVisible();
+  await user.click(agent.getByText("Count and action policy"));
   expect(agent.getByText("Changes in order")).toBeVisible();
   await user.click(agent.getByText("Save and review monitor"));
   const start = await agent.findByText("Start monitoring");
@@ -1148,7 +1240,8 @@ it("reviews both parts from one request and waits for confirmation before starti
   await user.click(start);
   await waitFor(() => expect(screen.getByRole("button", { name: "Running" })).toHaveAttribute("aria-pressed", "true"));
   expect(requests.at(-1)).toMatchObject({ action: "activate", review: "count-proof", monitor });
-  expect(await screen.findByText("Interrupted plans")).toBeVisible();
+  await user.click(await screen.findByText("Case outcomes and policy limits"));
+  expect(screen.getByText("Interrupted plans")).toBeVisible();
 });
 
 it("tests a missing skill and requires private owner approval before saving the pair", async () => {
@@ -1158,7 +1251,9 @@ it("tests a missing skill and requires private owner approval before saving the 
   await user.click(await agent.findByText("Try example"));
   await user.click(agent.getByText("Draft Blueprint and test skill"));
   const trial = within(await agent.findByRole("region", { name: "Private skill review" }));
-  expect(trial.getByText("5 of 5 tests passed")).toBeVisible();
+  expect(trial.getByText("5/5 passed")).toBeVisible();
+  expect(trial.getByText(/Verify each change/)).not.toBeVisible();
+  await user.click(trial.getByText("Read skill instructions"));
   expect(trial.getByText(/Verify each change/)).toBeVisible();
   await user.click(trial.getByText("Review test results"));
   expect(trial.getByText("Ask for approval")).toBeVisible();
@@ -1285,6 +1380,8 @@ it("asks for missing details before saving a private policy through My access", 
   await user.click(agent.getByText("Draft policy for review"));
   const save = await agent.findByRole("button", { name: "Save policy" });
   expect(requests.at(-1)).toEqual({ action: "draft_blueprint", draft_kind: "action_policy", instruction: "Escalate west support tickets. For 7 days." });
+  expect(agent.getByText("Match all conditions")).not.toBeVisible();
+  await user.click(agent.getByText("Record changes, approval and limits"));
   expect(agent.getByText("Match all conditions")).toBeVisible();
   expect(agent.getByText("Changes in order")).toBeVisible();
   expect(agent.getByText(/Approve one plan per record/)).toBeVisible();
@@ -1345,7 +1442,6 @@ it("sends a tested skill to a shared bot owner without saving or starting work",
   const send = await agent.findByText("Request owner approval");
   expect(send).toBeDisabled();
   expect(agent.getByRole("region", { name: "Shared skill review" })).toBeVisible();
-  expect(agent.getByText(/Everyone in this account/)).toBeVisible();
   const local = agent.getByText("Your private count, schedule and policy");
   expect(local.closest("details")).not.toHaveAttribute("open");
   await user.click(local);
@@ -1375,13 +1471,11 @@ it("compares an existing skill before requesting a revision with no setup writes
   await user.click(await agent.findByLabelText("Test and improve an existing skill"));
   await user.click(agent.getByText("Try example"));
   await user.click(agent.getByText("Test current skill"));
-  expect(await agent.findByText("Where version 2 fell short")).toBeVisible();
-  expect(agent.getByText("Stay closed → Ask for approval")).toBeVisible();
-  await user.click(agent.getByText("Read the current instructions"));
+  expect(await agent.findByText("Stay closed → Ask for approval")).toBeVisible();
+  await user.click(agent.getByText("Compare instructions"));
   expect(agent.getByText("Open above 20 tickets.")).toBeVisible();
   const send = agent.getByText("Request owner approval");
-  expect(send).toBeDisabled();
-  await user.click(agent.getByLabelText(/I’m ready to share/));
+  expect(send).toBeEnabled();
   await user.click(send);
   expect(await agent.findByText("Sent to the skill owner")).toBeVisible();
   expect(requests.map(r => r.action)).toEqual(["draft_blueprint", "request_skill"]);

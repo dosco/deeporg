@@ -43,7 +43,7 @@ The Blueprint Agent uses the configured model to propose the name and maximum. D
 
 In private chat, ask for a recurring Blueprint from a named published count or from the latest verified count posted in the thread. For example, “Turn this check into a recurring Blueprint. Check every 15 minutes in America/Toronto. Open a case above 10 and close it after two checks at 5 or less.” A draft from the verified check uses its bot and skill unless you request a different assignment. For a named count, include the bot and skill if the choice is unclear. A count with a private date cutoff needs a published count that defines the calculation you want to monitor.
 
-The reply shows the calculation, bot, skill, thresholds, schedule, and any proposed record changes and permission limits. A count-only monitor sends case updates to Inbox. Choose **Save and review monitor** to save the setup and see a fresh reading. Choose **Start monitoring** after reviewing it. If a proposed skill needs its bot owner’s approval, the card lets you send that request to Inbox first.
+The reply shows the calculation, bot, skill, thresholds, schedule and the proposed action. Open **Count and action policy** for the full record filters, changes and limits. A count-only monitor sends case updates to Inbox. Choose **Save and review monitor** to save the setup and see a fresh reading. Choose **Start monitoring** after reviewing it. If a proposed skill needs its bot owner’s approval, the card lets you send that request to Inbox first.
 
 In **Blueprints → My Blueprints**, choose **Draft a recurring Blueprint**. Describe the work in one request. For a support backlog, try this example with names from your account.
 
@@ -73,6 +73,20 @@ For a recurring count with an action policy, choose **Test and improve an existi
 The agent runs the five checks on the current instructions. If they all pass, keep using that version. Otherwise the agent drafts a revision and tries the same checks again. You can compare the instructions and the answers. A revision that fails even one check cannot go to the owner.
 
 Send the passing revision to **Inbox** within 15 minutes. The skill owner reviews it, even if someone else owns the bot. Private skills stay private. Shared skills keep their audience and require a publisher’s approval if the owner cannot publish. Everyone using the skill for new work gets the approved instructions. Running count assignments stay on their original version and still require current access. Return to **Finish Blueprint setup** to review your permissions and start monitoring.
+
+**How a scheduled count can suggest an improvement**
+
+Suppose a roastery tracks late batches. Its first scheduled check above five opens a case. The saved rules keep the case open until two scheduled readings in a row are back at three or fewer. The skill says to close after one. The Blueprint Agent tries sample readings against the skill, catches the early close and tests a correction. The actual monitor keeps using its saved rules throughout.
+
+The first scheduled breach for an assignment and monitor configuration queues one private check. A manual refresh, a failed read or an in-range reading cannot start a check. A breach alone never justifies an edit. If the current skill passes, or the proposed correction fails any check, there is no request to approve.
+
+The agent also checks what the bot may do when a case opens.
+
+- **Alerts** can only notify the owner.
+- **One assigned record** requires separate approval. For example, a skill that tells the bot to choose any open ticket would fail. The agent checks the original request without giving the model the ticket ID, field or values. Testing leaves that request alone.
+- **Reusable policies** must match the filters, ordered changes, limits and duration in whole hours. An automatic change also needs a current grant, a confirmed breach, a one-row preview and a matching installation rule. The skill must explain how to verify the outcome and when to notify the owner. If only automatic clearance is missing, the bot must seek approval. If the permission ends, it must stop.
+
+In **Inbox**, the review shows the fixes and who will see or use the update. **Send to skill owner** shares the proposed instructions, thresholds, policy details and test results for review. Open **Compare instructions** to read both versions or **Review test results** to see each sample answer. The agent leaves live readings, record keys and approval decisions out. The skill owner must approve, and the usual publishing rules still apply. Declining ends the suggestion. Publishing makes the approved version available to new assignments. Running assignments keep the versions they started with.
 
 Open **Choose count, bot or skill** to specify any of the choices or change the time zone. DeepORG keeps your explicit choices and looks for the rest. The schedule uses your browser’s time zone by default. For a case that opens above a threshold, the threshold also sets the saved report maximum. If the case opens below a threshold, include a separate maximum for the report. For example, ask it to open below 10, recover after two checks at 15 or more and use 100 as the report maximum.
 
@@ -146,9 +160,9 @@ The sender can withdraw a direct share. Team publishers can withdraw a team rele
 
 ### Suggest a correction and update a private copy
 
-Open a shared report in **Team** or **Organization** and choose **Suggest a correction**. Enter a proposed maximum. You can edit or withdraw your suggestion while that shared version is current. The original publisher can open **Review corrections**, inspect the revised report and its synthetic examples, then publish the correction to the same audience. The publisher's private draft keeps its own target.
+Open a shared report in **Team** or **Organization** and choose **Suggest a correction**. Enter a proposed maximum. You can edit or withdraw your suggestion while that shared version is current. The original publisher can choose **Review correction**, open **Corrected definition** for the report and sample checks, then choose **Publish correction**. The publisher's private draft keeps its own target.
 
-When a new shared version is available, open your private copy and choose **Manage releases → Update from shared release → Compare releases**. When both you and the publisher changed the maximum, choose **Keep local maximum** or **Use incoming maximum**. Confirm the comparison to update the same private copy. Saved tasks keep the definition and inputs they originally reviewed. Changes to the shared release or your audience access require a fresh comparison.
+When a new shared version is available, open your private copy and choose **Manage releases → Update from shared release → Compare releases**. When both you and the publisher changed the maximum, choose **Keep local maximum** or **Use incoming maximum**. Choose **Update private copy** to apply the comparison to the same copy. Saved tasks keep the definition and inputs they originally reviewed. Changes to the shared release or your audience access require a fresh comparison.
 
 ### Review shared versions and adopters
 
@@ -168,11 +182,41 @@ Open **Bots → Capabilities → Catalog** and expand **Manage releases** on a p
 - **Roll back definition** selects an earlier target and its source baseline. It creates another entry in local history. It cannot reverse a payment, dispatch change or message.
 - **Retire Blueprint** removes the report from use. The catalog retains its history and offers **Restore retired Blueprint**. Both operations leave bots, skills, tasks, watches, approvals and receipts in place. Restoring allows manual checks again under current permissions.
 
-Choose **Compare releases**. If both the local and source targets changed, choose **Keep local maximum** or **Use incoming maximum**. Review the resulting definition, then choose **Confirm change**. The server checks the comparison again. A concurrent edit requires a fresh comparison. If you lose the response, reopen the catalog to check the current digest and history. Repeating the same confirmed request after a successful save cannot create another revision.
+Choose **Compare releases**. If both the local and source targets changed, choose **Keep local maximum** or **Use incoming maximum**. The review names the action you can take, such as **Update private copy** or **Retire Blueprint**. Open **Release comparison and checks** for the full comparison. The server checks the comparison again. A concurrent edit requires a fresh comparison. If you lose the response, reopen the catalog to check the current digest and history. Repeating the same confirmed request after a successful save cannot create another revision.
 
 Saved tasks continue to use their original digest, bot, skill, calculation, dates and maximum. **Run again** still checks access and dependencies. To reuse those inputs for a new assignment after an update, choose **Preview with current release**. Review the fresh count before saving. The earlier task remains available. Editing inputs clears the preview. Restoring an earlier definition does not revive an unused approval to save a task.
 
 This lifecycle covers the private `deeporg.report/v1` library. Built-in actions and Revenue Operations keep their existing controls. Each owner’s private library stores definitions and compact history together, with a 60 KiB limit on new changes. If it fills up, the current definitions and history remain intact and retirement stays available. Run `go test ./serv -run '^TestBlueprintRelease' -count=1` to check recovery, revision races and isolation.
+
+## Publish and curate signed reports
+
+**Bots → Capabilities → Catalog → Blueprint Exchange** shows the releases that this installation’s administrators have approved. The Exchange starts empty. A file can travel from one installation to a second and then to a third without contacting the author to set up the report. The receiving administrator must have an independently verified publisher name and public key. The catalog is installation-wide. Adoption and assignment remain private to each owner.
+
+### Publish a report
+
+1. An installation administrator teaches a report in their own private library. Imports and private forks cannot be signed as original work. Publication requires a configured store encryption key and permission to manage the library.
+2. Open **Publish to Blueprint Exchange**, enter a stable lowercase publisher name such as `northwind`, and choose **Review external publication**. The first review creates a random Ed25519 signing key for this installation. The service stores its seed encrypted under a separate key derived from the installation secret. Protect that secret and the installation store together. Cloning both also clones the signing identity.
+3. Check the exact name, maximum, template, dependencies, tests, public key and redistribution terms. Only publish a report you are authorized to distribute on those terms. **Authorize distribution and sign** is a separate decision from a team publication or ordinary file export. It lists the release here and makes the signed JSON available for download. No network upload occurs.
+4. Give recipients the signed file. Provide the publisher name and public key through a separate trusted channel. Keep the same name for this installation’s key. To issue an update, change the taught report’s suggested maximum and review publication again. The catalog assigns the next release number.
+
+### Verify and adopt a file
+
+1. The receiving installation administrator opens **Curate a release or withdrawal**. Enter the expected name and the 64 hexadecimal characters of the public key obtained separately. Do not use the file itself as the source of trust. Choose the signed JSON file and select **Check signature and examples**. A valid signature establishes which key signed the content. The administrator establishes who owns the key.
+2. Review the contents and choose **List for this installation**. A matching template and all required contracts must be available locally. Each report name stays bound to its publisher key and template. A version cannot be replaced with different content. Admins can download the unchanged signed release for another installation under the included terms.
+3. A member searches the Exchange by report, metric or publisher. **Inspect verified release** reruns the checks. **Save private copy** creates no tasks, permissions, watches or approvals. Open **Try here** on the private copy to bind local inputs and review a live count. No customer records, account IDs, observed results, bot prompts or usage statistics are included in the signed file.
+4. To compare a newer verified release, open **Manage releases → Update from Exchange** on the installed copy. An unsigned file cannot replace a signed source. Resolve any conflict before confirming. The current and historical definitions retain their source version and digest. Customized values belong to the local copy.
+
+### Withdraw a release or report a problem
+
+**Report a problem** records a category for local installation administrators. Repeated reports in the same category are grouped. **Local audit and reports** shows the categories, dates, public key and full source digest. **Remove locally** hides the release from new users of this installation. Neither operation sends a message to the publisher.
+
+The publishing owner can choose **Withdraw release**, review the exact release and sign a withdrawal notice. Distribute that signed file to other administrators, who verify it through the same curation flow. Until a recipient imports the notice, an offline installation cannot know about the withdrawal. A removed or withdrawn version cannot be relisted or adopted, and an older version does not automatically become current. Existing owners see a notice on their private copies. They decide whether to retire them. Saved tasks and approvals remain untouched.
+
+### Verify the implementation
+
+The `deeporg.exchange/v1` file wraps the original `deeporg.report/v1` report and is limited to 8 KiB. The signature covers the canonical envelope excluding the signature itself. The receiver rebuilds the expected dependencies and synthetic examples, checks the content digest and runs the expectation evaluator. The three cases exercise equality, a count above the target and records at or after the cutoff. They cannot verify the meaning of the recipient’s own data. The local catalog stores at most 24 releases and 60 KiB, including history and withdrawals. Signing key rotation and online discovery are outside this release.
+
+Run `go test ./serv -run '^TestBlueprintExchange' -count=1`. The three-installation test covers independent curation, transfer through another administrator, private adoption, a local task, a conflicting update, abuse reporting, withdrawal and continued operation of a pinned task. The validation tests also reject unsupported dependencies and incorrect example results signed with a valid test key.
 
 ## Coordinate a dispatch check
 

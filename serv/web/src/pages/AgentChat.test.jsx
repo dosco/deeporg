@@ -1110,6 +1110,7 @@ it.each([true, false])("reviews recurring setup and starts only after confirmati
     expect(await card.findByText("Open dispatches")).toBeVisible();
     expect(card.getByText("Above 10")).toBeVisible();
     expect(card.getByText(/America\/Toronto/)).toBeVisible();
+    await user.click(card.getByText("Count and action policy"));
     if (withPolicy) {
       const permissions = within(card.getByRole("region", { name: "Proposed permissions" }));
       expect(permissions.getByText("app.dispatches")).toBeVisible();

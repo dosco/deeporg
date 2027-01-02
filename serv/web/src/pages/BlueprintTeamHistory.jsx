@@ -1,5 +1,6 @@
 import React from "react";
 import { useQuery } from "@/lib/query";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
@@ -45,6 +46,18 @@ export default function BlueprintTeamHistory({ release }) {
             </option>)}
           </Select>
         </label>
+        {(version !== release.version || release.withdrawn) && <>
+          <BlueprintDecision effect={reviewed && "Publish these settings as a new shared release. Owners can adopt it from their private copies."}>
+          <Button type="button" size="sm" className="justify-self-start" disabled={action.isPending} onClick={() => action.mutate({
+            action: reviewed ? "rollback_team" : "review_team_rollback", team_share: { id: release.id, version: release.version },
+            expected: version, ...(reviewed && { review: reviewed }),
+          })}>{reviewed ? "Publish reviewed version" : "Compare with current"}</Button>
+          </BlueprintDecision>
+          {reviewed && <BlueprintDetails label="Compare release settings">
+            <BlueprintChanges changes={action.data.changes} />
+            {!action.data.changes?.length && <p>This version uses the same settings.</p>}
+          </BlueprintDetails>}
+        </>}
         {query.data.adopters?.length ? <ul className="grid gap-2" aria-label="Recorded adopters">
           {query.data.adopters.map(item => <li key={item.membership}>
             {item.mine ? "You" : item.email || ("Membership " + item.membership)}
@@ -55,17 +68,6 @@ export default function BlueprintTeamHistory({ release }) {
           {cursor && <Button type="button" variant="outline" size="sm" onClick={() => setCursor("")}>First page</Button>}
           {query.data.next && <Button type="button" variant="outline" size="sm" onClick={() => setCursor(query.data.next)}>More adopters</Button>}
         </div>}
-        {(version !== release.version || release.withdrawn) && <>
-          {reviewed && <div className={stack + " rounded-lg bg-muted p-3"} role="status">
-            <BlueprintChanges changes={action.data.changes} />
-            {!action.data.changes?.length && <p>This version uses the same settings.</p>}
-            <p>Publish these settings as a new shared release. Existing assignments keep their reviewed versions.</p>
-          </div>}
-          <Button type="button" size="sm" className="justify-self-start" disabled={action.isPending} onClick={() => action.mutate({
-            action: reviewed ? "rollback_team" : "review_team_rollback", team_share: { id: release.id, version: release.version },
-            expected: version, ...(reviewed && { review: reviewed }),
-          })}>{reviewed ? "Publish reviewed version" : "Compare with current"}</Button>
-        </>}
         {action.error && <p role="alert">{action.error.message}</p>}
       </>}
     </div>}

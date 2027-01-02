@@ -1,11 +1,12 @@
 import React from "react";
 import { useQuery } from "@/lib/query";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { fetchJSON } from "../services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
-import { blueprintEndpoint, FileReview, useBlueprintAction } from "./BlueprintFiles";
+import { blueprintEndpoint, useBlueprintAction } from "./BlueprintFiles";
 import BlueprintTeamHistory, { BlueprintChanges } from "./BlueprintTeamHistory";
 
 const stack = "grid min-w-0 gap-3";
@@ -64,19 +65,24 @@ export function BlueprintTeamShare({ draft, teams, canShare, canPublishAccount, 
       {audience === "member" && <label>Coworker email or membership ID
         <Input required maxLength={254} value={recipient} onChange={e => { setRecipient(e.target.value); action.reset(); }} />
       </label>}
-      {reviewed && <>
-        <p>Review this version before sharing it with {audienceName}.</p>
+      {saved ? <p role="status">Shared with {audienceName}. Recipients can find it in Blueprints.</p> :
+        <BlueprintDecision effect={reviewed && <>Share this definition with <strong>{audienceName}</strong>. Recipients choose their own bot, data and permissions.</>}>
+          <Button type="submit" size="sm" disabled={action.isPending || (audience === "team" && !team) || (audience === "member" && !recipient.trim())}>
+            {reviewed ? "Share with " + audienceName : audience === "team" ? "Review team share" : "Review share"}
+          </Button>
+        </BlueprintDecision>}
+      {action.error && <p role="alert">{action.error.message}</p>}
+      {reviewed && !saved && <BlueprintDetails label="Shared definition and changes">
         <BlueprintChanges changes={action.data.changes} />
         {action.data.workflow ? <WorkflowSteps workflow={action.data.workflow} /> :
-          action.data.standing ? <StandingSummary definition={action.data.standing} /> : <FileReview text={JSON.stringify(action.data.file, null, 2)} />}
-      </>}
-      {saved && <p role="status">Shared with {audienceName}. Recipients can find it in Blueprints.</p>}
-      {action.error && <p role="alert">{action.error.message}</p>}
-      {!saved && <Button type="submit" size="sm" className="justify-self-start" disabled={action.isPending || (audience === "team" && !team) || (audience === "member" && !recipient.trim())}>
-        {reviewed ? audience === "team" ? "Confirm team share" : "Confirm share" : audience === "team" ? "Review team share" : "Review share"}
-      </Button>}
+          action.data.standing ? <StandingSummary definition={action.data.standing} /> : <FileContents file={action.data.file} />}
+      </BlueprintDetails>}
     </form>
   </details>;
+}
+
+function FileContents({ file }) {
+  return <pre className="max-h-64 overflow-auto rounded-lg bg-muted p-2 text-xs">{JSON.stringify(file, null, 2)}</pre>;
 }
 
 function StandingSummary({ definition }) {
@@ -123,10 +129,10 @@ export function BlueprintTeamCard({ release, drafts, canSave, canManage, onAdopt
     <h3 className="font-semibold">{label}</h3>
     {release.workflow ? <>
       <p>{release.team_name}</p>
-      <WorkflowSteps workflow={release.workflow} />
       {onUseWorkflow && !release.outgoing && <Button type="button" size="sm" variant="outline" className="justify-self-start" onClick={() => onUseWorkflow(release)}>
         Use workflow
       </Button>}
+      <BlueprintDetails label="Workflow steps"><WorkflowSteps workflow={release.workflow} /></BlueprintDetails>
     </> : release.standing ? <>
       <p>{release.team_name}</p>
       <StandingSummary definition={release.standing} />
@@ -145,10 +151,12 @@ export function BlueprintTeamCard({ release, drafts, canSave, canManage, onAdopt
         <Input required maxLength={48} value={name} onChange={e => { setName(e.target.value); action.reset(); }} />
       </label>
       {collision && <p role="status">This name is already used in your library. Choose a different name for the copy.</p>}
-      {reviewed && <FileReview text={JSON.stringify(action.data.file, null, 2)} />}
-      <Button type="submit" size="sm" className="justify-self-start" disabled={action.isPending || !!collision}>
-        {reviewed ? "Save private copy" : "Review private copy"}
-      </Button>
+      <BlueprintDecision effect={reviewed && "Save a private copy to connect to your own bot and data."}>
+        <Button type="submit" size="sm" disabled={action.isPending || !!collision}>
+          {reviewed ? "Save private copy" : "Review private copy"}
+        </Button>
+      </BlueprintDecision>
+      {reviewed && <BlueprintDetails label="Private copy settings"><FileContents file={action.data.file} /></BlueprintDetails>}
     </form>}
     {release.can_withdraw && (withdraw ? <div className={stack}>
       <p>Remove this release from the shared library? Recipients can still use copies they already saved.</p>
@@ -160,12 +168,10 @@ export function BlueprintTeamCard({ release, drafts, canSave, canManage, onAdopt
     {action.error && <p role="alert">{action.error.message}</p>}
     {release.can_manage && <BlueprintTeamHistory release={release} />}
     {release.can_suggest && <SuggestCorrection release={release} />}
-    {release.can_review_corrections && !!release.corrections?.length && <details className="min-w-0 rounded-lg border border-border p-3">
-      <summary className="cursor-pointer font-medium">Review corrections ({release.corrections.length})</summary>
-      <div className={stack + " mt-3"}>
-        {release.corrections.map(correction => <ReviewCorrection key={correction.id} release={release} correction={correction} />)}
-      </div>
-    </details>}
+    {release.can_review_corrections && !!release.corrections?.length && <section aria-label="Suggested corrections" className={stack}>
+      <h4 className="font-medium text-heading">Suggested corrections ({release.corrections.length})</h4>
+      {release.corrections.map(correction => <ReviewCorrection key={correction.id} release={release} correction={correction} />)}
+    </section>}
   </article>;
 }
 
@@ -205,9 +211,8 @@ function ReviewCorrection({ release, correction }) {
   const team_share = { id: release.id, version: release.version, correction: correction.id };
   return <div className={stack + " rounded-lg bg-muted p-3"}>
     <p>Suggested maximum {release.maximum} → {correction.maximum}</p>
-    {action.data?.review && <FileReview text={JSON.stringify(action.data.file, null, 2)} />}
     {action.error && <p role="alert">{action.error.message}</p>}
-    <div className="flex flex-wrap gap-2">
+    <BlueprintDecision effect={action.data?.review && "Publish a new shared version. Existing copies can adopt it separately."}>
       {action.data?.review ? <Button size="sm" disabled={action.isPending}
         onClick={() => action.mutate({ action: "publish_correction", team_share, review: action.data.review })}>
         Publish correction
@@ -215,6 +220,7 @@ function ReviewCorrection({ release, correction }) {
         onClick={() => action.mutate({ action: "review_correction", team_share })}>Review correction</Button>}
       <Button size="sm" variant="ghost" disabled={action.isPending}
         onClick={() => action.mutate({ action: "dismiss_correction", team_share })}>Dismiss correction</Button>
-    </div>
+    </BlueprintDecision>
+    {action.data?.review && <BlueprintDetails label="Corrected definition"><FileContents file={action.data.file} /></BlueprintDetails>}
   </div>;
 }

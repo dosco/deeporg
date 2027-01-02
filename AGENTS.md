@@ -10,6 +10,10 @@ Keep GraphJin Core operations and shared worker skills independent of any one in
 
 Vary the domains in documentation and examples. Show what a person can ask, what the agent can do and where it needs more evidence or human approval.
 
+## Communicating with people
+
+Write for someone who may only read the first few lines. Lead with the answer, result or decision they need. When asking for a decision, name the action, say what it will affect and explain what happens next. Use familiar words and concrete details. Put the evidence and full comparison behind a link or a disclosure when the first view can stand on its own. A clearly labeled action can record explicit consent on its own when the person can see exactly what it authorizes and the service checks their authority.
+
 ## Architectural Overview
 
 GraphJin is a compiler that turns GraphQL into database queries. For SQL databases, it generates SQL. For MongoDB, it generates a JSON DSL that is translated to aggregation pipelines. It is NOT a typical ORM or resolver-based GraphQL server.

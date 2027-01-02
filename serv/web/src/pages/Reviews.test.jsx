@@ -321,7 +321,8 @@ it("requires Finance to review the exact private mapping before sharing a result
   await user.click(screen.getByRole("checkbox"));
   await user.click(screen.getByText("Check evidence"));
   expect(await screen.findByText("Share result")).toBeInTheDocument();
-  await user.type(ref, "2");
+  await user.click(screen.getByRole("button", { name: "Edit evidence" }));
+  await user.type(screen.getByLabelText("Private invoice number"), "2");
   expect(screen.queryByText("Share result")).toBeNull();
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   await user.click(screen.getByRole("checkbox"));
@@ -429,22 +430,28 @@ it.each([true, false])("links back to the approved Blueprint in the requesting a
   expect(screen.queryByText("Publish and attach")).toBeNull();
 });
 
-it("shows corrected decisions and keeps approval tied to the reviewed skill version", async () => {
+it.each([
+  ["approve_publish_skill", "Approve and publish version 5", /everyone in this account for new assignments/],
+  ["approve_skill", "Approve for publication", /A publisher can then release version 5/],
+  ["publish_skill", "Publish version 5", /everyone in this account for new assignments/],
+])("shows corrections and records %s against the reviewed skill version", async (action, label, effect) => {
   const user = userEvent.setup();
   const test = { situation: "Count reaches 11", expected: "review", actual: "review" };
   const skill = { name: "Queue triage", description: "Review a busy queue.", content: "Ask for approval above 10.", passed: true, tests: [test],
     previous: { revision: 4, content: "Act immediately.", tests: [{ ...test, actual: "execute" }] } };
-  const request = { ...row, kind: "blueprint_skill", workspace_id: "72", actions: ["approve_publish_skill", "decline_skill"],
-    detail: { bot: skill.name, revision: 4, audience: "Everyone in this account", skill } };
+  const request = { ...row, kind: "blueprint_skill", workspace_id: "72", actions: [action, "decline_skill"],
+    detail: { bot: skill.name, revision: 4, owner_approved: action === "publish_skill", audience: "Everyone in this account", skill } };
   const commands = show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.getByText(/skipped a permission check/)).toBeVisible();
   expect(screen.getByText("Act without approval → Ask for approval")).toBeVisible();
-  const publish = screen.getByText("Publish version 5");
-  expect(publish).toBeDisabled();
-  await user.click(screen.getByText("Read the current instructions"));
+  const publish = screen.getByRole("button", { name: label });
+  expect(publish).toBeEnabled();
+  expect(publish).toHaveAccessibleDescription(effect);
+  await user.click(screen.getByText("Compare instructions"));
   expect(screen.getByText("Act immediately.")).toBeVisible();
-  await user.click(screen.getByLabelText(/I approve publishing this revision/));
+  expect(commands).toEqual([]);
   await user.click(publish);
-  expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action: "approve_publish_skill" } }]);
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action } }]);
 });
 
 it("keeps a private revision in Skills without asking the owner to publish", async () => {
@@ -456,9 +463,83 @@ it("keeps a private revision in Skills without asking the owner to publish", asy
     detail: { bot: skill.name, private: true, revision: 1, skill } };
   const commands = show(<ReviewInbox query={{ data: [request] }} />);
   expect(screen.queryByText(/publish/i)).toBeNull();
-  const save = screen.getByText("Save private revision");
-  expect(save).toBeDisabled();
-  await user.click(screen.getByLabelText(/I approve updating my private skill/));
+  const save = screen.getByRole("button", { name: "Save private version 2" });
+  expect(save).toHaveAccessibleDescription("Use version 2 for your new assignments.");
+  expect(commands).toEqual([]);
   await user.click(save);
   expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action: "approve_private_skill" } }]);
+});
+
+it("shows scheduled evidence privately before the owner can see the proposal", async () => {
+  const user = userEvent.setup();
+  const test = { situation: "Opening a case", expected: "notify", actual: "notify" };
+  const skill = { name: "Batch monitor", description: "Track late batches.", content: "Notify the owner above five.", passed: true, tests: [test],
+    previous: { revision: 2, content: "Count late batches.", tests: [{ ...test, actual: "unclear" }] } };
+  const request = { ...row, kind: "blueprint_skill", actions: ["share_skill", "decline_skill"],
+    detail: { scheduled: true, revision: 2, bot: skill.name, audience: "Everyone in this account", skill } };
+  const commands = show(<ReviewInbox query={{ data: [request] }} />);
+  const send = screen.getByRole("button", { name: "Send to skill owner" });
+  expect(screen.getByRole("heading", { name: "Batch monitor" })).toBeVisible();
+  expect(send).toHaveAccessibleDescription(/Share the proposed instructions, thresholds, policy details and test results/);
+  expect(screen.getByText(/scheduled count crossed/)).not.toBeVisible();
+  expect(screen.getByText(skill.content)).not.toBeVisible();
+  await user.click(screen.getByText("Compare instructions"));
+  expect(screen.getByText(skill.content)).toBeVisible();
+  expect(screen.getByText(skill.previous.content)).toBeVisible();
+  await user.click(screen.getByText("Review test results"));
+  expect(screen.getByText(/scheduled count crossed/)).toBeVisible();
+  expect(screen.getByText("Unclear → Notify owner")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /publish/i })).toBeNull();
+  expect(commands).toEqual([]);
+  await user.click(send);
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: row.version, action: "share_skill" } }]);
+});
+
+it.each([
+  ["automatic", "Act within policy", /matching installation rule/],
+  ["single", "One record, approval required", /approve the record change separately/],
+])("explains %s permissions without offering a business decision", async (expected, label, explanation) => {
+  const user = userEvent.setup();
+  const test = { situation: "Opening a case", expected, actual: expected };
+  const skill = { name: "Batch monitor", content: "Check the grant.", passed: true, tests: [test],
+    previous: { revision: 2, content: "Act immediately.", tests: [{ ...test, actual: "execute" }] } };
+  const request = { ...row, kind: "blueprint_skill", actions: ["approve_publish_skill", "decline_skill"],
+    detail: { revision: 2, bot: skill.name, audience: "Everyone in this account", skill } };
+  const commands = show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.getByText(explanation)).not.toBeVisible();
+  expect(screen.getByText("Act without approval → " + label)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve and publish version 3" })).toBeEnabled();
+  await user.click(screen.getByText("Review test results"));
+  expect(screen.getByText(/made no record changes/)).toBeVisible();
+  expect(screen.getByText(explanation)).toBeVisible();
+  expect(commands).toEqual([]);
+});
+
+it("groups failed examples by corrected rule and keeps the full comparison available", async () => {
+  const user = userEvent.setup();
+  const tests = ["keep", "close"].map(actual => ({ actual, expected: actual, situation: "Synthetic sample " + actual,
+    summary: "Close after 2 consecutive checks at 3 or below." }));
+  const skill = { name: "Batch monitor", content: "Detailed revised instructions", passed: true, tests,
+    previous: { revision: 2, content: "Previous instructions", tests: tests.map(t => ({ ...t, actual: "unclear" })) } };
+  const request = { ...row, kind: "blueprint_skill", actions: ["share_skill", "decline_skill"],
+    detail: { scheduled: true, revision: 2, bot: skill.name, audience: "Everyone in this account", skill } };
+  show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.getByText(tests[0].summary)).toBeVisible();
+  expect(screen.getByText(tests[0].situation)).not.toBeVisible();
+  expect(screen.getByText(skill.content)).not.toBeVisible();
+  const send = screen.getByRole("button", { name: "Send to skill owner" });
+  const comparison = screen.getByText("Compare instructions");
+  expect(send.compareDocumentPosition(comparison) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.click(screen.getByText("Review test results"));
+  expect(screen.getByText(tests[0].situation)).toBeVisible();
+  expect(screen.getByText(tests[1].situation)).toBeVisible();
+});
+
+it("keeps a published suggestion separate from Blueprint setup", () => {
+  const request = { ...row, kind: "blueprint_skill", status: "ready", direction: "outgoing", actions: ["dismiss_skill"],
+    detail: { scheduled: true, revision: 2, bot: "Batch monitor" } };
+  show(<ReviewInbox query={{ data: [request] }} />);
+  expect(screen.getByText(/Published for new assignments/)).toBeVisible();
+  expect(screen.queryByText(/finish.*setup/i)).toBeNull();
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeVisible();
 });

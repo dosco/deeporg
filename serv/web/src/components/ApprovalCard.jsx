@@ -1,4 +1,5 @@
 import { ScenarioReview } from "./ScenarioReview";
+import { BlueprintDetails } from "./BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { DocumentApproval } from "./DocumentApproval";
 import { PermissionEffects } from "./PermissionReview";
@@ -109,12 +110,26 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       <Button type="button" variant="quiet" onClick={reload}>Check approval again</Button>
     </div>;
   }
+  const delegated = (approval.origin === "blueprint" || approval.origin === "permission") && !permissions && !scenario && !external;
+  const changeDetails = <>
+    {goal && preview.repair && <GoalRepairDetails repair={preview.repair} />}
+    {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} status={state.status} added={preview.repair?.added} />}
+    {!goal && sample.length > 0 && (
+      <div className="grid gap-1 font-mono text-[0.6875rem] text-muted-foreground">
+        {sample.map((row, index) => (
+          <p key={index} className="truncate" title={JSON.stringify(row)}>{JSON.stringify(row)}</p>
+        ))}
+      </div>
+    )}
+    {!external && !permissions && <GraphQLBlock value={approval.query} />}
+  </>;
   return (
     <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-raised p-4 text-sm shadow-[0_0_0_1px_var(--border),var(--soft-shadow)]">
       <div className="min-w-0">
-        <p className="break-words font-semibold first-letter:uppercase">{goal ? preview.repair ? "Review the replacement plan" : "Review the plan" : approval.summary || "Change awaiting approval"}</p>
+        <p className="break-words font-semibold first-letter:uppercase">{goal ? preview.repair ? "Review the replacement plan" : delegated ? approval.summary || "Approve the delegated plan" : "Review the plan" : approval.summary || "Change awaiting approval"}</p>
         {!(permissions && shared) && <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          {goal ? "Each step commits separately. If a later step fails, earlier changes remain. A changed plan needs a new approval."
+          {goal ? (delegated && steps.length ? steps.length + (steps.length === 1 ? " step. " : " steps. ") : "") +
+            "Each step commits separately. If a later step fails, earlier changes remain. A changed plan needs a new approval."
           : external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : permissions
             ? "Compare the requested access with what the person needs."
             : preview.kind === "config"
@@ -139,15 +154,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
       {scenario && (state.history ?
         <ScenarioReview history={state.history} variables={state.variables} pending={pending} note={note} setNote={setNote} disabled={Boolean(deciding)} /> :
         pending && <p role="alert">The comparison is unavailable. Request a fresh proposal before approving.</p>)}
-      {goal && preview.repair && <GoalRepairDetails repair={preview.repair} />}
-      {goal && <GoalSteps steps={steps} cost={preview.cost} result={state.result} status={state.status} added={preview.repair?.added} />}
-      {!goal && sample.length > 0 && (
-        <div className="grid gap-1 font-mono text-[0.6875rem] text-muted-foreground">
-          {sample.map((row, index) => (
-            <p key={index} className="truncate" title={JSON.stringify(row)}>{JSON.stringify(row)}</p>
-          ))}
-        </div>
-      )}
+      {!delegated && changeDetails}
       {external ? <div className="grid min-w-0 gap-2 break-words">
         <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2">
           <dt>Server</dt><dd className="break-all">{preview.server}</dd>
@@ -156,7 +163,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
         </dl>
         <p className="font-medium">Exact arguments</p>
         <pre dir="ltr" className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3">{preview.arguments?.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"))}</pre>
-      </div> : !permissions && <GraphQLBlock value={approval.query} />}
+      </div> : null}
       {checkBeforeDecision && state.status === "loading" ? (
         <p role="status">Checking progress…</p>
       ) : checkBeforeDecision && state.status === "unavailable" ? (
@@ -184,7 +191,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
             </Button>}
             <Button type="button" variant={shared ? "outline" : "ghost"} className="font-semibold text-brand" disabled={disableApprove || Boolean(deciding) || (goal && !steps.length) || (scenario && !state.history)} onClick={() => needsConfirmation ? setConfirmed(confirmation) : decide("approve")}>
               {!needsConfirmation && <Check aria-hidden="true" className="size-4" />}
-              {deciding === "approve" ? "Applying…" : needsConfirmation ? "Review profile change" : shared ? "Approve for whole profile" : external ? "Approve and send" : "Approve"}
+              {deciding === "approve" ? "Applying…" : needsConfirmation ? "Review profile change" : shared ? "Approve for whole profile" : external ? "Approve and send" : delegated ? (goal ? "Approve plan" : "Approve change") : "Approve"}
             </Button>
             {!shared && <Button type="button" variant="ghost" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
               <X aria-hidden="true" className="size-4" />
@@ -202,6 +209,9 @@ export function ApprovalCard({ approval, account, onDecided, onDecision, showRep
           : external && state.status === "failed" ? state.error || "Check the provider before retrying." : external && state.status === "approved" ? "Approved. Check the provider if the result is unknown." : approvalOutcome(state)}
         </p>
       )}
+      {delegated && !steps.length && goal && <p role="alert">The plan is unavailable. Request a fresh proposal.</p>}
+      {delegated && (approval.query || sample.length > 0 || goal && steps.length > 0) &&
+        <BlueprintDetails label={goal ? "Planned steps and checks" : "Exact change and preview"}>{changeDetails}</BlueprintDetails>}
       {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}
       {goal && state.status === "failed" && state.result?.canResume && (
         <div className="grid justify-items-start gap-2">

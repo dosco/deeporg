@@ -6,19 +6,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { capabilityTitle, kindName, scopes } from "./extensionAccess";
-
+import { BlueprintImport, useBlueprintLibrary } from "./BlueprintFiles";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { DispatchCheck, TicketEscalation } from "./BlueprintProtocol";
+import { BlueprintExchange, useExchangeDirectory } from "./BlueprintExchange";
 import StandingBlueprint, { revenueWorkflow, standingTemplates } from "./StandingBlueprint";
-import { BlueprintImport, useBlueprintLibrary } from "./BlueprintFiles";
 import BlueprintReport from "./BlueprintReport";
 
-export function CapabilityCatalog({ catalog: templates, workflows = [], revenue, blueprints = [], privateLibrary, protocols, actions, bots, skills, installed, defaults, editable, choose }) {
+export function CapabilityCatalog({ catalog: templates, blueprints = [], workflows = [], revenue = false, protocols = false, actions = false, privateLibrary = false, bots, skills, installed, defaults, editable, choose }) {
   const [filter, setFilter] = React.useState("");
   const [type, setType] = React.useState("");
   const identity = useOperatorIdentity();
   const library = useBlueprintLibrary(privateLibrary);
-  const drafts = privateLibrary ? library.data?.drafts || [] : [];
+  const local = privateLibrary ? library.data : null;
+  const drafts = local?.drafts || [];
+  const exchange = useExchangeDirectory(privateLibrary);
+  const directory = privateLibrary ? exchange.data : null;
   const monitorTypes = revenue && !workflows.includes(revenueWorkflow) ? [revenueWorkflow, ...workflows] : workflows;
   const catalog = [
     ...monitorTypes.filter(id => Object.hasOwn(standingTemplates, id)).map(id => ({
@@ -28,7 +31,8 @@ export function CapabilityCatalog({ catalog: templates, workflows = [], revenue,
     ...(protocols ? [{ kind: "blueprint", protocol: true, name: "Dispatch checks", description: "Shipping Finance warehouse payment packing" }] : []),
     ...[...drafts.map(draft => ({ blueprint: draft.blueprint, draft })), ...blueprints.map(blueprint => ({ blueprint }))]
       .map(item => ({ ...item, kind: "blueprint", name: item.blueprint.name.replaceAll("-", " ").replace(/^./, c => c.toUpperCase()),
-        description: "Check a published count of " + item.blueprint.metric.id.replaceAll("-", " ") + "." })),
+        description: "Check a published count of " + item.blueprint.metric.id.replaceAll("-", " ") +
+          (item.blueprint.metric.window === "before" ? " before a date you choose." : ".") })),
     ...templates,
   ];
   const results = catalog.filter((item) => (!type || item.kind === type) &&
@@ -37,7 +41,9 @@ export function CapabilityCatalog({ catalog: templates, workflows = [], revenue,
     <p>Start with a template. Review its contents, audience and bots before saving. Connections are set up separately.</p>
     {privateLibrary && <Link to="/user/blueprints" className="justify-self-start underline underline-offset-4">Open Blueprint library</Link>}
     {privateLibrary && library.error && <p role="alert">{library.error.message}</p>}
-    {privateLibrary && library.data?.can_save && (!type || type === "blueprint") && <BlueprintImport drafts={drafts} key={operatorIdentityKey(identity)} />}
+    {privateLibrary && exchange.error && <p role="alert">Exchange notices unavailable. Refresh the catalog to check for withdrawals.</p>}
+    {directory && (!type || type === "blueprint") && <BlueprintExchange directory={directory} drafts={drafts} canSave={local?.can_save} key={"exchange-" + operatorIdentityKey(identity)} />}
+    {local?.can_save && (!type || type === "blueprint") && <BlueprintImport drafts={drafts} key={operatorIdentityKey(identity)} />}
     <div className="flex flex-wrap gap-2">
       <SearchField className="flex-1" aria-label="Search catalog" placeholder="Search bots, tools, skills and services" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <Select aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
@@ -50,8 +56,7 @@ export function CapabilityCatalog({ catalog: templates, workflows = [], revenue,
       if (item.workflow) return <StandingBlueprint key={item.workflow + operatorIdentityKey(identity)} workflow={item.workflow} bots={bots} skills={skills} />;
       if (item.escalation) return <TicketEscalation key={"ticket-" + operatorIdentityKey(identity)} bots={bots} skills={skills} />;
       if (item.protocol) return <DispatchCheck key={"dispatch-" + operatorIdentityKey(identity)} bots={bots} skills={skills} />;
-      if (item.blueprint) return <BlueprintReport key={JSON.stringify([operatorIdentityKey(identity), item.blueprint.name, item.draft?.digest, item.draft?.epoch])}
-        item={item} library={library.data} bots={bots} skills={skills} />;
+      if (item.blueprint) return <BlueprintReport library={local} directory={directory} key={JSON.stringify([operatorIdentityKey(identity), item.blueprint.name, item.draft?.digest, item.draft?.epoch])} item={item} bots={bots} skills={skills} />;
       const existing = installed.find((v) => !v.inactive && v.kind === item.kind && (v.name === item.name || (item.url && v.url === item.url)));
       const blocked = item.kind === "mcp" && defaults?.personal_mode === "shared" && editable.length === 1 && editable[0] === "personal";
       const locked = existing && (existing.scope === "installation" || (existing.scope === "account" && !editable.includes("installation")));

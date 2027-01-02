@@ -96,6 +96,15 @@ export function policyDate(seconds) {
   return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+export function RecordActionPolicySummary({ policy, scope, limit }) {
+  const steps = 1 + (policy.then?.length || 0);
+  return <p className="max-w-prose leading-5">
+    <strong>{scope.table}</strong> · {steps === 1 ? scope.fields[0] + " from " + scope.from + " to " + scope.to : steps + " changes per record"}.
+    {" "}{policy.automatic ? "Automatic when installation rules allow. Other changes go to Inbox." : "Each record goes to Inbox for approval."}
+    {" "}Up to {policy.daily} per UTC day and {limit} total.
+  </p>;
+}
+
 export function RecordActionPolicy({ policy, scope, limit, expires }) {
   const conditions = [policy, ...(policy.and || [])];
   const steps = [{ field: scope.fields[0], from: scope.from, to: scope.to }, ...(policy.then || [])];

@@ -84,6 +84,12 @@ type standingInput struct {
 // exact formula explicitly reviewed by the member at activation. Interactive
 // requests still require a visible publication in the member's current teams.
 func (s *graphjinService) standingInput(ctx context.Context, w standingWorkflow, m standingMonitor, scheduled bool) (standingInput, error) {
+	return s.resolveStandingInput(ctx, w, m, scheduled, w.ReportTask)
+}
+
+// An existing assignment may replay its historical pin. Skill authoring
+// passes an empty replayTask so only today's exact revision can qualify.
+func (s *graphjinService) resolveStandingInput(ctx context.Context, w standingWorkflow, m standingMonitor, scheduled bool, replayTask string) (standingInput, error) {
 	pin, err := s.standingPin(ctx, w, m.Mapping)
 	if err != nil || w.ReportTask == "" {
 		return standingInput{pin: pin}, err
@@ -103,7 +109,7 @@ func (s *graphjinService) standingInput(ctx context.Context, w standingWorkflow,
 		}
 		grant = m.Report
 	}
-	binding, pub, err := s.resolveBlueprintMetric(ctx, "", a.Mapping, b, grant, w.ReportTask, a.Origin)
+	binding, pub, err := s.resolveBlueprintMetric(ctx, "", a.Mapping, b, grant, replayTask, a.Origin)
 	if err != nil || binding != a || !core.SourceAccessStillCurrent(ctx) {
 		return standingInput{}, errBlueprintStale
 	}

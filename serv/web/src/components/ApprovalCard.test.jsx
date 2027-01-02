@@ -19,6 +19,23 @@ const approved = {
   }] },
 };
 
+it("puts the Blueprint plan decision before the optional step details", async () => {
+  const user = userEvent.setup();
+  const decide = vi.fn(async () => ({ status: "executed" }));
+  render(<ApprovalCard approval={{ ...approved, origin: "blueprint", status: "pending",
+    result: null, summary: "Ship order 42" }} onDecision={decide} />);
+  const action = screen.getByRole("button", { name: "Approve plan" });
+  const details = screen.getByText("Planned steps and checks");
+  expect(screen.getByText("Ship order 42")).toBeVisible();
+  expect(action.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByLabelText("Planned changes")).not.toBeVisible();
+  await user.click(details);
+  expect(screen.getByLabelText("Planned changes")).toBeVisible();
+  expect(decide).not.toHaveBeenCalled();
+  await user.click(action);
+  expect(decide).toHaveBeenCalledExactlyOnceWith("approve");
+});
+
 it.each([[false, "Resume plan"], [true, "Check committed steps"]])("recovers through the owner review with expired=%s", async (expired, label) => {
   const decide = vi.fn(async () => ({ status: "executed", result: { completed: approved.preview.steps } }));
   const approval = expired ? { ...approved, expires_at: "2001-01-01T00:00:00Z" } : approved;
