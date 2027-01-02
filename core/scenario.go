@@ -77,6 +77,7 @@ var ErrScenario = errors.New("scenario requires distinct named options, a filter
 var errTrialRollback = errors.New("discard scenario trial")
 
 type scenarioReview struct {
+	winner    *map[string]any
 	followUp  *scenarioFollowUp
 	plan      ScenarioPlan
 	selection string
@@ -98,7 +99,24 @@ func (g *GraphJin) CompareScenarios(ctx context.Context, targets RowReview, plan
 	return g.scenarioSnapshot(ctx, targets, plan, nil)
 }
 
+// CompareScenariosWithWinner also returns the reviewed key columns of a
+// single winning row, as read before the trial. A baseline, incomplete
+// search, multi-row winner or error returns no key. Option labels and
+// mutation bindings are never used as record identifiers.
+func (g *GraphJin) CompareScenariosWithWinner(ctx context.Context, targets RowReview, plan ScenarioPlan) (ScenarioReport, map[string]any, error) {
+	var winner map[string]any
+	report, err := g.runScenarioSnapshot(ctx, targets, scenarioReview{plan: plan, winner: &winner})
+	if err != nil {
+		return ScenarioReport{}, nil, err
+	}
+	return report, winner, nil
+}
+
 func (g *GraphJin) scenarioSnapshot(ctx context.Context, targets RowReview, plan ScenarioPlan, followUp *scenarioFollowUp) (ScenarioReport, error) {
+	return g.runScenarioSnapshot(ctx, targets, scenarioReview{plan: plan, followUp: followUp})
+}
+
+func (g *GraphJin) runScenarioSnapshot(ctx context.Context, targets RowReview, review scenarioReview) (ScenarioReport, error) {
 	var empty ScenarioReport
 	engine, err := g.getEngine()
 	if err != nil {
@@ -117,7 +135,8 @@ func (g *GraphJin) scenarioSnapshot(ctx context.Context, targets RowReview, plan
 		if g.Load() != engine {
 			return ErrReviewedDataChanged
 		}
-		_, _, err := g.scenariosTx(c, owned.tx, targets, scenarioReview{plan: plan, report: &report, followUp: followUp}, "", nil)
+		review.report = &report
+		_, _, err := g.scenariosTx(c, owned.tx, targets, review, "", nil)
 		return err
 	})
 	if err != nil {
@@ -460,6 +479,10 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 	}
 	evidence := []any{"scenarios-v1", r.Source, r.Namespace, r.Root, r.Keys, r.Count.String(), r.Rows.String(), scope, plan, review.selection, baseHash}
 	var selectedHash string
+	var keys map[string]map[string]any
+	if review.winner != nil {
+		keys = make(map[string]map[string]any)
+	}
 	for _, o := range options {
 		if err = ctx.Err(); err != nil {
 			return "", impact, err
@@ -505,6 +528,13 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 				return "", impact, fmt.Errorf("scenario %s: %w", o.Name, trialErr)
 			}
 			result = s.evaluate(plan, o.Name, len(rows), base, values)
+			if keys != nil && result.Eligible && len(rows) == 1 {
+				key := make(map[string]any, len(r.Keys))
+				for _, k := range r.Keys {
+					key[k] = rows[0][k]
+				}
+				keys[o.Name] = key
+			}
 			result.Members = o.members
 			if o.Name == review.selection && result.Eligible {
 				binding, e := canonicalBindings(r.Variables)
@@ -524,6 +554,9 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 		return "", impact, errors.Join(ErrReviewedDataChanged, e)
 	}
 	report.rank(plan)
+	if review.winner != nil && report.Complete {
+		*review.winner = keys[report.Best]
+	}
 	if f := review.followUp; f != nil && report.Complete && report.Best != "" {
 		for _, option := range options {
 			if option.Name == report.Best {

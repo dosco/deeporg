@@ -19,7 +19,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
 | [Explain a metric and check a target](#explain-a-metric-and-verify-a-change) | `query @outcome` | `gql.Outcome`, `.AtLeast`, `.AtMost` |
-| [Compare and optimize alternative updates](#compare-scenarios) | Supply a filtered update and one to four outcome queries to the host | `CompareScenarios`, `ScenarioSearch`, `WithScenarios`, `ScenarioReport.History` |
+| [Compare and optimize alternative updates](#compare-scenarios) | Supply a filtered update and one to four outcome queries to the host | `CompareScenarios`, `CompareScenariosWithWinner`, `ScenarioSearch`, `WithScenarios`, `ScenarioReport.History` |
 | [Preview an edit against a metric](#preview-and-confirm-an-impact) | Supply one outcome and a mutation to the host | `PreviewImpact`, `ApplyReviewedImpact` |
 | [Protect evidence and restrict actions](#restrict-a-goal-to-a-task-and-protect-evidence) | Host policy on a goal or investigation | `core.WithGoalPolicy` |
 | Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
@@ -216,7 +216,7 @@ Rebuild the same policy from trusted stored inputs in the same fact order for co
 
 A team can clear the same overdue balance by making two different corrections. One may reduce revenue below an agreed minimum. Compare the current state with both changes, require both limits and rank only the options that pass. Use real, authorized alternatives. A projected balance cannot prove that money arrived.
 
-The Go host supplies one filtered update, named bindings and one to four single-root `@outcome` measures. Derive the reviewed count and rows with `gql.ScenarioTargets`. Call `engine.CompareScenarios(ctx, targets, plan)` for a rollback-only evaluation. Look up `go:scenarios` for a builder example. SQL sources must support serializable transactions and savepoints. Use only tables with fully transactional effects. Keep external calls and side-effecting functions out of the trial.
+The Go host supplies one filtered update, named bindings and one to four single-root `@outcome` measures. Derive the reviewed count and rows with `gql.ScenarioTargets`. Call `engine.CompareScenarios(ctx, targets, plan)` for a rollback-only evaluation. Use `report, key, err := engine.CompareScenariosWithWinner(ctx, targets, plan)` to identify the original record when a complete search picks one row. The key contains only the reviewed key columns. It is nil for a baseline, no match, multiple rows, an incomplete search or an error. Look up `go:scenarios` for a builder example. SQL sources must support serializable transactions and savepoints. Use only tables with fully transactional effects. Keep external calls and side-effecting functions out of the trial.
 
 An internal data worker can use this `execute_graphql` argument object with approvals enabled. Obtain the active saved metric revision IDs from the authorized account first. The table needs the operator's `scenario_safe` declaration. Read the affected keys and values before proposing a change.
 

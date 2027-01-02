@@ -21,7 +21,7 @@ A remote client can send the GraphQL operations below. The Go builder in `github
 | Show which edits are available | `query Actions @permissions` on a row by ID | `.Permissions()` |
 | Hide and recover a row | Keyed `delete: true` and `restore: true` on a soft-delete table | `.Delete()`, `.Restore()` |
 | [Explain a total and check an edit against it](DATA_OPERATIONS.md#explain-a-metric-and-verify-a-change) | `query @outcome(at_most: 0)` | `gql.Outcome(...).AtMost(0)`, `write.PreviewImpact(...)`, `engine.ApplyReviewedImpact(...)` |
-| [Compare scenarios and optimize a choice](../docs/SCENARIOS.md) | One filtered update template plus single-root `@outcome` measures sent to the host | `gql.ScenarioTargets`, `CompareScenarios`, `WithScenarios`, `ScenarioReport.History` |
+| [Compare scenarios and optimize a choice](../docs/SCENARIOS.md) | One filtered update template plus single-root `@outcome` measures sent to the host | `gql.ScenarioTargets`, `CompareScenarios`, `CompareScenariosWithWinner`, `WithScenarios`, `ScenarioReport.History` |
 | [Verify all bounds and plan recovery](../docs/SCENARIOS.md#monitor-every-limit-and-propose-recovery) | Check the approved metrics together, then compare original options again if a bound fails. Each recovery requires a new owner decision. | `VerifyScenario`, `PlanScenarioRecovery`, `DecisionEvidence.Observations` |
 | Review a proposed change | Supply a read document and a mutation to a trusted host | `write.PreviewMutation(...)`, then `engine.ApplyReviewedMutation(...)` |
 | Keep an ordered list in sync | Supply an ordered list query to the host. For a single-source full view use a subscription. | `list.SyncQuery(...)`, `list.WatchQueryChanges(...)` |
