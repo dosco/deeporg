@@ -23,17 +23,17 @@ export function PageHeader({ eyebrow, title, description, actions, icon, tone })
     <div data-tone={tone || route.tone} className="flex min-w-0 flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-3 sm:gap-4">
         {Icon && (
-          <span aria-hidden="true" className="ring-icon size-12 md:size-14">
-            <Icon className="size-5 md:size-6" strokeWidth={1.6} />
+          <span aria-hidden="true" className="ring-icon size-11 sm:size-12">
+            <Icon className="size-5 sm:size-[1.375rem]" strokeWidth={1.6} />
           </span>
         )}
         <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
           {eyebrow && <p className="hud-label text-[var(--tone,var(--brand))]">{eyebrow}</p>}
-          <h1 className="font-display text-[2.125rem] leading-[1.05] md:text-[2.75rem]">{title}</h1>
+          <h1 className="font-display text-3xl leading-[1.1] md:text-4xl">{title}</h1>
           {description && <p className="max-w-3xl text-[0.9375rem] leading-6 text-muted-foreground">{description}</p>}
         </div>
       </div>
-      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="ui-action-row">{actions}</div>}
     </div>
   );
 }
@@ -47,14 +47,14 @@ export function Panel({ title, titleId, description, kicker, children, action, c
       {(title || action) && (
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            {Icon && <span aria-hidden="true" className="ring-icon size-11"><Icon className="size-[1.125rem]" strokeWidth={1.75} /></span>}
+            {Icon && <span aria-hidden="true" className="ring-icon size-9"><Icon className="size-[1.125rem]" strokeWidth={1.75} /></span>}
             <div className="min-w-0 [overflow-wrap:anywhere]">
-              {title && <h2 id={titleId} className="font-display text-[1.5rem] leading-tight">{title}</h2>}
+              {title && <h2 id={titleId} className="font-display text-[1.375rem] leading-tight">{title}</h2>}
               {kicker && <p className="mt-1 hud-label text-[var(--tone,var(--brand))]">{kicker}</p>}
               {description && <p className="mt-1 font-mono text-xs leading-5 tracking-[0.02em] text-[var(--tone,var(--brand))]">{description}</p>}
             </div>
           </div>
-          {action && <div className="min-w-0 max-w-full">{action}</div>}
+          {action && <div className="ui-action-row max-w-full">{action}</div>}
         </header>
       )}
       {children}

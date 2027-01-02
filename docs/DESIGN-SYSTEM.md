@@ -15,8 +15,8 @@ override a default at the call site. Both surfaces keep their own fonts and icon
 | Section | `--section-space` · 40–64px | Leave one gap between adjacent website sections on the same background. |
 | Panel | `--panel-padding` · 16px, then 20px from 40rem | Apply once to the group. Let the contents share its edges. |
 | Rows | 8px compact or 12px regular per side | Use a single rule between rows. Leave the first and last edges to the parent. |
-| Controls | `--control-compact` · 32px, `--control` · 40px, `--target` · 44px | Reserve compact sizing for secondary actions. Keep space for keyboard focus and touch. |
-| Corners | 8px small, 12px control, 16px panel, 20px dialog | Use a pill for actions and badges. Keep tables and dividers square. |
+| Controls | 32px compact, 36px standard button, 40px standard field, 44px touch target | Use compact sizing for secondary actions. Keep space for keyboard focus and touch. |
+| Corners | 8px small, 12px control, 16px panel, 20px dialog | Use small corners on standard and compact buttons. Use a pill for badges. Keep tables and dividers square. |
 
 The website aligns navigation, page content and footer on `--page-width`. The console
 shell provides `ui-page`. Start a collection with `ui-stack` and a width limit. Use
@@ -60,6 +60,11 @@ needed on two pages, make it in the component and check both pages.
 | Copying | Use `CopyButton` beside existing content, or `CopyLine` for a selectable command or link. Both report the clipboard result. |
 | Data and status | Use `Table` for read-only rows, `Badge` or `StatusPill` for status, and `Alert` for messages that need attention. |
 | Dialogs | Use `Sheet` for side panels and `Modal` for custom dialogs. Pass an `anchor` to position a small editor beside its trigger. |
+
+Use `ui-action-row` to group actions so they wrap with consistent spacing. When a
+card has a leading icon, align its actions with the copy. Standard and compact
+buttons and inline actions in these rows have a 44px minimum height on narrow
+screens and with coarse pointers.
 
 Keep native elements for hidden upload and autofill fields, editors whose text
 must line up with a cursor overlay, and interactive grids or timelines with
