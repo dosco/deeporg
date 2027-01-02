@@ -23,6 +23,8 @@ const botScreens = ['bot-lot-release-skill', 'bot-roastery-quality', 'bot-lot-re
   .map(name => `assets/product/${name}.webp`);
 const permissionScreens = ['permissions-casey-check', 'permissions-ticket-preview', 'permissions-ticket-approved', 'permissions-ticket-open']
   .map(name => `assets/product/${name}.webp`);
+const pulseScreens = ['pulse-dispatch-attention', 'pulse-dispatch-review', 'pulse-dispatch-outcome']
+  .map(name => `assets/product/${name}.webp`);
 
 const requiredRoutes = [
   'environment/index.html',
@@ -50,6 +52,7 @@ const requiredRoutes = [
   ...watchScreens,
   ...botScreens,
   ...permissionScreens,
+  ...pulseScreens,
   'assets/product/permissions.webp',
   'assets/product/permissions-review.webp',
   'assets/product/pulse.webp',
@@ -603,9 +606,13 @@ const requiredRenderedContent = [
   ['permissions/index.html', 'id=permission-granted'],
   ['permissions/index.html', 'id=open-ticket-report'],
   ['permissions/index.html', 'Approve one view'],
-  ['pulse/index.html', '/assets/product/pulse.webp'],
+  ...pulseScreens.map(src => ['pulse/index.html', `/${src}`]),
   ['pulse/index.html', '/assets/product/pulse-results.webp'],
   ['pulse/index.html', 'Explore results'],
+  ['pulse/index.html', '/pulse/#decisions'],
+  ['pulse/index.html', 'id=dispatch-review'],
+  ['pulse/index.html', 'id=results'],
+  ['pulse/index.html', 'Follow in Pulse'],
   ['documents/index.html', '/assets/product/document-sharing.webp'],
   ['documents/index.html', 'Share the sections a teammate needs'],
   ['agentic/sharing/index.html', 'Work together in a shared conversation'],

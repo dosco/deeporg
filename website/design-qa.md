@@ -205,6 +205,23 @@ status field. The report uses a fixed role with account-scoped reads.
    Confirm that the grant is exhausted and that ordinary ticket queries are
    still denied under the existing profile.
 
+## Pulse walkthrough
+
+The `/pulse/` screenshots follow one real approval in a disposable console
+account. Seed dispatches 1042, 1043 and 1044 as queued. Save a metric for the
+number of queued dispatches and verify the starting count is three.
+
+1. With OpenAI `gpt-6-luna`, ask the agent to propose holding dispatch 1042
+   for a label correction. Use the saved count with a target of two or fewer
+   and ask for a check in one minute. Verify that the row stays queued while
+   the approval is pending.
+2. Open **Pulse**, expand **Why me?** and capture the attention card. Choose
+   **Review in Inbox** and capture the proposed edit and projection before
+   approving it.
+3. Choose **Follow in Pulse** and wait for the scheduled check. Confirm that
+   only dispatch 1042 changed and that the observed queue count was two.
+   Capture the result with the approval, applied change and measured outcome.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The
