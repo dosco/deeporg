@@ -12,6 +12,7 @@
   }
   .ui-stack { @apply grid min-w-0 grid-cols-1; gap: var(--gutter); }
   .ui-panel { @apply soft-card min-w-0; padding: var(--panel-padding); }
+  .ui-action-row { @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2; }
   .ui-metrics {
     @apply grid grid-cols-2 gap-4 border-y py-4 xl:grid-cols-4;
     column-gap: var(--gutter);
@@ -26,18 +27,18 @@
   }
 
   .ui-button {
-    @apply inline-flex max-w-full cursor-pointer items-center justify-center gap-2 text-center break-words rounded-full font-medium;
+    @apply inline-flex max-w-full cursor-pointer items-center justify-center gap-1.5 text-center break-words rounded-full font-medium;
     @apply transition-[background-color,color,box-shadow,border-color,filter,transform] duration-150;
     @apply disabled:pointer-events-none disabled:opacity-50;
     @apply [&_svg]:pointer-events-none [&_svg]:shrink-0;
   }
   .ui-button:not([data-size="row"]) svg { @apply size-4; }
   .ui-button[data-size="row"] { @apply block w-full min-w-0 justify-start rounded-md text-left font-normal; }
-  .ui-button[data-size="default"] { @apply min-h-(--control) px-4 py-2 text-sm; }
+  .ui-button[data-size="default"] { @apply min-h-9 rounded-md px-3 py-1.5 text-sm leading-5; }
   .ui-button[data-size="inline"] { @apply rounded-sm text-left font-normal; }
   .ui-button[data-size="toolbar"] { @apply min-h-(--control-compact) min-w-8 gap-1.5 rounded-[6px] px-2 py-1 text-[0.8125rem] whitespace-nowrap; }
-  .ui-button[data-size="sm"] { @apply min-h-(--control-compact) px-3 py-1 text-[0.8125rem]; }
-  .ui-button[data-size="lg"] { @apply min-h-(--target) px-5 py-2 text-[0.9375rem]; }
+  .ui-button[data-size="sm"] { @apply min-h-(--control-compact) rounded-md px-2.5 py-1 text-[0.8125rem] leading-5; }
+  .ui-button[data-size="lg"] { @apply min-h-(--target) rounded-lg px-5 py-2 text-[0.9375rem] leading-5; }
   .ui-button[data-size="icon"] { @apply size-(--control) shrink-0 text-sm; }
   .ui-button[data-size="icon-sm"] { @apply size-(--control-compact) shrink-0 text-sm; }
   .ui-button[data-size="icon-xs"] { @apply size-7 shrink-0 text-sm; }
@@ -51,6 +52,11 @@
   }
   .ui-button[data-variant="quiet"] { @apply text-muted-foreground underline underline-offset-4 hover:text-foreground; }
   .ui-button[data-variant="ghost"] { @apply hover:bg-accent hover:text-accent-foreground; }
+
+  @media (width < 40rem), (pointer: coarse) {
+    .ui-button:is([data-size="default"], [data-size="sm"]),
+    .ui-action-row > .ui-button[data-size="inline"] { @apply min-h-(--target); }
+  }
 
   .ui-input, .ui-textarea {
     @apply block w-full min-w-0 rounded-xl border border-input bg-raised px-3 text-sm font-normal transition-colors;
