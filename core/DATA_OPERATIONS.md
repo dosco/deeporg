@@ -22,6 +22,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | [Plan joint assignments or diagnose conflicting limits](#coordinate-objectives-and-explain-feasibility) | One current `@outcome` per measure | `PlanObjectives`, `ObjectiveSearch`, `FeasibilityReport` |
 | [Compare and optimize alternative updates](#compare-scenarios) | Supply a filtered update and one to four outcome queries to the host | `CompareScenarios`, `CompareScenariosWithWinner`, `ScenarioSearch`, `WithScenarios`, `ScenarioReport.History` |
 | [Preview an edit against a metric](#preview-and-confirm-an-impact) | Supply one outcome and a mutation to the host | `PreviewImpact`, `ApplyReviewedImpact` |
+| [Trace impact or explain a historical difference](#trace-impact-and-explain-history) | One current `@outcome` per metric, plus either an update or two instants | `MetricRegistry`, `AnalyzeImpact`, `ExplainMetricHistory` |
 | [Protect evidence and restrict actions](#restrict-a-goal-to-a-task-and-protect-evidence) | Host policy on a goal or investigation | `core.WithGoalPolicy` |
 | Plan from the current rows and registered actions | [`query @goal`](#plan-from-registered-actions) | `gql.Goal`, `PlanGoal`, `ApplyReviewedGoal` |
 | [Resume an interrupted goal](#recover-an-interrupted-goal) | Owner decision on the original approval | `PrepareGoalRun`, `ResumeGoal`, `InspectGoalRun` |
@@ -148,6 +149,15 @@ For an explanation, Core asks the database for the aggregate, count and ordered 
 | Filters | Visible scalar columns with one `eq`, `neq`, `gt`, `gte`, `lt` or `lte` comparison each. Use `and` or `or` lists for groups, up to eight levels deep. Keep filter bindings within 64 across both roots. |
 | Size | Up to 1,000 contributors per selection. With `want` the limit is 16 and historical reads are unavailable. Narrow the predicate instead of paging, ordering or joining. |
 | Execution | Only `@budget` may accompany `@outcome`. The root budget counts supplied selections. Route, policy and authorization reads can cost additional database calls. Use a normal data request without a caller transaction or variable overrides. |
+
+### Trace impact and explain history
+
+“Which limits would moving this batch cross?” and “Why did the afternoon load fall?” need different evidence. Both use `core.MetricRegistry` with 1–16 named single-root outcomes on one SQL source. Use the same raw documents or fluent `gql.Outcome` builder as above. Keep `as_of`, `want` and ranking preferences out of the definitions.
+
+* For a hypothetical edit, build the update, derive `gql.ScenarioTargets` from that exact document and set `targets.Variables`. Call `engine.AnalyzeImpact(ctx, targets, update.String(), registry)`. The target needs `scenario_safe`. Core checks each metric before and after a rollback-only update, including effects beyond directly referenced columns. The result cannot authorize a write. See `go:impact_analysis`.
+* For a recorded difference, call `engine.ExplainMetricHistory(ctx, "main", "", registry, core.HistoryWindow{From:"90", To:"100"})`. Each table needs readable temporal columns. Both endpoints use today's definition and permissions. Compare physical keys, even when different versions represent one logical object. See `go:metric_history`.
+
+Read `Metrics[].Report` for totals and changed keys, `Groups` for signed contributions by kind and `Dependencies` for before/after predicates supplied by the host. A `recomposed` total stayed flat despite changes in contributions. A matching watch condition cannot prove delivery. An observed difference cannot identify its cause. Check the error before quoting any number. See [impact and history examples](../docs/METRIC-ANALYSIS.md) for the tested limits and worker skills.
 
 ### Preview and confirm an impact
 

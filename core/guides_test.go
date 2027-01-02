@@ -14,6 +14,10 @@ import (
 
 func TestGuideSearch(t *testing.T) {
 	for search, id := range map[string]string{
+		"AnalyzeImpact":        "go:impact_analysis",
+		"ExplainMetricHistory": "go:metric_history",
+		"Which saved metrics, alerts or pending decisions would this change affect?": "go:impact_analysis",
+		"Why did the matched balance change between two dates?":                      "go:metric_history",
 		"retry a lost write":         "language:directive.receipt",
 		"@outcome":                   "language:directive.outcome",
 		"explain a metric":           "language:directive.outcome",

@@ -77,6 +77,7 @@ var ErrScenario = errors.New("scenario requires distinct named options, a filter
 var errTrialRollback = errors.New("discard scenario trial")
 
 type scenarioReview struct {
+	analysis  *MetricAnalysis
 	winner    *map[string]any
 	followUp  *scenarioFollowUp
 	plan      ScenarioPlan
@@ -157,6 +158,8 @@ func scenarioSource(db *dbContext) bool {
 }
 
 type scenarioSnapshot struct {
+	analysis    *MetricAnalysis
+	historyAt   *graph.Node
 	requireSafe bool
 	g           *GraphJin
 	engine      *graphjinEngine
@@ -268,6 +271,11 @@ func (s *scenarioSnapshot) trialUpdate(ctx context.Context, vars json.RawMessage
 		if col.Col.PrimaryKey {
 			return ErrScenario
 		}
+		// Presets are server-owned and may refer to hidden columns.
+		if s.analysis != nil && !col.Set {
+			s.analysis.EditedColumns = append(s.analysis.EditedColumns, col.Col.Name)
+			s.analysis.Schema = m.Ti.Schema
+		}
 	}
 	if s.db.dbtype == "mysql" || s.db.dbtype == "mariadb" {
 		if err = requireInnoDB(ctx, s.tx, m.Ti); err != nil {
@@ -364,7 +372,11 @@ func canonicalBindings(raw json.RawMessage) (json.RawMessage, error) {
 
 func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, review scenarioReview, expected string, write func(context.Context) error) (digest string, impact OutcomeReport, err error) {
 	plan := review.plan
-	if tx == nil || len(plan.Measures) == 0 || len(plan.Measures) > 4 || ctx.Value(reportSourceKey{}) != nil || ctx.Value(operationJournalKey{}) != nil {
+	maxMeasures := 4
+	if review.analysis != nil {
+		maxMeasures = MaxAnalysisMeasures
+	}
+	if tx == nil || len(plan.Measures) == 0 || len(plan.Measures) > maxMeasures || ctx.Value(reportSourceKey{}) != nil || ctx.Value(operationJournalKey{}) != nil {
 		return "", impact, ErrScenario
 	}
 	engine, err := g.getEngine()
@@ -402,7 +414,7 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 			err = errors.Join(err, ErrDatabaseCallBudgetExceeded)
 		}
 	}()
-	s := scenarioSnapshot{requireSafe: plan.RequireSafeTable, g: g, engine: engine, db: db, tx: tx, target: r}
+	s := scenarioSnapshot{requireSafe: plan.RequireSafeTable, g: g, engine: engine, db: db, tx: tx, target: r, analysis: review.analysis}
 	var options []scenarioCandidate
 	var total int
 	if review.followUp == nil || review.followUp.recover {
@@ -465,6 +477,9 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 			if e := s.update(ctx, o.Variables, false); e != nil {
 				return "", impact, e
 			}
+			if review.analysis != nil {
+				return "", impact, ErrMatchCount
+			}
 		}
 		if !complete {
 			result.Reason = "incomplete_targets"
@@ -493,6 +508,10 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 				return "", impact, fmt.Errorf("scenario %s: %w", o.Name, trialErr)
 			}
 			result = s.evaluate(plan, o.Name, len(rows), base, values)
+			if review.analysis != nil {
+				review.analysis.Matched = len(rows)
+				review.analysis.reconcile(plan.Measures, s.measures, base, values)
+			}
 			if keys != nil && result.Eligible && len(rows) == 1 {
 				key := make(map[string]any, len(r.Keys))
 				for _, k := range r.Keys {
@@ -592,6 +611,11 @@ func (s *scenarioSnapshot) bindMeasures(ctx context.Context, measures []Scenario
 			return ctx, cancelAll, e
 		}
 		cancels = append(cancels, cancel)
+		if s.historyAt != nil {
+			if e = s.bindHistoryInstant(st); e != nil {
+				return ctx, cancelAll, e
+			}
+		}
 		spec, e := st.resolveOutcomeOn(ctx, false, d, tx)
 		if e != nil {
 			return ctx, cancelAll, e
@@ -599,9 +623,25 @@ func (s *scenarioSnapshot) bindMeasures(ctx context.Context, measures []Scenario
 		if spec.source != s.target.Source || len(spec.labels) != 1 || spec.want != nil {
 			return ctx, cancelAll, ErrScenario
 		}
+		if (s.analysis != nil || s.historyAt != nil) && (spec.historical != (s.historyAt != nil) || s.managedObjectiveTable(spec)) {
+			return ctx, cancelAll, ErrMetricAnalysis
+		}
 		table, e := db.schema.Find(spec.schema, spec.table)
 		if e != nil || !db.baseRelationIn(ctx, table, tx) {
 			return ctx, cancelAll, ErrScenario
+		}
+		if s.historyAt != nil {
+			policy, ok := db.qcodeCompiler.TemporalPolicy(spec.schema, spec.table)
+			if !ok {
+				return ctx, cancelAll, ErrMetricAnalysis
+			}
+			for _, key := range []string{policy.From, policy.To} {
+				c, colErr := table.GetColumn(key)
+				if colErr != nil || !historyColumn(c.Type, s.historyAt) {
+					return ctx, cancelAll, ErrMetricAnalysis
+				}
+				spec.inputs[key] = true
+			}
 		}
 		if db.dbtype == "mysql" || db.dbtype == "mariadb" {
 			if e = requireInnoDB(ctx, tx, table); e != nil {

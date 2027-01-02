@@ -21,6 +21,7 @@ A remote client can send the GraphQL operations below. The Go builder in `github
 | Show which edits are available | `query Actions @permissions` on a row by ID | `.Permissions()` |
 | Hide and recover a row | Keyed `delete: true` and `restore: true` on a soft-delete table | `.Delete()`, `.Restore()` |
 | [Explain a total and check an edit against it](DATA_OPERATIONS.md#explain-a-metric-and-verify-a-change) | `query @outcome(at_most: 0)` | `gql.Outcome(...).AtMost(0)`, `write.PreviewImpact(...)`, `engine.ApplyReviewedImpact(...)` |
+| [Trace one edit across metrics and explain past changes](../docs/METRIC-ANALYSIS.md) | One current `@outcome` per metric. The host supplies the edit or two validity instants. | `MetricRegistry`, `AnalyzeImpact`, `ExplainMetricHistory` |
 | [Plan joint assignments and explain infeasible limits](DATA_OPERATIONS.md#coordinate-objectives-and-explain-feasibility) | Current `@outcome` measures bound by the host | `PlanObjectives`, `ObjectiveSearch` |
 | [Find opportunities and maintain standing objectives](../docs/OBJECTIVES.md) | Use a scheduled `gj_watch` with `metric.objective` to ask for a reviewed correction when a limit fails or a better choice is available | `DiscoverOpportunities`, `VerifyOpportunityTx` |
 | [Compare scenarios and optimize a choice](../docs/SCENARIOS.md) | One filtered update template plus single-root `@outcome` measures sent to the host | `gql.ScenarioTargets`, `CompareScenarios`, `CompareScenariosWithWinner`, `WithScenarios`, `ScenarioReport.History` |

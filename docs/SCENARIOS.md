@@ -1,5 +1,7 @@
 # Scenarios, decision history and optimization
 
+For one specific edit or a past difference between two recorded instants, see [impact analysis and historical explanations](METRIC-ANALYSIS.md).
+
 For automatic discovery of combinations across registered actions and explanations of conflicting limits, see [joint planning and feasibility](FEASIBILITY.md).
 
 Use a scenario when an operator needs to choose between several changes. Each option runs against the same starting data. Core measures the results, checks limits and ranks the feasible choices. No model participates in that calculation. The worker can assemble options from an investigation and explain the comparison. A person decides whether to apply the proposed option.

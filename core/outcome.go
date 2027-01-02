@@ -130,18 +130,22 @@ func outcomeDelta(before, after string) string {
 	return a.Sub(&a, &b).String()
 }
 
-func (spec *outcomeSpec) reconcile(base *outcomeSet, current outcomeSet) OutcomeReport {
-	report := OutcomeReport{Source: spec.source, Schema: spec.schema, Table: spec.table, Measure: spec.op + "_" + spec.column, Current: current.reading}
+func (spec *outcomeSpec) check(total string) *OutcomeCheck {
 	if spec.boundOp != "" {
-		gap := outcomeDelta(current.reading.Total, spec.bound)
+		gap := outcomeDelta(total, spec.bound)
 		if spec.boundOp == "at_most" {
-			gap = outcomeDelta(spec.bound, current.reading.Total)
+			gap = outcomeDelta(spec.bound, total)
 		}
 		if gap[0] == '-' {
 			gap = "0"
 		}
-		report.Check = &OutcomeCheck{Operator: spec.boundOp, Target: spec.bound, Met: gap == "0", Gap: gap}
+		return &OutcomeCheck{Operator: spec.boundOp, Target: spec.bound, Met: gap == "0", Gap: gap}
 	}
+	return nil
+}
+
+func (spec *outcomeSpec) reconcile(base *outcomeSet, current outcomeSet) OutcomeReport {
+	report := OutcomeReport{Source: spec.source, Schema: spec.schema, Table: spec.table, Measure: spec.op + "_" + spec.column, Current: current.reading, Check: spec.check(current.reading.Total)}
 	keys := maps.Clone(current.values)
 	if base != nil {
 		report.Baseline = &base.reading

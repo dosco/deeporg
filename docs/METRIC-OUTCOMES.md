@@ -10,6 +10,8 @@ A route can be valid without reducing the balance. An edit can reduce it without
 
 For raw GraphQL, the Go builder, prepared queries and the database guarantees, see [Core outcomes and impact](../core/DATA_OPERATIONS.md#explain-a-metric-and-verify-a-change).
 
+To check several metrics, follow [impact analysis and historical explanations](METRIC-ANALYSIS.md). Start with a proposed edit to see which thresholds would change, or two recorded instants to account for a past difference.
+
 ## Pick the exact definition
 
 Use the signed-in account and namespace throughout. Personal definitions require memory, threads and access to the relevant artifacts, thread records, catalog and source. The existing metrics API returns the caller's visible definitions at `GET /api/v1/agent/metrics`. Pick the active `id` from `metrics` or the applicable published team or organization default. Names can mean different things to different teams.
