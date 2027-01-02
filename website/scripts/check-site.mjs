@@ -21,6 +21,8 @@ const watchScreens = ['watch-ticket-setup', 'watch-ticket-reading', 'watch-ticke
   .map(name => `assets/product/${name}.webp`);
 const botScreens = ['bot-lot-release-skill', 'bot-roastery-quality', 'bot-lot-release-conversation']
   .map(name => `assets/product/${name}.webp`);
+const permissionScreens = ['permissions-casey-check', 'permissions-ticket-preview', 'permissions-ticket-approved', 'permissions-ticket-open']
+  .map(name => `assets/product/${name}.webp`);
 
 const requiredRoutes = [
   'environment/index.html',
@@ -47,6 +49,7 @@ const requiredRoutes = [
   ...blueprintScreens,
   ...watchScreens,
   ...botScreens,
+  ...permissionScreens,
   'assets/product/permissions.webp',
   'assets/product/permissions-review.webp',
   'assets/product/pulse.webp',
@@ -594,6 +597,12 @@ const requiredRenderedContent = [
   ['permissions/index.html', '/assets/product/permissions.webp'],
   ['permissions/index.html', '/assets/product/permissions-review.webp'],
   ['permissions/index.html', 'Check access and preview'],
+  ...permissionScreens.map(src => ['permissions/index.html', `/${src}`]),
+  ['permissions/index.html', '/permissions/#permission-walkthrough'],
+  ['permissions/index.html', 'id=temporary-access'],
+  ['permissions/index.html', 'id=permission-granted'],
+  ['permissions/index.html', 'id=open-ticket-report'],
+  ['permissions/index.html', 'Approve one view'],
   ['pulse/index.html', '/assets/product/pulse.webp'],
   ['pulse/index.html', '/assets/product/pulse-results.webp'],
   ['pulse/index.html', 'Explore results'],

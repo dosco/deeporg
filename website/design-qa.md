@@ -187,6 +187,24 @@ live OpenAI `gpt-6-luna` reply in a local console with sample roastery data.
    Capture the answer with the per-turn skill badge visible, and check
    **Sources queried** for both the lot and quality-check tables.
 
+## Permissions walkthrough
+
+The `/permissions/` screenshots show the Permissions Agent in a disposable
+console account using OpenAI `gpt-6-luna`. Give Casey a **Handoff reviewer**
+profile with no eligible sources and publish **Ticket status** for ticket 42’s
+status field. The report uses a fixed role with account-scoped reads.
+
+1. In **People & access**, choose **Ask about access** and ask whether Casey
+   can read the Ops source. Capture the answer with Casey’s profile and source
+   eligibility visible.
+2. Ask for one use of **Ticket status** within one hour for a shift handoff.
+   Capture the review card with the recipient, scope, limits and approval
+   action visible. Choose **Approve one view** and capture the confirmation.
+3. In Casey’s **My access**, open the report and verify that it returns only
+   the status field. Capture the private result with the use count visible.
+   Confirm that the grant is exhausted and that ordinary ticket queries are
+   still denied under the existing profile.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The

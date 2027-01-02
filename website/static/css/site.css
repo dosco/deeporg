@@ -4496,14 +4496,20 @@ h3 {
 
 .blueprint-walkthrough .document-story,
 .bot-walkthrough .document-story,
+.permission-walkthrough .document-story,
 .watch-walkthrough .document-story {
   align-items: start;
 }
 
 .bot-walkthrough .product-shot,
+.permission-walkthrough .product-shot,
 .watch-walkthrough .product-shot {
   width: min(100%, 40rem);
   justify-self: center;
+}
+
+#open-ticket-report .product-shot {
+  max-width: 31rem;
 }
 
 #dispatch-workflow .product-shot,
