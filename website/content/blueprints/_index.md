@@ -1,6 +1,6 @@
 ---
 title: "DeepORG Blueprints"
-description: "Explore how companies could share teams of bots, goals, skills and tests across DeepORG installations. Try a shipping example with different local permissions."
+description: "Save how your bots do a job. Share that method with your team inside DeepORG and check it with your own data."
 nav_group: "why"
 doc_kind: "overview"
 landing: true
@@ -9,27 +9,35 @@ toc: false
 
 {{< blueprint >}}
 
-{{< band label="Inside a Blueprint" title="How would two bots get an order out the door?" >}}
+{{< band label="Building a Blueprint" title="Start with a check that works" >}}
 
-The warehouse wants every paid order on the truck before the afternoon cutoff. Two bots would share that goal. Each would have a different job.
+Finance has a bot that checks how many unpaid invoices are past a chosen date. Its owner starts from a saved result, adjusts the maximum and tests the new target. DeepORG saves the method and sample checks in a private Blueprint. Finance can open it again when the next set of invoices comes due.
 
-**Penny works in Finance.** A skill teaches Penny to match an order to its invoice. Two records can have the same number and belong to different customers. When the link is missing, Penny asks for it.
+From a verified count in chat, open the Blueprint Agent and describe the check you want to keep. It suggests a name and target. DeepORG reruns the count so you can review the result before saving the draft.
 
-**Dash works in Shipping.** Dash checks that the order is packed and asks Penny whether it’s paid. The two bots follow a simple rule for that handoff. Penny can confirm payment for this order without sending the customer’s billing history.
-
-**The warehouse lead approves the release.** At 4:15, the carrier still hasn’t scanned the package. Dash keeps the task open and alerts the lead. The pickup scan is what proves the order left.
+In **My Blueprints**, you can also start with a published count or choose a task or routine that uses one. Enter a maximum or tell the Blueprint Agent what you want to flag. DeepORG checks the count with your access. The original schedule stays in place. Once you save the new report, you can run it on demand or give it a schedule of its own.
 
 {{< endband >}}
 
-{{< band label="Across installations" title="What would travel from Portland to Leeds?" >}}
+{{< band label="Sharing inside DeepORG" title="How teams reuse the same Blueprint" >}}
 
-Imagine a distributor in Leeds wants to use the Portland warehouse’s Blueprint. The companies run separate installations of DeepORG.
+Suppose the European finance team wants to use the same invoice check. Someone with publishing rights on that team can share a reviewed version in the Blueprint library. Teammates choose their own bot, use the invoices they can access and set a target that fits their customers. They preview the count before saving it.
 
-**Portland would share a version of the Blueprint.** It would include the bots’ roles, skills, handoff rules, goals and sample cases. One test would give Penny an unrelated paid invoice with a matching number. If Dash says the order can ship, the test fails.
+You can also share a draft with one coworker. An account admin can publish a reviewed version for everyone in the account.
 
-**Leeds would connect its own systems.** DeepORG would suggest where to find orders, who could confirm payment and which actions would need approval. The team could correct those choices and run the examples before assigning any work.
+Teammates can suggest a new maximum for the count. The publisher reviews the suggestion before sharing it. When a new version is available, each teammate can compare it with their copy and keep their own target. Tasks they already saved keep using the version they reviewed.
 
-Portland’s live orders, private conversations, credentials and permissions would stay in Portland. Leeds could let Dash report that an order is ready while keeping the release in human hands. A later update that asks for more access would need another local decision.
+Publishers can see who adopted each recorded version. They can compare earlier settings and publish them again for the same team. Open Running to see the checks, approval requests and verified outcomes for your own assignments.
+
+{{< endband >}}
+
+{{< band label="Shipping preview" title="The same checks can lead to different actions" >}}
+
+Portland and Leeds are warehouses in the same company. Both need to know whether an order is packed and paid. Finance can confirm payment for that order while keeping the customer’s billing history private.
+
+In DeepORG, a shipping team can share a Blueprint that asks Finance for a payment verdict. The receiving team can use a report-only workflow, or review a dispatch hold in Inbox. A workflow can also use a current payment or packing verdict to ask for approval to escalate a ticket linked to that dispatch.
+
+DeepORG checks the record link and the team’s verdict again before each ticket change. If work stops partway through, the approval shows which steps have already committed.
 
 {{< endband >}}
 
@@ -43,40 +51,34 @@ In **My Blueprints**, choose **Draft a recurring Blueprint** to describe the sch
 
 You can name the count, bot and skill directly. If your organization enables matching by description, you can also describe the work in your own words. When several choices fit, the agent asks you to choose.
 
+If you need a new skill, the Blueprint Agent can write one for your primary bot. It tries the instructions on sample counts and checks that the bot would ask for approval to make the right changes within your limits. You can read the instructions and see each test result. Once the tests pass and you approve, DeepORG saves the skill in **Skills** and attaches it to your Blueprint. The skill stays private when you share the Blueprint.
+
+For a shared bot, you can send the tested skill to the bot’s owner for approval in **Inbox**. If someone else needs to publish it, they review it next. Everyone who can use the bot can then use the new skill. You still decide what the bot may change and when monitoring starts.
+
+If you already have a skill, choose **Test and improve an existing skill**. The agent tries it on sample counts and proposes changes only if a check fails. The skill owner can compare both versions in **Inbox** and see which checks the revision fixed. Running count assignments keep their original version.
+
 You can change the selections and review the current count, schedule and action policy together. Saving creates a private Blueprint, a reusable policy and a 30-day schedule. You decide when to start monitoring and approve each proposed change in Inbox.
 
-{{< endband >}}
+You can also let the bot ask for approval to raise the priority of a specific shipping queue. In My access, give it permission to request that change once. The count and the queue must both be in your default database. If you approve, DeepORG checks that more than 20 orders are still waiting before it changes the priority. It verifies the change and keeps checking the backlog until the case can close.
 
-{{< band wide="true" label="Revenue operations" title="A Blueprint could cover a whole business function." >}}
+If different orders need attention each day, you can describe a reusable action policy to the Blueprint Agent. In **My Blueprints**, choose **Draft an action policy**. Try “For orders in the west region that are ready to ship, raise priority from normal to high. Allow five requests per day and 30 in total for two weeks.”
 
-Suppose a company wants to keep the share of receivables more than 30 days overdue below 5%. A single Blueprint could give three bots responsibility for that goal.
+Check which orders qualify, what will change and when the permission ends. You can edit the draft before saving it in My access. You choose when to attach it to a scheduled count. Every monitor using that policy shares those limits. For a single change, the bot can act automatically only if you and your installation’s rules both allow it.
 
-{{< grid >}}
+You can also put several changes in order. A support bot could raise a ticket’s priority and then mark it as escalated. Your installation needs to support both actions in that order. You review one plan per ticket in Inbox. Before each step, DeepORG checks that the backlog is still above the threshold and the ticket still qualifies. If a later step stops, earlier changes stay in place. You can see what happened in Running.
 
-- **Billing measures the problem.** Every morning it divides the overdue balance by all outstanding receivables. It flags missing exchange rates before reporting a percentage.
-- **Account managers investigate.** Their bot checks for disputed invoices and open support cases. It asks the account owner when the reason for a delay is unclear.
-- **Collections follows through.** Its bot drafts reminders for approval, skips disputed bills and checks whether payments arrive. The team can see whether the overdue share falls.
+The built-in Revenue Operations monitor tracks the share of receivables that are more than a set number of days past due. You choose the age, target and schedule. It checks balances and exchange rates, excludes disputed invoices from reminders and drafts messages for eligible invoices. If you enable sending through a compatible billing connector, each reminder needs approval in Inbox. The monitor checks payment records before closing a case.
 
-{{< endgrid >}}
+Teams can share the Revenue Operations Blueprint. Each team chooses its own data, reporting currency, schedule and reminder policy. Open Running to see when your next check will happen, which cases need attention and which payments DeepORG has verified.
 
-Another company could adopt those roles and tests, choose its own target and require a manager to review every customer message.
+The **Ticket SLA** Blueprint checks whether support tickets have missed their resolution deadlines. You choose how many overdue tickets should open a case. Your bot can draft an escalation or ask you to approve sending it through a support connector. DeepORG keeps the case open until it can verify when each tracked ticket was resolved.
 
 {{< endband >}}
 
-{{< band label="Blueprint Exchange" title="How would teams find and improve Blueprints?" >}}
+{{< band id="today" label="Available today" title="Try a Blueprint with your own data" >}}
 
-We’re exploring a Blueprint Exchange where teams could publish versions, explain which systems and permissions each one needs, and share the tests it passed.
+Open **Blueprints** in the console to try the overdue invoice or open ticket report. Choose a bot with a pinned skill and a published count you can read, then preview the result. You can save a private Blueprint from a reviewed check and, if you have publishing rights, share it with your team.
 
-A team could start with a published version, adapt it privately and share an improvement. If Leeds found a better way to handle partial payments, Portland could review the new rule, try it on sample orders and decide whether to adopt it.
-
-{{< endband >}}
-
-{{< band id="today" label="Available today" title="What can I try now?" >}}
-
-**Blueprints are a design preview.** Sharing a complete Blueprint between installations and the Blueprint Exchange are planned features.
-
-You can already [create a bot and give it a skill](/bots/), [schedule a recurring check](/watch/) and [ask a teammate for a decision](/why/human-in-the-loop/). Try writing a skill that explains how your team matches an invoice to an order. Give the bot a sample order with a missing link and see what it asks you.
-
-<div class="home-actions"><a class="button-primary" href="/bots/">Try the bot examples</a><a class="button-secondary" href="/start/quick-start/">Set up DeepORG</a></div>
+<div class="home-actions"><a class="button-primary" href="/start/quick-start/">Set up DeepORG</a><a class="button-secondary" href="/bots/">Explore bots and skills</a></div>
 
 {{< endband >}}
