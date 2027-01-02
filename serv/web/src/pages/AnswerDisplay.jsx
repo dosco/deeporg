@@ -3,6 +3,8 @@ import React from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { DepthTrend } from "./DepthTrend";
+import "./answer-display.css";
 
 // Answer displays draw the engine's display hints under an answer. A hint
 // already says which field names the rows, which is a measure and which is a
@@ -29,7 +31,7 @@ function displayable(hint) {
   return hint && Array.isArray(hint.rows) && hint.rows.length > 0 && Array.isArray(hint.columns) && hint.kind !== "value";
 }
 
-export function AnswerDisplay({ hint, labelled = false, embedded = false, barMax = 0 }) {
+export function AnswerDisplay({ hint, labelled = false, embedded = false, valueDomain }) {
   const plan = React.useMemo(() => chartPlan(hint), [hint]);
   const [showTable, setShowTable] = React.useState(false);
   const caption = (labelled && hint.question) || plan.caption;
@@ -56,7 +58,9 @@ export function AnswerDisplay({ hint, labelled = false, embedded = false, barMax
           {showTable ? "Chart" : "Table"}
         </Button>}
       </figcaption>
-      {showTable ? <DisplayTable hint={hint} /> : plan.chart === "bar" ? <BarDisplay plan={plan} barMax={barMax} /> : <LineDisplay plan={plan} />}
+      {showTable ? <DisplayTable hint={hint} /> : plan.chart === "bar"
+        ? <BarDisplay plan={plan} domain={valueDomain || plan.domain} />
+        : <LineDisplay plan={plan} domain={valueDomain || plan.domain} />}
       {hint.truncated && <p className="text-xs text-muted-foreground">Showing the {rowNote}.</p>}
     </figure>
   );
@@ -85,7 +89,7 @@ export function chartPlan(hint) {
     const caption = measure.currency && label.name === "name"
       ? columnTitle(measure)
       : `${columnTitle(measure)} by ${columnTitle(label).toLowerCase()}`;
-    return { chart: "bar", caption, measure, bars, max: Math.max(...bars.map((bar) => bar.value)) };
+    return { chart: "bar", caption, measure, bars, domain: { min: 0, max: Math.max(...bars.map((bar) => bar.value)) } };
   }
 
   if (hint?.kind === "line" && time && measures.length >= 1) {
@@ -99,59 +103,92 @@ export function chartPlan(hint) {
       return table;
     }
     points.sort((a, b) => a.x - b.x);
-    return { chart: "line", caption: `${series.map(columnTitle).join(", ")} over ${columnTitle(time).toLowerCase()}`, series, points, time };
+    const values = points.flatMap((point) => point.values);
+    const domain = { min: Math.min(0, ...values), max: Math.max(0, ...values) };
+    if (!Number.isFinite(domain.max - domain.min) || !Number.isFinite(points.at(-1).x - points[0].x)) return table;
+    return { chart: "line", caption: `${series.map(columnTitle).join(", ")} over ${columnTitle(time).toLowerCase()}`, series, points, time, domain };
   }
   return table;
 }
 
-function BarDisplay({ plan, barMax }) {
-  const max = Math.max(plan.max, barMax) || 1;
+function BarDisplay({ plan, domain }) {
+  const max = domain.max || 1;
   return (
-    <ol className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]" aria-label={plan.caption}>
+    <ol className="chart-surface chart-bars grid grid-cols-[fit-content(35%)_minmax(0,1fr)_auto] gap-x-3 gap-y-2.5" aria-label={plan.caption}>
       {plan.bars.map((bar, index) => (
         <li key={`${bar.label}-${index}`} className="col-span-full grid grid-cols-subgrid items-center text-sm">
           <span className="truncate" title={bar.label}>{bar.label}</span>
-          <span className="flex min-w-0 items-center" aria-hidden="true">
-            <span className="chart-bar h-3.5 rounded-r-[4px]" style={{ width: `${Math.max((bar.value / max) * 100, bar.value > 0 ? 1 : 0)}%`, background: SERIES[0] }} />
+          <span className="chart-track flex min-w-0 items-center" aria-hidden="true">
+            <span className="chart-bar" style={{ width: `${Math.max((bar.value / max) * 100, bar.value > 0 ? 1 : 0)}%` }} />
           </span>
-          <span className="text-right text-xs tabular-nums text-muted-foreground">{formatNumber(bar.value, plan.measure.currency)}</span>
+          <span className="text-right text-xs font-medium tabular-nums text-heading">{formatNumber(bar.value, plan.measure.currency)}</span>
         </li>
       ))}
     </ol>
   );
 }
 
-const LINE_HEIGHT = 180;
-const MARGIN = { top: 12, right: 16, bottom: 26, left: 48 };
+const LINE_HEIGHT = 184;
+const STROKES = [undefined, "7 4", "2 4"];
 
-function LineDisplay({ plan }) {
+function LineDisplay({ plan, domain }) {
   const [ref, width] = useWidth(560);
   const [active, setActive] = React.useState(-1);
+  const [depth, setDepth] = React.useState(true);
+  const fillID = React.useId();
+  const dotsID = React.useId();
   const { points, series } = plan;
-  const innerWidth = Math.max(width - MARGIN.left - MARGIN.right, 40);
-  const innerHeight = LINE_HEIGHT - MARGIN.top - MARGIN.bottom;
-  const values = points.flatMap((point) => point.values);
-  const ticks = niceTicks(Math.min(0, ...values), Math.max(...values), 4, series[0].currency ? 10 ** -series[0].digits : 0);
+  const dateFormat = React.useMemo(() => {
+    const options = dateFormatOptions(points);
+    return options && new Intl.DateTimeFormat(undefined, options);
+  }, [points]);
+  const currency = series[0].currency;
+  const single = series.length === 1;
+  const ticks = niceTicks(domain.min, domain.max, 4, currency ? 10 ** -series[0].digits : 0);
   const yMin = ticks[0];
   const yMax = ticks[ticks.length - 1];
-  const x0 = points[0].x;
-  const xSpan = points[points.length - 1].x - x0 || 1;
-  const xAt = (point) => MARGIN.left + ((point.x - x0) / xSpan) * innerWidth;
-  const yAt = (value) => MARGIN.top + innerHeight - ((value - yMin) / (yMax - yMin || 1)) * innerHeight;
   const compact = Math.max(Math.abs(yMin), Math.abs(yMax)) >= 10000;
-  const dateOptions = dateFormatOptions(points);
+  const tickLabels = ticks.map((tick) => formatNumber(tick, currency, compact));
+  const last = points[points.length - 1];
+  const latest = series.map((measure, index) => formatNumber(last.values[index], measure.currency));
+  const steps = depth ? Math.max(1, series.length - 1) : 0;
+  const offsetX = Math.min(27, width * 0.055);
+  const offsetY = single ? 30 : 83;
+  const left = 12 + 7 * Math.max(...tickLabels.map((label) => label.length));
+  const valueRoom = 18 + 8 * Math.max(...latest.map((label) => label.length));
+  const showEndValue = (depth || single) && width - left - offsetX * steps - valueRoom >= 90;
+  const right = showEndValue ? valueRoom : 12;
+  const top = depth ? 25 + offsetY * steps : 14;
+  const bottom = depth ? top + (single ? 128 : 68) : LINE_HEIGHT - 24;
+  const height = depth ? bottom + 24 : LINE_HEIGHT;
+  const innerWidth = Math.max(width - left - right - offsetX * steps, 1);
+  const x0 = points[0].x;
+  const xSpan = last.x - x0 || 1;
+  const xAt = (point) => left + ((point.x - x0) / xSpan) * innerWidth;
+  const yAt = (value) => bottom - ((value - yMin) / (yMax - yMin || 1)) * (bottom - top);
+  const labelDate = (point) => dateFormat && typeof point.raw === "string" ? dateFormat.format(point.x) : String(point.raw);
+  const dateTicks = timeTicks(points, xAt, labelDate);
+  const point = active >= 0 ? points[Math.min(active, points.length - 1)] : null;
+  const lines = series.map((_, index) => points.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(p)},${yAt(p.values[index])}`).join(" "));
+  const baseline = yAt(Math.max(yMin, 0));
+  const area = single ? `${lines[0]} L${xAt(last)},${baseline} L${xAt(points[0])},${baseline}Z` : "";
 
-  const pick = (clientX) => {
+  const pick = (event) => {
     const box = ref.current?.getBoundingClientRect();
     if (!box) {
       return;
     }
-    const x = clientX - box.left;
+    const x = event.clientX - box.left;
+    const y = event.clientY - box.top;
     let nearest = 0;
-    points.forEach((point, index) => {
-      if (Math.abs(xAt(point) - x) < Math.abs(xAt(points[nearest]) - x)) {
-        nearest = index;
-      }
+    let closest = Infinity;
+    points.forEach((candidate, index) => {
+      const distance = depth && !single
+        ? Math.min(...candidate.values.map((value, lane) => Math.hypot(xAt(candidate) + offsetX * lane - x, (yAt(value) - offsetY * lane - y) * 0.6)))
+        : Math.abs(xAt(candidate) - x);
+      if (distance >= closest) return;
+      nearest = index;
+      closest = distance;
     });
     setActive(nearest);
   };
@@ -162,71 +199,108 @@ function LineDisplay({ plan }) {
       setActive((current) => Math.min(points.length - 1, Math.max(0, (current < 0 ? (step > 0 ? -1 : points.length) : current) + step)));
     }
   };
-  const last = points[points.length - 1];
-  const point = active >= 0 ? points[active] : null;
-
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
-      {series.length > 1 && (
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label="Legend">
-          {series.map((measure, index) => (
-            <li key={measure.name} className="flex items-center gap-1.5">
-              <span className="h-0.5 w-3 rounded-full" style={{ background: SERIES[index] }} aria-hidden="true" />
-              {columnTitle(measure)}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div
-        ref={ref}
-        className="relative w-full min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        tabIndex={0}
-        role="img"
-        aria-label={`${plan.caption}, ${points.length} points from ${formatDate(points[0].raw, dateOptions)} to ${formatDate(last.raw, dateOptions)}`}
-        onPointerMove={(event) => pick(event.clientX)}
-        onPointerLeave={() => setActive(-1)}
-        onKeyDown={onKeyDown}
-        onBlur={() => setActive(-1)}
-      >
-        <svg width={width} height={LINE_HEIGHT} viewBox={`0 0 ${width} ${LINE_HEIGHT}`} className="block max-w-full overflow-visible" aria-hidden="true">
-          {ticks.map((tick) => (
-            <g key={tick}>
-              <line x1={MARGIN.left} x2={MARGIN.left + innerWidth} y1={yAt(tick)} y2={yAt(tick)} stroke="var(--border)" strokeWidth="1" />
-              <text x={MARGIN.left - 8} y={yAt(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[0.6875rem] tabular-nums">{formatNumber(tick, series[0].currency, compact)}</text>
-            </g>
-          ))}
-          <text x={MARGIN.left} y={LINE_HEIGHT - 6} className="fill-muted-foreground text-[0.6875rem]">{formatDate(points[0].raw, dateOptions)}</text>
-          <text x={MARGIN.left + innerWidth} y={LINE_HEIGHT - 6} textAnchor="end" className="fill-muted-foreground text-[0.6875rem]">{formatDate(last.raw, dateOptions)}</text>
-          {series.length === 1 && (
-            <path
-              d={`M${xAt(points[0])},${yAt(Math.max(yMin, 0))} ${points.map((p) => `L${xAt(p)},${yAt(p.values[0])}`).join(" ")} L${xAt(last)},${yAt(Math.max(yMin, 0))}Z`}
-              fill={SERIES[0]}
-              opacity="0.1"
-            />
-          )}
-          {series.map((measure, index) => (
-            <path
-              key={measure.name}
-              d={points.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(p)},${yAt(p.values[index])}`).join(" ")}
-              fill="none"
-              stroke={SERIES[index]}
-              strokeWidth="2"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ))}
-          {point && <line x1={xAt(point)} x2={xAt(point)} y1={MARGIN.top} y2={MARGIN.top + innerHeight} stroke="var(--muted-foreground)" strokeWidth="1" opacity="0.5" />}
-          {(point ? [point] : [last]).map((p) => series.map((measure, index) => (
-            <circle key={`${measure.name}-${p.x}`} cx={xAt(p)} cy={yAt(p.values[index])} r="4" fill={SERIES[index]} stroke="var(--background)" strokeWidth="2" />
-          )))}
-        </svg>
+    <div className="chart-surface grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
+      onPointerLeave={(event) => {
+        const panel = event.currentTarget;
+        if (event.pointerType !== "touch" && !panel.contains(panel.ownerDocument.activeElement)) setActive(-1);
+      }}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setActive(-1); }}>
+      <div className="flex min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 gap-y-1">
+        {!single && (!depth || !showEndValue) && (
+          <ul className="chart-legend mr-auto flex flex-wrap gap-x-4 gap-y-1.5 text-xs" aria-label={`Series and latest values on ${labelDate(last)}`}>
+            {series.map((measure, index) => (
+              <li key={measure.name} className="flex min-w-0 items-center gap-1.5">
+                <svg width="20" height="8" className="shrink-0" aria-hidden="true">
+                  <line x1="1" x2="19" y1="4" y2="4" stroke={SERIES[index]} strokeWidth="2.5" strokeDasharray={STROKES[index]} strokeLinecap="round" />
+                </svg>
+                <span className="min-w-0 wrap-anywhere text-muted-foreground">{columnTitle(measure)}</span>
+                <strong className="font-semibold tabular-nums text-heading">{latest[index]}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div role="group" aria-label="Trend view" className="chart-view">
+          <button type="button" aria-pressed={depth} onClick={() => setDepth(true)}>3D</button>
+          <button type="button" aria-pressed={!depth} onClick={() => setDepth(false)}>2D</button>
+        </div>
+      </div>
+      <div className="relative min-w-0">
+        <div
+          ref={ref}
+          className="w-full min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          tabIndex={0}
+          role="img"
+          aria-label={`${plan.caption}, ${points.length} points from ${labelDate(points[0])} to ${labelDate(last)}. ${depth ? "3D" : "2D"} view. Use arrow keys to inspect values.`}
+          onPointerMove={pick}
+          onPointerDown={pick}
+          onKeyDown={onKeyDown}
+        >
+          <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="block max-w-full overflow-visible" aria-hidden="true">
+            {depth ? <DepthTrend points={points} selected={point} dateTicks={dateTicks}
+              lanes={series.map((measure, index) => ({ name: columnTitle(measure), color: SERIES[index], endValue: showEndValue ? latest[index] : "" }))}
+              plot={{ xAt, yAt, top, bottom, height, offsetX, offsetY, ticks, tickLabels }} /> : <>
+              {single && <defs>
+                <linearGradient id={fillID} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor={SERIES[0]} stopOpacity="0.23" />
+                  <stop offset="1" stopColor={SERIES[0]} stopOpacity="0.03" />
+                </linearGradient>
+                <pattern id={dotsID} width="5" height="5" patternUnits="userSpaceOnUse">
+                  <circle cx="1" cy="1" r="0.7" fill={SERIES[0]} opacity="0.22" />
+                </pattern>
+              </defs>}
+              {ticks.map((tick, index) => (
+                <g key={tick}>
+                  <line x1={left} x2={left + innerWidth} y1={yAt(tick)} y2={yAt(tick)} className={tick === 0 ? "chart-baseline" : "chart-grid"} />
+                  <text x={left - 8} y={yAt(tick)} dy="0.32em" textAnchor="end" className="chart-axis">{tickLabels[index]}</text>
+                </g>
+              ))}
+              {dateTicks.map(({ x, label, anchor, point: timePoint }) => (
+                <g key={timePoint.x}>
+                  <line x1={x} x2={x} y1={top} y2={bottom} className="chart-grid" />
+                  <text x={x} y={LINE_HEIGHT - 6} textAnchor={anchor} className="chart-axis">{label}</text>
+                </g>
+              ))}
+              {single && <g>
+                <path d={area} fill={`url(#${fillID})`} />
+                <path d={area} fill={`url(#${dotsID})`} />
+              </g>}
+              {series.map((measure, index) => (
+                <path
+                  key={measure.name}
+                  d={lines[index]}
+                  fill="none"
+                  stroke={SERIES[index]}
+                  strokeWidth="2.5"
+                  strokeDasharray={STROKES[index]}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ))}
+              {single && points.length <= 12 && points.slice(0, -1).map((p) => (
+                <circle key={p.x} cx={xAt(p)} cy={yAt(p.values[0])} r="2.5" fill={SERIES[0]} />
+              ))}
+              {point && <line x1={xAt(point)} x2={xAt(point)} y1={top} y2={bottom} className="chart-cursor" />}
+              {series.map((measure, index) => {
+                const mark = point || last;
+                const x = xAt(mark);
+                const y = yAt(mark.values[index]);
+                return <g key={measure.name}>
+                  <circle cx={x} cy={y} r="8" fill={SERIES[index]} opacity="0.18" />
+                  <circle cx={x} cy={y} r="4" fill={SERIES[index]} stroke="var(--chart-surface)" strokeWidth="1.5" />
+                </g>;
+              })}
+              {showEndValue && !point && <text x={xAt(last) + 11} y={yAt(last.values[0])} dy="0.32em" className="chart-end-value">{latest[0]}</text>}
+            </>}
+          </svg>
+        </div>
         {point && (
           <div
-            className="pointer-events-none absolute top-0 z-10 grid gap-0.5 rounded-md bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
-            style={xAt(point) > width / 2 ? { right: width - xAt(point) + 10 } : { left: xAt(point) + 10 }}
+            className="pointer-events-none absolute top-0 z-10 grid gap-0.5 rounded-md bg-popover px-2.5 py-1.5 text-xs wrap-anywhere text-popover-foreground shadow-md"
+            style={{ maxWidth: width / 2 - 10, ...(xAt(point) > width / 2 ? { right: width - xAt(point) + 10 } : { left: xAt(point) + 10 }) }}
             role="status"
           >
-            <span className="text-muted-foreground">{formatDate(point.raw, dateOptions)}</span>
+            <span className="text-muted-foreground">{labelDate(point)}</span>
             {series.map((measure, index) => (
               <span key={measure.name} className="flex items-center gap-1.5 tabular-nums">
                 {series.length > 1 && <span className="size-2 rounded-full" style={{ background: SERIES[index] }} aria-hidden="true" />}
@@ -239,6 +313,29 @@ function LineDisplay({ plan }) {
       </div>
     </div>
   );
+}
+
+function timeTicks(points, xAt, labelDate) {
+  const first = points[0];
+  const last = points[points.length - 1];
+  const start = { point: first, x: xAt(first), label: labelDate(first), anchor: "start" };
+  const end = { point: last, x: xAt(last), label: labelDate(last), anchor: "end" };
+  const ticks = [start];
+  const characterWidth = 6;
+  const labelGap = 10;
+  let nextSpace = start.x + start.label.length * characterWidth + labelGap;
+  const endSpace = end.x - end.label.length * characterWidth;
+  for (const point of points.slice(1, -1)) {
+    const x = xAt(point);
+    const label = labelDate(point);
+    const half = label.length * characterWidth / 2;
+    if (x - half >= nextSpace && x + half + labelGap <= endSpace) {
+      ticks.push({ point, x, label, anchor: "middle" });
+      nextSpace = x + half + labelGap;
+    }
+  }
+  if (endSpace >= nextSpace) ticks.push(end);
+  return ticks;
 }
 
 export function DisplayTable({ hint, includeKeys = false, showAll = false }) {
@@ -390,6 +487,7 @@ export function niceTicks(min, max, count = 4, minStep = 0) {
     max = min + 1;
   }
   const rough = Math.max(minStep, (max - min) / count);
+  if (!Number.isFinite(rough) || rough === 0) return [min, max];
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map((factor) => factor * magnitude).find((candidate) => candidate >= rough) || rough;
   const ticks = [];
@@ -397,12 +495,16 @@ export function niceTicks(min, max, count = 4, minStep = 0) {
   // the axis.
   let tick = Math.floor(min / step) * step;
   for (;;) {
-    ticks.push(Number(tick.toFixed(10)));
+    if (!Number.isFinite(tick)) return [min, max];
+    ticks.push(Number(tick.toPrecision(15)));
     if (tick >= max) {
       break;
     }
-    tick += step;
+    const next = tick + step;
+    if (next === tick) return [min, max];
+    tick = next;
   }
+  if (!Number.isFinite(ticks.at(-1) - ticks[0])) return [min, max];
   return ticks;
 }
 
@@ -423,14 +525,6 @@ function dateFormatOptions(points) {
     return { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
   }
   return first.getUTCFullYear() === last.getUTCFullYear() ? { month: "short", day: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" };
-}
-
-function formatDate(raw, options) {
-  if (options == null) {
-    return String(raw);
-  }
-  const parsed = Date.parse(raw);
-  return Number.isNaN(parsed) ? String(raw) : new Intl.DateTimeFormat(undefined, options).format(new Date(parsed));
 }
 
 function columnTitle(column) {

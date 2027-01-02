@@ -124,7 +124,7 @@ it("leaves a staged edit in place while the lead updates the head",async()=>{
   for (const button of within(screen.getByRole("group",{name:"History points"})).getAllByRole("button")) expect(button).toBeDisabled();
 });
 
-it("keeps the entire saved report visible and uses one bar scale when comparing",async()=>{
+it("keeps the entire saved report visible and shares chart scales when comparing",async()=>{
   const user=userEvent.setup();
   const calls=[];
   vi.stubGlobal("fetch",vi.fn(async(_,opts)=>{
@@ -138,11 +138,18 @@ it("keeps the entire saved report visible and uses one bar scale when comparing"
       document:{id:"queue",revision:1,title:"Support queue",blocks:[
         {id:"note",kind:"markdown",text:"Check urgent tickets first."},
         {id:"chart",title:"Ticket count",kind:"chart",source:"tickets",mark:"bar",x:"severity",y:"count"},
+        {id:"trend",title:"Daily tickets",kind:"chart",source:"daily",mark:"line",x:"date",y:"count"},
       ]},
-      snapshot:{mode:"frozen",checkpoint:{label:cmd.capture},results:{tickets:{
-        columns:[{name:"severity",role:"text"},{name:"count",role:"measure"}],
-        rows:[{severity:"high",count:cmd.capture==="late" ? 1 : 2},{severity:"normal",count:1}],
-      }}},
+      snapshot:{mode:"frozen",checkpoint:{label:cmd.capture},results:{
+        tickets:{
+          columns:[{name:"severity",role:"text"},{name:"count",role:"measure"}],
+          rows:[{severity:"high",count:cmd.capture==="late" ? 1 : 2},{severity:"normal",count:1}],
+        },
+        daily:{
+          columns:[{name:"date",role:"time"},{name:"count",role:"measure"}],
+          rows:[{date:"2026-05-12",count:cmd.capture==="late" ? 20 : 4},{date:"2026-05-13",count:cmd.capture==="late" ? 15 : 6}],
+        },
+      }},
     });
   }));
   render(<DocumentSheet workspace target={{id:"queue",revision:1,capture:"late"}} onClose={vi.fn()}/>);
@@ -153,6 +160,10 @@ it("keeps the entire saved report visible and uses one bar scale when comparing"
   await within(history).findByText("early");
   expect(within(history).getAllByText("Check urgent tickets first.")).toHaveLength(1);
   expect([...history.querySelectorAll(".chart-bar")].map(bar=>bar.style.width)).toEqual(["100%","50%","50%","50%"]);
+  const trends=within(history).getAllByRole("img",{name:/Count over date/});
+  for (const trend of trends) expect(within(trend).getByText("20")).toBeInTheDocument();
+  for (const button of within(history).getAllByRole("button",{name:"2D"})) await user.click(button);
+  for (const trend of trends) expect(within(trend).getByText("20")).toBeInTheDocument();
   expect(screen.queryByText(/End comparison|1 of 2|Saved reports/)).toBeNull();
   await user.click(screen.getByRole("button",{name:"Compare",pressed:true}));
   expect(within(history).getAllByRole("list")).toHaveLength(1);

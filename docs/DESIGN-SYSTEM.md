@@ -99,6 +99,32 @@ disabled states. Keep the chevron visible when the text truncates.
 - Keep labels and values legible when space is tight. Wrap long identifiers,
   shrink chart bars and confine horizontal scrolling to code or wide data tables.
 
+## Charts and figures
+
+Use a short finding and a period or comparison baseline when both are known.
+Group related headline figures with `ui-metrics` and `Metric`. Show the unit,
+direction of change and any denominator needed to interpret the value. Reserve
+amber emphasis for a documented exception or a decision that needs attention.
+
+Use the shared [chart renderer](../serv/web/src/pages/AnswerDisplay.jsx) and its
+[styles](../serv/web/src/pages/answer-display.css) for supported data in Universal
+Docs, saved reports and agent answers. Use the same visual rules for new charts in
+Pulse and other views. Give the plot a tinted panel, fine grid, legible dates and
+directly visible values. Use the console's teal, blue and violet series colors
+with distinct line patterns for overlapping trends. Use a restrained area fill for
+one trend and zero-based horizontal bars for rankings. Match the chart to the
+reader's light or dark theme. Apply the same palette, labels and emphasis in
+static figures, with a legible light version for print.
+
+Keep the source and time range available with the plot. Use one scale for
+comparable units, and use a shared scale for side-by-side snapshots of the same
+measure. Represent gaps as missing evidence or show the rows in a table. Provide
+exact values in a table and support keyboard and touch inspection. Default trend
+charts to the projected 3D view. Plot time horizontally and value vertically,
+with depth separating series. Offer 2D for reading intersecting series against a
+common axis. Preserve the same domain, periods, values and selected observation
+when switching. Use flat bars for rankings.
+
 ## Check a change
 
 Run `npm test` and `npm run build` in `serv/web`, and `npm run build && npm run check`

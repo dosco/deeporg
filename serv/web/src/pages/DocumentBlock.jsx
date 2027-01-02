@@ -10,7 +10,7 @@ export function chartView(block, result) {
   return { hint, canChart: Boolean(plan.chart), plan };
 }
 
-export function Block({ block, result, chart, showChartTable, workspace, barMax }) {
+export function Block({ block, result, chart, showChartTable, workspace, valueDomain }) {
   if (block.kind === "markdown") return <MarkdownContent value={block.text} />;
   if (!result?.rows?.length) return <p>No matching records.</p>;
   if (block.kind === "metric") {
@@ -24,6 +24,6 @@ export function Block({ block, result, chart, showChartTable, workspace, barMax 
   if (!chart) chart = chartView(block,result);
   // Keep a single point, missing value or unsupported chart visible as data.
   return !showChartTable && chart.canChart
-    ? <AnswerDisplay hint={chart.hint} embedded={workspace} barMax={barMax} />
+    ? <AnswerDisplay hint={chart.hint} embedded={workspace} valueDomain={valueDomain} />
     : <DisplayTable includeKeys hint={chart.hint} />;
 }

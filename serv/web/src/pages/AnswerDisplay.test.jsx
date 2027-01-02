@@ -75,6 +75,29 @@ describe("answer displays", () => {
     expect(screen.getByRole("status").textContent).toContain("250");
   });
 
+  it("opens trends in 3D and keeps the selected date and series values in 2D", async () => {
+    const user = userEvent.setup();
+    const hint = {
+      ...lineHint,
+      columns: [...lineHint.columns, { name: "refunds", role: "measure" }],
+      rows: lineHint.rows.map((row) => ({ ...row, refunds: 10 })),
+    };
+    render(<AnswerDisplays hints={[hint]} />);
+    const chart = screen.getByRole("img", { name: /3D view/ });
+    expect(within(chart).getByText("Refunds")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "3D", pressed: true })).toBeTruthy();
+    chart.focus();
+    await user.keyboard("{ArrowRight}");
+    const selected = screen.getByRole("status").textContent;
+    expect(selected).toMatch(/Jan 1.*100.*Refunds10/);
+    await user.click(screen.getByRole("button", { name: "2D" }));
+    expect(screen.getByRole("img", { name: /2D view/ })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(selected);
+    await user.click(screen.getByRole("button", { name: "3D" }));
+    expect(screen.getByRole("img", { name: /3D view/ })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(selected);
+  });
+
   it("draws nothing for a single value the answer already states", () => {
     const { container } = render(<AnswerDisplays hints={[{ root: "tickets", kind: "value", columns: [{ name: "count_id", role: "measure", aggregate: "count" }], rows: [{ count_id: 7 }], row_count: 1 }]} />);
     expect(container.textContent).toBe("");
@@ -107,6 +130,11 @@ describe("answer displays", () => {
     expect(niceTicks(0, 12000)).toEqual([0, 5000, 10000, 15000]);
     expect(niceTicks(0, 300)).toEqual([0, 100, 200, 300]);
     expect(niceTicks(0, 0.01, 4, 0.01)).toEqual([0, 0.01]);
+    expect(niceTicks(0, Number.MIN_VALUE)).toEqual([0, Number.MIN_VALUE]);
+    expect(chartPlan({ ...lineHint, rows: [
+      { month: "2026-01-01", sum_amount: -Number.MAX_VALUE },
+      { month: "2026-02-01", sum_amount: Number.MAX_VALUE },
+    ] }).chart).toBe("");
   });
 });
 
