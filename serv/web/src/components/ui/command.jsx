@@ -71,15 +71,15 @@ export function CommandDialog({ items, onDismiss }) {
             onChange={event => { setQuery(event.target.value); setIndex(0); }} onKeyDown={navigate} />
         </div>
         <div id={id} role="listbox" aria-label="Views and actions" className="max-h-[min(60vh,24rem)] overflow-y-auto overscroll-contain p-2">
-          {results.map(({ group, label, hint, current, icon: Icon, tone, run }, i) => (
+          {results.map(({ group, label, hint, current, icon: Icon, run }, i) => (
             <React.Fragment key={group + label}>
               {group !== results[i - 1]?.group && <div aria-hidden="true" className="px-3 py-2 font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-muted-foreground">{group}</div>}
               <div role="option" id={id + i} aria-selected={i === selected} ref={i === selected ? activeRef : null}
                 className="flex cursor-pointer select-none items-center gap-3 rounded-xl px-3 py-2 text-[0.9375rem] font-medium text-foreground aria-selected:bg-accent aria-selected:text-accent-foreground"
                 onPointerMove={() => setIndex(i)} onMouseDown={event => event.preventDefault()} onClick={() => select(run)}>
-                <span data-tone={tone} className="tone-tile size-6"><Icon aria-hidden="true" className="size-3.5" /></span>
+                <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                 <span><span className="sr-only">{group} </span>{label}</span>
-                {current && <span className="ml-auto font-mono text-[0.6875rem] text-brand">current</span>}
+                {current && <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground">current</span>}
                 {hint && <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground">{hint}</span>}
               </div>
             </React.Fragment>

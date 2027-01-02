@@ -1,1 +1,0 @@
-import{Li as e,Vi as t,Wi as n,rr as r}from"./index-TU1OQL5t.js";n();var i=t();function a({account:t,to:n,children:a,...o}){return t?i.jsx(`a`,{...o,href:r(t,n),children:a}):i.jsx(e,{...o,to:n,children:a})}export{a as t};
