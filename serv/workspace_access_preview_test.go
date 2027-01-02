@@ -156,6 +156,45 @@ func TestWorkspaceAccessPreviewSurvivingTeamRights(t *testing.T) {
 	}
 }
 
+func TestWorkspaceAccessPreviewLastAssignedReviewer(t *testing.T) {
+	f := newWorkspaceAccessFixture(t)
+	s, d, ctx, account := f.service, f.service.workspaceDirectory, t.Context(), f.ops.ID
+	policy, err := d.currentPolicy(ctx, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	team := policy.Teams[0]
+	actor := accessAuditActor{userID: f.principal.id}
+	patch := workspaceAccessPatch{Version: policy.Version, TeamMembers: []workspaceTeamMemberEdit{
+		{Team: team.ID, Membership: f.ops.owner(), Rights: &workspaceTeamRights{Publish: true}},
+	}}
+	preview, err := s.previewWorkspaceAccess(ctx, account, actor, patch)
+	if err != nil || len(preview.LostReviewTeams) != 1 || preview.LostReviewTeams[0] != team.Name {
+		t.Fatalf("coverage preview: %+v, %v", preview, err)
+	}
+	fresh, err := d.currentPolicy(ctx, account)
+	if err != nil || fresh.Version != policy.Version || !fresh.Teams[0].Members[f.ops.owner()].Review {
+		t.Fatal("preview changed reviewer rights", err)
+	}
+	// A transfer in the same edit preserves roster coverage.
+	active, err := d.members(ctx, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range active {
+		if member.ID != f.ops.owner() {
+			patch.TeamMembers = append(patch.TeamMembers, workspaceTeamMemberEdit{
+				Team: team.ID, Membership: member.ID, Rights: &workspaceTeamRights{Review: true},
+			})
+			break
+		}
+	}
+	preview, err = s.previewWorkspaceAccess(ctx, account, actor, patch)
+	if err != nil || len(patch.TeamMembers) != 2 || len(preview.LostReviewTeams) != 0 {
+		t.Fatalf("transfer preview: %+v, %v", preview, err)
+	}
+}
+
 func TestWorkspaceAccessPreviewNewMembershipUsesStagedDefault(t *testing.T) {
 	f := newWorkspaceAccessFixture(t)
 	s := f.service

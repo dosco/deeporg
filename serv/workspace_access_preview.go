@@ -23,6 +23,7 @@ type workspaceAccessPreview struct {
 	DetailsChanged  bool                           `json:"details_changed"`
 	InvitesLost     int                            `json:"invites_lost,omitempty"`
 	InvitesRestored int                            `json:"invites_restored,omitempty"`
+	LostReviewTeams []string                       `json:"teams_without_reviewers,omitempty"`
 }
 
 type workspaceAccessPreviewMember struct {
@@ -181,6 +182,7 @@ func describeWorkspaceAccessPreview(before, after workspacePolicy, oldMembers, n
 		}
 	}
 	oldTeams, newTeams := workspaceMemberTeams(before), workspaceMemberTeams(after)
+	out.LostReviewTeams = teamReviewCoverageLoss(before, after, oldMembers, newMembers)
 	identityRolesChanged := !slices.Equal(identityRoleChoices(before.LabelRoles), identityRoleChoices(after.LabelRoles))
 	out.TeamsChanged = workspaceTeamsChanged(before.Teams, after.Teams)
 	type memberPair struct{ old, next workspaceMember }
@@ -241,6 +243,40 @@ func describeWorkspaceAccessPreview(before, after workspacePolicy, oldMembers, n
 		out.Members = append(out.Members, row)
 	}
 	return out
+}
+
+// Count assigned team review rights on active memberships. A roster can
+// establish that nobody remains assigned. It cannot establish access to any
+// particular review or its underlying evidence.
+func teamReviewCoverageLoss(before, after workspacePolicy, oldMembers, newMembers []workspaceMember) []string {
+	members := func(list []workspaceMember) map[string]bool {
+		active := make(map[string]bool, len(list))
+		for _, m := range list {
+			active[m.ID] = true
+		}
+		return active
+	}
+	hasReviewer := func(team workspaceTeam, active map[string]bool) bool {
+		for id, rights := range team.Members {
+			if rights.Review && active[id] {
+				return true
+			}
+		}
+		return false
+	}
+	oldActive, newActive := members(oldMembers), members(newMembers)
+	prior := make(map[string]bool, len(before.Teams))
+	for _, team := range before.Teams {
+		prior[team.ID] = !team.Archived && hasReviewer(team, oldActive)
+	}
+	var names []string
+	for _, team := range after.Teams {
+		if !team.Archived && prior[team.ID] && !hasReviewer(team, newActive) {
+			names = append(names, team.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 func describeTeamRights(teams []workspaceTeam, rights func(id string) workspaceTeamRights) []effectiveTeamAccess {

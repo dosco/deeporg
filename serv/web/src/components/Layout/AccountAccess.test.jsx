@@ -78,7 +78,8 @@ it("reviews a profile edit before applying the same draft", async () => {
     if (url === base + "/preview") {
       expect(options.method).toBe("POST");
       return Response.json({
-        review: "reviewed", permissions_stopped: { tasks: 2, temporary: 1, reports: 0 }, affected_members: 1, changed_profiles: [], retired_profiles: [],
+        review: "reviewed", permissions_stopped: { tasks: 2, temporary: 1, reports: 0, reasons: { source_access_lost: 2, data_role_changed: 1 } },
+        teams_without_reviewers: ["Escalations"], affected_members: 1, changed_profiles: [], retired_profiles: [],
         members: [{ user_id: "23", profile_before: "Support", sources_lost: ["ops"] }],
       });
     }
@@ -99,6 +100,10 @@ it("reviews a profile edit before applying the same draft", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(await screen.findByText("Source access removed · ops")).toBeInTheDocument();
   expect(screen.getByText(/2 delegated tasks · 1 temporary grant/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Why this work will stop"));
+  expect(screen.getByText("Required source access ends · 2")).toBeInTheDocument();
+  expect(screen.getByText("Teams that would have no assigned reviewers")).toBeInTheDocument();
+  expect(screen.getByText("Escalations")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Change comment"), { target: { value: "Transfer" } });
   expect(screen.queryByRole("button", { name: "Apply changes" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));

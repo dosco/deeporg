@@ -15,41 +15,55 @@ import (
 // Compare only the authority consumed by the grant. Rechecking the current
 // policy at open alone would let a later restoration revive a withdrawn grant.
 type permissionImpact struct {
-	Tasks     int `json:"tasks"`
-	Temporary int `json:"temporary"`
-	Reports   int `json:"reports"`
+	Tasks     int            `json:"tasks"`
+	Temporary int            `json:"temporary"`
+	Reports   int            `json:"reports"`
+	Reasons   map[string]int `json:"reasons,omitempty"`
 	digest    string
 }
 
-func (p permission) losesAuthority(before, after workspacePolicy, roles map[string]string) bool {
+// The same reason controls retirement and tells the reviewing admin why
+// work would stop. Return one reason per grant, in policy check order.
+func (p permission) authorityLoss(before, after workspacePolicy, roles map[string]string) string {
 	if role, changed := roles[p.recipient()]; changed && role == "" {
-		return true
+		return "recipient_removed"
 	}
 	if role, changed := roles[p.issuer()]; changed && (role == "" || p.reportAccess() && role != "admin") {
-		return true
+		return "issuer_authority_lost"
 	}
 	if before.Version == "" { // Membership-only edit.
-		return false
+		return ""
 	}
 	if p.Team != "" && !teamHasMember(after.Teams, p.Team, p.recipient()) {
-		return true
+		return "team_access_lost"
 	}
 	if p.sectionAccess() {
 		// Frozen text uses its cumulative read evidence at release.
 		// A role reassignment retires this share even if it is later restored.
-		return before.label(p.issuer()).Role != after.label(p.issuer()).Role ||
-			before.label(p.recipient()).Role != after.label(p.recipient()).Role
+		if before.label(p.issuer()).Role != after.label(p.issuer()).Role ||
+			before.label(p.recipient()).Role != after.label(p.recipient()).Role {
+			return "data_role_changed"
+		}
+		return ""
 	}
 	source := p.Scope.Source
 	if p.reportAccess() || p.Kind == "report" {
 		// Fixed reports supply their own read grant. A recipient does not
 		// need the source on their profile, but cannot override its role.
 		label := after.label(p.recipient())
-		return !slices.Contains(after.LabelRoles, p.Role) || sourceLimit(after.SourceCeiling, source) == workspaceSourceExcluded ||
-			p.reportAccess() && label.ID != "" && label.Role != p.Role
+		if !slices.Contains(after.LabelRoles, p.Role) || p.reportAccess() && label.ID != "" && label.Role != p.Role {
+			return "data_role_changed"
+		}
+		if sourceLimit(after.SourceCeiling, source) == workspaceSourceExcluded {
+			return "source_access_lost"
+		}
+		return ""
 	}
-	lost := func(member string, write bool) bool {
+	lost := func(member string, write bool) string {
 		old, next := before.label(member), after.label(member)
+		if old.Role != next.Role {
+			return "data_role_changed"
+		}
 		needed := workspaceSourceRead
 		if write {
 			needed = workspaceSourceWriteEligible
@@ -57,16 +71,28 @@ func (p permission) losesAuthority(before, after workspacePolicy, roles map[stri
 		has := func(policy workspacePolicy, label workspaceAccessLabel) bool {
 			return min(sourceLimit(policy.SourceCeiling, source), sourceLimit(label.Sources, source)) >= needed
 		}
-		return old.Role != next.Role || has(before, old) && !has(after, next)
+		if has(before, old) && !has(after, next) {
+			if write && min(sourceLimit(after.SourceCeiling, source), sourceLimit(next.Sources, source)) >= workspaceSourceRead {
+				return "write_access_lost"
+			}
+			return "source_access_lost"
+		}
+		return ""
 	}
 	if p.IdentityRole != "" {
 		for _, role := range strings.Split(p.IdentityRole, core.UnionRoleSeparator) {
 			if slices.Contains(before.LabelRoles, role) && !slices.Contains(after.LabelRoles, role) {
-				return true
+				return "data_role_changed"
 			}
 		}
 	}
-	return lost(p.issuer(), p.Scope.To != "") || p.Issuer != p.Recipient && lost(p.recipient(), false)
+	if reason := lost(p.issuer(), p.Scope.To != ""); reason != "" {
+		return reason
+	}
+	if p.Issuer != p.Recipient {
+		return lost(p.recipient(), false)
+	}
+	return ""
 }
 
 func teamHasMember(teams []workspaceTeam, id, member string) bool {
@@ -126,7 +152,11 @@ func (d *workspaceDirectory) permissionImpact(ctx context.Context, db accessQuer
 				return out, errAccessInspection
 			}
 			cursor = p.ID
-			if p.Revoked || p.Invalidated || p.state(now) == "expired" || p.state(now) == "exhausted" && p.Proposal == "" && len(p.Claims) == 0 || !p.losesAuthority(before, after, roles) {
+			if p.Revoked || p.Invalidated || p.state(now) == "expired" || p.state(now) == "exhausted" && p.Proposal == "" && len(p.Claims) == 0 {
+				continue
+			}
+			reason := p.authorityLoss(before, after, roles)
+			if reason == "" {
 				continue
 			}
 			switch p.Kind {
@@ -148,6 +178,10 @@ func (d *workspaceDirectory) permissionImpact(ctx context.Context, db accessQuer
 			default:
 				return out, errAccessInspection
 			}
+			if out.Reasons == nil {
+				out.Reasons = make(map[string]int)
+			}
+			out.Reasons[reason]++
 			out.digest = documentHash(out.digest, p.ID, p.Authority)
 			if stop != nil {
 				if err := stop(p); err != nil {
