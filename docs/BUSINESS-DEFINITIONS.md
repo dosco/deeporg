@@ -260,11 +260,11 @@ private worksheet. The suite checks that a different label cannot reuse
 the preview and that a pending correction stays out of agent input.
 It checks model requests,
 responses, and live database sums across SaaS, retail, coffee, corrugated
-packaging and PCB fabrication. Run with Docker available.
+packaging and PCB fabrication. Run with Docker available. For the live review test, [configure an Ax selection profile](../CONFIG.md#optional-ax-decision-models) and export its key first.
 
 ```sh
 go test ./serv -run '^TestKnowledge' -count=1
-GJ_REVIEW_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna GJ_REVIEW_SELECTOR=jev-latest \
+GJ_REVIEW_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna GJ_AGENT_SELECTION_REVIEWS=true \
   go test ./serv -run '^TestKnowledge' -count=1 -v
 go test ./serv -run 'Test(CommunityReview|GuidedSetupMetadata|BusinessDefinitionLifecycle|LabelReviewAndReportScopes|OperatingLabelIsolation|VerifiedCalculations|DefinitionQualityFindings|PrivateLegacyInventory|RunContextInspector|OrganizationTypes)$' -count=1
 GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestBusinessDefinitionDemos$' -count=1 -timeout 30m

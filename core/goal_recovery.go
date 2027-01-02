@@ -259,6 +259,28 @@ func (g *GraphJin) recoverGoal(ctx context.Context, query string, vars json.RawM
 	}
 	defer cancel()
 	ctx = WithoutDataCache(ctx)
+	// A competing preparation can briefly lock the SQLite receipt database.
+	// Reconcile the durable prefix before another attempt, preserving the
+	// original budget, deadline and step checks. Never retry an uncertain
+	// commit or a missing or inconsistent receipt.
+	policy := retryPolicy{delays: defaultRetryPolicy.delays, shouldRetry: func(err error) bool {
+		if !apply || result.Unconfirmed != nil || len(result.Completed) >= len(run.Steps) ||
+			errors.Is(err, ErrGoalRecovery) || errors.Is(err, ErrReviewedDataChanged) || !isSQLiteLockError(err) {
+			return false
+		}
+		db, ok := s.gj.GetDatabase(run.Steps[len(result.Completed)].Source)
+		return ok && (db.dbtype == "sqlite" || db.dbtype == "sqlite3")
+	}}
+	err = retryOperationWithPolicy(ctx, policy, func() error {
+		var attemptErr error
+		result, attemptErr = s.recoverGoalOnce(ctx, g, run, apply)
+		return attemptErr
+	})
+	return result, err
+}
+
+func (s *gstate) recoverGoalOnce(ctx context.Context, g *GraphJin, run GoalRun, apply bool) (GoalExecution, error) {
+	result := GoalExecution{Completed: []GoalStep{}}
 	p, err := s.reconcileGoal(ctx, g, run)
 	if err != nil {
 		return result, err

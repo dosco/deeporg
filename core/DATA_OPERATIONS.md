@@ -527,7 +527,7 @@ result, err := engine.ResumeGoal(ctx, stored.Query, stored.Variables, rc, run)
 
 Use a unique, stable approval ID. Preparation revalidates the original review and reserves private receipt rows without running any business actions. A lost claim may leave unused reservations. Keep the run in trusted storage alongside the exact request and grant. Never accept a run from a client. A plain `ApplyReviewedGoal` execution has no recovery receipts and cannot be converted after the fact.
 
-After a restart, serialize attempts and reauthorize the owner, original caller and account grant. Load the stored run and call `ResumeGoal` with the same inputs and the original deadline. Each step advances its receipt in the same transaction as the update and postcondition check. Inspect the outcome even on error.
+After a restart, serialize attempts and reauthorize the owner, original caller and account grant. Load the stored run and call `ResumeGoal` with the same inputs and the original deadline. Each step advances its receipt in the same transaction as the update and postcondition check. On a transient SQLite lock during a step, Core can retry within the original deadline and budget. It reads the receipts and current rows again before continuing. A step check can run more than once. An uncertain commit stops execution. Inspect the outcome even on error.
 
 | Outcome | Host action |
 | --- | --- |

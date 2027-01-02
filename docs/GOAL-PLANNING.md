@@ -43,7 +43,7 @@ The public MCP endpoint takes a plain-language instruction through `ask_graphjin
 
 To see available options, ask “What changes can this work order go through from its current status?” The worker checks configured outcomes for the specific row through Core. Its answer reflects current values and the caller's permissions. An investigation creates no approval. If the search is limited, the result can omit reachable outcomes.
 
-Time-limited record tasks remain scoped to the exact transition their owner granted. Use a regular watch with owner approval for a plan that may take several steps.
+Time-limited record tasks remain scoped to the exact transition their owner granted. A [recurring Blueprint action policy](../serv/blueprints/README.md#reuse-an-action-policy) can also require several transitions on one record. The planner must return the exact steps in the delegated order. The owner reviews one plan per record in Inbox. An interrupted policy plan can resume the reviewed steps only. A different route requires a new delegation.
 
 ## Continue an interrupted plan
 

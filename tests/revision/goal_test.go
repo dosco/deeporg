@@ -139,11 +139,29 @@ func TestGoalSQL(t *testing.T) {
 	if err != nil || len(observed.Completed) != 1 || observed.Verified {
 		t.Fatalf("inspect %+v: %v", observed, err)
 	}
+	resumeCtx := ctx
+	var checked []string
+	if kind == "sqlite" {
+		resumeCtx = core.WithGoalStepCheck(ctx, func(_ context.Context, pool *sql.DB, tx *sql.Tx, step core.GoalStep) error {
+			if pool != db || tx == nil {
+				t.Fatal("step check outside target transaction")
+			}
+			checked = append(checked, step.Action)
+			if len(checked) == 2 {
+				return errors.New("database is locked (5) (SQLITE_BUSY)")
+			}
+			return nil
+		})
+	}
 	for i := 0; i < 2; i++ {
-		resumed, err := g.ResumeGoal(ctx, doc.String(), vars, nil, run)
+		resumed, err := g.ResumeGoal(resumeCtx, doc.String(), vars, nil, run)
 		if err != nil || len(resumed.Completed) != 3 || !resumed.Verified {
 			t.Fatalf("resume %d %+v: %v", i, resumed, err)
 		}
+	}
+
+	if kind == "sqlite" && (len(checked) != 3 || checked[0] != run.Steps[1].Action || checked[1] != run.Steps[2].Action || checked[2] != checked[1]) {
+		t.Fatalf("expected only the blocked step to repeat its check, got %v", checked)
 	}
 
 	// In a separate run someone completes the second step independently.
