@@ -65,6 +65,11 @@ func TestBlueprintReleaseLifecycle(t *testing.T) {
 	}
 	run := blueprintCommand{Action: "run", Task: job.Task}
 	update, _ := makeBlueprintFile(f.Template, m.Name, 9)
+	check, err := s.changeBlueprint(owner, "", blueprintCommand{Action: "compare", Name: m.Name, File: update.text(), Change: &blueprintChange{Operation: "update"}})
+	if err != nil || check.Assignments == nil || check.Assignments.Unavailable || check.Assignments.Limited || len(check.Assignments.Rows) != 1 ||
+		check.Assignments.Rows[0] != (blueprintAssignmentCheck{Task: job.Task, Maximum: 0, Value: "1", Before: "above", Proposed: "within"}) {
+		t.Fatalf("assignment preview: %+v, %v", check.Assignments, err)
+	}
 	cmd := reviewRelease(t, s, owner, blueprintCommand{Name: m.Name, File: update.text(), Change: &blueprintChange{Operation: "update"}})
 	if _, err = s.changeBlueprint(owner, "other", cmd); err == nil {
 		t.Fatal("cross namespace")
@@ -147,11 +152,63 @@ func TestBlueprintReleaseLifecycle(t *testing.T) {
 	if _, err = s.runBlueprint(owner, "", run); err == nil {
 		t.Fatal("revoked metric used")
 	}
+	staleMaximum := 5
+	stale, err := s.changeBlueprint(owner, "", blueprintCommand{Action: "compare", Name: m.Name, Maximum: &staleMaximum, Change: &blueprintChange{Operation: "customize"}})
+	if err != nil || stale.Assignments == nil || len(stale.Assignments.Rows) != 1 ||
+		stale.Assignments.Rows[0].Task != job.Task || stale.Assignments.Rows[0].Value != "" ||
+		stale.Assignments.Rows[0].Before != "" || stale.Assignments.Rows[0].Proposed != "" {
+		t.Fatalf("revoked mapping should return an unknown reading: %+v, %v", stale.Assignments, err)
+	}
 	for table, want := range map[string]int{"tasks": 1, "messages": 3, "watches": 0} {
 		rows, e := s.internalStoreAllRows(owner, s.storeQuery(table, "id"))
 		if e != nil || len(rows) != want {
 			t.Fatal(table, len(rows), e)
 		}
+	}
+}
+
+func TestBlueprintReleasePreviewOwnerAndPinnedMaximum(t *testing.T) {
+	s := blueprintInstallation(t, `CREATE TABLE roast_batches(id INTEGER PRIMARY KEY,status TEXT);
+		INSERT INTO roast_batches VALUES(1,'waiting'),(2,'waiting'),(3,'done');`)
+	orgTeamDefault(t, s, "Finance", "count roast_batches where status = waiting")
+	run := func(person string) (context.Context, blueprintReport) {
+		t.Helper()
+		owner := metricMember(person, "org", "Finance")
+		f := installedReport(t, s, owner, "batch-load", 8)
+		m := blueprintBot(t, s, owner)
+		pubs, err := s.blueprintPublications(owner, "")
+		if err != nil || len(pubs) != 1 {
+			t.Fatal(pubs, err)
+		}
+		m.Name, m.Release, m.Publication, m.Maximum = f.Blueprint.Name, f.Digest, blueprintPublicationID(pubs[0]), 3
+		preview, err := s.runBlueprint(owner, "", blueprintCommand{Action: "preview", Mapping: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := s.runBlueprint(owner, "", blueprintCommand{Action: "activate", Mapping: m, Review: preview.Review})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return owner, record
+	}
+	owner, own := run("roaster")
+	_, peer := run("peer-roaster")
+	maximum := 1
+	change := blueprintCommand{Action: "compare", Name: "batch-load", Maximum: &maximum, Change: &blueprintChange{Operation: "customize"}}
+	out, err := s.changeBlueprint(owner, "", change)
+	if err != nil || out.Assignments == nil || len(out.Assignments.Rows) != 1 ||
+		out.Assignments.Rows[0] != (blueprintAssignmentCheck{Task: own.Task, Maximum: 3, Value: "2", Before: "within", Proposed: "above"}) ||
+		strings.Contains(mustMarshalString(out), peer.Task) {
+		t.Fatalf("release must use the owner's reviewed maximum and current count: %+v, %v", out.Assignments, err)
+	}
+	change.Action, change.Review = "apply", out.Review
+	applied, err := s.changeBlueprint(owner, "", change)
+	if err != nil || !applied.Applied {
+		t.Fatal(applied, err)
+	}
+	saved, err := s.runBlueprint(owner, "", blueprintCommand{Action: "run", Task: own.Task})
+	if err != nil || !saved.Passed || saved.Value != "2" {
+		t.Fatal("publishing changed a running assignment", saved, err)
 	}
 }
 

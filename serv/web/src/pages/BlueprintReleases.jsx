@@ -129,10 +129,31 @@ export default function BlueprintReleases({ draft, update, sharedUpdate }) {
                 <p>{result.name} · {result.digest.slice(0, 12)}</p>
                 {result.base != null && <p>Original source maximum {result.base} · Incoming maximum {result.incoming}</p>}
                 <p>Three sample checks passed. This definition uses the {blueprint.role.id} role, {blueprint.role.skill} skill and {blueprint.metric.id} count.</p>
+                {result.assignments && <AssignmentPreview preview={result.assignments} maximum={result.proposed} />}
               </BlueprintDetails>}
             </>}
         </fieldset>
       </form>
     </div>
   </details>;
+}
+
+function AssignmentPreview({ preview, maximum }) {
+  const verdict = value => value === "within" ? "Within target" : "Above target";
+  if (preview.unavailable) return <p>Could not check open assignments. The release comparison is still available.</p>;
+  return <div className="grid gap-2 border-t pt-3" aria-label="Open assignment preview">
+    <h4 className="font-semibold">Try the new maximum on my work</h4>
+    {preview.rows.length > 0 ? <ul className="grid gap-2">
+      {preview.rows.map((row, i) => <li key={row.task} className="rounded-md border p-2">
+        <strong>Open assignment {i + 1}</strong>
+        {row.value === undefined ? <p>Could not verify the current count or its pinned setup.</p> : <>
+          <p>Current count · {row.value}</p>
+          <p>Reviewed maximum {row.maximum} · {verdict(row.before)}</p>
+          <p>Proposed maximum {maximum} · {verdict(row.proposed)}</p>
+        </>}
+      </li>)}
+    </ul> : <p>{preview.limited ? "No matching assignments in the checked portion." : "No matching open assignments."}</p>}
+    {preview.limited && <p>Only some assignments could be checked.</p>}
+    <p className="text-muted-foreground">Each comparison uses one current count. Open assignments keep their reviewed settings.</p>
+  </div>;
 }
