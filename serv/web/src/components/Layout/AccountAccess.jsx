@@ -700,7 +700,24 @@ function GrantImpact({ counts }) {
     .filter(([key]) => counts[key] > 0)
     .map(([key, name]) => counts[key] + " " + name + (counts[key] === 1 ? "" : "s"));
   if (!ending.length) return <p>No tasks, temporary grants or report definitions will stop.</p>;
-  return <p><strong>Access ending with this change · {ending.join(" · ")}</strong> Restoring the policy later won’t restart this access.</p>;
+  const reasons = {
+    recipient_removed: "Recipient membership ends",
+    issuer_authority_lost: "Issuer loses authority",
+    team_access_lost: "Required team membership ends",
+    data_role_changed: "Required data role changes",
+    write_access_lost: "Required source write access ends",
+    source_access_lost: "Required source access ends",
+  };
+  return <>
+    <p><strong>Access ending with this change · {ending.join(" · ")}</strong> Restoring the policy later won’t restart this access.</p>
+    {counts.reasons && <details>
+      <summary className="cursor-pointer">Why this work will stop</summary>
+      <ul className="mt-2 list-disc pl-5">
+        {Object.entries(reasons).filter(([reason]) => counts.reasons[reason] > 0).map(([reason, label]) =>
+          <li key={reason}>{label} · {counts.reasons[reason]}</li>)}
+      </ul>
+    </details>}
+  </>;
 }
 
 function AccessChangePreview({ preview, changes, workspace }) {
@@ -710,6 +727,10 @@ function AccessChangePreview({ preview, changes, workspace }) {
     {!!changes?.length && <ul className="list-disc pl-5">{changes.map((change, i) => <li key={i}>{change}</li>)}</ul>}
     <p>{preview.affected_members} {preview.affected_members === 1 ? "member affected" : "members affected"}</p>
     {preview.permissions_stopped && <GrantImpact counts={preview.permissions_stopped} />}
+    {!!preview.teams_without_reviewers?.length && <div>
+      <p className="font-semibold">Teams that would have no assigned reviewers</p>
+      <ul className="list-disc pl-5">{preview.teams_without_reviewers.map((name, index) => <li key={index}>{name}</li>)}</ul>
+    </div>}
     {!!preview.changed_profiles.length && <p>New or updated profiles · {preview.changed_profiles.join(", ")}</p>}
     {!!preview.retired_profiles.length && <p>Retired profiles · {preview.retired_profiles.join(", ")}</p>}
     {preview.default_changed && <p>The default profile for new members changes.</p>}

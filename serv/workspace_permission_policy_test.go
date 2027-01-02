@@ -60,7 +60,7 @@ func TestPermissionSelectiveAccountEdit(t *testing.T) {
 	open(temp, true)
 	patch := workspaceAccessPatch{Version: current.Version, Assignments: map[string]*string{f.ops.owner(): nil}}
 	preview, err := s.previewWorkspaceAccess(ctx, f.ops.ID, actor, patch)
-	if err != nil || preview.Permissions.Tasks != 1 || preview.Permissions.Temporary != 0 {
+	if err != nil || preview.Permissions.Tasks != 1 || preview.Permissions.Temporary != 0 || preview.Permissions.Reasons["data_role_changed"] != 1 {
 		t.Fatal(preview, err)
 	}
 	raw, _ := json.Marshal(preview)
@@ -94,7 +94,7 @@ func TestPermissionSelectiveAccountEdit(t *testing.T) {
 	open(temp, true)
 	patch = workspaceAccessPatch{Version: current.Version, Ceiling: &workspaceAccessCeiling{SourceCeiling: map[string]bool{}, LabelRoles: []string{"user"}}}
 	preview, err = s.previewWorkspaceAccess(ctx, f.ops.ID, actor, patch)
-	if err != nil || preview.Permissions.Tasks != 0 || preview.Permissions.Temporary != 1 || preview.Permissions.Reports != 1 {
+	if err != nil || preview.Permissions.Tasks != 0 || preview.Permissions.Temporary != 1 || preview.Permissions.Reports != 1 || preview.Permissions.Reasons["source_access_lost"] != 2 {
 		t.Fatalf("%+v %v", preview, err)
 	}
 	patch.Review = preview.Review
