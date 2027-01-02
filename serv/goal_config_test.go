@@ -217,6 +217,10 @@ goal_planning:
 	if err != nil || task["status"] != "open" {
 		t.Fatalf("task must use its saved verification %+v %v", task, err)
 	}
+	pulse := pulseResultFor(t, s, ctx, ap.ID)
+	if !pulse.Verified || pulse.Steps != 2 || pulse.Task == nil || pulse.Task.State != "open" || pulse.Task.ID != taskID {
+		t.Fatalf("goal and task checks were conflated %+v", pulse)
+	}
 	entries, err := s.internalStoreAllRows(ctx, s.storeQuery("task_entries", taskEntryStoreFields).Where(gql.Eq("task_id", taskID)))
 	if err != nil || !strings.Contains(fmt.Sprint(entries), ap.ID) || !strings.Contains(fmt.Sprint(entries), "Verification passed") {
 		t.Fatalf("goal missing from task trail %+v %v", entries, err)
@@ -225,5 +229,8 @@ goal_planning:
 	closed, err := tasks.mutateRow(ctx, taskChange)
 	if err != nil || closed["status"] != "closed" {
 		t.Fatalf("close with saved verification %+v %v", closed, err)
+	}
+	if r := pulseResultFor(t, s, ctx, ap.ID); r.Task == nil || r.Task.State != "verified" || r.Outcome != "pending" {
+		t.Fatalf("expected verified task with separate follow-up %+v", r)
 	}
 }

@@ -56,6 +56,14 @@ Read [Bots, threads and tasks](docs/THREAD-TASKS.md) before changing a speaker, 
 - Reuse the versioned conversation roster, `conversationReaders` and `conversationProofAllowed` for shared work. Recheck current access when reading old replies. Keep private history, personal notes and owner decisions out of shared inputs.
 - Keep task grants in the permission framework and checks between owners in Blueprint protocols. Review any new path from model input to saved history, replay, notifications and shared output.
 
+### Reporting work to Pulse
+
+Use the [shared work records](docs/proposals/pulse.md#collection-contract) for every new agent, worker, capability or Blueprint. Keep Pulse a read-only consumer. Do not add per-tool callbacks, agent-name lists, prompt instructions or a second event stream.
+
+- Settle a conversation turn through the existing thread run and journal. Preserve one final result per logical delegation in [Response.DelegationCounts](agent/activity.go). A worker session can span many requests. Resumes, retries, tool calls and intermediate messages must not inflate the count. If the delegation protocol changes, update the shared summary and its replay test together.
+- Keep decision, execution and outcome evidence in the existing approval, task verification and standing monitor records. Preserve exact links, owner, account, access scope, revision and timestamps. A reply or committed change alone cannot prove recovery. Register a new standing workflow through the normal Blueprint registry.
+- Test the new path with [Pulse](serv/pulse_explore.go) or its underlying record reader. Check success, failure, replay and access loss. Keep prompts, answers, traces and private evidence out of summaries. If a new lifecycle cannot use an existing record, document the gap and add one authorized, bounded reader for that lifecycle.
+
 ### Choosing a database operation for DeepORG
 
 **Use GraphJin Core for database operations across the service, agents, CLI, CodeSQL and console.** Before writing SQL, assembling GraphQL strings or implementing a transaction, retry loop or polling worker, check [Core data features](core/DATA_FEATURES.md), [reusable operations](core/DATA_OPERATIONS.md) and [DeepORG examples](docs/STORE.md#where-deeporg-uses-core-data-operations). Check the actual source, permissions, table policies and required storage. Reuse the existing domain helper when it already supplies the guarantee.

@@ -42,7 +42,7 @@ it("shares one stream, batches related hints and never polls a healthy connectio
   send("invalidate", ["tasks"]);
   await vi.advanceTimersByTimeAsync(100);
   expect(client.invalidateQueries.mock.calls.map(([filter]) => filter.queryKey)).toEqual([
-    ["mission", "tasks"], ["mission", "task"], ["mission", "task-entries"],
+    ["mission", "tasks"], ["mission", "task"], ["mission", "task-entries"], ["pulse"],
   ]);
   expect(fetch).toHaveBeenCalledOnce();
 });

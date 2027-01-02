@@ -408,6 +408,13 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	// permission tool. Give it the same replay and disclosure restrictions.
 	resp.PermissionContext = resp.PermissionContext || r.inputs.PermissionHistory
 	if recorder != nil {
+		// Count the settled response exactly once, including on journal replay.
+		// A worker can take many turns or move replicas within a delegation.
+		if !protected && req.Namespace == "" && r.runAs == nil {
+			recorder.mu.Lock()
+			recorder.audit.Delegations = resp.DelegationCounts()
+			recorder.mu.Unlock()
+		}
 		evidence, _ := resp.Evidence.(map[string]any)
 		if resp.PermissionContext || resp.ConnectorContext || resp.DocumentContext || resp.Document != nil || resp.BlueprintDraft != nil || evidence["catalog_metric"] != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
 			recorder.mu.Lock()

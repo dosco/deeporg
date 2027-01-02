@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
 )
 
@@ -78,15 +79,16 @@ type threadQueryAudit struct {
 }
 
 type threadAudit struct {
-	Context        []inspectedContext `json:"context,omitempty"`
-	ContextPartial bool               `json:"context_partial,omitempty"`
-	Version        int                `json:"v"`
-	Coverage       string             `json:"coverage"`
-	Inputs         auditInputs        `json:"inputs"`
-	Queries        []threadQueryAudit `json:"queries"`
-	Truncated      bool               `json:"truncated,omitempty"`
-	Config         string             `json:"config,omitempty"`
-	Policy         string             `json:"policy,omitempty"`
+	Delegations    *gjagent.DelegationCounts `json:"delegations,omitempty"`
+	Context        []inspectedContext        `json:"context,omitempty"`
+	ContextPartial bool                      `json:"context_partial,omitempty"`
+	Version        int                       `json:"v"`
+	Coverage       string                    `json:"coverage"`
+	Inputs         auditInputs               `json:"inputs"`
+	Queries        []threadQueryAudit        `json:"queries"`
+	Truncated      bool                      `json:"truncated,omitempty"`
+	Config         string                    `json:"config,omitempty"`
+	Policy         string                    `json:"policy,omitempty"`
 }
 
 type auditDelegateKey struct{}
@@ -188,6 +190,12 @@ func (r *runAuditRecorder) snapshot() string {
 		if len(raw) <= maxRunAuditBytes {
 			return string(raw)
 		}
+		// Optional counters must never displace evidence used to authorize
+		// a later turn or explain an earlier query.
+		if a.Delegations != nil {
+			a.Delegations = nil
+			continue
+		}
 		if len(a.Context) > 0 {
 			a.Context = nil
 			a.ContextPartial = true
@@ -219,6 +227,7 @@ func (s *graphjinService) threadAuditView(ctx context.Context, row map[string]an
 		return nil
 	}
 	s.inspectRun(ctx, row, &a)
+	a.Delegations = nil
 	a.Inputs.LabelKey, a.Inputs.BotKey = "", ""
 	a.Inputs.historyDependencies = historyDependencies{}
 	a.Config, a.Policy = "", ""

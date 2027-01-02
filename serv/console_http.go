@@ -124,6 +124,16 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		if s.conversationAllowed(ctx) {
 			workspaces[0].Capabilities = append(workspaces[0].Capabilities, "conversations")
 		}
+		caps := workspaces[0].Capabilities
+		if identity, ok := artifactUserID(ctx); ok && identity != "" && !isAgentCaller(ctx) &&
+			s.nativeSystemRootAccess(ctx, pulseRoot, systemActionRead) &&
+			(s.pulseReviewsAvailable(ctx) || len(s.pulseSources(ctx, s.pulseNamespace(ctx, ns))) > 0) {
+			workspaces[0].Capabilities = append(caps, "pulse")
+			workspaces[0].DefaultPath = "/user/pulse"
+			if s.canDiscoverDecisionHistory(ctx) {
+				workspaces[0].Capabilities = append(workspaces[0].Capabilities, approvalsRootTable)
+			}
+		}
 		if consoleAdminWorkspaceAvailable(roots, features) {
 			workspaces = append(workspaces, consoleBootstrapWorkspace{
 				ID:           "admin",

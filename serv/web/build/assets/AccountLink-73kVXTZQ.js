@@ -1,0 +1,1 @@
+import{Pi as e,Ri as t,Vi as n,er as r}from"./index-CrOlorQr.js";n();var i=t();function a({account:t,to:n,children:a,...o}){return t?i.jsx(`a`,{...o,href:r(t,n),children:a}):i.jsx(e,{...o,to:n,children:a})}export{a as t};

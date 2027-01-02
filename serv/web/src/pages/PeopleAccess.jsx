@@ -82,7 +82,7 @@ export function PersonalAccess({ welcome }) {
     <MyAccess account={account} revision={bootstrap.scope?.access_revision} expanded />
     <div className="flex flex-wrap gap-4 text-sm">
       <Link className="underline" to="/user/inbox">Open Inbox</Link>
-      <Link className="underline" to="/user/agent">Open DeepORG</Link>
+      <Link className="underline" to="/">Open DeepORG</Link>
     </div>
   </div>;
 }

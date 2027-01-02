@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -16,6 +17,9 @@ const revenueKind = "blueprint_revenue_v1"
 // amounts, evidence and proposals out of the watch, its event and the bot's
 // history. A saved observation is never sufficient to authorize delivery.
 type standingOutcome struct {
+	// Retain a private link to this exact case after closeCase clears Case.
+	// Older closures with no link must never be matched by date or position.
+	CaseKey  string     `json:"case_key,omitempty"`
 	Number   int        `json:"number"`
 	Opened   time.Time  `json:"opened"`
 	Closed   *time.Time `json:"closed,omitempty"`
@@ -324,9 +328,12 @@ func saveStandingMonitor(ctx context.Context, st *sqlAuthStore, w standingWorkfl
 }
 
 func (m standingMonitor) view(rev int64, r *standingReading) standingView {
-	v := standingView{Outcomes: m.Outcomes, Release: revenueRelease, Blueprint: m.Blueprint, Active: m.Active, Checked: m.Checked,
+	v := standingView{Outcomes: slices.Clone(m.Outcomes), Release: revenueRelease, Blueprint: m.Blueprint, Active: m.Active, Checked: m.Checked,
 		Revision: documentHash(rev, m.Pin), Reading: r, Case: m.Case, Cases: m.Cases, Recovered: m.Recovered, Verified: m.Verified,
 		Used: m.Used, Pending: len(m.Debts), Blocked: m.Blocked, Checks: m.Checks, BlockReason: m.BlockReason, State: "monitoring"}
+	for i := range v.Outcomes {
+		v.Outcomes[i].CaseKey = ""
+	}
 	if m.Report != nil {
 		v.Release = reportMonitorRelease
 		v.RecoveryChecks = m.RecoveryChecks
@@ -438,6 +445,7 @@ func (m *standingMonitor) observe(r standingReading, now time.Time) error {
 }
 
 func (m *standingMonitor) closeCase(outcome *standingOutcome, now time.Time) {
+	outcome.CaseKey = reviewKey(m.Case)
 	m.Debts = nil
 	m.Recovered++
 	outcome.Closed = &now
@@ -670,6 +678,10 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 	}
 	if err != nil {
 		return empty, err
+	}
+	if before.Case != "" || m.Case != "" {
+		owner, _ := artifactUserID(ctx)
+		s.consoleChanged(ctx, "watches", workAccountID(ctx), owner)
 	}
 	if m.Report != nil && m.Recovered > before.Recovered {
 		s.standingNotice(ctx, w, "recovered-"+before.Case, "A count returned to its recovery target. Review the outcome in Blueprints → Running.")

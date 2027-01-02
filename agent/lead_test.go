@@ -265,6 +265,28 @@ func TestLeadAnswersAroundAFailedQuestion(t *testing.T) {
 	if mapValue(delegations[1])["status"] != StatusError {
 		t.Fatalf("delegations = %v, want the second marked error", delegations)
 	}
+	// The lead can answer despite a worker error. Both facts must survive
+	// the checkpoint wire format without counting tool calls or retries.
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithStepJournal(t.Context(), func(context.Context, string, any, bool, func(context.Context) (json.RawMessage, error)) (json.RawMessage, error) {
+		return raw, nil
+	})
+	replay, err := Checkpoint(ctx, "answer", nil, false, func() (Response, error) {
+		t.Fatal("replayed the worker instead of its result")
+		return Response{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range []Response{resp, replay} {
+		a := result.DelegationCounts()
+		if result.Status != StatusAnswered || a == nil || *a != (DelegationCounts{Total: 2, Errors: 1}) {
+			t.Fatalf("lost delegation results: %+v", a)
+		}
+	}
 }
 
 // An answer naming a field no worker returned gets one restatement, and is

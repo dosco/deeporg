@@ -43,6 +43,7 @@ const (
 	KeySecurityRead     = "security.read"
 	KeyConfigRead       = "config.read"
 	KeyRuntimeRead      = "runtime.read"
+	KeyPulseRead        = "pulse.read"
 	KeyRawGraphQLQuery  = "raw_graphql.query"
 	KeyRawGraphQLMutate = "raw_graphql.mutate"
 	KeySchemaReload     = "schema.reload"
@@ -76,7 +77,7 @@ var kindOrder = []string{KindSystem, KindWorkflows}
 var systemRoots = []string{
 	"gj_catalog", "gj_security", "gj_runtime", "gj_config", "gj_artifacts",
 	"gj_watch", "gj_watch_event", "gj_task", "gj_task_entry", "gj_workflow", "gj_workflow_execution",
-	"gj_document", "gj_thread", "gj_thread_message", "gj_thread_run", "gj_approval", "gj_notification", "gj_review", "gj_access_history",
+	"gj_document", "gj_thread", "gj_thread_message", "gj_thread_run", "gj_approval", "gj_notification", "gj_review", "gj_access_history", "gj_pulse",
 }
 
 var definitions = []Definition{
@@ -84,6 +85,7 @@ var definitions = []Definition{
 	def(KindSystem, KeySecurityRead, ActionRead, false, "high", false, "Read detailed GraphJin security audit rows."),
 	def(KindSystem, KeyConfigRead, ActionRead, true, "high", false, "Read GraphJin configuration rows."),
 	def(KindSystem, KeyRuntimeRead, ActionRead, true, "medium", false, "Read compact GraphJin runtime status and recent redacted events."),
+	def(KindSystem, KeyPulseRead, ActionRead, true, "medium", false, "Read a personal summary of verified tasks and pending decisions."),
 	def(KindSystem, KeyRawGraphQLQuery, ActionQuery, false, "high", false, "Allow direct GraphQL queries from data commands.", mcp(MCPAllowRawQueries)),
 	def(KindSystem, KeyRawGraphQLMutate, ActionMutate, false, "critical", true, "Allow data commands to submit GraphQL mutations.", mcp(MCPAllowMutations)),
 	def(KindSystem, KeySchemaReload, ActionReload, false, "high", true, "Reload GraphJin schema metadata.", mcp(MCPAllowSchemaReload)),

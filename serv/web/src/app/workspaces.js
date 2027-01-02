@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bot,
   BookOpenText,
   Brain,
@@ -35,7 +36,8 @@ export const workspaceDefinitions = {
     tone: "warm",
     defaultPath: "/user/agent",
     items: [
-      { path: "/user/agent", label: "Agent", section: "Workspace", layout: "canvas", icon: Bot, tone: "warm" },
+      { path: "/user/pulse", label: "Pulse", section: "Workspace", layout: "collection", icon: Activity, tone: "teal", requiresCapability: "pulse" },
+      { path: "/user/agent", label: "Agent", layout: "canvas", icon: Bot, tone: "warm" },
       { path: "/user/conversations", label: "Conversations", layout: "canvas", icon: MessagesSquare, tone: "warm", requiresCapability: "conversations" },
       { path: "/user/documents", label: "Documents", layout: "canvas", icon: BookOpenText, tone: "teal" },
       { path: "/user/demo", label: "SaaS Ops walkthrough", layout: "collection", icon: GraduationCap, tone: "teal", requiresMRRGuide: true },
@@ -99,8 +101,9 @@ export const workspaceDefinitions = {
 export const defaultWorkspaceAvailability = ["user", "admin"];
 
 export function homePath(bootstrap) {
+  if (workspaceServes(bootstrap, "user", "pulse")) return "/user/pulse";
   if (bootstrap?.mrr_guide) return "/user/demo";
-  return "/user/agent";
+  return workspaceDefinitions.user.defaultPath;
 }
 
 export function workspaceIDFromPath(pathname) {
@@ -132,13 +135,17 @@ export function visibleItems(workspace, bootstrap) {
   const served = (bootstrap?.workspaces || []).find((candidate) => candidate?.id === workspace?.id);
   const capabilities = new Set(served?.capabilities || []);
   const unifiedInbox = bootstrap?.directory?.accounts?.some((account) => account.inbox_notifications || account.inbox_reviews);
-  return (workspace?.items || []).filter((item) =>
+  const items = (workspace?.items || []).filter((item) =>
     (!item.requiresCapability || capabilities.has(item.requiresCapability)) &&
     (!item.requiresAny || item.requiresAny.some((name) => capabilities.has(name)) || (item.count === "notifications" && unifiedInbox)) &&
     (!item.requiresConnect || Boolean(bootstrap?.connect?.mcp_url)) &&
     (!item.requiresMRRGuide || bootstrap?.mrr_guide) &&
     (!item.requiresManage || Boolean(bootstrap?.manage))
   );
+  if (workspace?.id === "user" && items[0] && !items[0].section) {
+    items[0] = { ...items[0], section: "Workspace" };
+  }
+  return items;
 }
 
 export function managementAccounts(bootstrap) {

@@ -204,6 +204,13 @@ func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
 	if run, _ := svc.runStoreRow(ctx, "run_o_"+approval.ID); stringMapValue(run, "status") != runStatusDone {
 		t.Fatalf("miss turn run = %v", run)
 	}
+	runner.req = gjagent.Request{}
+	for range 3 {
+		got := pulseResultFor(t, svc, ctx, approval.ID)
+		if got.Thread != threadID || got.Outcome != "miss" || got.Measures[0].Actual != "1" || runner.req.Instruction != "" {
+			t.Fatalf("expected only the existing investigation %+v", got)
+		}
+	}
 	ledger, _ := svc.reliabilityLedger(ctx)
 	if overall := ledger["overall"].(*reliabilityTally); overall.Misses != 1 || *overall.HitRate != 0 {
 		t.Fatalf("ledger = %+v", overall)

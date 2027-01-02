@@ -91,7 +91,9 @@ DeepORG uses the agentic defaults for every source.
 | `code` | `code.search`, `code.read`, `code.write`, `code.watch`, `code.infer_db_refs` |
 | `file` | `files.list`, `files.read`, `files.write`, `files.delete`, `files.watch` |
 | `api` | `api.read`, `api.write`, `api.delete` |
-System capabilities live under `system.capabilities`: `catalog.read`, `security.read`, `config.read`, `runtime.read`, `raw_graphql.query`, `raw_graphql.mutate`, `schema.reload`, `schema.write`, and `dev_tools.read`.
+System capabilities live under `system.capabilities`: `catalog.read`, `security.read`, `config.read`, `runtime.read`, `pulse.read`, `raw_graphql.query`, `raw_graphql.mutate`, `schema.reload`, `schema.write`, and `dev_tools.read`.
+
+The console opens Personal Pulse after sign-in when the member has access to at least one Pulse source. Direct links keep their destination. Set `system.capabilities."pulse.read": false` to restore the previous landing page and disable Personal Pulse and its console reads. [Pulse](docs/proposals/pulse.md#collection-contract) reuses the caller's existing rights to reviews, decisions, tasks, monitors and thread runs. Worker summaries depend on available private execution audits. Disabling Pulse leaves reviews and background checks running.
 
 Workflow capabilities live under `workflows.capabilities`: `execute`, `read`, and `write`.
 

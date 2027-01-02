@@ -248,6 +248,7 @@ func (s *graphjinService) checkScenarioMonitor(storeCtx, ctx context.Context, ro
 		}
 		return
 	}
+	s.consoleChanged(storeCtx, "reviews", stringMapValue(row, "account_id"), stringMapValue(row, "owner_id"))
 	if status == outcomePending || ctx.Err() != nil || !core.SourceAccessStillCurrent(ctx) {
 		return
 	}

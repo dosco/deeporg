@@ -114,7 +114,7 @@ const Layout = ({ children }) => {
           passwordLink={location.pathname === "/reset"}
           onDone={() => {
             queryClient.clear();
-            navigate("/user/agent", { replace: true });
+            navigate("/", { replace: true });
             void bootstrapQuery.refetch();
           }}
         />
@@ -135,7 +135,7 @@ const Layout = ({ children }) => {
             // one-time token from the address and start again as that admin.
             queryClient.clear();
             if (!connecting) {
-              navigate(bootstrapQuery.data?.account_directory ? "/setup/continue" : "/user/agent", { replace: true });
+              navigate(bootstrapQuery.data?.account_directory ? "/setup/continue" : "/", { replace: true });
             } else {
               const target = new URL(window.location.href);
               target.searchParams.delete("token");
@@ -177,7 +177,7 @@ const Layout = ({ children }) => {
           firstConnection
           onDone={() => {
             queryClient.clear();
-            navigate("/user/agent", { replace: true });
+            navigate("/", { replace: true });
             void bootstrapQuery.refetch();
           }}
           onSkip={() => {
@@ -198,7 +198,7 @@ const Layout = ({ children }) => {
           revision={bootstrapQuery.data?.setup?.config_revision}
           onDone={() => {
             queryClient.clear();
-            navigate("/user/agent", { replace: true });
+            navigate("/", { replace: true });
             void bootstrapQuery.refetch();
           }}
           onSkip={() => {

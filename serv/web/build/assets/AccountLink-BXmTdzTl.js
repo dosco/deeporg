@@ -1,1 +1,0 @@
-import{Ii as e,Mi as t,er as n,zi as r}from"./index-BBgaoNes.js";r();var i=e();function a({account:e,to:r,children:a,...o}){return e?i.jsx(`a`,{...o,href:n(e,r),children:a}):i.jsx(t,{...o,to:r,children:a})}export{a as t};

@@ -146,19 +146,25 @@ func reportMonitorOwner(ctx context.Context) string {
 }
 
 // Use the installation store's existing owner lookup and keyset paging.
-// Only the watch worker and the owner's Running view enumerate assignments.
+// The watch worker and Running enumerate assignments. Pulse reads one
+// bounded page and reports incomplete coverage if more may be present.
 // The worker reloads each record under its own revision before observing it.
 func (s *graphjinService) activeReportMonitors(ctx context.Context) ([]standingMonitor, error) {
+	out, _, err := s.reportMonitors(ctx, false)
+	return out, err
+}
+
+func (s *graphjinService) reportMonitors(ctx context.Context, firstPage bool) ([]standingMonitor, bool, error) {
 	st := s.blueprintStore()
 	if st == nil || !s.canScheduleBlueprintReport(ctx) {
-		return nil, nil
+		return nil, false, nil
 	}
 	var out []standingMonitor
 	after := ""
 	for {
 		rows, err := st.statement(blueprintRowsAfter).Query(ctx, st.configConnection(ctx), reportMonitorKind, reportMonitorOwner(ctx), after)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		n := 0
 		for rows.Next() {
@@ -167,7 +173,7 @@ func (s *graphjinService) activeReportMonitors(ctx context.Context) ([]standingM
 			if err != nil || row == nil || json.Unmarshal(row.data, &m) != nil || m.Report == nil ||
 				row.id != standingMonitorKey(ctx, reportMonitor(m.Report.ID)) {
 				rows.Close()
-				return nil, errBlueprintStale
+				return nil, false, errBlueprintStale
 			}
 			if m.Active {
 				out = append(out, m)
@@ -176,13 +182,13 @@ func (s *graphjinService) activeReportMonitors(ctx context.Context) ([]standingM
 			n++
 		}
 		if err := rows.Close(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := rows.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		if n < 51 {
-			return out, nil
+		if n < 51 || firstPage {
+			return out, n == 51, nil
 		}
 	}
 }

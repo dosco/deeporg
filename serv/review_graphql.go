@@ -121,6 +121,72 @@ func (s *graphjinService) nativeReviewAccess(ctx context.Context, root, action s
 	return s.nativeSystemRootAccess(ctx, root, action) && (action == systemActionRead || s.reviewAllowed(ctx, systemActionUpdate))
 }
 
+func (s *graphjinService) approvalReviewsAllowed(ctx context.Context) bool {
+	return s.approvalsEnabled() && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionRead) &&
+		s.nativeReviewAccess(ctx, approvalsRootTable, systemActionUpdate)
+}
+
+func (s *graphjinService) approvalReviewQuery(ctx context.Context, ns, fields string) gql.Query {
+	owner, _ := artifactUserID(ctx)
+	return s.storeQuery("approvals", fields).Where(workOwnerScope(ctx, owner), gql.Eq("namespace", ns),
+		gql.Or(
+			gql.In("status", []string{approvalStatusPending, approvalStatusApproved}),
+			gql.And(gql.In("status", []string{approvalStatusFailed, approvalStatusExpired}),
+				gql.Or(gql.Like("id", goalApprovalPrefix+"%"), gql.Like("id", documentApprovalPrefix+"%"))),
+		))
+}
+
+func (s *graphjinService) approvalReviewActions(ctx context.Context, ns string, row map[string]any, now time.Time) (string, []string) {
+	owner, _ := artifactUserID(ctx)
+	if !matchesThreadOwner(row, owner, workAccountID(ctx)) || stringMapValue(row, "namespace") != ns ||
+		!s.permissionApprovalReadable(ctx, row) {
+		return "", nil
+	}
+	kind := "write"
+	if isConfigApproval(row) {
+		if !s.callerIsAdmin(ctx) {
+			return "", nil
+		}
+		kind = "configuration"
+	}
+
+	if approvalStatus(row, now) == approvalStatusPending {
+		return kind, []string{"approve", "reject"}
+	}
+	if isAgentCaller(ctx) {
+		return "", nil
+	}
+	if approvalCanCheckCommit(row) {
+		return kind, []string{"check_commit"}
+	}
+	if _, ok := repairableGoal(row); ok {
+		var actions []string
+		if !storedApprovalWatchLease(row).policyGoal() {
+			actions = append(actions, "repair")
+		}
+		if canRetryBlueprint(row) {
+			actions = append(actions, "resume")
+		}
+		return kind, actions
+	}
+	if after, ok := goalResumeAfter(row); ok {
+		if now.Before(after) {
+			// Still authorized, but the current attempt holds the lease.
+			return kind, nil
+		}
+		return kind, []string{"resume"}
+	}
+	return "", nil
+}
+
+func (s *graphjinService) approvalReviewDetail(ctx context.Context, row map[string]any, now time.Time) map[string]any {
+	a := s.authorizedApproval(ctx, row, now)
+	delete(a, "owner_id")
+	delete(a, "delegated_by")
+	delete(a, "decided_by")
+	return a
+}
+
 func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]map[string]any, error) {
 	user, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
@@ -173,14 +239,8 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		}
 		items = append(items, rows...)
 	}
-	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionRead) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionUpdate) {
-		query := s.storeQuery("approvals", approvalStoreFields).
-			Where(gql.Eq("owner_id", user), gql.Eq("account_id", account), gql.Eq("namespace", ns),
-				gql.Or(
-					gql.In("status", []string{approvalStatusPending, approvalStatusApproved}),
-					gql.And(gql.In("status", []string{approvalStatusFailed, approvalStatusExpired}),
-						gql.Or(gql.Like("id", goalApprovalPrefix+"%"), gql.Like("id", documentApprovalPrefix+"%"))),
-				))
+	if (id == "" || strings.HasPrefix(id, "approval_")) && s.approvalReviewsAllowed(ctx) {
+		query := s.approvalReviewQuery(ctx, ns, approvalStoreFields)
 		if id != "" {
 			query = query.Where(gql.Eq("id", strings.TrimPrefix(id, "approval_")))
 		}
@@ -190,46 +250,10 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		}
 		now := time.Now().UTC()
 		for _, r := range rows {
-			if stringMapValue(r, "owner_id") != user || stringMapValue(r, "account_id") != account || stringMapValue(r, "namespace") != ns ||
-				!s.permissionApprovalReadable(ctx, r) {
-				continue
+			if kind, actions := s.approvalReviewActions(ctx, ns, r, now); len(actions) != 0 {
+				a := s.approvalReviewDetail(ctx, r, now)
+				add(kind, "approval_"+stringMapValue(r, "id"), stringMapValue(r, "hash"), approvalSummaryText(r), a, actions...)
 			}
-			actions := []string{"approve", "reject"}
-			if approvalStatus(r, now) != approvalStatusPending {
-				if isAgentCaller(ctx) {
-					continue
-				}
-				if approvalCanCheckCommit(r) {
-					actions = []string{"check_commit"}
-				} else if _, ok := repairableGoal(r); ok {
-					actions = nil
-					if !storedApprovalWatchLease(r).policyGoal() {
-						actions = append(actions, "repair")
-					}
-					if canRetryBlueprint(r) {
-						actions = append(actions, "resume")
-					}
-					if len(actions) == 0 {
-						continue
-					}
-				} else if after, ok := goalResumeAfter(r); ok && !now.Before(after) {
-					actions = []string{"resume"}
-				} else {
-					continue
-				}
-			}
-			kind := "write"
-			if isConfigApproval(r) {
-				if !s.callerIsAdmin(ctx) {
-					continue
-				}
-				kind = "configuration"
-			}
-			a := s.authorizedApproval(ctx, r, now)
-			delete(a, "owner_id")
-			delete(a, "delegated_by")
-			delete(a, "decided_by")
-			add(kind, "approval_"+stringMapValue(r, "id"), stringMapValue(r, "hash"), approvalSummaryText(r), a, actions...)
 		}
 	}
 	if (id == "" || strings.HasPrefix(id, "metric_")) && s.metricsEnabled(ctx) && s.reviewAllowed(ctx, systemActionUpdate) {
@@ -380,12 +404,4 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 		return nil, err
 	}
 	return map[string]any{"id": cmd.ID, "status": "recorded", "detail": result}, nil
-}
-
-func (s *graphjinService) approvalReviewDetail(ctx context.Context, row map[string]any, now time.Time) map[string]any {
-	a := s.authorizedApproval(ctx, row, now)
-	delete(a, "owner_id")
-	delete(a, "delegated_by")
-	delete(a, "decided_by")
-	return a
 }

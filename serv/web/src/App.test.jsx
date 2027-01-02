@@ -42,3 +42,35 @@ it("keeps local state for query changes and resets it when a different route use
   act(() => navigate("/admin/workflows"));
   expect(screen.getByLabelText("Workflows")).toHaveValue("");
 });
+
+vi.mock("./pages/Pulse", () => ({ default: () => <p>Pulse</p> }));
+vi.mock("./pages/Inbox", () => ({ default: () => <p>Inbox</p> }));
+vi.mock("./pages/MRRGuide", () => ({ default: () => <p>Guide</p> }));
+
+const home = { workspaces: [{ id: "user", capabilities: ["pulse"] }, { id: "admin" }] };
+
+it.each([
+  ["/", home, "/user/pulse", "Pulse"],
+  ["/user", home, "/user/pulse", "Pulse"],
+  ["/setup?token=spent", home, "/user/pulse", "Pulse"],
+  ["/", {}, "/user/agent", "Agent"],
+  ["/", { mrr_guide: true }, "/user/demo", "Guide"],
+  ["/user/demo", { ...home, mrr_guide: true }, "/user/demo", "Guide"],
+  ["/user/agent?thread=x&message=43", home, "/user/agent?thread=x&message=43", "Agent"],
+  ["/user/inbox?review=approval_1", home, "/user/inbox?review=approval_1", "Inbox"],
+])("opens %s at the permitted home or preserves its target", async (from, bootstrap, target, label) => {
+  window.history.replaceState(null, "", from);
+  render(<ConsoleProvider value={{ bootstrap, isLoading: false }}><App /></ConsoleProvider>);
+  await screen.findByText(label);
+  expect(window.location.pathname + window.location.search).toBe(target);
+});
+
+it("waits for sign-in before choosing the home page", async () => {
+  const app = bootstrap => <ConsoleProvider value={{ bootstrap, isLoading: false }}><App /></ConsoleProvider>;
+  const view = render(app({ identity: { sign_in: { password: true } } }));
+  expect(screen.getByText(/Sign in to open/)).toBeVisible();
+  expect(window.location.pathname).toBe("/");
+  view.rerender(app(home));
+  await screen.findByText("Pulse");
+  expect(window.location.pathname).toBe("/user/pulse");
+});

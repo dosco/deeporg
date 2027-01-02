@@ -89,10 +89,10 @@ export default function Onboarding() {
           <Link className="underline" to={"/access/invitations" + manageQuery}>Invite a teammate</Link>
           <Link className="underline" to={"/access/teams" + manageQuery}>Create a team</Link>
         </>}
-        <Link className="underline" to={account ? "/access/overview" + manageQuery : "/user/agent"}>Finish</Link>
+        <Link className="underline" to={account ? "/access/overview" + manageQuery : "/"}>Finish</Link>
       </div>
     </section>}
-    <Link className="justify-self-start text-sm underline" to="/user/agent">Continue to DeepORG</Link>
+    <Link className="justify-self-start text-sm underline" to="/">Continue to DeepORG</Link>
   </div>;
 }
 

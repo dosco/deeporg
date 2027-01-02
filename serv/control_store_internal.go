@@ -327,6 +327,12 @@ func (s *graphjinService) internalStoreResult(ctx context.Context, query gql.Que
 	if query.TableName() == "" {
 		return nil, nil
 	}
+	results, err := s.internalStoreResults(ctx, query, vars...)
+	return results[query.TableName()], err
+}
+
+// Return all named roots of a bounded, application-built store operation.
+func (s *graphjinService) internalStoreResults(ctx context.Context, query gql.Query, vars ...gql.Vars) (map[string]json.RawMessage, error) {
 	if s == nil || s.gj() == nil {
 		return nil, fmt.Errorf("GraphJin core is not initialized")
 	}
@@ -345,7 +351,7 @@ func (s *graphjinService) internalStoreResult(ctx context.Context, query gql.Que
 	for attempt := 0; attempt < attempts; attempt++ {
 		out, err := s.internalStoreGraphQLOnce(ctx, doc, raw)
 		if err == nil || !isInternalStoreSQLiteBusyError(err) || attempt == attempts-1 {
-			return out[query.TableName()], err
+			return out, err
 		}
 		if err := waitInternalStoreSQLiteRetry(ctx, internalStoreSQLiteBusyDelay(attempt)); err != nil {
 			return nil, err

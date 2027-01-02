@@ -371,6 +371,7 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return
 	}
+	s.consoleChanged(ctx, "reviews", stringMapValue(row, "account_id"), identityID)
 	var value any = observed
 	if exp != nil && exp.Metric != nil {
 		value = observedText

@@ -17,6 +17,7 @@ import ConfigViewer from "./pages/ConfigViewer";
 const QueryEditor = lazy(() => import("./pages/QueryEditor"));
 const CatalogExplorer = lazy(() => import("./pages/CatalogExplorer"));
 const Inbox = lazy(() => import("./pages/Inbox"));
+const Pulse = lazy(() => import("./pages/Pulse"));
 const Documents = lazy(() => import("./pages/Documents"));
 const AgentChat = lazy(() => import("./pages/AgentChat"));
 const Conversations = lazy(() => import("./pages/Conversations"));
@@ -74,6 +75,7 @@ const pages = {
   "/user/demo": <MRRGuide />,
   "/user/routines/setup": <FirstRoutine />,
   "/user/inbox": <Inbox />,
+  "/user/pulse": <Pulse />,
   "/user/tasks": <MissionControl section="tasks" />,
   "/user/watches": <MissionControl section="watches" />,
   "/user/artifacts": <MissionControl section="annotations" />,
@@ -127,8 +129,12 @@ function ConsolePage() {
   if (legacyPaths[pathname]) return <Redirect to={legacyPaths[pathname] + search} />;
   if (pathname === "/mission") return <Redirect to={missionPath(search)} />;
   if (isLoading) return <LoadingState />;
-  // A spent setup link must lose its one-time token.
-  return <Redirect to={pathname === "/setup" ? "/user/agent" : homePath(bootstrap)} />;
+  // Keep the root intact through password, token and external sign-in.
+  // The authenticated bootstrap decides which home the member can open.
+  if ((pathname === "/" || pathname === "/user") && bootstrap?.identity?.sign_in && !bootstrap.mrr_guide) {
+    return <p role="status" className="text-sm text-muted-foreground">Sign in to open your workspace.</p>;
+  }
+  return <Redirect to={homePath(bootstrap)} />;
 }
 
 function Redirect({ to }) {

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@/lib/query";
 import { Link, useLocation, useNavigate } from "@/app/router";
 import { LogIn, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from "@/components/icons";
 
-import { availableWorkspaces, commandItems, visibleItems, workspaceDefinitions, workspaceIDFromPath } from "@/app/workspaces";
+import { availableWorkspaces, commandItems, homePath, visibleItems, workspaceDefinitions, workspaceIDFromPath } from "@/app/workspaces";
 import { notificationQuery } from "@/services/notifications";
 import { cn } from "@/lib/utils";
 import {
@@ -142,16 +142,17 @@ const Header = () => {
     const stored = localStorage.getItem(lastRouteKey(target.id));
     // A saved destination may have disappeared after an upgrade or access change.
     const path = stored?.split(/[?#]/, 1)[0];
-    const valid = target.id === "admin"
+    const valid = target.id === "admin" || path === "/user/pulse"
       ? visibleItems(target, bootstrap).some(item => item.path === path)
       : path?.startsWith(`/${target.id}/`);
-    navigate(valid ? stored : target.defaultPath);
+    navigate(valid ? stored : target.id === "user" ? homePath(bootstrap) : target.defaultPath);
   }
 
   function sessionChanged() {
     // Every cached query belongs to the previous identity.
     queryClient.clear();
-    window.location.reload();
+    if (session.signedIn) window.location.replace("/");
+    else window.location.reload();
   }
 
   const identityLabel = session.required
@@ -187,7 +188,7 @@ const Header = () => {
     >
       <div className={cn("flex shrink-0 items-center gap-2 md:gap-0", collapsed && "md:flex-col")}>
         <Link
-          to={workspace?.defaultPath || "/user/agent"}
+          to={workspaceID === "user" ? homePath(bootstrap) : workspace.defaultPath}
           className={cn("flex h-10 shrink-0 items-center gap-2.5 md:px-3.5", !collapsed && "md:mr-auto")}
           aria-label="DeepORG console home"
         >
