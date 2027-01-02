@@ -134,18 +134,23 @@ jobs:
           key: ${{ runner.os }}-go-pkg-race-${{ hashFiles('**/go.sum', 'go.work.sum') }}
           restore-keys: ${{ runner.os }}-go-pkg-race-
 
-      - name: Run package tests (all but cmd)
-        run: make test-packages-except-cmd
+      - name: Run unsharded package tests
+        run: make test-packages-except-shards
 
-  cmd:
-    name: cmd tests ${{ matrix.shard }}/3
+  package-shards:
+    name: ${{ matrix.package }} tests ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Keep the count in step with CMD_SHARDS in the Makefile.
+        package: [cmd, serv]
         shard: [1, 2, 3]
+        include:
+          - package: cmd
+            cache: cmd
+          - package: serv
+            cache: pkg
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -162,11 +167,16 @@ jobs:
           path: |
             /home/runner/.cache/go-build
             /home/runner/go/pkg/mod
-          key: ${{ runner.os }}-go-cmd-race-${{ hashFiles('**/go.sum', 'go.work.sum') }}
-          restore-keys: ${{ runner.os }}-go-cmd-race-
+          key: ${{ runner.os }}-go-${{ matrix.cache }}-race-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: ${{ runner.os }}-go-${{ matrix.cache }}-race-
 
-      - name: Run cmd tests, shard ${{ matrix.shard }}
-        run: make test-cmd-shard SHARD=${{ matrix.shard }} CMD_SHARDS=3
+      - name: Run ${{ matrix.package }} tests, shard ${{ matrix.shard }}
+        env:
+          TEST_PACKAGE: ./${{ matrix.package }}
+          TEST_SHARD: ${{ matrix.shard }}
+          # Let Go report test stacks before GitHub reaches its job timeout.
+          GO_TEST_TIMEOUT: 25m
+        run: bash scripts/test-shard.sh "$TEST_PACKAGE" "$TEST_SHARD" 3
 
   chat-recovery:
     name: Chat recovery (${{ matrix.db }})
