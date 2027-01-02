@@ -2,6 +2,8 @@
 
 Use a scenario when an operator needs to choose between several changes. Each option runs against the same starting data. Core measures the results, checks limits and ranks the feasible choices. No model participates in that calculation. The worker can assemble options from an investigation and explain the comparison. A person decides whether to apply the proposed option.
 
+For an integration that needs the actual record identifier, call `report, key, err := engine.CompareScenariosWithWinner(ctx, targets, plan)`. Build `targets` with the table's primary key columns. Core returns those key columns as a map from the authorized pre-update row in the same snapshot. A human-readable option name can differ from the record ID. A baseline, no eligible choice, multiple winning rows, an incomplete search or an error returns a nil key. The ordinary `CompareScenarios` report and approval receipts stay unchanged.
+
 ## A worked decision
 
 Suppose a team is correcting a subscription balance. The overdue subscription has 520,000 cents outstanding. Active subscriptions contribute another 1,460,000 cents. The team wants overdue revenue at or below 300,000 cents while retaining at least 1,700,000 cents of total revenue. Assume the two candidate amounts have independent supporting evidence.
@@ -13,6 +15,22 @@ Suppose a team is correcting a subscription balance. The overdue subscription ha
 | Full credit | 100,000 | 1,560,000 | Revenue misses the floor by 140,000 |
 
 Ranking only by overdue amount would favor the full credit. Core checks the revenue floor first and recommends the partial credit. This comparison predicts the database totals immediately after the edit. It cannot verify that a credit was earned, that a payment arrived or that a later change was caused by this decision. Keep required business rules in the source, role policy or a registered action. Use [goal planning](GOAL-PLANNING.md) when only a registered action may change a state.
+
+## Ask the lead
+
+In a private web conversation, ask for a choice and give the limits that matter.
+
+> Which queued PCB lot should go into inspection next to leave as few panels waiting as possible? We need at most 45 panels left and can spend at most 90 machine minutes in inspection overall. Compare with doing nothing. Leave the schedule unchanged.
+
+On the example data, lot 1 would reduce the queue further but take inspection time to 120 minutes. Lot 2 leaves 42 panels waiting and brings inspection time to 80 minutes. Counting the minutes of the remaining queue would give the wrong answer.
+
+[Configure the worker](#configure-a-worker) and save the definitions the question depends on. For this example they measure panels at the queue station and machine minutes at the inspection station. The user supplies neither candidate rows nor metric IDs. The database needs real definitions for terms such as “morning” and “afternoon” when the records store only numeric shift codes.
+
+1. The lead uses its internal `compare` mode. A read-only worker looks up the actual records, their keys, current assignments and quantities. The lead can also direct a comparison to an investigation it [kept open](THREAD-TASKS.md#following-up-with-a-specialist).
+2. The service matches the investigated tables to visible, active personal, team and organization measures. It passes short references and formulas for this comparison. Only the service knows how those references map to saved revisions. The answer can use the source aggregate to interpret a generic numeric unit and the winning record key to identify the original row. The worker interprets the question and builds the alternatives. Missing or conflicting definitions require clarification.
+3. Core checks each target against the addressed investigation, including its source, schema, exact key and observed values. The worker sends every alternative together as variable bindings on one filtered update template. Changing a literal in that template requires a new comparison. In this private preview, the service converts spaces in option names to underscores. Core rejects invalid or duplicate names, including names that collide after conversion. Core runs the rollback trials against the same starting snapshot. If the worker splits the options across requests, the service requires a new comparison covering them together. An incomplete search or a failed correction cannot supply a recommendation. It checks every bound and ranks the eligible options. The lead uses the returned comparison to answer. Earlier estimates cannot replace a missing comparison.
+
+The interactive path requires an owner chat, enabled metrics, mandatory write approval, permitted updates and an explicitly safe table. It excludes shared conversations, unattended runs, task context, access history and selected documents. It considers at most 16 matching definitions, excluding measures with a variable currency column. A comparison creates no approval or monitoring schedule. Ask separately to propose a change. Proposals and recovery still require human review. Core itself uses no language model.
 
 ## Ask the worker
 
@@ -195,7 +213,7 @@ The internal worker request for the approval is below. For comparison alone remo
 * `recover` defaults to false. Enable it explicitly to ask for a fresh proposal on the first miss. All monitored limits must hold in the same uncached snapshot. Each hit schedules the next observation until the count is exhausted. A miss or unreadable snapshot ends this series. No observation proves what happened between checks.
 * A miss triggers a new comparison using the original filtered update, alternatives, constraints and ranking. This may include combinations. No new parameters or external effects are invented. Trials use the same table safety checks and roll back. If all limits hold again when recovery starts, Core skips trials and returns `restored`. An incomplete search, missing access or no feasible option yields no proposal.
 * The new proposal and terminal observation are stored together. The owner must review a new ID, hash, selection and comparison. Autonomy rules cannot approve it. Reject it or let it expire to end the process. Approval checks current permissions, active metric revisions, all options and the row proof again. A stale proposal cannot apply. A committed recovery gets its own receipt and the same monitoring settings. Each subsequent change needs a new human decision.
-* The worker can read the original and linked `gj_approval` records under current owner permissions. It cannot decide them. The approval guide explains the query. Only the authorized read can establish the status of a record. If the worker stops after reading just the exact guide, the runtime reminds it once to use the supplied ID for a requested lookup. The original decision keeps `recovery_status: proposed` even after rejection or expiry. A worker that stops on this record gets one reminder to follow the link when asked for current status. Without verification the reply should say the current status is unknown. After two linked reads, the reply can retain the original event kinds alongside the verified status. The runtime does not copy the owner’s notes or the receipt into that summary. No model runs in the background to check or rank these scenarios. No additional public MCP tool is required.
+* The worker can read the original and linked `gj_approval` records under current owner permissions. It cannot decide them. The approval guide explains the query. Only the authorized read can establish the status of a record. If the worker stops after reading just the exact guide, the runtime reminds it once to use the supplied ID for a requested lookup. The original decision keeps `recovery_status: proposed` even after rejection or expiry. A worker that stops on this record gets one reminder to follow the link when asked for current status. If a script reads a missing property and sends an undefined identifier, the worker retains the original evidence and receives a correction before any lookup. Without verification the reply should say the current status is unknown. After two linked reads, the reply can retain the original event kinds alongside the verified status. The runtime does not copy the owner’s notes or the receipt into that summary. No model runs in the background to check or rank these scenarios. No additional public MCP tool is required.
 
 ### Read the evidence
 
@@ -269,7 +287,7 @@ Run `go test ./core ./core/gql ./core/internal/psql ./agent ./serv -run 'Scenari
 The same comparison should work when an organization changes the vocabulary, units and rules. Run the following checks from the repository root without a model or credentials.
 
 ```sh
-go test ./agent ./serv -count=1 -run '^Test(WorkerGuideDomains|ScenarioDomains|ScenarioDomainAnswers)$'
+go test ./agent ./serv -count=1 -run '^Test(WorkerGuideDomains|ScenarioDomains|ScenarioDomainAnswers|LeadScenario.*|LeadCompar.*|Specialist.*|TurnWorkers.*|LeadRetainsOnly.*)$'
 ```
 
 `TestWorkerGuideDomains` asks 12 questions about history, permitted steps and comparisons. Each intended guide must appear among the four suggestions and open with an example. Finding help cannot establish access to a table.
@@ -284,6 +302,19 @@ go test ./agent ./serv -count=1 -run '^Test(WorkerGuideDomains|ScenarioDomains|S
 | Accounting | Which entry gets the matched balance closest to zero without going negative? | Entry 1 balances two matched entries at zero cents. |
 
 Core also tests a morning load between 10,000 and 12,000 grams and a ledger balance bounded above and below at zero. Each uses two checks on one aggregate. A worker comparison accepts each saved metric revision once, so the worker uses the two shift loads or the balance and entry count.
+
+### Live lead verification
+
+`TestLiveDecisionLeadDomains` starts a new private web thread for each of the four domains above. Each HTTP request contains a natural question and the thread identifier. The fixture creates the data and saved definitions in the service before the request. No prior answer, verified rows, tool names, metric IDs or suggested alternatives go into the request.
+
+The grader checks the authorized read, its link to a real comparison, the baseline, both trials and their limits, the winner and the two projected totals with units in the final answer. It independently checks that the source stayed unchanged and no proposal exists. A plausible answer obtained by mental arithmetic fails. These synthetic examples test end-to-end behavior on SQLite, including how the lead delegates. They do not measure expertise in any particular field.
+
+Set `OPENAI_API_KEY` to enable billable OpenAI requests. The test checks that both the lead and worker use Luna. Run from the repository root, using `-parallel=1` if the provider needs serial requests.
+
+```sh
+GJ_SCENARIO_LEAD_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna \
+  go test ./serv -count=3 -timeout=40m -v -run '^TestLiveDecisionLeadDomains$'
+```
 
 ### Live worker verification
 

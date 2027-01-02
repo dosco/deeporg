@@ -66,13 +66,19 @@ func TestLiveDecisionWorkerDomains(t *testing.T) {
 // Shift numbers label the loads. They are not additional projected amounts.
 func (d scenarioDomain) correctAnswer(answer string) bool {
 	answer = strings.NewReplacer("*", "", "`", "", "#", "", "−", "-").Replace(strings.ToLower(strings.TrimSpace(answer)))
-	choice := regexp.MustCompile(fmt.Sprintf(`^%s\s*%d\b`, strings.ToLower(d.noun), d.winner))
+	choice := regexp.MustCompile(fmt.Sprintf(`^%s\s*(?:id\s*)?[:=]?\s*%d\b`, strings.ToLower(d.noun), d.winner))
 	if !choice.MatchString(answer) {
 		return false
 	}
 	answer = choice.ReplaceAllString(answer, "")
 	if d.table == "roast_batches" {
 		answer = regexp.MustCompile(`\bshift\s*[12]\b`).ReplaceAllString(answer, "")
+	}
+	// A unit in a field label can repeat the unit after its value.
+	// Collapse only identical labels so contradictory units still fail.
+	for _, unit := range d.units {
+		pattern := regexp.MustCompile(`\b` + regexp.QuoteMeta(unit) + `\s*[:=]\s*(-?\d+(?:,\d{3})*(?:\.\d+)?\s+` + regexp.QuoteMeta(unit) + `)\b`)
+		answer = pattern.ReplaceAllString(answer, "$1")
 	}
 	amounts := regexp.MustCompile(`-?\d+(?:,\d{3})*(?:\.\d+)?`).FindAllString(answer, -1)
 	units := regexp.MustCompile(`\b(pages|minutes|mins?|panels|grams|g|cents|entries)\b`).FindAllString(answer, -1)
@@ -99,7 +105,12 @@ func TestScenarioDomainAnswers(t *testing.T) {
 		want         bool
 	}{
 		{"report_review", "Task 2 — 30 pages, 120 minutes", true},
+		{"report_review", "Task ID: 2 — 30 pages, 120 minutes", true},
+		{"report_review", "Task ID: 12 — 30 pages, 120 minutes", false},
 		{"report_review", "Task 1 — 30 pages, 120 minutes", false},
+		{"report_review", "Task ID 2 — projected team pages: 30 pages; review minutes: 120 minutes.", true},
+		{"report_review", "Task ID 2 — projected team minutes: 30 pages; review pages: 120 minutes.", false},
+		{"report_review", "Task ID 2 — projected team pages: 30 pages; review minutes: 121 minutes.", false},
 		{"report_review", "Task 2 — 30 minutes, 120 pages", false},
 		{"coffee_roasting", "Batch 1 — shift 1: 11,000 grams; shift 2: 11,000 grams", true},
 		{"coffee_roasting", "Batch 1 — shift 1: 11,000 g; shift 2: 7,000 g", false},

@@ -44,6 +44,7 @@ type protocolRuntime struct {
 	readOnly      bool
 	// heldWritesOnly refuses any write that is not held for approval.
 	heldWritesOnly bool
+	comparisonOnly bool
 }
 
 type discoveryState struct {
@@ -412,7 +413,10 @@ func (r *protocolRuntime) QueryCatalog(ctx context.Context, args map[string]any)
 		r.state.finishAction(action, "query_catalog", args, nil, err)
 		return nil, err
 	}
-	if requestKey != "" && r.state.catalogRequestKeys[requestKey] && (r.state.lastExecution == nil || r.state.pendingFailedQueryKey != "") {
+	// A preliminary read cannot finish a comparison. Let a program that
+	// starts with a known lookup proceed to the rollback trials.
+	awaitingComparison := r.comparisonOnly && r.state.scenarioForReply() == nil
+	if requestKey != "" && r.state.catalogRequestKeys[requestKey] && (r.state.lastExecution == nil || r.state.pendingFailedQueryKey != "" || awaitingComparison) {
 		if memo, ok := r.state.catalogMemo[requestKey]; ok {
 			// No query has succeeded yet, so the model is still working out what
 			// to run, and it writes each attempt as a whole program: the lookup
@@ -771,6 +775,17 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		action := r.state.startAction("model", "execute_graphql", args)
 		r.state.finishAction(action, "execute_graphql", args, out, nil)
 		return out, nil
+	}
+	// A missing JavaScript property may be interpolated as "undefined".
+	// An empty result for that lookup would discard the parent and mask
+	// the missing status. Keep the verified link available for correction.
+	if strings.Contains(query, systemRootApproval) && (strings.Contains(query, `"undefined"`) || mapValue(args["variables"])["id"] == "undefined") && r.state.unverifiedRecoveryLink() {
+		if roots := QueryRootFields(query); len(roots) == 1 && roots[0] == systemRootApproval {
+			err := errors.New("missing linked approval ID. Read globalThis.graphjinLastExecution.result.data.gj_approval[0].decision_history.recovery_approval and bind that exact string as the ID. If absent, report the current status as unknown")
+			action := r.state.startAction("model", toolExecuteGraphQL, args)
+			r.state.finishAction(action, toolExecuteGraphQL, args, nil, err)
+			return nil, err
+		}
 	}
 	if r.heldWritesOnly && ContainsMutationOperation(query) && (!r.holdsWrite(query) || WatchChangeWrite(query)) {
 		// Nobody is watching this run: it may propose a data change for its
@@ -2072,7 +2087,14 @@ func (s *discoveryState) unverifiedRecoveryLink() bool {
 
 func (s *discoveryState) decisionReplyEvidence() map[string]any {
 	if comparison := s.scenarioForReply(); comparison != nil {
-		return map[string]any{"scenario_comparison": comparison}
+		evidence := map[string]any{"scenario_comparison": comparison}
+		result := mapValue(mapValue(s.lastExecution)["result"])
+		data := mapValue(result["data"])
+		if key := data["winning_record"]; key != nil {
+			evidence["winning_record"] = key
+			evidence["measures"] = data["measures"]
+		}
+		return evidence
 	}
 	if s.unverifiedRecoveryLink() {
 		return map[string]any{"current_recovery_approval_status": "unknown", "recovery_status_note": "The original proposal is historical. Current approval status was not verified."}

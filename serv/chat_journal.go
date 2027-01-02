@@ -91,6 +91,19 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		// A recovered private read must still have the same authority.
 		key = append(key, binding)
 	}
+	if d.KeepOpen {
+		key = append(key, "keep_open")
+	}
+	if d.ReplyTo != nil {
+		key = append(key, "reply", d.ReplyTo.Index, documentHash(req.Context))
+	}
+	if d.Compare {
+		w, ok := runner.(comparisonWorker)
+		if !ok {
+			return gjagent.Response{}, errScenarioUnavailable
+		}
+		key = append(key, "compare", documentHash(proofFrom(ctx).snapshot(), w.runtime.catalog.revisions))
+	}
 	if d.Proposal || d.StatedChange {
 		key = append(key, "proposal", d.Proposal, documentHash(proofFrom(ctx).snapshot()))
 	}
@@ -105,7 +118,7 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		var err error
 		// Keep the proposal with the lead. Older worker replicas cannot
 		// enforce the explicit approval and measurement requirement.
-		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+		if dispatch := l.j.s.liveService().dispatch; binding == "" && !d.KeepOpen && d.ReplyTo == nil && !d.Compare && !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
 			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
 		} else {
 			resp, err = runner.Run(l.j.lane(ctx, name), req)

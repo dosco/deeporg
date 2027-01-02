@@ -181,7 +181,7 @@ When changing a shared capability, exercise it in contrasting domains. Vary the 
 
 For agent changes, test ordinary requests without tool names. Check guide discovery and successful execution separately. Use the [demo suites](examples/) where they cover the task. Report which domains and workflows were actually tested. The SaaS accuracy benchmark measures one domain. Database compatibility and consistency across repeated runs are separate results.
 
-Run the [cross-domain checks](docs/SCENARIOS.md#comparisons-across-domains) for worker guide discovery, Core comparisons and recommendation grading. The optional Luna evaluations use the same four fixtures with verified rows and saved metric revisions.
+Run the [cross-domain checks](docs/SCENARIOS.md#comparisons-across-domains) for worker guide discovery, Core comparisons and recommendation grading. The optional Luna worker evaluations start with verified rows and saved metric revisions. The [live lead evaluations](docs/SCENARIOS.md#live-lead-verification) use fresh private threads and ordinary questions without those inputs. Test [specialist follow-ups](docs/THREAD-TASKS.md#following-up-with-a-specialist) across parallel reads, private inspections, closed handles and revoked access.
 
 ### 1. Running Tests
 -   **Requirement**: Docker must be running.

@@ -39,6 +39,29 @@ type scenarioConstraint struct {
 	Value  string `json:"value"`
 	Prefer string `json:"prefer,omitempty"`
 }
+
+// Apply the same exact integer rules to secondary bounds as the primary
+// metric. Workers can send a JSON integer or a decimal string.
+func (c *scenarioConstraint) UnmarshalJSON(raw []byte) error {
+	type fields scenarioConstraint
+	var value struct {
+		fields
+		Value json.RawMessage `json:"value"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&value); err != nil {
+		return err
+	}
+	target, err := metricTarget(value.Value)
+	if err != nil {
+		return err
+	}
+	*c = scenarioConstraint(value.fields)
+	c.Value = target
+	return nil
+}
+
 type scenarioProposal struct {
 	RecoveryOf  string              `json:"recovery_of,omitempty"`
 	Request     scenarioRequest     `json:"request"`
@@ -111,6 +134,10 @@ func (s *graphjinService) scenarioPlan(ctx context.Context, target *approvalTarg
 }
 
 func (r *serviceAgentRuntime) prepareScenarios(ctx context.Context, target *approvalTargets, query string, exp *approvalExpectation, measure core.ReviewQuery) (any, error) {
+	return r.prepareScenarioReview(ctx, target, query, exp, measure, false)
+}
+
+func (r *serviceAgentRuntime) prepareScenarioReview(ctx context.Context, target *approvalTargets, query string, exp *approvalExpectation, measure core.ReviewQuery, withWinner bool) (any, error) {
 	s := r.service
 	if target == nil || r.conf.ReadOnly || runOriginFrom(ctx).Origin != approvalOriginChat {
 		return nil, errScenarioUnavailable
@@ -149,14 +176,24 @@ func (r *serviceAgentRuntime) prepareScenarios(ctx context.Context, target *appr
 		if err != nil {
 			return nil, err
 		}
-		comparison, err := s.gj().CompareScenarios(bounded, target.review, plan)
+		var comparison core.ScenarioReport
+		var winner map[string]any
+		if withWinner {
+			comparison, winner, err = s.gj().CompareScenariosWithWinner(bounded, target.review, plan)
+		} else {
+			comparison, err = s.gj().CompareScenarios(bounded, target.review, plan)
+		}
 		if errors.Is(err, core.ErrScenario) && plan.Search != nil && plan.Search.Combine != "" {
 			return nil, fmt.Errorf("%w. For search.combine use where:{id:{in:$ids}} with the actual primary key and list variable. Supply only single-key options with identical other bindings. Remove any pair or baseline option. Core generates the combinations", err)
 		}
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"scenarios": comparison, "executed": false, "approval_created": false}, nil
+		out := map[string]any{"scenarios": comparison, "executed": false, "approval_created": false}
+		if winner != nil {
+			out["winning_record"] = winner
+		}
+		return out, nil
 	}
 	target.review = target.review.WithScenarios(plan, p.Request.Select, &p.Report)
 	return nil, nil

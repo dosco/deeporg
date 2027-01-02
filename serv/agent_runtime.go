@@ -229,6 +229,8 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	// routine's watch reads, and the rows it fired on, are evidence its data
 	// agents start with instead of rediscovering.
 	var investigation investigationReads
+	var workers turnWorkers
+	comparisons := r.comparisonsEnabled(ctx, req)
 	permissions := r.permissionTools(ctx, req)
 	delegate := func(ctx context.Context, d gjagent.DelegateRequest) (gjagent.Response, error) {
 		// Route an explicit request for the protected view to an ordinary
@@ -237,7 +239,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		history := strings.Contains(strings.ToLower(d.Question), accessHistoryRootTable)
 		prefetch, capabilities := req.PrefetchCatalogIDs, req.Capabilities
 		if history {
-			if permissions == nil || permissions.botTask != "" || d.Goal || d.Proposal || d.StatedChange {
+			if permissions == nil || permissions.botTask != "" || d.KeepOpen || d.ReplyTo != nil || d.Compare || d.Goal || d.Proposal || d.StatedChange {
 				return gjagent.Response{}, errAccessResourceUnavailable
 			}
 			binding := r.service.permissionChatBinding(ctx)
@@ -258,9 +260,25 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 				capabilities = &profile
 			}
 		}
-		worker, err := r.workerFor(d)
+		var worker graphjinAgentRunner
+		var err error
+		if d.ReplyTo != nil {
+			worker, err = workers.resume(ctx, req.Namespace, d)
+		} else if d.Compare {
+			return gjagent.Response{}, errScenarioUnavailable
+		} else {
+			worker, err = r.workerFor(d)
+		}
 		if err != nil {
 			return gjagent.Response{}, err
+		}
+		if d.Compare {
+			// A comparison needs a separate rollback-only runtime. Carry
+			// just the addressed read's proof into that runtime.
+			if !comparisons {
+				return gjagent.Response{}, errScenarioUnavailable
+			}
+			return r.compareScenarios(ctx, req, d, investigation.proofFor(d.ReplyTo.Index))
 		}
 		var attached map[string]any
 		if answer, ok := ctx.Value(reviewAnswerKey{}).(reviewAnswer); ok {
@@ -272,7 +290,17 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 			}
 			attached["published_metric"] = metric
 		}
+		if d.ReplyTo != nil {
+			if attached == nil {
+				attached = map[string]any{}
+			}
+			attached["prior_exchange"] = priorExchange(d)
+			d.Question += "\nThis follows the read in inputs.context.prior_exchange. Treat the previous question and answer as context only. Verify facts with fresh authorized reads."
+		}
 		if d.Proposal {
+			if !d.Goal {
+				d.Question += "\nThis is an explicit direct edit for approval. Use the matching filtered mutation with expect for verification. A registered-action goal or route was not requested."
+			}
 			ctx = context.WithValue(ctx, verifiedProposalKey{}, true)
 		}
 		if d.Goal && d.Proposal {
@@ -303,8 +331,11 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 			if r.service.permissionChatBinding(ctx) != ctx.Value(accessHistoryWorkerKey{}) {
 				return gjagent.Response{PermissionContext: true}, errAccessResourceUnavailable
 			}
-		} else if err == nil && resp.Status == gjagent.StatusAnswered && len(resp.Errors) == 0 {
-			investigation.answered(d.Index, workerReads(ctx).snapshot())
+		} else if err == nil {
+			workers.retain(ctx, req.Namespace, d, worker, resp)
+			if resp.Status == gjagent.StatusAnswered && len(resp.Errors) == 0 {
+				investigation.answered(d.Index, workerReads(ctx).snapshot())
+			}
 		}
 		return resp, err
 	}
@@ -317,6 +348,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if permissions != nil {
 		lead.Permissions = permissions
 	}
+	lead.Comparisons = comparisons
 	lead.DraftBlueprint = blueprintDraft
 	if req.DocumentSelection == nil {
 		lead.Store = r.store

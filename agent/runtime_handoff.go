@@ -360,6 +360,13 @@ func (s *graphJinCodeSession) withQueriesRun(result ax.Value) ax.Value {
 	}
 	// Keep verified decision facts separate from the list of queries run.
 	maps.Copy(context, decision)
+	if decision["original_decision_history_event_kinds"] != nil {
+		// A request can concern both the parent measurements and the
+		// current recovery. Reading the child does not narrow the question.
+		if task, ok := args[0].(string); ok {
+			args[0] = task + " Answer the entire original request. Include every requested actual amount and shortfall with units, plus the exact linked approval ID and its verified status when requested. If a value is missing, say so."
+		}
+	}
 	if _, taken := context[runtimeQueriesRunKey]; !taken && len(queries) > 0 {
 		context[runtimeQueriesRunKey] = queries
 	}
