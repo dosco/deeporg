@@ -15,6 +15,8 @@ const documentScreens = [
   'handoff', 'gallery', 'live-report', 'handoff-phone', 'gallery-phone', 'live-report-phone',
   'spreadsheet', 'ask-about-cell', 'report-history', 'ticket-alert',
 ].map(name => `assets/documents/${name}.webp`);
+const blueprintScreens = ['blueprint-setup', 'blueprint-finance-review', 'blueprint-verdict']
+  .map(name => `assets/product/${name}.webp`);
 
 const requiredRoutes = [
   'environment/index.html',
@@ -38,6 +40,7 @@ const requiredRoutes = [
   'assets/product/conversation.webp',
   'assets/product/conversation-people-and-bots.webp',
   'assets/product/conversation-audience.webp',
+  ...blueprintScreens,
   'assets/product/permissions.webp',
   'assets/product/permissions-review.webp',
   'assets/product/pulse.webp',
@@ -505,6 +508,11 @@ const requiredRenderedContent = [
   ['bots/index.html', '/blueprints/'],
   ['index.html', 'DeepORG Blueprints'],
   ['index.html', 'Turn a check that works into a Blueprint'],
+  ...blueprintScreens.map(src => ['blueprints/index.html', `/${src}`]),
+  ['blueprints/index.html', 'id=dispatch-workflow'],
+  ['blueprints/index.html', 'id=finance-review'],
+  ['blueprints/index.html', 'id=dispatch-verdict'],
+  ['blueprints/index.html', 'Recheck the verdict in Shipping’s Inbox'],
   ['blueprints/index.html', 'Can this order ship?'],
   ['blueprints/index.html', 'Which invoice belongs to this order?'],
   ['blueprints/index.html', 'Wait for payment.'],

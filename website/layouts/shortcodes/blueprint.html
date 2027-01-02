@@ -22,12 +22,11 @@
   </div>
 </section>
 {{- else -}}
-<header class="why-hero">
+<section id="shipping-preview" class="why-hero" aria-labelledby="shipping-preview-title">
   <div class="why-hero-inner">
     <div>
-      <p class="dx-kicker"><a href="/why/">Why DeepORG</a></p>
-      <h1>{{ .Page.Title }}</h1>
-      <p class="why-lede">A Blueprint saves how a job should be done, including the skills it needs and the checks that show it worked. Start with a report your bot already runs. Share a reviewed version with your team so they can adapt the check to their work.</p>
+      <p class="dx-kicker">Interactive preview</p>
+      <h2 id="shipping-preview-title">See how permissions shape the next step</h2>
       <p class="why-lede">Try the shipping preview. Both warehouses belong to the same company. Change what Dash knows about payment or what the team allows it to do.</p>
       <div class="dx-links"><a class="dx-more" href="#today">What you can use today</a></div>
     </div>
@@ -56,5 +55,5 @@
       </div>
     </div>
   </div>
-</header>
+</section>
 {{- end -}}

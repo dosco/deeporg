@@ -1,11 +1,50 @@
 ---
 title: "DeepORG Blueprints"
-description: "Save how your bots do a job. Share that method with your team inside DeepORG and check it with your own data."
-nav_group: "why"
+description: "Set up reusable workflows for your bots and teammates. Follow a dispatch payment check from setup through private review and a verified result."
+nav_group: "product"
 doc_kind: "overview"
 landing: true
 toc: false
 ---
+
+<div class="document-landing blueprint-walkthrough">
+  <header class="document-hero">
+    <div>
+      <p class="dx-kicker"><a href="/product/">Product</a> / DeepORG Blueprints</p>
+      <h1>Build a workflow your team can review.</h1>
+    </div>
+    <div>
+      <p>A Blueprint defines the steps, the bots and skills involved, and what people need to review. Follow a dispatch payment check in the DeepORG console.</p>
+      <div class="home-actions"><a class="button-primary" href="#dispatch-workflow">See the dispatch workflow</a><a class="button-secondary" href="#today">Try it with your data</a></div>
+    </div>
+  </header>
+
+  <section id="dispatch-workflow" class="document-story document-story--flip" aria-labelledby="dispatch-workflow-title">
+    <div class="dx-value-copy">
+      <h2 id="dispatch-workflow-title">Set up the payment check</h2>
+      <p>In <strong>My Blueprints</strong>, Maya chooses <strong>Ask Finance about payment</strong> and <strong>Report the team’s verdict</strong>. DeepORG shows the two steps for review.</p>
+      <p>Maya selects Dispatch bot and its pinned skill, enters dispatch 1042, and chooses Finance. She reviews the question before sending it to the team.</p>
+    </div>
+    {{< product-shot name="blueprint-setup" subject="the dispatch payment check setup" alt="The dispatch check preview shows the question for Finance, the Dispatch check skill and the two workflow steps. Maya can send the question or edit it." caption="Maya reviews the question before sending it to Finance. The console uses sample dispatch and invoice records." >}}
+  </section>
+
+  <section id="finance-review" class="document-story" aria-labelledby="finance-review-title">
+    <div class="dx-value-copy">
+      <h2 id="finance-review-title">Review the invoice in Finance’s Inbox</h2>
+      <p>Leo opens the request in <strong>Inbox</strong>, selects Finance bot and its pinned skill, and confirms the invoice belongs to dispatch 1042. He chooses <strong>Check evidence</strong> to verify the payment status, then <strong>Share result</strong> to send the verdict.</p>
+    </div>
+    {{< product-shot name="blueprint-finance-review" subject="Finance’s private review in Inbox" alt="Leo’s Inbox shows a confirmed payment check ready to share. The expanded private evidence lists invoice 8111, Finance bot and the Finance check skill." caption="Finance reviews the linked invoice in its own Inbox before sharing the payment verdict." >}}
+  </section>
+
+  <section id="dispatch-verdict" class="document-story document-story--flip" aria-labelledby="dispatch-verdict-title">
+    <div class="dx-value-copy">
+      <h2 id="dispatch-verdict-title">Recheck the verdict in Shipping’s Inbox</h2>
+      <p>Maya chooses <strong>Recheck result</strong> to verify that the payment verdict is still current. Shipping receives the result for dispatch 1042. The invoice number and evidence stay private to Finance.</p>
+      <p>This Blueprint reports the result so Shipping can decide what to do next.</p>
+    </div>
+    {{< product-shot name="blueprint-verdict" subject="the verified payment result in Shipping’s Inbox" alt="Maya’s Inbox shows the question for dispatch 1042 and confirms that Finance verified payment. The card includes a Recheck result action." caption="Shipping gets a current verdict for dispatch 1042. The dispatch stays queued." >}}
+  </section>
+</div>
 
 {{< blueprint >}}
 

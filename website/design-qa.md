@@ -134,6 +134,25 @@ to verify that both can read the replies. Keep the initials and bot icons
 visible on the left when capturing the thread. Open **People and bots**
 and **Who can see this?** on the queue reply for the two panel captures.
 
+## Blueprints walkthrough
+
+The screenshots on `/blueprints/` are crops of the real console in its dark
+theme. Use a disposable account with two fictional members admitted through
+installation-signed access tokens. Give Maya the Dispatch bot and pinned
+Dispatch check skill. Give Leo Finance review rights, the Finance bot and
+its pinned Finance check skill.
+
+1. Seed a queued south dispatch 1042 and a paid invoice 8111 linked to it.
+2. Build a workflow under **My Blueprints**. Choose **Ask Finance about
+   payment** and **Report the team’s verdict**. Review the question and
+   expand **Check and recipients** and **Workflow steps** before capture.
+3. Send the question. In Finance’s Inbox, verify the linked invoice,
+   select **Check evidence** and expand **Private evidence and bot**.
+   Capture the review before selecting **Share result**.
+4. Choose **Recheck result** in Shipping’s Inbox and capture the verdict.
+   Verify that Shipping’s response omits the private invoice number and
+   the dispatch stays queued.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The

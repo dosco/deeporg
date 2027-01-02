@@ -4494,6 +4494,16 @@ h3 {
   cursor: zoom-in;
 }
 
+.blueprint-walkthrough .document-story {
+  align-items: start;
+}
+
+#dispatch-workflow .product-shot,
+#dispatch-verdict .product-shot {
+  width: min(100%, 37.75rem);
+  justify-self: center;
+}
+
 .conversation-showcase {
   grid-template-columns: minmax(0, 1fr);
   width: min(100%, 64rem);
@@ -4779,6 +4789,20 @@ h3 {
   font-weight: 500;
   line-height: 0.97;
   letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+
+#shipping-preview {
+  border-top: var(--rule);
+}
+
+#shipping-preview-title {
+  margin: 1rem 0 0;
+  color: var(--heading);
+  font-size: clamp(2rem, 3.4vw, 3rem);
+  font-weight: 500;
+  line-height: 1.06;
+  letter-spacing: -0.04em;
   text-wrap: balance;
 }
 

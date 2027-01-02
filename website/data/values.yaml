@@ -55,6 +55,6 @@ values:
     href: /why/open-engine/
   - id: blueprints
     index: "11"
-    title: "DeepORG Blueprints (design preview)"
-    line: "See how two companies could use the same team of bots with different data and permissions."
+    title: "DeepORG Blueprints"
+    line: "Set up a check, send it to a reviewer and recheck the result."
     href: /blueprints/
