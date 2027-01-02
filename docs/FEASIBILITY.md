@@ -14,6 +14,8 @@ Use a private conversation with the primary agent. Name the saved metrics, give 
 
 ## Reading an answer
 
+Open **Show me…** on a completed private plan to inspect calculations, compare rejected choices, change a limit or mark records unavailable for future assignments. [Plan evidence](PLAN-EVIDENCE.md) explains the checks and the limits of historical replay.
+
 Check the interpreted units, goals and limits first. “Minimize” and “maximize” rank choices. A floor or ceiling disqualifies choices. For example, the worker should minimize a balance without going negative by setting a floor of zero. It should translate fewer than 45 whole panels into at most 44. The lead and worker interpret natural language. Core uses typed inputs and deterministic integer comparisons with no LLM.
 
 A **feasible** answer identifies a plan and its projected totals, or recommends keeping the current assignments. An **infeasible** answer lists incompatible limits. The hypothetical change for each limit assumes all the other limits still hold. If changing one limit alone cannot help, Core says so. Check which assignments produce each margin or gap. The best plan for your priorities may leave less spare capacity than another feasible plan. **Limited** means the search could not cover all combinations. Missing authority, missing definitions, a failed trial or a database error cannot establish infeasibility.

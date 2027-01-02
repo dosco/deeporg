@@ -60,6 +60,10 @@ The [lead reply code](../agent/lead_replies.go) manages handles. The [service](.
 go test ./agent ./serv -run 'TestSpecialist|TestLeadCompar|TestLeadRetainsOnly|TestTurnWorkers' -count=1
 ```
 
+### Inspecting a private plan
+
+[Show me…](PLAN-EVIDENCE.md) reopens the original private assistant message under the current account, owner, label, source and metric permissions. A check uses Core directly. It has no specialist handle and adds no model turns, Pulse delegations, notifications or transcript messages. Only explicitly compared inputs and a compact summary stay in the private message attachment. Neither the comparison history nor its contributing records enter shared context.
+
 ## Delivery and delegation
 
 For private chat cards, [load the stored assistant message](../serv/chat_artifacts.go) under the current account, membership and label. Inbox links use the original message sequence. The [console loader](../serv/web/src/lib/chat-artifacts.js) uses the same address for reloads. Each card rechecks its own permissions and reads progress from its owning records. For example, the [Permissions Agent](../serv/permission_chat.go) loads the original preview and its approval receipt, and the [recurring Blueprint card](../serv/blueprint_chat_setup.go) loads the saved setup and prepares a fresh monitor review.

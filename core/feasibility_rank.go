@@ -17,15 +17,66 @@ func (a *ObjectiveChoice) better(b *ObjectiveChoice) bool {
 	if b == nil {
 		return true
 	}
+	cmp, _ := a.preference(b)
+	if cmp != 0 {
+		return cmp < 0
+	}
+	return a.cheaper(b)
+}
+
+// Return the first decisive preference using the very same order as ranking.
+func (a *ObjectiveChoice) preference(b *ObjectiveChoice) (int, string) {
 	for i, m := range a.Metrics {
 		if m.Prefer == "" {
 			continue
 		}
 		if cmp := compareTotals(m.Total, b.Metrics[i].Total, m.Prefer); cmp != 0 {
-			return cmp < 0
+			return cmp, m.Name
 		}
 	}
-	return a.cheaper(b)
+	return 0, ""
+}
+
+// PlanComparison explains why an alternative was not selected. Measure is
+// the first priority on which the two feasible choices differ.
+type PlanComparison struct {
+	Reason  string `json:"reason"` // selected, constraint, preference, cost, steps or stable_order
+	Measure string `json:"measure,omitempty"`
+}
+
+// Comparisons accounts for each alternative in a complete Core report.
+// Constraint failures have per-measure checks, even if there is no winner.
+func (r FeasibilityReport) Comparisons() map[string]PlanComparison {
+	var best *ObjectiveChoice
+	for i := range r.Choices {
+		if r.Choices[i].Name == r.Best {
+			best = &r.Choices[i]
+		}
+	}
+	out := map[string]PlanComparison{}
+	for i := range r.Choices {
+		c := &r.Choices[i]
+		why := PlanComparison{Reason: "constraint"}
+		if c.Eligible && best != nil {
+			switch {
+			case c.Name == r.Best:
+				why.Reason = "selected"
+			default:
+				if _, name := best.preference(c); name != "" {
+					why.Reason = "preference"
+					why.Measure = name
+				} else if best.Cost != c.Cost {
+					why.Reason = "cost"
+				} else if len(best.Steps) != len(c.Steps) {
+					why.Reason = "steps"
+				} else {
+					why.Reason = "stable_order"
+				}
+			}
+		}
+		out[c.Name] = why
+	}
+	return out
 }
 
 func (a *ObjectiveChoice) cheaper(b *ObjectiveChoice) bool {

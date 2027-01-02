@@ -94,6 +94,8 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(skillTargetLabel{}):          "AgentPublicationLabel",
 	reflect.TypeOf(botCheck{}):                  "AgentBotCheck",
 	reflect.TypeOf(agentRequestDoc{}):           "AgentRequest",
+	reflect.TypeOf(planInspection{}):            "PlanInspection",
+	reflect.TypeOf(planInspectionView{}):        "PlanInspectionView",
 	reflect.TypeOf(gjagent.Response{}):          "AgentResponse",
 	reflect.TypeOf(threadAgentResponse{}):       "AgentThreadResponse",
 	reflect.TypeOf(agentStatusResponse{}):       "AgentStatus",
@@ -834,10 +836,11 @@ func agentOpenAPIPaths() map[string]any {
 			},
 			"post": map[string]any{
 				"operationId": "managePersonalMetric", "tags": agentTag, "summary": "Manage a personal metric, decide on a suggestion or publish a team default",
-				"description": "Use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. Use share or withdraw with a revision id and team. Use preview, adopt or dismiss with a suggestion id. For team actions send team and id. Use check_default with a published revision. Send the review version for preview_review or endorse with a candidate id, publish or cancel_endorsement with a pending id, unpublish with the current id, or rollback with the previous id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
-				"requestBody": map[string]any{"required": true, "content": jsonContent(ref("AgentMetricCommand"))},
+				"parameters":  []any{map[string]any{"name": "view", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"plan"}}}},
+				"description": "With view=plan send PlanInspection for an owned private reply. Follow-up checks require its current snapshot. Save a bounded comparison only with remember. A changed search returns 409. Otherwise use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. Use share or withdraw with a revision id and team. Use preview, adopt or dismiss with a suggestion id. For team actions send team and id. Use check_default with a published revision. Send the review version for preview_review or endorse with a candidate id, publish or cancel_endorsement with a pending id, unpublish with the current id, or rollback with the previous id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
+				"requestBody": map[string]any{"required": true, "content": jsonContent(map[string]any{"oneOf": []any{ref("AgentMetricCommand"), ref("PlanInspection")}})},
 				"responses": map[string]any{
-					"200": jsonResponse("The saved metric or requested action result.", map[string]any{"oneOf": []any{ref("AgentMetric"),
+					"200": jsonResponse("The saved metric, plan inspection or requested action result.", map[string]any{"oneOf": []any{ref("PlanInspectionView"), ref("AgentMetric"),
 						objectOf(map[string]any{"action": prop("string", "Publication decision."), "version": prop("string", "Updated review version."), "id": prop("string", "Endorsement or revision.")}, "action", "version", "id"),
 						objectOf(map[string]any{"shared": prop("boolean", "Current sharing state.")}, "shared"),
 						objectOf(map[string]any{"dismissed": prop("boolean", "Suggestion dismissed.")}, "dismissed"),

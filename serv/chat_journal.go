@@ -107,10 +107,10 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 	}
 	if d.Feasibility {
 		w, ok := runner.(feasibilityWorker)
-		if !ok || !req.FeasibilityOnly {
+		if !ok || !req.FeasibilityOnly || req.PlanMode != d.PlanMode || w.rt.mode != d.PlanMode {
 			return gjagent.Response{}, errObjectiveUnavailable
 		}
-		key = append(key, "feasibility", documentHash(req.Instruction, req.Context, w.rt.allowed))
+		key = append(key, "feasibility", documentHash(req.PlanMode, req.Instruction, req.Context, w.rt.allowed, proposalScope(ctx, "", "", "")))
 	}
 	if d.Analysis != "" {
 		w, ok := runner.(analysisWorker)

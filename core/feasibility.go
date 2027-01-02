@@ -68,6 +68,10 @@ var ErrObjectiveSearch = errors.New("objective search requires 1–4 current loc
 // Each assignment must be possible at baseline. This does not model arbitrary
 // orderings or transitions enabled by another step. Trials always roll back.
 func (g *GraphJin) PlanObjectives(ctx context.Context, q ObjectiveSearch) (FeasibilityReport, error) {
+	return g.planObjectives(ctx, q, nil)
+}
+
+func (q *ObjectiveSearch) validate(ctx context.Context) error {
 	if q.MaxSteps == 0 {
 		q.MaxSteps = 4
 	}
@@ -75,15 +79,22 @@ func (g *GraphJin) PlanObjectives(ctx context.Context, q ObjectiveSearch) (Feasi
 		q.MaxTrials = maxObjectiveTrials
 	}
 	if len(q.Reserve) > len(q.Measures) || len(q.Measures) < 1 || len(q.Measures) > 4 || len(q.Actions) > maxGoalActions || q.MaxSteps < 1 || q.MaxSteps > 4 || q.MaxTrials < 1 || q.MaxTrials > maxObjectiveTrials || ctx.Value(operationJournalKey{}) != nil || ctx.Value(reportSourceKey{}) != nil {
-		return FeasibilityReport{}, ErrObjectiveSearch
+		return ErrObjectiveSearch
 	}
 	if p := goalPolicyFrom(ctx); p != nil && len(p.facts) > 0 {
-		return FeasibilityReport{}, errGoalPolicy
+		return errGoalPolicy
 	}
 	for _, name := range q.Actions {
 		if !graph.ValidName(name) {
-			return FeasibilityReport{}, ErrObjectiveSearch
+			return ErrObjectiveSearch
 		}
+	}
+	return nil
+}
+
+func (g *GraphJin) planObjectives(ctx context.Context, q ObjectiveSearch, proof *PlanEvidence) (FeasibilityReport, error) {
+	if err := q.validate(ctx); err != nil {
+		return FeasibilityReport{}, err
 	}
 	engine, err := g.getEngine()
 	if err != nil {
@@ -105,7 +116,7 @@ func (g *GraphJin) PlanObjectives(ctx context.Context, q ObjectiveSearch) (Feasi
 	err = owned.runPreview(ctx, func(c context.Context) error {
 		s := scenarioSnapshot{g: g, engine: engine, db: db, tx: owned.tx, requireSafe: true, target: RowReview{Source: q.Source, Namespace: q.Namespace}}
 		var err error
-		result, err = s.searchObjectives(withSourceAccessTransaction(c, db.db, owned.tx), q)
+		result, err = s.searchObjectives(withSourceAccessTransaction(c, db.db, owned.tx), q, proof)
 		return err
 	})
 	if databaseCallDenied(ctx) {
@@ -123,7 +134,7 @@ func (g *GraphJin) PlanObjectives(ctx context.Context, q ObjectiveSearch) (Feasi
 	return result, nil
 }
 
-func (s *scenarioSnapshot) searchObjectives(ctx context.Context, q ObjectiveSearch) (FeasibilityReport, error) {
+func (s *scenarioSnapshot) searchObjectives(ctx context.Context, q ObjectiveSearch, proof *PlanEvidence) (FeasibilityReport, error) {
 	ctx, cancel, err := s.bindMeasures(ctx, q.Measures)
 	defer cancel()
 	if err != nil {
@@ -183,10 +194,11 @@ func (s *scenarioSnapshot) searchObjectives(ctx context.Context, q ObjectiveSear
 	if !ok {
 		return limited, nil
 	}
-	base, _, err := s.read(ctx)
+	base, baseHash, err := s.read(ctx)
 	if err != nil {
 		return FeasibilityReport{}, err
 	}
+	proof.begin(s.measures, base, baseHash)
 	plan := ScenarioPlan{Measures: q.Measures}
 	r := FeasibilityReport{MaxSteps: q.MaxSteps}
 	r.Choices = append(r.Choices, ObjectiveChoice{ScenarioResult: s.evaluate(plan, "baseline", 0, base, base)})
@@ -207,9 +219,10 @@ func (s *scenarioSnapshot) searchObjectives(ctx context.Context, q ObjectiveSear
 				choice.Cost += step.Cost
 				choice.Steps = append(choice.Steps, step)
 			}
-			err := s.simulateAssignment(c, trial.set, func(child context.Context, values []outcomeSet, _ string) error {
+			err := s.simulateAssignment(c, trial.set, func(child context.Context, values []outcomeSet, hash string) error {
 				r.Trials++
 				choice.ScenarioResult = s.evaluate(plan, fmt.Sprintf("plan_%d", r.Trials), len(trial.set), base, values)
+				proof.record(choice.Name, values, hash)
 				r.Choices = append(r.Choices, choice)
 				return evaluate(child, trial.children)
 			})
@@ -223,6 +236,11 @@ func (s *scenarioSnapshot) searchObjectives(ctx context.Context, q ObjectiveSear
 		return FeasibilityReport{}, err
 	}
 	r.analyze()
+	r.applyReserves(q, original)
+	return r, ctx.Err()
+}
+
+func (r *FeasibilityReport) applyReserves(q ObjectiveSearch, original map[string]string) {
 	for i := range r.Limits {
 		l := &r.Limits[i]
 		if n, ok := q.Reserve[l.Name]; ok {
@@ -251,7 +269,6 @@ func (s *scenarioSnapshot) searchObjectives(ctx context.Context, q ObjectiveSear
 			}
 		}
 	}
-	return r, ctx.Err()
 }
 
 type objectiveTrial struct {

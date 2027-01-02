@@ -33,6 +33,8 @@ var threads = []ddl.TableBuilder{
 		Column("run_id", emptyText191).
 		Column("catalog_ids", emptyLongText).
 		Column("response_json", emptyLongText).
+		// Private what-if inputs. Never part of thread history, model context or sharing.
+		Column("plan_checks", ddl.Text().MySQLLongText()).
 		Column("account_id", emptyText191).
 		Column("owner_id", emptyText191).
 		Column("created_at", timestampNow).

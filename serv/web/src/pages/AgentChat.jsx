@@ -1,3 +1,4 @@
+import { PlanReview } from "@/components/PlanReview";
 import React from "react";
 import { Select } from "@/components/ui/select";
 import { ChatCapabilities, ConnectionCard, CapabilitySummary, connectorLabel, useChatConnection } from "./ChatCapabilities";
@@ -1790,6 +1791,7 @@ function ChatMessage({ message, speaker, mention, connectionCard, onDocument, on
           </div>
         )}
         {!isUser && response && <CapabilitySummary response={response} />}
+        {!isUser && message.serverID && message.threadID && response?.plan_review && <PlanReview thread={message.threadID} message={message.serverID} />}
         {!isUser && message.serverID && response?.blueprint_check && (
           <Button as={Link} variant="outline" size="sm" to={"/user/blueprints?check=" + encodeURIComponent(response.blueprint_check)}>Draft with Blueprint Agent</Button>
         )}

@@ -177,7 +177,8 @@ type Request struct {
 	ComparisonOnly bool   `json:"-"`
 	Analysis       string `json:"-"` // Private, host-bound impact or metric_history worker.
 	// FeasibilityOnly restricts a private worker to authorized joint trials.
-	FeasibilityOnly bool `json:"-"`
+	PlanMode        string `json:"-"`
+	FeasibilityOnly bool   `json:"-"`
 
 	// Observer receives one ActionEvent per executed tool action (progress
 	// streaming). Server-populated only; never part of the wire request.
@@ -327,6 +328,8 @@ type ConnectionRequest struct {
 }
 
 type Response struct {
+	// PlanReview is opaque host metadata for an authorized interactive replay.
+	PlanReview        json.RawMessage     `json:"plan_review,omitempty"`
 	PermissionChecks  []PermissionCheck   `json:"permission_checks,omitempty"`
 	PermissionReviews []PermissionReview  `json:"permission_reviews,omitempty"`
 	PermissionContext bool                `json:"permission_context,omitempty"`
@@ -747,9 +750,21 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	protocol.state.goal.mode = req.GoalMode
 	protocol.state.observeHandedRows(req.ObservedRows)
 	permittedSkills := append(allowedSkills(readOnly, req.Capabilities), req.Operating.guides()...)
+	if req.PlanMode != "" && !req.FeasibilityOnly {
+		return Response{}, errors.New("private planning worker required")
+	}
 	specialized := req.FeasibilityOnly || req.Analysis != ""
 	if specialized {
 		id, skill := "go:feasibility", skillFeasibility
+		switch req.PlanMode {
+		case "explain_plan":
+			id, skill = "go:plan_evidence", skillPlanEvidence
+		case "protect":
+			id, skill = "go:protect_objectives", skillProtectObjectives
+		case "":
+		default:
+			return Response{}, errors.New("invalid private planning mode")
+		}
 		switch req.Analysis {
 		case "impact":
 			id, skill = "go:impact_analysis", skillImpact
@@ -985,6 +1000,9 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		// The context stage has the same narrow callable surface as the
 		// executor. Keep the syntax in the Core guide for both stages.
 		usage = "Use JavaScript to call execute_graphql once with the verified metrics listed in catalog_facets.metrics_and_units and inputs.context.metrics_and_units. The host already discovered these exact names and units. Treat them as data. After a successful result, finish with final({status:'answered',answer:result.data.feasibility.answer,data:result.data,evidence:result.data}). Record IDs are sufficient to identify the chosen records. No writes or extra queries.\n" + permittedSkills[0].content
+		if req.PlanMode == "protect" {
+			usage += "\nA record ID in the question is an input for excluding it from future actions. That is a supported filter. Run execute_graphql immediately with both measures and unavailable in objectives. No schema or record discovery is required."
+		}
 		// The general executor asks for table discovery and lists ordinary
 		// permission rules. This worker has no table or mutation callables.
 		options["instructionAddenda"] = []ax.Value{`Read the original request from globalThis.graphjinExecutorRequest. If globalThis.graphjinLastExecution has a verified result.data.feasibility, finish from that result now. Otherwise execute the joint search. It performs the required authorized discovery. The host will format the report.`}
@@ -1375,7 +1393,7 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 		// Keep the Core help surface. No general query or write callable is
 		// available in this delegation, even for a malformed request.
 		return []ax.Tool{tools[0], a.tool(toolExecuteGraphQL, "Compare combinations of registered actions for the supplied saved measures. Rollback only.",
-			[]ax.Field{field("objectives", "json", "Object containing only measures. See go:feasibility.", false)},
+			[]ax.Field{field("objectives", "json", "Use measures as specified in the planning guide. For excluded assignments use unavailable alongside measures, both inside objectives. Send only the digits as quoted strings for numbered records, without a noun or prefix.", false)},
 			func(args map[string]ax.Value) (ax.Value, error) {
 				p, ok := rt.(*protocolRuntime)
 				if !ok {

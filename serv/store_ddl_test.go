@@ -114,6 +114,7 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 	exec("CREATE TABLE customer_data (id INTEGER PRIMARY KEY)")
 	exec("INSERT INTO customer_data VALUES (42)")
 	threads := artifactTableName(kind, schema, "threads")
+	messages := artifactTableName(kind, schema, "messages")
 	mysql := kind == "mysql" || kind == "mariadb"
 	contributions := artifactTableName(kind, schema, "metric_contributions")
 	// Start with a real pre-capabilities grant. Upgrading must preserve the
@@ -143,6 +144,10 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 			t.Fatal(err)
 		}
 		if i == 0 {
+			// A message from the pre-inspection schema must survive the additive
+			// upgrade without acquiring any history or changing its answer.
+			exec("ALTER TABLE " + messages + " DROP COLUMN plan_checks")
+			exec("INSERT INTO " + messages + " (id,thread_id,seq,role,content,catalog_ids,response_json) VALUES ('prior-msg','prior',1,'assistant','original','','{}')")
 			exec("INSERT INTO " + threads + " (id,created_at,updated_at) VALUES ('prior','2026-01-01','2026-01-01')")
 			if mysql {
 				// Recreate the unnamed index used before the DDL migration.
@@ -161,6 +166,9 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 		t.Fatalf("application row %d, %v", id, err)
 	}
 	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + messages + " WHERE id='prior-msg' AND plan_checks IS NULL AND content='original' AND response_json='{}'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("message upgrade: %d, %v", n, err)
+	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM " + threads + " WHERE id='prior' AND last_seen_at=created_at").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("thread backfill: %d, %v", n, err)
 	}

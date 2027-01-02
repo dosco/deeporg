@@ -4,6 +4,9 @@ package catalog
 // taken from a caller's catalog. Leave IDs, access and business rules to the
 // host. Questions describe what a user wants, not the syntax they must know.
 var guideQuestions = map[string][]string{
+	"go:plan_evidence":      {"Show the arithmetic behind this plan", "Why was that assignment rejected?", "Which records explain the projected review minutes?"},
+	"go:explore_objectives": {"What if I increase the time limit?", "Can I verify again with a different capacity limit?", "Compare alternative limits"},
+	"go:protect_objectives": {"Which lots are essential to keep a feasible plan?", "Can we still meet both targets without these records?", "What would eliminate the last feasible plan?"},
 	"go:impact_analysis": {
 		"What would change if we moved this batch to another shift?",
 		"Which saved metrics, alerts or pending decisions would this change affect?",

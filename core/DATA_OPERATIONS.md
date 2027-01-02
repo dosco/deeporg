@@ -19,6 +19,7 @@ The Core catalog embeds this guide. Where the low-level tools are available, req
 | Resume a partially applied operation | @recover(key: $key, coordinator: "east") | gql.Roots(first, second).Recoverable("east", key) |
 | Reverse writes after a recorded rejection | Invoke a registered action with `@action` | `gql.CompensatingAction`, `core.Action.Compensations` |
 | [Explain a metric and check a target](#explain-a-metric-and-verify-a-change) | `query @outcome` | `gql.Outcome`, `.AtLeast`, `.AtMost` |
+| [Verify a plan, vary limits and find essential records](../docs/PLAN-EVIDENCE.md) | Current `@outcome` measures and an optional filtered update | `ExplainObjectives`, `ExplainScenarios`, `VerifyObjectives`, `ExploreObjectives`, `ProjectObjectives` |
 | [Plan joint assignments or diagnose conflicting limits](#coordinate-objectives-and-explain-feasibility) | One current `@outcome` per measure | `PlanObjectives`, `ObjectiveSearch`, `FeasibilityReport` |
 | [Compare and optimize alternative updates](#compare-scenarios) | Supply a filtered update and one to four outcome queries to the host | `CompareScenarios`, `CompareScenariosWithWinner`, `ScenarioSearch`, `WithScenarios`, `ScenarioReport.History` |
 | [Preview an edit against a metric](#preview-and-confirm-an-impact) | Supply one outcome and a mutation to the host | `PreviewImpact`, `ApplyReviewedImpact` |
@@ -54,6 +55,9 @@ For guides with business examples, `guide.Questions` contains plain-language pro
 | How do we get this order shipped? | `language:directive.goal` | A route through permitted actions, if one exists |
 | Why did revenue drop? | `language:directive.outcome` | Which records account for a difference between two totals. A cause needs separate evidence. |
 | What happens if I issue a credit? | `go:impact` | How a single proposed edit changes a metric |
+| Show me the math behind this recommendation. | `go:plan_evidence` | Full contributions, arithmetic checks and why an alternative lost |
+| Can we still meet both targets if these records are unavailable? | `go:protect_objectives` | Critical records and combinations of exclusions that remove every feasible plan |
+| What if we change the time ceiling? | `go:explore_objectives` | A fresh comparison with the revised limit and the same priorities |
 | How much extra capacity would make both goals possible? | `go:feasibility` | Joint assignments, minimum changes to limits and alternative plans |
 | Which option protects revenue while reducing overdue balances? | `go:scenarios` | How alternatives compare against several limits |
 | Is the recovery still pending? | `go:scenarios` | How to check a decision and then read the linked approval in a host that provides this view |
@@ -268,6 +272,12 @@ if err != nil {
 Use one SQL source and one to four current, single-root counts or integer sums. Every measured table must have a single key and be explicitly `scenario_safe`. Core considers up to 64 visible rows per table, including rows outside a filtered total, and up to 32 nonempty combinations of at most four distinct rows. The defaults are those maximums. The baseline costs no trial. A combination makes at most one assignment per row in deterministic order. Every action must be initially eligible. A nil `Actions` allows every eligible action under the caller's policy, an empty list checks only the baseline. Goal policies with additional prerequisite facts are rejected. For dependent transitions on the same row use [goal planning](#plan-from-registered-actions).
 
 The comparison checks final totals. Model constraints that must hold between writes as transactional invariants. Each outcome is limited to 1,000 contributors. The search uses at most 1,024 budgeted database calls and respects tighter caller budgets. Use only rollback-safe local updates without external effects. A projection cannot authorize changes. There is no joint execution or multi-source transaction. See [private agent questions, trade-offs and tests](../docs/FEASIBILITY.md).
+
+### Verify a recommendation and protect future options
+
+Use `engine.ExplainObjectives(ctx, search)` for the same report plus inspectable calculations. Call `proof.Calculation(choiceName, measureName)` and `reading.VerifyArithmetic()` on a full contribution list. `report.Comparisons()` explains the decisive constraint, preference or tie break. A fresh `engine.VerifyObjectives(ctx, search, proof.Fingerprint)` also checks for changed evidence. Use `engine.ExplainScenarios` for explicit alternative updates.
+
+`engine.ExploreObjectives` can vary inclusive limits and exclude specific records from future assignments. It counts every feasible plan, even when the winner stays the same. Use `engine.ProjectObjectives` for an actual proposed edit that might enable or disable actions. Both searches run under current permissions. An incomplete search cannot establish impossibility. [Plan evidence](../docs/PLAN-EVIDENCE.md) walks through a four-lot example, the private thread controls, raw queries and fluent Go.
 
 ## Compare scenarios
 

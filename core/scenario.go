@@ -77,12 +77,14 @@ var ErrScenario = errors.New("scenario requires distinct named options, a filter
 var errTrialRollback = errors.New("discard scenario trial")
 
 type scenarioReview struct {
-	analysis  *MetricAnalysis
-	winner    *map[string]any
-	followUp  *scenarioFollowUp
-	plan      ScenarioPlan
-	selection string
-	report    *ScenarioReport
+	projection *objectiveProjection
+	evidence   *PlanEvidence
+	analysis   *MetricAnalysis
+	winner     *map[string]any
+	followUp   *scenarioFollowUp
+	plan       ScenarioPlan
+	selection  string
+	report     *ScenarioReport
 }
 
 // WithScenarios binds a reviewed write to a named option. Set Variables on
@@ -440,6 +442,12 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 	if err != nil {
 		return "", impact, err
 	}
+	if p := review.projection; p != nil {
+		if err = p.search(ctx, &s, false); err != nil {
+			return "", impact, err
+		}
+	}
+	review.evidence.begin(s.measures, base, baseHash)
 	report := ScenarioReport{Baseline: s.evaluate(plan, "baseline", 0, base, base), Complete: total == len(options), Total: total, Trials: len(options)}
 	if f := review.followUp; f != nil {
 		f.observation, f.event, err = f.approved.verifySnapshot(f.selection, report.Baseline, f.at)
@@ -497,6 +505,11 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 					return e
 				}
 				var e error
+				if p := review.projection; p != nil {
+					if e = p.search(c, &s, true); e != nil {
+						return e
+					}
+				}
 				values, fingerprint, e = s.read(c)
 				if e != nil {
 					return e
@@ -507,6 +520,7 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 			if trialErr != errTrialRollback {
 				return "", impact, fmt.Errorf("scenario %s: %w", o.Name, trialErr)
 			}
+			review.evidence.record(o.Name, values, fingerprint)
 			result = s.evaluate(plan, o.Name, len(rows), base, values)
 			if review.analysis != nil {
 				review.analysis.Matched = len(rows)
@@ -538,6 +552,15 @@ func (g *GraphJin) scenariosTx(ctx context.Context, tx *sql.Tx, r RowReview, rev
 		return "", impact, errors.Join(ErrReviewedDataChanged, e)
 	}
 	report.rank(plan)
+	if review.evidence != nil {
+		// Include the exact target digests even when two options produce
+		// identical metric contributions or neither has a matching row.
+		raw, e := json.Marshal(evidence)
+		if e != nil {
+			return "", impact, e
+		}
+		review.evidence.hashes["$targets"] = receiptHash(raw)
+	}
 	if review.winner != nil && report.Complete {
 		*review.winner = keys[report.Best]
 	}
