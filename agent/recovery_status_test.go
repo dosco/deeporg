@@ -76,3 +76,35 @@ func TestWorkerRecoveryStatusEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerRecoveryMissingReferencePreservesParent(t *testing.T) {
+	for _, args := range []map[string]any{
+		{"query": `query { gj_approval(where:{id:{eq:"undefined"}}) { id status } }`},
+		{"query": `query { gj_approval(where:{id:{eq:$id}}) { id status } }`, "variables": map[string]any{"id": "undefined"}},
+	} {
+		r := newProtocolRuntime(nil, "Check current recovery status", "", 0, nil, nil, CatalogSearchFeatures{})
+		parent := map[string]any{"id": "apr_parent", "decision_history": map[string]any{"recovery_approval": "apr_private", "recovery_status": "proposed"}}
+		r.state.recordExecution(toolExecuteGraphQL, map[string]any{"query": "query { gj_approval { id decision_history } }"}, map[string]any{"data": map[string]any{systemRootApproval: []any{parent}}})
+		_, err := r.ExecuteGraphQL(t.Context(), args)
+		if err == nil || !strings.Contains(err.Error(), "decision_history.recovery_approval") || strings.Contains(err.Error(), "apr_") || !r.state.unverifiedRecoveryLink() || len(r.state.executions) != 1 {
+			t.Fatalf("lost recovery link or attempted an invalid lookup: %v", err)
+		}
+	}
+}
+
+func TestWorkerRecoveryReplyKeepsOriginalQuestion(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		s := graphJinCodeSession{executorStage: true, decisionReplyEvidence: func() map[string]any {
+			if linked {
+				return map[string]any{"original_decision_history_event_kinds": []string{"miss"}, "current_recovery_approval_status": "rejected"}
+			}
+			return nil
+		}}
+		step := map[string]any{"type": "final", "args": []any{"Report the status", map[string]any{"amount": 25}}}
+		result := mapValue(s.withQueriesRun(step))
+		args := anySlice(result["args"])
+		if strings.Contains(args[0].(string), "actual amount") != linked || !strings.Contains(args[0].(string), "Report the status") || mapValue(args[1])["amount"] != 25 {
+			t.Fatal(result)
+		}
+	}
+}

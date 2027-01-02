@@ -115,7 +115,7 @@ func (r *leadRun) holdConnector(ctx context.Context, t ConnectorTool, input map[
 		return nil, errors.New("writes unavailable")
 	}
 	r.mu.Lock()
-	if r.proposingConnector || r.connectorApproval != nil {
+	if r.comparing || r.proposingConnector || r.connectorApproval != nil {
 		r.mu.Unlock()
 		return nil, errors.New("a change is already pending")
 	}

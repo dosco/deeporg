@@ -71,6 +71,11 @@ func (c metricChat) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if resp, ok := c.s.answerPersonalMetric(ctx, req); ok {
 		return resp, nil
 	}
+	// Only an ordinary, caller-owned web conversation can use personal
+	// measures for a comparison. Never carry this scope in model input.
+	if req.DocumentSelection == nil && !req.PermissionHistory && !req.OutcomeMiss {
+		ctx = context.WithValue(ctx, comparisonChatKey{}, true)
+	}
 	return c.next.Run(ctx, req)
 }
 

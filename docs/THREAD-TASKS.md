@@ -31,6 +31,35 @@ Human messages commit independently of bot work. The existing [request queue](..
 
 The [shared worker](../serv/conversation_bot.go) receives the question and a restricted data catalog. Home, personal notes and private follow-ups stay outside its context. A shared response needs a verified read for every current participant. [Private answers](../serv/conversation_private.go) use a separate run and endpoint. The audience version protects work already in flight. Joining later does not grant earlier messages. Read-only [shared editions](../serv/thread_shares.go) remain a separate feature.
 
+### Following up with a specialist
+
+A person can ask “Which batches fit on the morning shift?” The lead can ask a data worker for candidates and then ask that worker “Does this include what is already assigned?” The lead can also ask whether someone can edit a record and then whether they can delete it. Ordinary one-off questions end after the answer.
+
+The lead controls the exchange inside one turn. The following calls illustrate its internal tools. The person asking the question never needs to supply a handle. These tools are internal to the lead and do not extend public MCP.
+
+```js
+const [batches, entries] = await ask_graphjin({
+  questions: ["Which batches are scheduled?", "Which entries are unmatched?"],
+  keep_open: true
+})
+// On the next step, address just the first result.
+const [details] = await ask_graphjin({
+  reply_to: batches.reply_to,
+  questions: ["How much does the earliest one weigh?"]
+})
+```
+
+* A reply consumes one handle and counts against the existing eight-question budget. Set `keep_open: true` on a reply to continue. The next handle replaces the old one. Each turn can issue up to eight handles across specialists. Parallel questions have separate handles. The host rejects a wrong tool, a closed handle or a handle from a different turn.
+* A data follow-up reuses the read-only worker with the immediately preceding question and answer as bounded context. That lets the specialist ask for clarification and the lead supply a missing detail. The answer has to be checked against authorized data again. It carries no private permission result, model scratch work or conversation history. The response trail connects delegations using `in_reply_to` and the numeric delegation index. Replay restores a handle within the same run and checks the worker scope again.
+* In a private permission conversation, `inspect_permissions` with `keep_open: true` returns `{result, reply_to}`. To check delete permission after checking update permission, pass that handle to the same tool with `input: JSON.stringify({action: "delete"})`. The host retains the validated inspection parameters, checks the same subject and rechecks current access. A failed inspection closes the exchange. Permission plans, invitations and approval decisions require their own explicit inputs. A private inspection cannot be forwarded to a data worker.
+* [Comparisons](SCENARIOS.md#ask-the-lead) use this mechanism to address the investigation that supplied the candidates. The service switches to a rollback-only worker for trials. It also passes the addressed answer’s structured data when available, capped at the same 8 KiB preview the lead sees. This helps when the answer text is only a summary. Only the selected investigation's verified rows can support that comparison.
+
+The [lead reply code](../agent/lead_replies.go) manages handles. The [service](../serv/agent_replies.go) holds read-only workers until a reply or the end of the turn. No worker stays running between user messages.
+
+```sh
+go test ./agent ./serv -run 'TestSpecialist|TestLeadCompar|TestLeadRetainsOnly|TestTurnWorkers' -count=1
+```
+
 ## Delivery and delegation
 
 For private chat cards, [load the stored assistant message](../serv/chat_artifacts.go) under the current account, membership and label. Inbox links use the original message sequence. The [console loader](../serv/web/src/lib/chat-artifacts.js) uses the same address for reloads. Each card rechecks its own permissions and reads progress from its owning records. For example, the [Permissions Agent](../serv/permission_chat.go) loads the original preview and its approval receipt, and the [recurring Blueprint card](../serv/blueprint_chat_setup.go) loads the saved setup and prepares a fresh monitor review.

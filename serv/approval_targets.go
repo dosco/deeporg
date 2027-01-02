@@ -25,10 +25,10 @@ func changesExistingRows(actions []string) bool {
 // on the full set of visible records BEFORE the mutation, including records
 // that no longer match the predicate after the change.
 type approvalTargets struct {
-	review        core.RowReview
-	digest, scope string
-	keys          []string
-	changed       map[string]bool
+	review                core.RowReview
+	digest, scope, schema string
+	keys                  []string
+	changed               map[string]bool
 }
 
 func (s *graphjinService) approvalTargets(ctx context.Context, database, table, query, vars, ns string) (*approvalTargets, error) {
@@ -83,7 +83,7 @@ func (s *graphjinService) approvalTargets(ctx context.Context, database, table, 
 	return &approvalTargets{
 		review: core.RowReview{Source: database, Root: table, Namespace: ns, Keys: keys,
 			Count: count, Rows: rows, Variables: json.RawMessage(vars)},
-		scope: proposalScope(ctx, database, table, ns), keys: keys, changed: changed,
+		scope: proposalScope(ctx, database, table, ns), schema: meta.Schema, keys: keys, changed: changed,
 	}, nil
 }
 

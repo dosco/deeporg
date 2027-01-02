@@ -148,6 +148,20 @@ func (r *leadRun) permissionTools(ctx context.Context) []ax.Tool {
 			if len(raw) > 4096 || !json.Valid([]byte(raw)) {
 				return map[string]any{"error": "Supply one JSON object of up to 4096 bytes."}, nil
 			}
+			handle, keep, err := replyArgs(args)
+			if err != nil || (keep || handle != "") && spec.name != "inspect_permissions" {
+				return nil, errSpecialistReply
+			}
+			if handle != "" {
+				e, err := r.replies.take(spec.name, handle)
+				if err != nil {
+					return nil, err
+				}
+				raw, err = inspectionReply(e.inspection, raw)
+				if err != nil {
+					return nil, err
+				}
+			}
 			start := r.emit(ActionEvent{Source: "lead", Tool: spec.name, Status: "running"})
 			value, review, err := r.lead.Permissions.PermissionTool(ctx, spec.name, json.RawMessage(raw))
 			r.mu.Lock()
@@ -166,10 +180,21 @@ func (r *leadRun) permissionTools(ctx context.Context) []ax.Tool {
 				return map[string]any{"error": err.Error()}, nil
 			}
 			r.emit(event)
+			if keep && review == nil {
+				h, err := r.replies.keep(ctx, specialistExchange{tool: spec.name, inspection: raw})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"result": value, "reply_to": h}, nil
+			}
 			return value, nil
 		})
 		t.Description = spec.help
 		t.Args = map[string]ax.Field{"input": {Name: "input", Type: ax.FieldType{Name: "string"}}}
+		if spec.name == "inspect_permissions" {
+			specialistArgs(&t)
+			t.Description += " For a second inspection of the same subject set keep_open:true to receive {result,reply_to}. Pass reply_to with an input containing only refinements such as action or after. Access is checked again."
+		}
 		tools = append(tools, t)
 	}
 	return tools

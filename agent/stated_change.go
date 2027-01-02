@@ -79,6 +79,29 @@ func (r *leadRun) turnRecord() map[string]any {
 	return record
 }
 
+func (r *leadRun) lastComparison() (leadDelegation, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var last leadDelegation
+	for _, d := range r.delegations {
+		if d.comparison && d.index > last.index {
+			last = d
+		}
+	}
+	return last, r.comparing
+}
+
+// An unanswered comparison cannot fall back to the preliminary lookup.
+func (r *leadRun) checkComparison(resp *Response) {
+	if d, ok := r.lastComparison(); ok && resp.Status == StatusAnswered && (d.status() != StatusAnswered || d.resp.Data == nil || len(d.resp.Errors) > 0) {
+		resp.Status = StatusNeedsClarification
+		resp.Answer = "I couldn't verify a recommendation against the requested limits. Please check the candidate records and saved measures."
+		if d.status() == StatusNeedsClarification && d.resp.Answer != "" {
+			resp.Answer = d.resp.Answer
+		}
+	}
+}
+
 // An interactive proposal has already been decided by the worker. Supply
 // the same evidence as an unattended turn, including the actual receipt,
 // even when the code omitted it from its final answer.
@@ -86,6 +109,10 @@ func (r *leadRun) proposalRecord() map[string]any {
 	r.mu.Lock()
 	started := r.proposalStarted
 	r.mu.Unlock()
+	if d, ok := r.lastComparison(); ok {
+		// Do not let preliminary guesses override the final comparison.
+		return map[string]any{"comparison": d.modelView()}
+	}
 	if !started {
 		return nil
 	}
@@ -107,7 +134,9 @@ func handDecision(result ax.Value, record map[string]any) {
 	}
 	if step := stageEnd(result); step != nil {
 		task := leadDecisionTask
-		if record["proposal"] != nil {
+		if record["comparison"] != nil {
+			task = "Answer in the requested format from the comparison. Use winning_record for the exact original ID. Give it with the requested noun and projected totals in the requested order. Use measures to interpret numeric columns and counts. Never present an option label as the record ID. When only the winner was requested, omit other choices and baseline figures. Saved metric labels and filters resolve preliminary assumptions. A comparison never changes or submits anything. If the comparison failed or no option qualifies, state that instead of recommending a change."
+		} else if record["proposal"] != nil {
 			task = "Answer the user from the data agent answers. The proposal record is authoritative. A pending proposal is awaiting approval and its verification starts only after execution. If it was not held, say so."
 		}
 		step["args"] = []any{task, record}

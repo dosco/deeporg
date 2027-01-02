@@ -52,6 +52,10 @@ func (r *leadRun) followUpTool(ctx context.Context) ax.Tool {
 		}
 		key := leadQuestionKey(note)
 		r.mu.Lock()
+		if r.comparing {
+			r.mu.Unlock()
+			return nil, errors.New("a comparison does not schedule follow-ups")
+		}
 		if r.proposalStarted {
 			r.mu.Unlock()
 			return nil, errors.New("do not schedule a second check for a proposal. Verification starts only after approval and execution")

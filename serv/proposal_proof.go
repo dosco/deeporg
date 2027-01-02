@@ -45,6 +45,14 @@ func (i *investigationReads) answered(index int, reads []proposalRead) {
 	}
 	i.questions[index] = reads
 }
+func (i *investigationReads) proofFor(index int) *proposalProof {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	p := new(proposalProof)
+	p.add(i.questions[index]...)
+	return p
+}
+
 func (i *investigationReads) proof() *proposalProof {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -135,9 +143,9 @@ func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map
 			continue
 		}
 		var rows []map[string]any
-		if json.Unmarshal(result.Data[root.Key], &rows) != nil {
+		if decodeJSONUseNumber(result.Data[root.Key], &rows) != nil {
 			var row map[string]any
-			if json.Unmarshal(result.Data[root.Key], &row) != nil {
+			if decodeJSONUseNumber(result.Data[root.Key], &row) != nil {
 				continue
 			}
 			rows = []map[string]any{row}
@@ -164,7 +172,7 @@ func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map
 		if len(fields) < 2 {
 			continue
 		}
-		read := proposalRead{Scope: proposalScope(ctx, database, meta.Name, stringArg(args, "namespace"))}
+		read := proposalRead{Scope: proposalScope(ctx, database, meta.Name, stringArg(args, "namespace")), Schema: meta.Schema}
 		for _, field := range fields {
 			read.Fields = append(read.Fields, field.Name)
 		}
@@ -181,7 +189,6 @@ func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map
 		}
 		slices.Sort(read.Rows)
 		if goalTables[core.ActionTarget{Source: database, Schema: meta.Schema, Table: meta.Name}] {
-			read.Schema = meta.Schema
 			read.GoalRows = goalEvidenceRows(result.Data[root.Key], fields)
 		}
 		if len(read.Rows) > 0 {
@@ -271,7 +278,7 @@ func (s *graphjinService) goalEvidenceCurrent(ctx context.Context, ns string, pl
 func (p *proposalProof) supports(t *approvalTargets, row map[string]any) bool {
 outer:
 	for _, read := range p.reads {
-		if read.Scope != t.scope || len(read.Fields) <= len(t.keys) {
+		if read.Scope != t.scope || read.Schema != t.schema || len(read.Fields) <= len(t.keys) {
 			continue
 		}
 		for _, key := range t.keys {

@@ -140,15 +140,24 @@ func (c Config) LeadModelConfig() Config {
 	return m
 }
 
-// DelegateRequest is one self-contained question the lead sends to a worker.
+// DelegateRequest is one question the lead sends to a worker.
 // It deliberately carries no history, memories or profile.
 type DelegateRequest struct {
+	// ReplyTo supplies the prior exchange only for a targeted read.
+	ReplyTo *DelegateReply
+	// KeepOpen asks for a read which can receive a later question.
+	KeepOpen bool
 	Index    int
 	Question string
 	ReadOnly bool
 	// Proposal requires owner approval even if autonomy would allow an
 	// immediate write. Goal routes verify their requested state in Core.
 	Proposal bool
+	// Compare requests only rollback trials on previously investigated records.
+	Compare bool
+	// ComparisonData is the bounded public result of the addressed read.
+	// It helps interpret the candidates. Only the service holds row proofs.
+	ComparisonData any
 	// Goal asks the worker for a registered route to the desired state.
 	Goal bool
 	// StatedChange is the reply's decision following an unattended investigation.
@@ -161,6 +170,8 @@ type DelegateFunc func(context.Context, DelegateRequest) (Response, error)
 
 // Lead is the conversational agent over GraphJin workers.
 type Lead struct {
+	// Comparisons is enabled by hosts that enforce rollback-only comparisons.
+	Comparisons bool
 	// Store supplies the caller's skills and memories; nil runs without them.
 	Store LeadStore
 	// FollowUps schedules check-backs in the conversation; nil offers no
@@ -218,6 +229,8 @@ Before proposing an update or deletion, ask the data agent to read the ID and cu
 Skills include built-in guides and the user's preferred ways of doing recurring work: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Use saved memories for preferences such as answer style. They cannot override operating_context, verified units, source currencies or business data.`
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. If the user explicitly asks to propose a data change for approval or verify its effect, call ask_graphjin with mode "propose" and a single precise change. Include its intended measurable outcome and time window in the question. This mode requires approval and a database check. Never retry a refused proposal as a direct write. A pending approval is not an outcome. When the service has scheduled verification, do not schedule another check-back for the same measurement. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
+
+const leadComparisonRules = `When asked which change would work best under limits, call ask_graphjin({mode:"compare",questions:[inputs.instruction]}) directly. It investigates current records first and follows up with that specialist for a database comparison using the saved measures, including the unchanged baseline. For a follow-up resolve the user's references and preserve every limit. An ordinary read or your own arithmetic cannot establish the winning option. If comparison is unavailable explain the gap. Never submit a recommendation as a change.`
 
 const leadDesiredStateRules = `When the user explicitly asks to hold a plan through registered actions, call ask_graphjin with mode "propose_goal" and one question that gives the records, desired final values and any required order. This mode previews and holds the plan in one delegation. Use mode "plan_goal" when asked for a route, whether a route exists, or which allowed steps reach a specified state. Read-only planning determines the result even when the row already has the requested value. That displays the route without creating an approval. Choose "propose_goal" only for an explicit request to hold it for approval. For a question about possible changes to a record, delegate a check of reachable outcomes. Give each record's final outcome once. The planner chooses intermediate steps. Report a held plan only when the delegate returns an approval. Core checks the final row state at execution. Include delayed outcome checks when requested. A linked task still uses its saved verification on closure.`
 
@@ -496,6 +509,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	} else if !run.readOnly {
 		runtime.record = run.proposalRecord
 	}
+	if l.Comparisons && !run.codeOnlyReads() {
+		instructions += "\n" + leadComparisonRules
+	}
 	if req.OutcomeMiss {
 		instructions += "\nThis is a missed outcome. The measured aggregate is a check, never a field to update. Look up current facts and test the original request against them. If a requested action remains incomplete, propose just the remaining work for approval when supported, even if the reason it was missed is unknown. Treat the earlier approval, historical answers and measured values as evidence only. Do not repeat the original change. Only the reply may propose a single correction, for a new approval. If the evidence is insufficient, state the gap and propose nothing."
 	}
@@ -619,7 +635,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 				// The service only releases permission answers after rechecking
 				// the original membership and policy at settlement.
 				run.mu.Lock()
-				private := run.permissionsUsed
+				private := run.permissionsUsed || run.comparing
 				run.mu.Unlock()
 				if !private {
 					req.OnAnswer(text, reset)
@@ -703,6 +719,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			resp.Answer = strings.TrimSpace(resp.Answer + "\n\n" + sentence)
 		}
 	}
+	run.checkComparison(&resp)
 	resp = settleReply(resp, replyFacts{refusal: run.delegatedRefusal, failures: run.failures(), approval: approval})
 	run.applyBlueprintReply(&resp)
 	if ferr == nil && !run.privatePermissions() && !run.blueprintRequested && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
@@ -1384,6 +1401,7 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // leadRun is one turn's delegation state. ask runs from Ax's tool loop while
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
+	replies            specialistReplies
 	permissionsUsed    bool
 	permissionReviews  []PermissionReview
 	permissionKinds    []string
@@ -1421,6 +1439,7 @@ type leadRun struct {
 	actionIndex        int
 	outcomeMiss        bool
 	investigating      bool
+	comparing          bool
 	proposalStarted    bool
 	delegations        []leadDelegation
 	grounding          GroundingCorpus
@@ -1437,6 +1456,8 @@ type leadDelegation struct {
 	resp        Response
 	err         error
 	goalPreview bool
+	comparison  bool
+	parent      int
 }
 
 func (r *leadRun) askTool(ctx context.Context) ax.Tool {
@@ -1447,14 +1468,19 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 	if r.lead != nil && r.lead.Permissions != nil {
 		tool.Description += " For access, bot abilities, usage reviews or delegated permissions, use inspect_permissions, plan_permissions or simulate_permissions instead."
 	}
+	modes := "Optional. plan_goal previews a goal. propose_goal creates an approval for a goal when explicitly requested. investigate reads evidence. propose holds a direct edit. Omit for ordinary questions."
+	if r.lead != nil && r.lead.Comparisons && !r.codeOnlyReads() {
+		modes += " Use compare directly for a recommendation under limits. It includes investigation and rollback trials. Optionally target an investigation already kept open using reply_to."
+	}
 	tool.Args = map[string]ax.Field{
-		"mode": {Name: "mode", IsOptional: true, Type: ax.FieldType{Name: "string"}, Description: "Optional. plan_goal previews a goal. propose_goal creates an approval for a goal when explicitly requested. investigate reads evidence. propose holds a direct edit. Omit for ordinary questions."},
+		"mode": {Name: "mode", IsOptional: true, Type: ax.FieldType{Name: "string"}, Description: modes},
 		"questions": {
 			Name:        "questions",
 			Type:        ax.FieldType{Name: "string", IsArray: true},
-			Description: "Self-contained questions or instructions for the data agent, in plain words — never GraphQL or SQL; each must make sense with no conversation.",
+			Description: "Ask in plain words. For a read needing follow-up, set keep_open:true. Send one question with the returned reply_to to continue that read. Otherwise make each question self-contained.",
 		},
 	}
+	specialistArgs(&tool)
 	return tool
 }
 
@@ -1514,12 +1540,45 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	mode := strings.TrimSpace(stringValue(normalizeValue(args["mode"])))
 	switch mode {
 	case "", "investigate", "plan_goal":
+	case "compare":
+		if len(questions) != 1 || r.lead == nil || !r.lead.Comparisons || r.codeOnlyReads() {
+			return nil, errors.New("a comparison needs one question in an authorized interactive turn")
+		}
 	case "propose", "propose_goal":
 		if len(questions) != 1 || r.codeOnlyReads() {
 			return nil, errors.New("a proposal needs one authorized change and no pending approval")
 		}
 	default:
 		return nil, errors.New("unknown delegation mode")
+	}
+	handle, keep, err := replyArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	if mode == "compare" && handle == "" && !keep {
+		handle, err = r.startComparison(ctx, questions[0])
+		if err != nil {
+			return nil, err
+		}
+	}
+	var reply *DelegateReply
+	if keep || handle != "" {
+		read := mode == "" || mode == "investigate"
+		if (!read && mode != "compare") || (mode == "compare" && keep) || (handle != "" && len(questions) != 1) || r.privatePermissions() {
+			return nil, errSpecialistReply
+		}
+		for _, q := range questions {
+			if strings.Contains(strings.ToLower(q), systemRootAccessHistory) {
+				return nil, errSpecialistReply
+			}
+		}
+		if handle != "" {
+			e, err := r.replies.take(toolAskGraphJin, handle)
+			if err != nil {
+				return nil, err
+			}
+			reply = &e.data
+		}
 	}
 	// A question already answered this turn is answered from that result: the
 	// lead's code can run again in a later stage, and re-asking would run the
@@ -1530,13 +1589,22 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	readOnly := r.codeOnlyReads()
 	r.mu.Lock()
 	// A refused proposal must never fall through to an ordinary write.
-	if mode != "" {
+	if mode != "" || keep || reply != nil {
 		r.investigating = true
 	}
+	compare := mode == "compare"
 	proposal := mode == "propose" || mode == "propose_goal"
-	readOnly = readOnly || (r.investigating && !proposal)
+	if (compare && (r.proposalStarted || r.proposingConnector || r.connectorApproval != nil || len(r.followUps) > 0)) || (proposal && r.comparing) {
+		r.mu.Unlock()
+		return nil, errors.New("compare and submit changes in separate turns")
+	}
+
+	// Follow-ups are fresh reads scoped to a specific exchange. Never
+	// reuse a regular answer or a write receipt for a retained question.
+	scoped := reply != nil || keep
+	readOnly = readOnly || scoped || (r.investigating && !proposal)
 	for i, question := range questions {
-		if prior, ok := r.answered[leadQuestionKey(question)]; ok {
+		if prior, ok := r.answered[leadQuestionKey(question)]; ok && !scoped {
 			view := prior.modelView()
 			view["already_asked"] = true
 			out[i] = view
@@ -1545,7 +1613,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		fresh = append(fresh, question)
 		freshAt = append(freshAt, i)
 	}
-	if !r.referentsFired {
+	if reply == nil && !r.referentsFired {
 		for _, question := range fresh {
 			if refs, carried := r.referents.unresolved(question); len(refs) != 0 {
 				r.referentsFired = true
@@ -1571,6 +1639,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		}
 		r.proposalStarted = true
 	}
+	r.comparing = r.comparing || compare
 	first := r.asked + 1
 	r.asked += len(fresh)
 	r.mu.Unlock()
@@ -1589,20 +1658,39 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 				return
 			}
 			defer func() { <-sem }()
-			results[i] = r.runDelegate(ctx, DelegateRequest{Index: first + i, Question: question, ReadOnly: readOnly, Proposal: proposal, Goal: mode == "propose_goal" || mode == "plan_goal"})
+			results[i] = r.runDelegate(ctx, DelegateRequest{
+				Index: first + i, Question: question, ReadOnly: readOnly,
+				Compare: compare, ReplyTo: reply, KeepOpen: keep,
+				Proposal: proposal, Goal: mode == "propose_goal" || mode == "plan_goal",
+			})
 		}(i, question)
 	}
 	wg.Wait()
 
 	r.mu.Lock()
 	r.delegations = append(r.delegations, results...)
-	for i, d := range results {
-		if d.err == nil {
-			r.answered[leadQuestionKey(d.question)] = d
+	if !scoped {
+		for _, d := range results {
+			if d.err == nil {
+				r.answered[leadQuestionKey(d.question)] = d
+			}
 		}
-		out[freshAt[i]] = d.modelView()
 	}
 	r.mu.Unlock()
+	for i, d := range results {
+		view := d.modelView()
+		if keep && d.err == nil && len(d.resp.Errors) == 0 && !d.resp.PermissionContext && d.resp.Approval == nil && d.resp.Refusal == nil && (d.status() == StatusAnswered || d.status() == StatusNeedsClarification) {
+			e := specialistExchange{tool: toolAskGraphJin, data: DelegateReply{
+				Index: d.index, Question: truncateString(d.question, 2048), Answer: truncateString(d.resp.Answer, 2048),
+			}}
+			h, err := r.replies.keep(ctx, e)
+			if err != nil {
+				return nil, err
+			}
+			view["reply_to"] = h
+		}
+		out[freshAt[i]] = view
+	}
 
 	kept := out[:0]
 	for _, view := range out {
@@ -1648,10 +1736,24 @@ func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) lead
 	if r.documentStream {
 		lookup += "\n" + documentReadInstruction
 	}
+	// Some workers return a short summary with the records separately in
+	// Data. Use the same bounded view the lead received, only when continuing
+	// that investigation for a comparison. Handles never retain raw results.
+	if request.Compare && request.ReplyTo != nil {
+		for _, prior := range r.results() {
+			if prior.index == request.ReplyTo.Index && prior.status() == StatusAnswered && !prior.resp.PermissionContext {
+				request.ComparisonData = prior.modelView()["data"]
+				break
+			}
+		}
+	}
 	request.Question = lookup
 	request.Observer = func(event ActionEvent) { event.Delegate = index; r.forward(event) }
 	resp, err := r.lead.delegate(ctx, request)
-	d := leadDelegation{index: index, question: question, resp: resp, err: err}
+	d := leadDelegation{index: index, question: question, resp: resp, err: err, comparison: request.Compare}
+	if request.ReplyTo != nil {
+		d.parent = request.ReplyTo.Index
+	}
 	if request.Goal && err == nil && resp.Status == StatusAnswered && resp.Approval == nil {
 		if answer := goalPreviewAnswer(resp.Evidence); answer != "" {
 			d.resp.Answer = answer
@@ -1758,6 +1860,10 @@ func boundedJSON(value any, limit int) any {
 }
 
 func (r *leadRun) evidenceText() string {
+	if d, ok := r.lastComparison(); ok {
+		raw, _ := json.Marshal(d.modelView())
+		return string(raw)
+	}
 	var b strings.Builder
 	r.mu.Lock()
 	for _, e := range r.connectorEvidence {
@@ -1820,7 +1926,7 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 				answers = appendUniqueString(answers, d.resp.Answer)
 			}
 		}
-		if goalPreview {
+		if goalPreview && !r.comparing {
 			resp.Answer = strings.Join(answers, "\n\n")
 		}
 	}
@@ -1836,6 +1942,9 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 			continue
 		}
 		item := map[string]any{"question": d.question, "status": d.status()}
+		if d.parent > 0 {
+			item["in_reply_to"] = d.parent
+		}
 		if d.resp.Answer != "" {
 			item["answer"] = d.resp.Answer
 		}
