@@ -265,6 +265,11 @@ func TestLeadComparisonStartsInvestigation(t *testing.T) {
 		if (err == nil) != ok || len(requests) == 0 || !requests[0].KeepOpen || !requests[0].ReadOnly {
 			t.Fatal(err, requests)
 		}
+		for _, rule := range []string{"every candidate row in data", "including candidates that might violate a limit", "Do not filter, rank or drop rows"} {
+			if !strings.Contains(requests[0].Question, rule) {
+				t.Error(requests[0].Question)
+			}
+		}
 		if ok {
 			if len(requests) != 2 || requests[1].ReplyTo.Index != 1 || !requests[1].Compare || requests[1].KeepOpen || !requests[1].ReadOnly || requests[1].Question != "Which batch fits?" {
 				t.Fatal(requests)
@@ -317,5 +322,37 @@ func TestLeadComparisonPreviewBoundToAddressedRead(t *testing.T) {
 	preview, _ := data["preview"].(string)
 	if data["truncated"] != true || len(preview) > leadResultDataBytes || !strings.Contains(preview, "selected") || strings.Contains(preview, "other") || strings.Contains(preview, "tail") {
 		t.Fatal("wrong or unbounded preview")
+	}
+}
+
+func TestLeadComparisonSeparatesLookupFromDecision(t *testing.T) {
+	const question = "Which batch fits? Return only the winner."
+	program := &fakeProgram{output: map[string]ax.Value{"status": StatusAnswered, "answer": "Records"}}
+	worker := newAgent(Config{ReadOnly: true}, &fakeRuntime{},
+		WithClientFactory(func(Config) (ax.AIClient, error) { return fakeClient{}, nil }),
+		WithProgramFactory(func(_ string, opts map[string]ax.Value) Program {
+			program.options = opts
+			program.onForward = func(p *fakeProgram) {
+				callProgramTool(t, p, "query_catalog", map[string]ax.Value{"id": "help:discovery"})
+			}
+			return program
+		}))
+	compared := false
+	r := &leadRun{lead: &Lead{Comparisons: true, delegate: func(ctx context.Context, d DelegateRequest) (Response, error) {
+		if d.Compare {
+			compared = true
+			if d.Question != question || ctx.Value(comparisonLookupKey{}) != nil {
+				t.Fatal("comparison lost the original request")
+			}
+			return Response{Status: StatusAnswered}, nil
+		}
+		resp, err := worker.Run(ctx, Request{Instruction: d.Question})
+		if program.forwardValues["instruction"] != comparisonLookupInstruction || mapValue(program.forwardValues["context"])["comparison_subject"] != question {
+			t.Fatal("lookup followed the user's final answer format")
+		}
+		return resp, err
+	}}}
+	if _, e := r.ask(t.Context(), map[string]ax.Value{"mode": "compare", "questions": ax.Array(question)}); e != nil || !compared {
+		t.Fatal(e)
 	}
 }

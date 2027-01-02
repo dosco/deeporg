@@ -140,6 +140,23 @@ func TestWorkerScenarioExamples(t *testing.T) {
 	}
 }
 
+func TestWorkerScenarioBoundsAndRanking(t *testing.T) {
+	guide, err := GuideHelp(map[string]any{"id": "go:scenarios"})
+	if err != nil || guide.Guide == nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{"op=gte, value=0, prefer=min", "op=lte, value=75, prefer=max"} {
+		if !strings.Contains(guide.Guide.Markdown(), rule) {
+			t.Errorf("missing independent constraint and preference %q", rule)
+		}
+	}
+	for _, rule := range []string{"gte even when minimizing", "lte even when maximizing", "Never add a no-change option", "Include every candidate in the requested starting group", "largest_read_rows", "read the candidate keys", "even if you expect it to fail a bound"} {
+		if !strings.Contains(comparisonOnlyNote, rule) {
+			t.Errorf("comparison worker lacks %q", rule)
+		}
+	}
+}
+
 func TestWorkerScenarioComparisonHandoff(t *testing.T) {
 	base := &comparingRuntime{}
 	rt := writeReadyRuntime(base, true)

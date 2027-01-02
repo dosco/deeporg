@@ -126,6 +126,13 @@ func inspectionReply(previous, next string) (string, error) {
 	return raw, nil
 }
 
+// A private in-process lookup uses the comparison question for catalog
+// discovery. The worker sees it as context so the user's requested final
+// format cannot replace the candidate records needed by the next worker.
+type comparisonLookupKey struct{}
+
+const comparisonLookupInstruction = "Return raw records for a later comparison. Use inputs.context.comparison_subject only to identify the relevant data. Inspect the matching table. Make a single unaggregated read of primary keys, stored states and quantities together across relevant states. Return every candidate row in data, including candidates that might violate a limit. Do not filter, rank or drop rows by the requested outcome. Preserve stored states as returned, including possible text codes for an unassigned state. No sums, winner, projections or recommendation. Finish as answered when the rows are available. Flag an incomplete page."
+
 // Start a two-step comparison using the same bounded reply mechanism as
 // manual follow-ups. The lead need only supply the person's question. A
 // failed investigation never falls through to a guessed recommendation.
@@ -137,7 +144,8 @@ func (r *leadRun) startComparison(ctx context.Context, question string) (string,
 	}
 	r.comparing = true
 	r.mu.Unlock()
-	lookup := "Read the current records for this question. Use the question only to identify relevant data.\n" + question + "\nYour only task is the records lookup. Inspect the matching table and query it directly for primary keys, stored states and quantities together across relevant states. Return raw values even if codes are unclear. Leave interpretation, totals, comparisons and the requested answer format to the next step."
+	lookup := "Read the current records for this question. Use the question only to identify relevant data.\n" + question + "\n" + comparisonLookupInstruction
+	ctx = context.WithValue(ctx, comparisonLookupKey{}, question)
 	results, err := r.ask(ctx, map[string]ax.Value{"questions": ax.Array(lookup), "mode": "investigate", "keep_open": true})
 	if err != nil {
 		return "", err
