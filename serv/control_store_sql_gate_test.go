@@ -82,6 +82,30 @@ func TestControlStoreDirectSQLIsNarrowlyGated(t *testing.T) {
 					return true
 				}
 				switch sel.Sel.Name {
+				case "Insert", "insertStoreRow":
+					// New proposal producers must use the shared insert, including
+					// aliases nested inside a change set. A direct store insert
+					// would silently omit both the waiting interval and the actor.
+					if fn.Name.Name != "approvalInsert" {
+						var target ast.Node = sel.X
+						if sel.Sel.Name == "insertStoreRow" && len(call.Args) > 1 {
+							target = call.Args[1]
+						}
+						ast.Inspect(target, func(n ast.Node) bool {
+							switch v := n.(type) {
+							case *ast.BasicLit:
+								if v.Value == `"approvals"` {
+									t.Errorf("%s: create approvals with insertApproval or approvalInsert", fset.Position(v.Pos()))
+								}
+							case *ast.SelectorExpr:
+								if v.Sel.Name == "Approvals" {
+									t.Errorf("%s: use approvalInsert for proposals", fset.Position(v.Pos()))
+								}
+							}
+							return true
+						})
+					}
+					return true
 				case "ExecContext", "QueryContext", "QueryRowContext", "QueryRow", "PrepareContext":
 				case "Exec", "Query", "Prepare":
 					// The compiled store statement uses Exec(ctx, db, ...).

@@ -28,7 +28,7 @@ import (
 
 const (
 	approvalsRootTable  = "gj_approval"
-	approvalStoreFields = `id thread_id run_id query variables_json namespace actions summary_json preview_json hash status result_json error account_id owner_id owner_role created_at expires_at decided_at continuation_pending origin watch_id event_id profile decided_by delegated_by run_as_id run_as_role expect_json outcome_status outcome_value outcome_due_at outcome_checked_at`
+	approvalStoreFields = `id thread_id run_id query variables_json namespace actions summary_json preview_json hash status result_json error account_id owner_id owner_role created_at expires_at decided_at continuation_pending origin watch_id event_id profile decided_by delegated_by run_as_id run_as_role expect_json outcome_status outcome_value outcome_due_at outcome_checked_at ` + approvalWaitFields
 
 	approvalStatusPending  = "pending"
 	approvalStatusApproved = "approved"
@@ -96,12 +96,16 @@ func (s *graphjinService) approvalTTL() time.Duration {
 
 type runThreadKey struct{}
 
-type runThreadRef struct{ threadID, runID string }
+type runThreadRef struct{ threadID, runID, bot string }
 
 // withRunThread records the thread and run a turn belongs to, so a write it
 // holds is filed against them and its outcome is reported there.
 func withRunThread(ctx context.Context, threadID, runID string) context.Context {
-	return context.WithValue(ctx, runThreadKey{}, runThreadRef{threadID: threadID, runID: runID})
+	return withRunSpeaker(ctx, threadID, runID, "")
+}
+
+func withRunSpeaker(ctx context.Context, threadID, runID, bot string) context.Context {
+	return context.WithValue(ctx, runThreadKey{}, runThreadRef{threadID: threadID, runID: runID, bot: bot})
 }
 
 func runThreadFrom(ctx context.Context) runThreadRef {
@@ -583,7 +587,7 @@ func (r *serviceAgentRuntime) prepareBoundProposal(ctx context.Context, args map
 			input["status"] = approvalStatusApproved
 			input["decided_by"] = decision.Rule
 			input["decided_at"] = storeNow()
-			if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
+			if err := s.insertApproval(ctx, input); err != nil {
 				return nil, nil, err
 			}
 			return r.runAutonomousWrite(withAgentCaller(ctx), input, approval, decision)
@@ -625,7 +629,7 @@ func (r *serviceAgentRuntime) prepareBoundProposal(ctx context.Context, args map
 			return nil, nil, err
 		}
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
+	if err := s.insertApproval(ctx, input); err != nil {
 		return nil, nil, fmt.Errorf("this write did NOT execute: storing it for approval failed: %w", err)
 	}
 	s.notify(ctx, approvalPendingNotification(input, summary))
@@ -693,7 +697,7 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 		if _, err := s.transitionApproval(ctx, input, approvalChange{from: approvalStatusApproved, status: status, result: resultJSON, message: errText}); err != nil {
 			return nil, nil, err
 		}
-	} else if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil && s.log != nil {
+	} else if err := s.insertApproval(ctx, input); err != nil && s.log != nil {
 		// The write ran; losing its record must not report it as not run.
 		s.log.Warnf("autonomous write %s ran but its record failed: %v", input["id"], err)
 	}
@@ -1213,11 +1217,17 @@ func (s *graphjinService) approvalActor(ctx context.Context, row map[string]any)
 // write be proposed: writes are still enabled and the owner still holds each
 // capability the write needs.
 func (s *graphjinService) approvalStillPermitted(ctx context.Context, row map[string]any) error {
-	if err := s.checkApprovalWatchLease(ctx, row, storedApprovalWatchLease(row)); err != nil {
-		return err
+	_, err := s.approvalPermission(ctx, row, storedApprovalWatchLease(row))
+	return err
+}
+
+func (s *graphjinService) approvalPermission(ctx context.Context, row map[string]any, lease *approvalWatchLease) (*approvalCount, error) {
+	reading, err := s.checkApprovalWatchLease(ctx, row, lease)
+	if err != nil {
+		return nil, err
 	}
 	if s.conf().Agent.ReadOnly || !s.conf().MCP.AllowMutations {
-		return fmt.Errorf("writes are disabled on this server, so the approval cannot run")
+		return nil, fmt.Errorf("writes are disabled on this server, so the approval cannot run")
 	}
 	var actions []string
 	_ = json.Unmarshal([]byte(stringMapValue(row, "actions")), &actions)
@@ -1233,10 +1243,10 @@ func (s *graphjinService) approvalStillPermitted(ctx context.Context, row map[st
 			}
 		}
 		if !granted {
-			return fmt.Errorf("you no longer have %s, so the approval cannot run", action)
+			return nil, fmt.Errorf("you no longer have %s, so the approval cannot run", action)
 		}
 	}
-	return nil
+	return reading, nil
 }
 
 func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[string]any, error) {
@@ -1295,6 +1305,9 @@ func (s *graphjinService) transitionApproval(ctx context.Context, row map[string
 	move := approvalMove{change.from, change.status}
 	args := gql.Vars{"id": id, "hash": stringMapValue(row, "hash"), "owner": owner, "account": account,
 		"decided": now, "result": change.result, "message": message, "pending": pending}
+	if move.from == approvalStatusPending {
+		args["waitUntil"], args["waitEnd"] = approvalWaitEnd(row, move.to, now)
+	}
 	// The successful transition and the future check are one durable
 	// write. A crash after settlement must never lose the follow-up.
 	var schedule map[string]any

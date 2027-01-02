@@ -333,7 +333,7 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 			var cancel context.CancelFunc
 			measureCtx, cancel = context.WithDeadline(checkCtx, lease.Expires)
 			defer cancel()
-			leaseErr = s.checkApprovalWatchLease(measureCtx, row, lease)
+			_, leaseErr = s.checkApprovalWatchLease(measureCtx, row, lease)
 		}
 	}
 	if exp != nil && exp.Metric != nil && exp.Metric.Scenario != nil && exp.Metric.Scenario.Request.Monitor != nil {

@@ -74,6 +74,7 @@ func (s *graphjinService) reportAssignment(ctx context.Context, task string) (bl
 }
 
 type standingInput struct {
+	source      approvalSource
 	scheduled   bool
 	pin         string
 	mapping     blueprintMapping
@@ -113,7 +114,15 @@ func (s *graphjinService) resolveStandingInput(ctx context.Context, w standingWo
 	if err != nil || binding != a || !core.SourceAccessStillCurrent(ctx) {
 		return standingInput{}, errBlueprintStale
 	}
-	return standingInput{scheduled: scheduled, pin: documentHash(pin, w.ReportTask, binding), mapping: a.Mapping, publication: pub}, nil
+	// Built-ins have no installed release ID. Use the same definition
+	// digest that pins the assignment, never the current catalog at read time.
+	source := approvalSource{bot: participantBotID(ctx, a.Mapping.Profile), blueprint: a.Mapping.Name, revision: digest}
+	if a.Origin.ID != "" {
+		source.blueprint, source.revision = a.Origin.ID, a.Origin.Digest
+	} else if digest == "" {
+		source.revision = b.digest()
+	}
+	return standingInput{scheduled: scheduled, pin: documentHash(pin, w.ReportTask, binding), mapping: a.Mapping, publication: pub, source: source}, nil
 }
 
 func (s *graphjinService) readStanding(ctx context.Context, w standingWorkflow, m standingMonitor, in standingInput, now time.Time) (standingReading, error) {

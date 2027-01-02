@@ -254,7 +254,7 @@ func (s *graphjinService) runConversationRead(ctx context.Context, j conversatio
 	if err != nil {
 		return "", proof
 	}
-	ctx = withRunThreadProfile(withRunThread(ctx, j.room, j.ID), j.Bot)
+	ctx = withRunThreadProfile(withRunSpeaker(ctx, j.room, j.ID, j.Bot), j.Bot)
 	ctx, err = core.WithDatabaseCallBudget(ctx, 32)
 	if err != nil {
 		return "", proof

@@ -217,7 +217,7 @@ func (s *graphjinService) fireObjective(ctx, owner context.Context, row map[stri
 	}
 	writes := []gql.Query{s.storeQuery("watch_events", "id").As("event").Insert(event)}
 	if approval != nil {
-		writes = append(writes, s.storeQuery("approvals", "id").As("proposal").Insert(approval))
+		writes = append(writes, s.approvalInsert(ctx, approval).As("proposal"))
 	}
 	commit := func(snapshot map[string]any) error {
 		return s.writeWithWatchEventRevision(ctx, def.AccountID, def.OwnerID, s.scheduleTickWrite(snapshot, next, &reading, now), writes...)

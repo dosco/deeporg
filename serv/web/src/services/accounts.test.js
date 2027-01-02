@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountPage, accountURL, inboxMemberships, inboxRows, preferredAccount, setActiveAccount } from "./accounts";
 import { fetchConsoleBootstrap } from "./console";
+import { pulseResultLink } from "./pulse";
 
 const workspace = { id: "9007199254740993", name: "Finance", role: "member" };
 
@@ -46,6 +47,17 @@ describe("console account selection", () => {
     expect(accountURL("/api/v1/auth/session")).toBe("/api/v1/auth/session");
     expect(accountURL("/api/v1/inbox/notifications")).toBe("/api/v1/inbox/notifications");
     expect(accountURL("/api/v1/notifications/abc/seen", "1")).toBe("/api/v1/accounts/1/notifications/abc/seen");
+  });
+
+  it("preserves the originating account when reloading a Pulse decision result", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ account_directory: true, identity: { authenticated: true } }))
+      .mockResolvedValueOnce(Response.json({ accounts: [{ id: "1" }, workspace] }))
+      .mockResolvedValueOnce(Response.json({ identity: { user_ref: "finance-user" } })));
+    const link = pulseResultLink("approval_1", workspace.id);
+    window.history.replaceState(null, "", link);
+    expect((await fetchConsoleBootstrap()).account).toEqual(workspace);
+    expect(window.location.pathname + window.location.search).toBe(link);
   });
 
   it("does not switch accounts on refresh when the initial membership is revoked", async () => {

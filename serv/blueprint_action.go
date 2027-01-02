@@ -204,7 +204,20 @@ func (s *graphjinService) storeBlueprintApproval(ctx context.Context, row map[st
 		if err = s.approvalStillPermitted(c, row); err != nil {
 			return err
 		}
-		_, err = s.internalStoreRows(c, s.storeQuery("approvals", approvalStoreFields).Insert(row))
+		if l.Count != nil {
+			l.Count.source.stamp(row)
+		} else {
+			b := l.Blueprint
+			source := approvalSource{bot: participantBotID(c, b.Actor.Profile)}
+			if w := b.Workflow; w != nil {
+				source.blueprint, source.revision = w.Definition.Name, documentHash(w.Definition)
+				if w.Origin != nil {
+					source.blueprint, source.revision = w.Origin.ID, w.Origin.Digest
+				}
+			}
+			source.stamp(row)
+		}
+		err = s.insertApproval(c, row)
 		if err != nil || l.Blueprint == nil || l.Blueprint.Workflow == nil {
 			return err
 		}

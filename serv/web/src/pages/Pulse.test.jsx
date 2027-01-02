@@ -420,3 +420,46 @@ it("offers the live chart when a bookmarked day has aged out", async () => {
   expect(await screen.findByText(/Choose a date from the last 7 days/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Back to activity" })).toHaveAttribute("href", "/user/pulse?view=explore&section=activity");
 });
+
+it("explains one projected change without refreshing or applying it", async () => {
+  mount(() => Response.json({ ...snapshot, lead: { ...lead, requested_at: "2027-01-04T15:40:00Z", effect: "update",
+    measure: { name: "Queued panels", unit: "panels", comparison: "at most", target: "32", before: "9007199254740993", projected: "0" } } }));
+  const card = await screen.findByRole("region", { name: /scheduled change/i });
+  expect(card).toHaveTextContent("Queued panels");
+  expect(card).toHaveTextContent("Projected 9,007,199,254,740,993");
+  expect(card).toHaveTextContent("0 panels");
+  expect(card).toHaveTextContent("Target at most 32 panels");
+  expect(card).toHaveTextContent("Requested 1 hr 20 min ago");
+  expect(card).not.toHaveTextContent("Check which records");
+  expect(card).not.toHaveTextContent("Target met");
+  const link = screen.getByRole("link", { name: "Review in Inbox" });
+  expect(new URL(link.href).pathname).toBe("/user/inbox");
+  expect(Object.fromEntries(new URL(link.href).searchParams)).toEqual({ review: "approval_1", "review-account": "55", from: "pulse" });
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("keeps a live threshold distinct from a projection in the queue", async () => {
+  mount(() => Response.json({ ...snapshot, items: [{ ...lead, trigger: {
+    name: "Pending reviews", count: "0", direction: "below", threshold: 4,
+  } }, { id: "approval_2", kind: "check_commit" }] }), "/user/pulse?view=queue");
+  const queue = await screen.findByRole("region", { name: "Decisions for you" });
+  expect(queue).toHaveTextContent("0 at the latest check, below the threshold of 4");
+  expect(queue).toHaveTextContent("Check before trying again");
+  expect(queue).not.toHaveTextContent("Projected");
+  expect(queue).not.toHaveTextContent("Requested");
+});
+
+it("uses only recorded endpoints for the completed review duration", async () => {
+  mount(() => Response.json({ ...snapshot, result: { ...result,
+    requested_at: "2027-01-04T14:00:00Z", decision_at: "2027-01-04T14:07:00Z", at: date } }), focusPath);
+  expect(await screen.findByText("Waited 7 min for review.")).toBeVisible();
+  expect(screen.queryByText(/Waited 3 hr/)).toBeNull();
+});
+
+it("labels follow-up targets without implying a simulated or verified result", async () => {
+  mount(() => Response.json({ ...snapshot, lead: { ...lead, measure: {
+    name: "Unmatched entries", unit: "entries", comparison: "at most", target: "0", before: "4",
+  } } }));
+  expect(await screen.findByText("Target at most 0 entries")).toBeVisible();
+  expect(screen.queryByText(/Projected|Target met|Requested/)).toBeNull();
+});

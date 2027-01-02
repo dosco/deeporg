@@ -135,6 +135,10 @@ func (s *graphjinService) approvalAction(source string, move approvalMove, activ
 		"status": move.to, "decided_at": gql.Param("decided"), "result_json": gql.Param("result"),
 		"error": gql.Param("message"), "continuation_pending": gql.Param("pending"),
 	}
+	if move.from == approvalStatusPending {
+		params = append(params, "waitUntil", "waitEnd")
+		values["wait_until_us"], values["wait_end"] = gql.Param("waitUntil"), gql.Param("waitEnd")
+	}
 	if scenario {
 		name += "_scenario"
 		params = append(params, "scenarioSummary")

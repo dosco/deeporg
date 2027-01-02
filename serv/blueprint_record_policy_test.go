@@ -90,7 +90,16 @@ func TestBlueprintRecordPolicy(t *testing.T) {
 			if v.Policy == nil || v.Policy.Used != 2 || v.Policy.Today != 2 || v.ActionStatus != "daily_limit" || v.Outcomes[0].Requests != 2 {
 				t.Fatalf("wrong usage %#v %+v", v.Policy, v)
 			}
+			saved := f.policyRow(t, w, p, "7001")
+			binding, err := f.s.reportAssignment(f.ship, w.ReportTask)
+			definition, ok := blueprintByName(binding.Mapping.Name)
+			if err != nil || !ok || saved["origin_bot_id"] != participantBotID(f.ship, binding.Mapping.Profile) || saved["origin_blueprint"] != binding.Mapping.Name || saved["origin_revision"] != definition.digest() {
+				t.Fatalf("lost the assigned bot or pinned release: %v, %+v", err, inheritedApprovalSource(saved))
+			}
 			if automatic {
+				if int64MapValue(saved, "wait_from_us") != 0 || int64MapValue(saved, "wait_until_us") != 0 || saved["wait_end"] != "" {
+					t.Fatal("automatic write counted as human wait")
+				}
 				if v.Policy.Verified != 2 || v.Policy.Pending != 0 || f.queueState(t, 7001) != "held" || f.queueState(t, 7003) != "held" {
 					t.Fatal("unverified automatic result", v.Policy)
 				}

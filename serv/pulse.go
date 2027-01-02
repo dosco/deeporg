@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
@@ -132,13 +134,13 @@ func (s *graphjinService) personalPulse(ctx context.Context, ns, owner, focus, c
 	domains := []string{consoleRevision("tasks", account, owner)}
 	if out.ReviewsAvailable {
 		domains = append(domains, consoleRevision("reviews", account, ""), consoleRevision("reviews", account, owner),
-			consoleRevision("notifications", account, owner), consoleRevision("watches", account, owner))
-		if focus != "" {
-			domains = append(domains, consoleRevision("artifacts", account, owner))
-		}
+			consoleRevision("notifications", account, owner), consoleRevision("watches", account, owner),
+			consoleRevision("artifacts", account, owner))
 	}
 	var reviews pulseReviews
-	var next time.Time
+	var items []pulseCandidate
+	var next, boundary time.Time
+	var conflict bool
 	for attempt := 0; attempt < 2; attempt++ {
 		before, err := s.pulseRevisions(ctx, domains)
 		if err != nil {
@@ -156,15 +158,21 @@ func (s *graphjinService) personalPulse(ctx context.Context, ns, owner, focus, c
 				reviews.partial = err != nil
 			}
 		}
+		items, boundary, conflict = rankPulse(now, reviews.items)
+		// Check just the selected metric inside the same revision window.
+		// Never replay proposals or simulate the queue on a home refresh.
+		if focus == "" && !queue && len(items) != 0 && items[0].measured && items[0].Trigger == nil {
+			items[0].Measure = s.pulseProposalMeasure(ctx, ns, owner, items[0], now)
+		}
 		after, err := s.pulseRevisions(ctx, domains)
 		if err == nil && maps.Equal(before, after) {
 			break
 		}
 		out.Progress, out.ProgressUnavailable = nil, progress
 		out.Result = nil
+		items, boundary, conflict = nil, time.Time{}, false
 		reviews = pulseReviews{partial: out.ReviewsAvailable}
 	}
-	items, boundary, conflict := rankPulse(now, reviews.items)
 	if at := pulseBoundary(now, next, boundary, reviews.recheck); !at.IsZero() {
 		out.RefreshMS = min(out.RefreshMS, max(1, at.Sub(now).Milliseconds()))
 	}
@@ -411,9 +419,20 @@ func (s *graphjinService) readPulseReviews(ctx context.Context, ns, focus string
 				if lease != nil && !lease.Expires.IsZero() && lease.Expires.Before(*item.Expires) {
 					item.Expires = &lease.Expires
 				}
-				if !now.Before(*item.Expires) || !s.pulseWritePermitted(ctx, row, lease, permissions) {
+				if !now.Before(*item.Expires) {
 					continue
 				}
+				reading, permitted := s.pulseWritePermitted(ctx, row, lease, permissions)
+				if !permitted {
+					continue
+				}
+				if us := int64MapValue(row, "wait_from_us"); us > 0 && us <= now.UnixMicro() {
+					requested := time.UnixMicro(us).UTC()
+					item.Requested = &requested
+				}
+				item.Trigger = reading
+				item.measured = stringMapValue(row, "expect_json") == metricExpectationRef
+				item.Effect = approvalEffect(row)
 				if lease != nil && (lease.Blueprint != nil || lease.Count != nil || lease.WatchID != "") {
 					item.Kind = "scheduled_approval"
 				}
@@ -423,7 +442,7 @@ func (s *graphjinService) readPulseReviews(ctx context.Context, ns, focus string
 					}
 				}
 			case slices.Contains(actions, "check_commit"):
-				if !s.pulseWritePermitted(ctx, row, storedApprovalWatchLease(row), permissions) {
+				if _, permitted := s.pulseWritePermitted(ctx, row, storedApprovalWatchLease(row), permissions); !permitted {
 					continue
 				}
 				item.Kind, item.containment = "check_commit", true
@@ -463,7 +482,7 @@ func (s *graphjinService) readPulseReviews(ctx context.Context, ns, focus string
 
 // Only the exact review needs the full Inbox preview. Keep the fields needed
 // to check permissions, leases and interrupted goals on the summary path.
-const pulseApprovalFields = "id account_id owner_id namespace actions hash status created_at expires_at decided_at summary_json origin watch_id event_id result_json query variables_json run_as_id run_as_role"
+const pulseApprovalFields = "wait_from_us expect_json id account_id owner_id namespace actions hash status created_at expires_at decided_at summary_json origin watch_id event_id result_json query variables_json run_as_id run_as_role"
 
 func (s *graphjinService) pulseApprovalRows(ctx context.Context, ns, focus string, now time.Time) ([]map[string]any, bool) {
 	if focus != "" {
@@ -490,25 +509,25 @@ func (s *graphjinService) pulseApprovalRows(ctx context.Context, ns, focus strin
 	return append(checks, rows[:pulseScanLimit-len(checks)]...), true
 }
 
-func (s *graphjinService) pulseWritePermitted(ctx context.Context, row map[string]any, lease *approvalWatchLease, permissions map[string]bool) bool {
+func (s *graphjinService) pulseWritePermitted(ctx context.Context, row map[string]any, lease *approvalWatchLease, permissions map[string]bool) (*approvalCount, bool) {
 	id := stringMapValue(row, "id")
 	// These use separate decision handlers, independent of data writes.
 	if strings.HasPrefix(id, accessApprovalPrefix) || strings.HasPrefix(id, maintenanceApprovalPrefix) {
-		return true
+		return nil, true
 	}
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
-		return s.connectorWritesEnabled(ctx)
+		return nil, s.connectorWritesEnabled(ctx)
 	}
 	runAs := stringMapValue(row, "run_as_id")
 	owner, account := stringMapValue(row, "owner_id"), workAccountID(ctx)
 	exec := s.approvalActor(ctx, row)
 	if exec.Err() != nil || runAs != "" && !core.SourceAccessStillCurrent(exec) {
-		return false
+		return nil, false
 	}
 	if isGoalApproval(row) {
 		if task := goalTaskFromApproval(row); task.ID != "" {
 			if pin, err := s.currentGoalTask(exec, owner, account, task.ID); err != nil || pin != task.Pin {
-				return false
+				return nil, false
 			}
 		}
 	}
@@ -516,11 +535,42 @@ func (s *graphjinService) pulseWritePermitted(ctx context.Context, row map[strin
 		exec = context.WithValue(exec, countApprovalOwner{}, ctx)
 	}
 	if lease != nil || runAs != "" || strings.HasPrefix(id, permissionApprovalPrefix) {
-		return s.approvalStillPermitted(exec, row) == nil
+		reading, err := s.approvalPermission(exec, row, lease)
+		return reading, err == nil
 	}
 	actions := stringMapValue(row, "actions")
 	if _, ok := permissions[actions]; !ok {
 		permissions[actions] = s.approvalStillPermitted(exec, row) == nil
 	}
-	return permissions[actions]
+	return nil, permissions[actions]
+}
+
+// Only return a known class of effect. Titles, connector arguments, previews
+// and model-authored summaries stay inside the authorized review.
+func approvalEffect(row map[string]any) string {
+	id := stringMapValue(row, "id")
+	switch {
+	case strings.HasPrefix(id, accessApprovalPrefix):
+		return "access"
+	case strings.HasPrefix(id, maintenanceApprovalPrefix):
+		return "document"
+	case strings.HasPrefix(id, connectorApprovalPrefix):
+		return "external"
+	case isObjectiveApproval(row):
+		return "objective"
+	case isGoalApproval(row):
+		return "plan"
+	}
+	var actions []string
+	if json.Unmarshal([]byte(stringMapValue(row, "actions")), &actions) == nil && len(actions) == 1 {
+		switch actions[0] {
+		case gjagent.CapabilityActionDataDelete:
+			return "delete"
+		case gjagent.CapabilityActionDataInsert:
+			return "insert"
+		case gjagent.CapabilityActionDataUpdate:
+			return "update"
+		}
+	}
+	return ""
 }

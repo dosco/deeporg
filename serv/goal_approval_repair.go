@@ -147,7 +147,8 @@ func (s *graphjinService) reviewGoalRepair(ctx, execCtx context.Context, row map
 		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), metricDecisionDigest(reviewedEffectDigest(repair.Plan.Fingerprint, lease), approvalExpectationText(row)))
 	stored.RepairID = id
 	link := s.goalApprovalAtResult(row, "predecessor").Update(map[string]any{"result_json": mustMarshalString(stored)})
-	insert := s.storeQuery("approvals", "id").As("replacement").Insert(input)
+	inheritedApprovalSource(row).stamp(input)
+	insert := s.approvalInsert(ctx, input).As("replacement")
 	if _, err := s.internalStoreResult(ctx, gql.ChangeSet(link, insert)); err != nil {
 		if errors.Is(err, core.ErrMatchCount) {
 			return nil, errApprovalStale
@@ -178,7 +179,9 @@ func (s *graphjinService) prepareGoalReplacement(ctx, execCtx context.Context, r
 func (s *graphjinService) claimGoalReplacement(ctx context.Context, row, parent map[string]any, stored goalApprovalResult, claim approvalChange) error {
 	stored.Retired = true
 	retire := s.goalApprovalAtResult(parent, "predecessor").Update(map[string]any{"result_json": mustMarshalString(stored)})
+	until, end := approvalWaitEnd(row, claim.status, claim.claimed)
 	start := s.goalApprovalAtResult(row, "replacement").Update(map[string]any{
+		"wait_until_us": until, "wait_end": end,
 		"status": claim.status, "decided_at": claim.claimed, "result_json": claim.result,
 	})
 	_, err := s.internalStoreResult(ctx, gql.ChangeSet(retire, start))

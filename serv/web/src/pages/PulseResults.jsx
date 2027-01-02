@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { amount, elapsed } from "./PulseDecision";
 import { PulseActivity } from "./PulseActivity";
 import { pulseReviewLink, pulseResultLink, usePulse } from "../services/pulse";
 
@@ -54,8 +55,6 @@ const sections = {
 };
 const runStates = { failed: "run_failed", error: "reply_error" };
 // Monetary amounts and identifiers may exceed JavaScript's safe integers.
-const integer = new Intl.NumberFormat();
-const amount = value => /^-?\d+$/.test(value) ? integer.format(BigInt(value)) : value;
 
 function Status({ state }) {
   return <Badge className="max-w-full whitespace-normal" variant={successful.includes(state) ? "success" : warnings.includes(state) ? "warning" : "muted"}>
@@ -209,6 +208,7 @@ function Investigation({ id, unit }) {
 }
 
 export function PulseResult({ result: r, account, inbox }) {
+  const wait = elapsed(r.requested_at, r.decision_at);
   const [investigate, setInvestigate] = React.useState(false);
   const review = r.review_id;
   return <Card aria-label="Decision outcome" className="grid min-w-0 gap-5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
@@ -219,7 +219,8 @@ export function PulseResult({ result: r, account, inbox }) {
       <Status state={r.state} />
     </header>
     <ol aria-label="What happened">
-      <Step state={r.decision} at={!r.execution && r.at}>
+      <Step state={r.decision} at={r.decision_at || (!r.execution && r.at)}>
+        {wait && <p>Waited {wait} for review.</p>}
         {r.decision === "rejected" && <p>{explanations.rejected}</p>}
       </Step>
       {r.execution && <Step state={r.execution} at={r.at}>

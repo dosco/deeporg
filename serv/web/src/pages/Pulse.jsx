@@ -8,6 +8,7 @@ import { DataErrorState, LoadingState, PageHeader } from "@/components/ui";
 import { useOperatorIdentity } from "../services/identity";
 import { pulseReviewLink, usePulse } from "../services/pulse";
 import { ActivityPreview, activityPath } from "./PulseActivity";
+import { DecisionReason, elapsed } from "./PulseDecision";
 import { PulseExplore, PulseResult } from "./PulseResults";
 
 const reviewTitles = {
@@ -53,17 +54,19 @@ function Progress({ progress, unavailable, explore }) {
   </Card>;
 }
 
-function Timing({ item, showUrgency }) {
+function Timing({ item, showUrgency, asOf }) {
+  const age = elapsed(item.requested_at, asOf);
   const urgent = showUrgency && item.urgent;
-  if (!urgent && !item.deadline && !item.expires_at) return null;
+  if (!age && !urgent && !item.deadline && !item.expires_at) return null;
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] leading-5 text-muted-foreground">
+    {age && <time dateTime={item.requested_at} title={time(item.requested_at)}>Requested {age} ago</time>}
     {urgent && <Badge variant="warning">Needs attention now</Badge>}
     {item.deadline && <span>Work deadline <time dateTime={item.deadline} className="whitespace-nowrap">{time(item.deadline)}</time></span>}
     {item.expires_at && <span>Review expires <time dateTime={item.expires_at} className="whitespace-nowrap">{time(item.expires_at)}</time></span>}
   </div>;
 }
 
-function Attention({ item, account }) {
+function Attention({ item, account, asOf }) {
   return <Card as="section" aria-labelledby="pulse-attention" data-urgent={item.urgent || undefined}
     className="flex items-start gap-2 bg-[color-mix(in_srgb,var(--warning)_8%,var(--card))] -outline-offset-1 outline outline-warning/60 sm:gap-3 data-[urgent=true]:outline-warning">
     <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md bg-warning text-card"><CircleAlert className="size-[18px]" /></span>
@@ -71,7 +74,8 @@ function Attention({ item, account }) {
       <div className="grid gap-1">
         <p className="text-xs font-semibold leading-4 text-warning">{item.urgent ? "Needs attention now" : "Needs your attention"}</p>
         <h2 id="pulse-attention" className="text-base font-semibold leading-snug tracking-tight text-heading sm:text-lg">{reviewTitles[item.kind] || reviewTitles.approval}</h2>
-        <Timing item={item} />
+        <DecisionReason item={item} />
+        <Timing item={item} asOf={asOf} />
       </div>
       <div className="ui-action-row items-start gap-1.5">
         <Button as={Link} to={pulseReviewLink(item.id, account, false)} variant="outline" size="sm"
@@ -95,9 +99,10 @@ function Queue({ data, account, after, setParams }) {
     {data.cursor_changed && <p role="status" className="text-sm text-muted-foreground">The queue changed. Showing the first page.</p>}
     {data.items?.length > 0 ? <ul className="ui-list">
       {data.items.map(item => <li key={item.id} className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-1">
+        <div className="grid min-w-0 gap-1">
           <p className="font-medium text-heading">{reviewTitles[item.kind] || "A decision is waiting"}</p>
-          <Timing item={item} showUrgency />
+          <DecisionReason item={item} />
+          <Timing item={item} asOf={data.as_of} showUrgency />
         </div>
         <Button as={Link} to={pulseReviewLink(item.id, account, true, data.cursor_changed ? null : after)} variant="outline" size="sm">Review <ArrowRight aria-hidden="true" /></Button>
       </li>)}
@@ -147,7 +152,7 @@ export default function Pulse() {
     {query.error ? <DataErrorState error={query.error} unavailableMessage="Couldn’t load Pulse." />
       : query.isLoading || !data ? <LoadingState label="Checking your work" />
       : <>
-        {!queue && data.reviews_available && data.lead && <Attention key={data.lead.id} item={data.lead} account={accountId} />}
+        {!queue && data.reviews_available && data.lead && <Attention key={data.lead.id} item={data.lead} asOf={data.as_of} account={accountId} />}
         {!queue && (preview ? <ActivityPreview fallback={progress} /> : progress)}
         {data.reviews_available && <>
           {queue ? <Queue data={data} account={accountId} after={after} setParams={setParams} />

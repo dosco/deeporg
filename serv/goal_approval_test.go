@@ -807,6 +807,11 @@ func TestGoalApprovalRepairAfterCommittedStep(t *testing.T) {
 		t.Fatalf("the predecessor lost its history: %+v %v", stored, err)
 	}
 	approvedReplacement, err := svc.approvalRow(ctx, newID)
+	for _, request := range []map[string]any{original, approvedReplacement} {
+		if request["wait_end"] != approvalStatusApproved || int64MapValue(request, "wait_from_us") <= 0 || int64MapValue(request, "wait_until_us") < int64MapValue(request, "wait_from_us") {
+			t.Fatal("each reviewed plan needs its own closed wait")
+		}
+	}
 	stored = goalApprovalResult{}
 	if err != nil || json.Unmarshal([]byte(stringMapValue(approvedReplacement, "result_json")), &stored) != nil ||
 		stored.Run == nil || !slices.Equal(stored.Run.Excluded, []string{"users.firstRename"}) {

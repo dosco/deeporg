@@ -80,24 +80,24 @@ func (s *graphjinService) proposalWatchLease(ctx context.Context, origin runOrig
 	return &approvalWatchLease{WatchID: origin.WatchID, EventID: origin.EventID, Pin: watchReviewPin(watch, ""), Expires: end}, nil
 }
 
-func (s *graphjinService) checkApprovalWatchLease(ctx context.Context, row map[string]any, lease *approvalWatchLease) error {
+func (s *graphjinService) checkApprovalWatchLease(ctx context.Context, row map[string]any, lease *approvalWatchLease) (*approvalCount, error) {
 	if lease != nil && lease.Blueprint != nil {
-		return s.checkBlueprintLease(ctx, row, lease)
+		return nil, s.checkBlueprintLease(ctx, row, lease)
 	}
 	if strings.HasPrefix(stringMapValue(row, "id"), permissionApprovalPrefix) || lease != nil && lease.Permission != "" {
 		return s.checkPermissionApproval(ctx, row, lease)
 	}
 	if lease == nil {
-		return nil
+		return nil, nil
 	}
 	origin := runOrigin{Origin: stringMapValue(row, "origin"), WatchID: stringMapValue(row, "watch_id"), EventID: stringMapValue(row, "event_id")}
 	current, err := s.proposalWatchLease(ctx, origin, stringMapValue(row, "owner_id"), stringMapValue(row, "account_id"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if current == nil || current.WatchID != lease.WatchID || current.EventID != lease.EventID ||
 		current.Pin != lease.Pin || !current.Expires.Equal(lease.Expires) {
-		return errApprovalWatchLease
+		return nil, errApprovalWatchLease
 	}
-	return nil
+	return nil, nil
 }

@@ -91,5 +91,6 @@ func (s *graphjinService) checkPolicyGoalStep(ctx context.Context, db *sql.DB, t
 	if err != nil {
 		return err
 	}
-	return s.checkCountApproval(ctx, p, *l.Count, i)
+	_, err = s.checkCountApproval(ctx, p, *l.Count, i)
+	return err
 }

@@ -55,6 +55,12 @@ var Approvals = struct {
 	ContinuationPending gql.Column[int64]
 	DecidedAt           gql.Column[string]
 	Origin              gql.Column[string]
+	OriginBotID         gql.Column[string]
+	OriginBlueprint     gql.Column[string]
+	OriginRevision      gql.Column[string]
+	WaitFromUs          gql.Column[int64]
+	WaitUntilUs         gql.Column[int64]
+	WaitEnd             gql.Column[string]
 	WatchID             gql.Column[string]
 	EventID             gql.Column[string]
 	Profile             gql.Column[string]
@@ -90,6 +96,12 @@ var Approvals = struct {
 	ContinuationPending: "continuation_pending",
 	DecidedAt:           "decided_at",
 	Origin:              "origin",
+	OriginBotID:         "origin_bot_id",
+	OriginBlueprint:     "origin_blueprint",
+	OriginRevision:      "origin_revision",
+	WaitFromUs:          "wait_from_us",
+	WaitUntilUs:         "wait_until_us",
+	WaitEnd:             "wait_end",
 	WatchID:             "watch_id",
 	EventID:             "event_id",
 	Profile:             "profile",
