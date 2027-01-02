@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "@/app/router";
 import SkillTrial from "./BlueprintSkillTrial";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { useMutation, useQueryClient } from "@/lib/query";
 import { useChatArtifact, useChatArtifactPolling } from "@/lib/chat-artifacts";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { RecordActionPolicy } from "@/components/RecordActionPolicy";
+import { RecordActionPolicy, RecordActionPolicySummary } from "@/components/RecordActionPolicy";
 import { saveSuggestedPolicy } from "@/components/Layout/AccessGrants";
 import { blueprintEndpoint, useBlueprintAction } from "./BlueprintFiles";
 import { Actor, Choice, blueprintBots } from "./BlueprintProtocol";
@@ -173,20 +174,10 @@ export function ChatRecurringBlueprint({ thread, message }) {
     <div className="grid min-w-0 gap-4 text-sm">
       <p className="text-muted-foreground">Recurring Blueprint draft</p>
       {!setup && !error && <p role="status">Loading saved setup…</p>}
-      {draft && <dl aria-label="Setup progress" className="grid gap-x-4 gap-y-1 rounded-lg border p-3 sm:grid-cols-2 [&>dd]:font-medium">
-        {setup.skill_status && <><dt>Skill approval</dt><dd>{{ review: "Needs review", pending: "Awaiting Inbox approval", approved: "Approved in Inbox", closed: "Closed" }[setup.skill_status]}</dd></>}
-        <dt>Blueprint</dt><dd>{setup.blueprint_saved ? "Saved" : "Needs review and save"}</dd>
-        <dt>Count task</dt><dd>{setup.task ? "Saved" : "Needs setup"}</dd>
-        <dt>Schedule</dt><dd>{setup.schedule_saved ? "Saved" : "Needs setup"}</dd>
-        <dt>Action permissions</dt><dd>{setup.policy_saved ? "Saved" : draft.policy ? "Needs review and save" : "No new permissions needed"}</dd>
-        <dt>Monitoring</dt><dd>{monitorStatus}</dd>
-      </dl>}
       {setup?.notice && <p role="status">{setup.notice}</p>}
       {setup?.blocked && <p role="alert">{setup.blocked}</p>}
       {error && <p role="alert">{error.message}</p>}
       {status.error && <Button variant="outline" className="justify-self-start" onClick={() => void status.refetch()}>Reload setup</Button>}
-      {draft && <RecurringReview draft={draft} account={account} chat={{ setup, command }}
-        metric={{ id: draft.match.source, name: setup.draft.count_name }} bot={{ name: setup.draft.bot_name }} skill={{ name: setup.draft.skill_name }} />}
       {pendingApproval && <div className="grid justify-items-start gap-2">
         <p>Open the request in <Link to="/user/inbox" className="underline">Inbox</Link>. You can return to this chat when the skill is ready.</p>
         <Button variant="outline" onClick={() => void status.refetch()}>Check approval status</Button>
@@ -202,6 +193,16 @@ export function ChatRecurringBlueprint({ thread, message }) {
           {command.isPending ? "Checking setup…" : "Review current count and permissions"}
         </Button>}
       </div>}
+      {draft && <RecurringReview draft={draft} account={account} chat={{ setup, command }}
+        metric={{ id: draft.match.source, name: setup.draft.count_name }} bot={{ name: setup.draft.bot_name }} skill={{ name: setup.draft.skill_name }} />}
+      {draft && <BlueprintDetails label="Setup progress"><dl aria-label="Setup progress" className="grid gap-x-4 gap-y-1 rounded-lg border p-3 sm:grid-cols-2 [&>dd]:font-medium">
+        {setup.skill_status && <><dt>Skill approval</dt><dd>{{ review: "Needs review", pending: "Awaiting Inbox approval", approved: "Approved in Inbox", closed: "Closed" }[setup.skill_status]}</dd></>}
+        <dt>Blueprint</dt><dd>{setup.blueprint_saved ? "Saved" : "Needs review and save"}</dd>
+        <dt>Count task</dt><dd>{setup.task ? "Saved" : "Needs setup"}</dd>
+        <dt>Schedule</dt><dd>{setup.schedule_saved ? "Saved" : "Needs setup"}</dd>
+        <dt>Action permissions</dt><dd>{setup.policy_saved ? "Saved" : draft.policy ? "Needs review and save" : "No new permissions needed"}</dd>
+        <dt>Monitoring</dt><dd>{monitorStatus}</dd>
+      </dl></BlueprintDetails>}
     </div>
   </Card>;
 }
@@ -216,6 +217,7 @@ function RecurringReview({ account, draft, instruction, metric, bot, skill, revi
   const revision = draft.skill?.previous;
   const recipient = revision ? "the skill owner" : "the owner of " + bot.name;
   const [approved, setApproved] = React.useState(false);
+  const needsConsent = draft.skill && !revision;
   const chatComplete = chat?.setup.blueprint_saved && chat.setup.task && chat.setup.schedule_saved && (!policy || chat.setup.policy_saved);
   const chatCanSave = chat && !chat.setup.blocked && !chat.setup.running && !chatComplete && chat.setup.skill_status !== "pending";
   const schedule = chat?.setup.schedule_saved ? { ...plan, next: chat.setup.next_check, expires_at: chat.setup.schedule_expires_at } : plan;
@@ -232,7 +234,7 @@ function RecurringReview({ account, draft, instruction, metric, bot, skill, revi
   const step = progress.current;
   const save = useMutation({
     mutationFn: async () => {
-      if (draft.skill && !approved) return;
+      if (needsConsent && !approved) return;
       if (shared) return blueprint.mutateAsync({ action: "request_skill", approved_skill: draft.skill, review: draft.review });
       const generation = client.generation;
       const current = () => mounted.current && client.generation === generation;
@@ -282,78 +284,68 @@ function RecurringReview({ account, draft, instruction, metric, bot, skill, revi
     <ReportMonitor task={step.task} setup={save.data} maximum={mapping.maximum} onRunning={onRunning} />
   </div>;
   const setup = <>
-    <div className="grid min-w-0 gap-3 rounded-xl border bg-raised p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <strong className="text-3xl tabular-nums text-heading">{example.value}</strong>
-        <div className="grid min-w-0 flex-[1_1_11rem] gap-1"><strong>{metric.name}</strong>
-          {inChat && <span className="text-xs text-muted-foreground">Draft count</span>}
-          <span className="text-xs text-muted-foreground">Report maximum {mapping.maximum}</span>
-        </div>
-        <Badge variant={crossed ? "warning" : "success"}>{crossed ? "Threshold crossed" : "Within threshold"}</Badge>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t pt-3">
-        <dl className="grid min-w-0 flex-[1_1_16rem] grid-cols-2 gap-3">
-          <div><dt className="text-xs text-muted-foreground">Bot</dt><dd className="font-medium">{bot.name}</dd></div>
-          <div><dt className="text-xs text-muted-foreground">Skill</dt><dd className="font-medium">{skill.name}</dd></div>
-        </dl>
-        {!step.saved && changeSelection && <Button variant="outline" size="sm" disabled={save.isPending} onClick={changeSelection}>Change selection</Button>}
-      </div>
-      <CountTargets rule={count} clock={schedule} />
-    </div>
-    {draft.skill && !shared && <SkillTrial skill={draft.skill} />}
     {policy ? <section aria-label={chat?.setup.policy_saved ? "Saved permissions" : "Proposed permissions"} className="grid min-w-0 gap-2">
       {inChat && <h3 className="font-semibold text-heading">{chat.setup.policy_saved ? "Saved permissions" : "Proposed permissions"}</h3>}
       <h4 className="text-base font-semibold text-heading">{policy.name}</h4>
       <RecordActionPolicy policy={policy.action_policy} scope={policy.scope} limit={policy.limit} expires={policy.expires_at} />
     </section> : <p>Cases and recoveries go to your Inbox. This monitor needs no new action permissions.</p>}
+    <p>Report maximum {mapping.maximum}</p>
   </>;
-  return <div className="@container grid min-w-0 gap-4 text-sm [overflow-wrap:anywhere]">
+  const effect = shared
+    ? shared.private ? "Send this fix to your Inbox so you can review it before saving."
+      : "Send the skill instructions and test results to " + recipient + " for approval. If published, " +
+        shared.audience.toLowerCase() + " can use it."
+    : policy ? "Save the Blueprint, policy and 30-day schedule. You’ll review the latest count before starting."
+      : "Save the Blueprint and 30-day schedule. You’ll review the latest count before starting.";
+  const controls = (!inChat || chatCanSave) && <div className="grid min-w-0 gap-2">
+    {needsConsent && (chat ? !chat.setup.blueprint_saved : !step.saved) && <label className="flex cursor-pointer items-start gap-2 font-medium">
+      <Input type="checkbox" className="mt-0.5" checked={approved} disabled={save.isPending || busy} onChange={e => setApproved(e.target.checked)} />
+      {shared ? "I’m ready to share these instructions for review and publication." : "I approve saving this private skill in Skills and attaching it to this Blueprint."}
+    </label>}
+    {draft.skill?.expires_at && <p className="text-xs text-muted-foreground">
+      Review expires at {new Date(draft.skill.expires_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} local time.
+    </p>}
+    <BlueprintDecision effect={effect}>
+      {chatCanSave && <Button className="justify-self-start" disabled={busy || (needsConsent && !chat.setup.blueprint_saved && !approved)}
+        onClick={() => chat.command.mutate(shared ? { action: "request_skill" } : { action: "save", expected: example.value })}>
+        {shared ? (busy ? "Sending…" : shared.private ? "Send to Inbox" : "Request owner approval") : busy ? "Saving setup…" : "Save and review monitor"}
+      </Button>}
+      {!inChat && <>
+        {!step.creatingClock && <Button disabled={save.isPending || (needsConsent && !approved)} onClick={() => save.mutate()}>
+          {shared ? (save.isPending ? "Sending…" : shared.private ? "Send to Inbox" : "Request owner approval") : save.isPending ? "Saving setup…" : save.error ? "Retry setup" : "Save and review monitor"}
+        </Button>}
+        {step.task && save.error && <Button variant="outline" onClick={onRunning}>Open Running</Button>}
+        {!step.grant && revise && <Button disabled={save.isPending} variant="outline" onClick={revise}>Revise request</Button>}
+      </>}
+      {!step.saved && changeSelection && <Button variant="outline" disabled={save.isPending} onClick={changeSelection}>Change selection</Button>}
+    </BlueprintDecision>
+  </div>;
+  return <div className="@container grid min-w-0 gap-3 text-sm [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="text-base font-semibold text-heading first-letter:uppercase">{mapping.name.replaceAll("-", " ")}</h3>
-      {instruction ? <details><summary className="cursor-pointer text-muted-foreground">Your request</summary><p className="mt-2 whitespace-pre-wrap">{instruction}</p></details>
-        : !inChat && <Badge variant="success">{skill.tier === "observed" ? "Private skill approved" : "Shared skill approved"}</Badge>}
+      {!instruction && !inChat && <Badge variant="success">{skill.tier === "observed" ? "Private skill approved" : "Shared skill approved"}</Badge>}
     </div>
-    {draft.skill_check && <>
-      <p role="status">The current skill passed all five checks. No changes are needed.</p>
-      <SkillTrial skill={draft.skill_check} />
-    </>}
-    {shared ? <>
-      <SkillTrial skill={draft.skill} shared={!shared.private} />
-      <details open={inChat || undefined}>
-        <summary className="cursor-pointer font-medium">Your private count, schedule and policy</summary>
-        <div className="mt-3 grid min-w-0 gap-3">{setup}</div>
-      </details>
-    </> : setup}
-    {shared && (!chat || chatCanSave) ? <div className="grid gap-1 border-t pt-3">
-      <strong>{shared.private ? "Review your private revision in Inbox" : "Request approval from " + recipient}</strong>
-      {revision && <p>Running count assignments keep their current instructions. New assignments can use version {revision.revision + 1} after approval.</p>}
-      {shared.private ? <p>Only you can use this skill. You’ll confirm the change before saving it.</p> : <>
-      <p>The owner and any required publisher will see the skill instructions and test results. These include the filters, changes and limits. Your original request and live count stay private.</p>
-      <p>{shared.audience} will be able to use the published skill. You’ll finish setting up your Blueprint after approval.</p></>}
-    </div> : !inChat && <p className="border-t pt-3 text-muted-foreground">{policy ? "Save the private Blueprint, policy and 30-day schedule." : "Save the private Blueprint and 30-day schedule."} You choose when to start.</p>}
-    {draft.skill && (chat ? chatCanSave && !chat.setup.blueprint_saved : !step.saved) && <label className="flex cursor-pointer items-start gap-2 font-medium">
-      <Input type="checkbox" className="mt-0.5" checked={approved} disabled={save.isPending || busy} onChange={e => setApproved(e.target.checked)} />
-      <span>{shared?.private ? "Send this revision to my Inbox for approval." : shared ? "I’m ready to share these instructions for review and publication." : "I approve saving this private skill in Skills and attaching it to this Blueprint."}
-        {draft.skill.expires_at && <span className="mt-1 block text-xs font-normal text-muted-foreground">
-          Review expires at {new Date(draft.skill.expires_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} local time.
-        </span>}
-      </span>
-    </label>}
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      <strong>{metric.name}</strong>
+      <span>· Current count {example.value} · {crossed ? "Threshold crossed" : "Within threshold"}</span>
+    </div>
+    <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      <div className="flex gap-1.5"><dt className="text-muted-foreground">Bot</dt><dd className="font-medium">{bot.name}</dd></div>
+      <div className="flex gap-1.5"><dt className="text-muted-foreground">Skill</dt><dd className="font-medium">{skill.name}</dd></div>
+    </dl>
+    <CountTargets rule={count} clock={schedule} />
+    {!shared && (policy ? <RecordActionPolicySummary policy={policy.action_policy} scope={policy.scope} limit={policy.limit} /> :
+      <p>Cases and recoveries go to Inbox.</p>)}
+    {draft.skill ? <SkillTrial skill={draft.skill} shared={!!shared && !shared.private} decision={controls || undefined} /> : controls}
     {save.error && <div role="alert" className="grid gap-1">
       <p>{save.error.message}</p>
       {step.saved && <p>Saved so far — Blueprint{draft.skill && ", private skill"}{step.task && ", count task"}{step.grant && ", action policy"}{step.clock && ", schedule"}. Monitoring has not started.</p>}
       {step.creatingClock && !inChat && <p>Check Running for the schedule before creating another one.</p>}
     </div>}
-    {chatCanSave && <Button className="justify-self-start" disabled={busy || (!!draft.skill && !chat.setup.blueprint_saved && !approved)}
-      onClick={() => chat.command.mutate(shared ? { action: "request_skill" } : { action: "save", expected: example.value })}>
-      {shared ? (busy ? "Sending…" : shared.private ? "Send to Inbox" : "Request owner approval") : busy ? "Saving setup…" : "Save and review monitor"}
-    </Button>}
-    {!inChat && <div className="flex flex-wrap gap-2">
-      {!step.creatingClock && <Button disabled={save.isPending || (!!draft.skill && !approved)} onClick={() => save.mutate()}>
-        {shared ? (save.isPending ? "Sending…" : shared.private ? "Send to Inbox" : "Request owner approval") : save.isPending ? "Saving setup…" : save.error ? "Retry setup" : "Save and review monitor"}
-      </Button>}
-      {step.task && save.error && <Button variant="outline" onClick={onRunning}>Open Running</Button>}
-      {!step.grant && revise && <Button disabled={save.isPending} variant="outline" onClick={revise}>Revise request</Button>}
-    </div>}
+    <BlueprintDetails label={shared ? "Your private count, schedule and policy" : "Count and action policy"}>{setup}</BlueprintDetails>
+    {draft.skill_check && <BlueprintDetails label="Current skill test results">
+      <SkillTrial skill={draft.skill_check} />
+    </BlueprintDetails>}
+    {instruction && <BlueprintDetails label="Your request"><p className="whitespace-pre-wrap">{instruction}</p></BlueprintDetails>}
   </div>;
 }

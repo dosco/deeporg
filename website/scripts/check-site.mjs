@@ -532,6 +532,7 @@ const requiredRenderedContent = [
   ['blueprints/index.html', 'each reminder needs approval in Inbox.'],
   ['blueprints/index.html', 'Teams can share the Revenue Operations Blueprint.'],
   ['blueprints/index.html', 'Running count assignments keep their original version.'],
+  ['blueprints/index.html', 'signed report files for offline transfers between installations.'],
   ['bots/index.html', 'Pin that skill to Dash'],
   ['bots/index.html', '@Penny Can we refund Sam’s shipping fee?'],
   ['bots/index.html', 'New chats start with your primary bot'],

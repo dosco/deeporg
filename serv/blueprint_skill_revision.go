@@ -83,6 +83,28 @@ func (s *graphjinService) improveBlueprintSkill(ctx context.Context, cmd bluepri
 		now, e := s.blueprintRevisionTarget(ctx, cmd.Mapping.Profile, cmd.Mapping.Skill)
 		return e == nil && now.pin == b.pin
 	}
+	result, err := s.testBlueprintRevision(ctx, b, out.Recurring.Count, policy.skillContract(), monitor, plan, current)
+	if err != nil {
+		return empty, err
+	}
+	out.Match = &blueprintMatch{Profile: cmd.Mapping.Profile, Skill: cmd.Mapping.Skill, Source: cmd.Source}
+	if result.Question != "" {
+		result.Match = out.Match
+		return result, nil
+	}
+	if result.SkillCheck != nil {
+		out.SkillCheck = result.SkillCheck
+		out.Policy, out.Review, out.Hours = policy.Policy, policy.Review, policy.Hours
+		return out, nil
+	}
+	out.Skill = result.Skill
+	return s.reviewBlueprintSkill(ctx, cmd, selected, binding, out, policy, monitor, plan, b)
+}
+
+// Both the editor and scheduled work test the original before proposing
+// text. Each caller revalidates its own authority between model calls.
+func (s *graphjinService) testBlueprintRevision(ctx context.Context, b sharedSkillBot, rule standingCountRule, policy blueprintSkillContract, monitor, plan []byte, current func() bool) (blueprintAgentProposal, error) {
+	var empty blueprintAgentProposal
 	text := blueprintSkillText{stringMapValue(b.row, "name"), skillDescription(b.row), stringMapValue(b.row, "content")}
 	if !current() {
 		return empty, errBlueprintStale
@@ -94,20 +116,16 @@ func (s *graphjinService) improveBlueprintSkill(ctx context.Context, cmd bluepri
 			return empty, errBlueprintSkill
 		}
 	}
-	p := &blueprintSkillProposal{ID: cmd.Mapping.Skill, blueprintSkillText: text}
-	rule := out.Recurring.Count
-	if err = s.tryBlueprintSkill(ctx, p, rule, policy); err != nil {
+	p := &blueprintSkillProposal{ID: stringMapValue(b.row, "id"), blueprintSkillText: text}
+	if err := s.tryBlueprintSkill(ctx, p, rule, policy); err != nil {
 		return empty, err
 	}
 	if !current() {
 		return empty, errBlueprintStale
 	}
 	before := &blueprintSkillBaseline{blueprintSkillText: text, Revision: b.skillRevision, Tests: p.Tests, Passed: p.Passed}
-	out.Match = &blueprintMatch{Profile: cmd.Mapping.Profile, Skill: p.ID, Source: cmd.Source}
 	if p.Passed {
-		out.SkillCheck = before
-		out.Policy, out.Review, out.Hours = policy.Policy, policy.Review, policy.Hours
-		return out, nil
+		return blueprintAgentProposal{SkillCheck: before}, nil
 	}
 	var failures []blueprintSkillTest
 	for _, v := range p.Tests {
@@ -117,7 +135,17 @@ func (s *graphjinService) improveBlueprintSkill(ctx context.Context, cmd bluepri
 	}
 	requirements := mustMarshalString(map[string]any{"monitor": json.RawMessage(monitor), "policy": json.RawMessage(plan)})
 	content, err := callBlueprintSkillModel(ctx, s, func(cfg gjagent.Config, opts []gjagent.Option) (string, any, error) {
-		return gjagent.ReviseBlueprintSkill(ctx, cfg, p.doc(), requirements, mustMarshalString(failures), opts...)
+		gaps := mustMarshalString(failures)
+		if policy.Scope == skillSingle {
+			return gjagent.ReviseBlueprintSingleSkill(ctx, cfg, p.doc(), requirements, gaps, opts...)
+		}
+		if policy.Scope != "" {
+			return gjagent.ReviseBlueprintActionSkill(ctx, cfg, p.doc(), requirements, gaps, policy.Scope == skillAutomaticNotify, opts...)
+		}
+		if policy.monitorOnly() {
+			return gjagent.ReviseBlueprintMonitorSkill(ctx, cfg, p.doc(), requirements, gaps, opts...)
+		}
+		return gjagent.ReviseBlueprintSkill(ctx, cfg, p.doc(), requirements, gaps, opts...)
 	})
 	if err != nil {
 		return empty, err
@@ -129,18 +157,18 @@ func (s *graphjinService) improveBlueprintSkill(ctx context.Context, cmd bluepri
 		return blueprintAgentProposal{Question: "I couldn’t produce a safe change to these instructions. Clarify what the skill should do and try again.", SkillCheck: before}, nil
 	}
 	p.Content, p.Previous = content, before
-	if err = s.tryBlueprintSkill(ctx, p, rule, policy); err != nil {
+	if err := s.tryBlueprintSkill(ctx, p, rule, policy); err != nil {
 		return empty, err
 	}
 	if !current() {
 		return empty, errBlueprintStale
 	}
 	if !p.Passed {
-		return blueprintAgentProposal{Match: out.Match, Skill: p, Question: "The revision still falls short. Review the failed checks and revise your request."}, nil
+		return blueprintAgentProposal{Skill: p, Question: "The revision still falls short. Review the failed checks and revise your request."}, nil
 	}
+	policy.summarizeRevision(p, rule)
 	p.Expires = time.Now().Add(15 * time.Minute).Unix()
-	out.Skill = p
-	return s.reviewBlueprintSkill(ctx, cmd, selected, binding, out, policy, monitor, plan, b)
+	return blueprintAgentProposal{Skill: p}, nil
 }
 
 // Use the existing Skills writer's validation and the normal publisher

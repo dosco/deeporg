@@ -555,13 +555,19 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 func (s *graphjinService) reviewNotice(ctx context.Context, q humanReview) {
 	title := map[string]string{reviewReady: "A team answered your question", reviewContext: "A team needs more context", reviewDone: "DeepORG continued your work", reviewFailed: "A review needs your attention", reviewExpired: "A review expired"}[q.Status]
 	if q.BotSkill != nil {
-		s.markNotificationSeenByKey(ctx, q.BotSkill.Owner, q.Account, "review:"+q.ID)
+		recipient := q.BotSkill.Owner
+		if q.needsSkillSharing() {
+			recipient = q.Owner
+		}
+		s.markNotificationSeenByKey(ctx, recipient, q.Account, "review:"+q.ID)
 		switch q.Status {
 		case reviewCancelled:
 			title = "A bot skill request was declined or withdrawn"
 		case reviewReady:
 			title = "Your shared bot skill is ready to use"
-			if q.BotSkill.Proposal.Previous != nil {
+			if q.BotSkill.Run != nil {
+				title = "Skill updated for new assignments. Running assignments keep their version."
+			} else if q.BotSkill.Proposal.Previous != nil {
 				title = "Your revised skill is ready to use"
 			}
 		case reviewExpired:

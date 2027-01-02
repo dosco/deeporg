@@ -689,8 +689,12 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 	if m.Case != "" {
 		s.standingNotice(ctx, w, m.Case, "Review an open case in Blueprints → Running.")
 	}
-	if m.Report != nil && m.Mapping.Count.Grant.ID != "" && m.CountBreach && m.CountApproval == "" {
+	checkSkill := m.CountBreach && m.Report != nil
+	if checkSkill && m.Mapping.Count.Grant.ID != "" && m.CountApproval == "" {
 		if err := s.requestCountAction(ctx, w, m, input); err != nil {
+			// A single-record check needs its own committed reservation.
+			// Leave the check available if the next tick can retry the request.
+			checkSkill = m.PolicyAction
 			message := "The count crossed its threshold but the change could not be requested. Check the delegated permission in My access."
 			if errors.Is(err, errBlueprintRoute) {
 				message = "Some matching records have no permitted plan in the selected order. Check the policy and the registered actions in Goal planning."
@@ -702,6 +706,11 @@ func (s *graphjinService) standingCommand(ctx context.Context, w standingWorkflo
 		s.standingNotice(ctx, w, "evidence-"+m.Case+r.Day, "Some evidence needs a private review. Check your inputs in Blueprints → Running.")
 	}
 	if cmd.Action == "event" {
+		// The reading, case and any posts have committed. Model work
+		// belongs to the review queue, never to the delivery transaction.
+		if checkSkill {
+			s.queueBlueprintSkillCheck(ctx, w, m)
+		}
 		return empty, nil
 	}
 	saved, v, err := s.loadStanding(ctx, w)

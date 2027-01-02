@@ -1,13 +1,14 @@
 import React from "react";
 import { useInfiniteQuery, useMutation, useQueryClient, useQuery } from "@/lib/query";
 import { fetchJSON } from "@/services/graphql";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { CopyLine } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { fetchApproval } from "@/services/agent";
 import { PermissionReview } from "../PermissionReview";
-import { PolicyFields, RecordActionPolicy } from "../RecordActionPolicy";
+import { PolicyFields, RecordActionPolicy, RecordActionPolicySummary } from "../RecordActionPolicy";
 import PermissionBatch from "./PermissionBatch";
 import { usePrivateResult } from "./usePrivateResult";
 
@@ -392,7 +393,9 @@ function GrantEditor({ url, action, initial, suggestion, grant: p, members, role
     </form>}
     {preview && <section aria-label="Permission preview" className={policy ? "grid min-w-0 gap-4" : "grid gap-2 rounded-md bg-muted p-3"}>
       <h4 className="font-semibold [overflow-wrap:anywhere]">{preview.grant.name}</h4>
-      <Scope grant={preview.grant} person={person} clocks={clocks} />
+      {policy && preview.grant.action_policy && <RecordActionPolicySummary policy={preview.grant.action_policy}
+        scope={preview.grant.scope} limit={preview.grant.limit} />}
+      {!policy && <Scope grant={preview.grant} person={person} clocks={clocks} />}
       {action === "respond" && <p>{draft.choice === "needed" ? "I still need access." : "I no longer need access."} An account admin can see your answer. Access stays unchanged.</p>}
       {action === "review" && <>
         <ReviewDetail decision={preview.grant.decision} />
@@ -402,15 +405,17 @@ function GrantEditor({ url, action, initial, suggestion, grant: p, members, role
       {action === "issue" && <p>This report can read outside the usual profile. All other access stays the same.</p>}
       {action === "delegate" && !policy && draft.recipient && !clock && <p>Recipient · {draft.recipient}</p>}
       {action === "delegate" && !policy && <p>Each check or proposal uses one allowance. There can be only one proposal. Normal access stays the same.</p>}
-      {policy && <p>Saving makes the policy available in Blueprints → Running. It starts when you attach it to a monitor.</p>}
       {action === "renew" && <p>Previous uses still count. The new end time stays within the report or schedule limit.</p>}
       {action === "revoke" && <p>{p.kind === "report" ? "All permissions for this report will stop." : "Future uses and pending approvals will stop."} Previous results and independent access remain.</p>}
       {!policy && <p>This access ends if a required permission is withdrawn or the underlying data rules change.</p>}
-      <div className="flex flex-wrap gap-2">
+      <BlueprintDecision effect={policy && "Save this policy in My access. You choose which monitor can use it."}>
         <Button size={policy ? "default" : "sm"} onClick={() => commit.mutate({ ...(proposed?.policy || review.variables), review: preview.review })}>{policy ? "Save policy" : actions[action]}</Button>
         <Button size={policy ? "default" : "sm"} variant="outline" onClick={() => { resetReview(); commit.reset(); }}>{policy ? "Edit policy" : "Back"}</Button>
         {policy && <Button variant="ghost" onClick={cancel}>{suggestion ? "Revise request" : "Cancel"}</Button>}
-      </div>
+      </BlueprintDecision>
+      {policy && <BlueprintDetails label="Record changes, approval and limits">
+        <Scope grant={preview.grant} person={person} clocks={clocks} />
+      </BlueprintDetails>}
     </section>}
     {(review.error || commit.error) && <p role="alert">{(review.error || commit.error).message}</p>}
     {!policy && <Button variant="ghost" size="sm" className="justify-self-start" onClick={cancel}>Cancel</Button>}

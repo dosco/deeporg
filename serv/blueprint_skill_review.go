@@ -28,6 +28,7 @@ type blueprintSkillTarget struct {
 }
 
 type blueprintSkillReview struct {
+	Run               *blueprintSkillRun `json:"run,omitempty"`
 	Owner             string
 	Proposal          blueprintSkillProposal
 	PublishedRevision int64
@@ -197,6 +198,17 @@ func (s *graphjinService) sharedSkillCurrent(ctx context.Context, q humanReview)
 	if t == nil || q.Account != workAccountID(ctx) || q.Namespace != "" {
 		return sharedSkillBot{}, errReviewAccess
 	}
+	if q.BotSkill.Run != nil {
+		owner, err := s.blueprintRunOwner(ctx, q)
+		if err != nil {
+			return sharedSkillBot{}, err
+		}
+		check, err := s.blueprintRunCheck(owner, q)
+		if err != nil || check.bot.pin != t.Pin || check.bot.owner != q.BotSkill.Owner {
+			return sharedSkillBot{}, errReviewStale
+		}
+		return check.bot, nil
+	}
 	requester := s.ownerContext(ctx, q.Owner, accountRoleUser, q.Account)
 	if requester.Err() != nil || !q.owned(requester) || !core.SourceAccessStillCurrent(requester) {
 		return sharedSkillBot{}, errReviewStale
@@ -218,11 +230,18 @@ func (s *graphjinService) blueprintSkillReviewView(ctx context.Context, q humanR
 	mine := q.owned(ctx)
 	publisher := s.blueprintSkillPublisher(ctx)
 	owner := user == r.Owner
+	sharing := q.needsSkillSharing()
 	deciding := q.Status == reviewWaiting && ((q.Decider == "" && owner) || (q.Decider == r.Owner && publisher))
+	if sharing {
+		deciding = mine && q.Status == reviewWaiting
+	}
 	if !mine && !deciding {
 		return nil
 	}
 	detail := map[string]any{"bot": t.Bot, "audience": t.Audience, "requester_ref": safeArtifactIdentity(q.Owner, false), "owner_approved": q.Decider != ""}
+	if r.Run != nil && mine {
+		detail["scheduled"] = true
+	}
 	if r.Proposal.Previous != nil {
 		// An existing skill can be used on several bots. A publisher only
 		// needs to see the skill, never the requester's private bot.
@@ -254,7 +273,9 @@ func (s *graphjinService) blueprintSkillReviewView(ctx context.Context, q humanR
 			}
 			// An admin may publish a recommendation only after owner consent.
 			action := "approve_skill"
-			if current.private {
+			if sharing {
+				action = "share_skill"
+			} else if current.private {
 				if !owner {
 					return nil
 				}
@@ -286,7 +307,7 @@ func (s *graphjinService) blueprintSkillReviewView(ctx context.Context, q humanR
 			if r.ChatSeq > 0 && q.Thread != "" && s.canReadChatArtifactThread(ctx, q.Thread) {
 				detail["chat_thread"], detail["chat_seq"] = q.Thread, r.ChatSeq
 			}
-		} else {
+		} else if r.Run == nil {
 			detail["unavailable"] = true
 		}
 	}
@@ -315,6 +336,17 @@ func (s *graphjinService) decideBlueprintSkill(ctx context.Context, ns string, q
 	}
 	q.addEvent(cmd.Action, who, key, now)
 	switch cmd.Action {
+	case "share_skill":
+		if !q.needsSkillSharing() || !q.owned(ctx) || q.Decider != "" {
+			return nil, errReviewAccess
+		}
+		q.BotSkill.Run.ShareApproved = true
+		if err := s.saveReview(ctx, &q); err != nil {
+			return nil, err
+		}
+		s.markNotificationSeenByKey(ctx, q.Owner, q.Account, "review:"+q.ID)
+		s.notifyReviewMember(ctx, q, q.BotSkill.Owner, "A skill revision needs your approval")
+		return map[string]any{"id": q.ID, "status": q.Status}, nil
 	case "withdraw_skill", "decline_skill":
 		q.Status = reviewCancelled
 	case "dismiss_skill":
@@ -353,7 +385,7 @@ func (s *graphjinService) approvedBlueprintSkill(ctx context.Context, q humanRev
 
 func (s *graphjinService) currentApprovedBlueprintSkill(ctx context.Context, q humanReview) bool {
 	r := q.BotSkill
-	if r == nil || r.Proposal.Shared == nil || q.Decider != r.Owner || !q.owned(ctx) {
+	if r == nil || r.Run != nil || r.Proposal.Shared == nil || q.Decider != r.Owner || !q.owned(ctx) {
 		return false
 	}
 	if q.Status != reviewReady && q.Status != reviewDone && (q.Status != reviewExpired || r.ChangedAt.IsZero()) {

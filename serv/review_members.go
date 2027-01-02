@@ -27,6 +27,9 @@ func (q humanReview) namedReviewer() reviewRecipient {
 
 func (q humanReview) audienceKey() string {
 	if q.BotSkill != nil {
+		if q.needsSkillSharing() {
+			return reviewKey("skill-owner", q.Account, q.Namespace, q.Owner)
+		}
 		if !q.BotSkill.ChangedAt.IsZero() && q.BotSkill.Proposal.Previous != nil {
 			return skillHistoryKey(q.Account, q.BotSkill.Proposal.ID)
 		}

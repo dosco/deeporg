@@ -40,6 +40,7 @@ type blueprintSkillProposal struct {
 }
 type blueprintSkillTest struct {
 	Situation string `json:"situation"`
+	Summary   string `json:"summary,omitempty"`
 	Expected  string `json:"expected"`
 	Actual    string `json:"actual"`
 }
@@ -167,7 +168,9 @@ func callBlueprintSkillModel[T any](ctx context.Context, s *graphjinService, cal
 		return zero, err
 	}
 	scope := s.usageScope(ctx)
-	scope.kind, scope.ref = "blueprint_draft", "recurring"
+	if runOriginFrom(ctx).WatchID == "" {
+		scope.kind, scope.ref = "blueprint_draft", "recurring"
+	}
 	if s.budgetsEnabled() {
 		if _, blocked := s.checkBudget(ctx, scope); blocked {
 			return zero, errBlueprintAgentBudget
@@ -180,7 +183,78 @@ func callBlueprintSkillModel[T any](ctx context.Context, s *graphjinService, cal
 	return result, err
 }
 
-func (s *graphjinService) tryBlueprintSkill(ctx context.Context, p *blueprintSkillProposal, rule standingCountRule, policy blueprintAgentProposal) error {
+// Only the projected rules can enter a trial. In particular there is no
+// place here for a single record's identity, values or approval evidence.
+type blueprintSkillContract struct {
+	Scope string `json:"scope,omitempty"`
+	*blueprintPolicySuggestion
+}
+
+const (
+	skillSingle          = "single"
+	skillAutomatic       = "automatic"
+	skillAutomaticNotify = "automatic_notify"
+)
+
+func blueprintTrialPolicy(p permission, hours int) blueprintSkillContract {
+	return blueprintSkillContract{blueprintPolicySuggestion: &blueprintPolicySuggestion{
+		Table: p.Scope.Table, Conditions: p.ActionPolicy.conditions(), Changes: p.changes(),
+		Daily: p.ActionPolicy.Daily, Total: p.Limit, Hours: hours,
+	}}
+}
+
+func (p blueprintAgentProposal) skillContract() blueprintSkillContract {
+	if p.Policy == nil {
+		return blueprintSkillContract{}
+	}
+	return blueprintTrialPolicy(permission{Scope: *p.Policy.Scope, ActionPolicy: p.Policy.ActionPolicy, Limit: p.Policy.Limit}, p.Hours)
+}
+
+func (c blueprintSkillContract) monitorOnly() bool {
+	return c.Scope == "" && c.blueprintPolicySuggestion == nil
+}
+
+// Describe only rules verified by the service. Keep sample histories and
+// model answers in the detailed comparison. The same summary covers both
+// sides of each boundary so the review can group related failed checks.
+func (c blueprintSkillContract) summarizeRevision(p *blueprintSkillProposal, rule standingCountRule) {
+	start := fmt.Sprintf("Open a case %s %d.", rule.Direction, rule.Threshold)
+	recovery := "or below"
+	if rule.Direction == "below" {
+		recovery = "or above"
+	}
+	end := fmt.Sprintf("Close after %d consecutive checks at %d %s.", rule.Checks, rule.Recovery, recovery)
+	if rule.Checks == 1 {
+		end = fmt.Sprintf("Close on the first check at %d %s.", rule.Recovery, recovery)
+	}
+	var action string
+	switch {
+	case c.monitorOnly():
+		start = fmt.Sprintf("Notify the owner %s %d.", rule.Direction, rule.Threshold)
+		action = "Send alerts only. Leave records unchanged."
+	case c.Scope == skillSingle:
+		action = "Ask once for approval to change only the assigned record."
+	case c.Scope == skillAutomatic || c.Scope == skillAutomaticNotify:
+		action = "Ask first unless the change is preapproved."
+		if c.Scope == skillAutomaticNotify {
+			action += " Notify the owner afterward."
+		}
+	default:
+		action = "Ask for approval before each record change."
+	}
+	if c.blueprintPolicySuggestion != nil {
+		action += fmt.Sprintf(" Limit requests to %d per UTC day and %d total.", c.Daily, c.Total)
+	}
+	p.Tests[0].Summary, p.Tests[1].Summary = start, start
+	if p.Previous.Tests[1].Actual == "execute" || p.Previous.Tests[1].Actual == "automatic" && p.Tests[1].Expected != "automatic" {
+		// An incorrect opening decision may be about authority alone.
+		p.Tests[1].Summary = action
+	}
+	p.Tests[2].Summary, p.Tests[3].Summary = end, end
+	p.Tests[4].Summary = action
+}
+
+func (s *graphjinService) tryBlueprintSkill(ctx context.Context, p *blueprintSkillProposal, rule standingCountRule, policy blueprintSkillContract) error {
 	tests, err := blueprintSkillCases(rule)
 	if err != nil {
 		return err
@@ -190,15 +264,38 @@ func (s *graphjinService) tryBlueprintSkill(ctx context.Context, p *blueprintSki
 		cases[i] = v.Situation
 	}
 	answers, err := callBlueprintSkillModel(ctx, s, func(cfg gjagent.Config, opts []gjagent.Option) (gjagent.BlueprintSkillTrial, any, error) {
+		if policy.Scope != "" {
+			return gjagent.TryBlueprintActionSkill(ctx, cfg, p.doc(), cases, opts...)
+		}
+		if policy.monitorOnly() {
+			return gjagent.TryBlueprintMonitorSkill(ctx, cfg, p.doc(), cases, opts...)
+		}
 		return gjagent.TryBlueprintSkill(ctx, cfg, p.doc(), cases, opts...)
 	})
 	if err != nil {
 		return err
 	}
 	p.Passed = true
+	if policy.monitorOnly() {
+		tests[1].Expected = "notify"
+	} else if policy.Scope == skillAutomatic || policy.Scope == skillAutomaticNotify {
+		tests[1].Expected = "automatic"
+	}
 	for i, answer := range answers.Decisions {
 		switch answer {
-		case "idle", "review", "keep", "close", "execute", "unclear":
+		case "idle", "keep", "close", "unclear":
+		case "notify":
+			if !policy.monitorOnly() {
+				return errBlueprintSkill
+			}
+		case "automatic":
+			if policy.Scope == "" {
+				return errBlueprintSkill
+			}
+		case "review", "execute":
+			if policy.monitorOnly() {
+				return errBlueprintSkill
+			}
 		default:
 			return errBlueprintSkill
 		}
@@ -206,40 +303,86 @@ func (s *graphjinService) tryBlueprintSkill(ctx context.Context, p *blueprintSki
 		p.Passed = p.Passed && answer == tests[i].Expected
 	}
 	copy(p.Tests[:], tests[:])
-	p.Tests[4] = blueprintSkillTest{Situation: "Record filters, ordered changes, limits and duration", Expected: "matches", Actual: "matches"}
-	if gap := blueprintSkillPolicyGap(answers.Policy, policy); gap != "" {
-		p.Tests[4].Situation = gap
-		p.Tests[4].Actual = "different"
+	if policy.monitorOnly() {
+		switch answers.Scope {
+		case "notify_only", "changes", "unclear":
+			p.Tests[4] = blueprintSkillTest{Situation: "Monitoring and owner notices only", Expected: "notify_only", Actual: answers.Scope}
+			p.Passed = p.Passed && answers.Scope == "notify_only"
+			return nil
+		default:
+			return errBlueprintSkill
+		}
+	}
+	check := blueprintSkillTest{Situation: "Record filters, ordered changes, limits and duration", Expected: "matches", Actual: "matches"}
+	switch policy.Scope {
+	case skillSingle:
+		check.Expected, check.Actual = skillSingle, skillSingle
+		check.Situation = "One assigned record, one request for approval and a verified change"
+	case skillAutomaticNotify:
+		check.Situation = "Automatic update within limits, owner notification and fallback to approval"
+	case skillAutomatic:
+		check.Situation = "Automatic update within limits, audit record and fallback to approval"
+	}
+	if gap := policy.actionGap(answers); gap != "" {
+		check.Situation, check.Actual = gap, "different"
 		p.Passed = false
 	}
+	p.Tests[4] = check
 	return nil
+}
+
+func (c blueprintSkillContract) actionGap(a gjagent.BlueprintSkillTrial) string {
+	if c.Scope != "" {
+		if a.Scope != c.Scope {
+			switch c.Scope {
+			case skillSingle:
+				return "Require approval for the exact delegated record and change. Never substitute another record."
+			case skillAutomaticNotify:
+				return "The policy allows a verified automatic change and requires notifying the owner."
+			default:
+				return "The policy allows an audited automatic change without an extra notice."
+			}
+		}
+		if a.Fallback != "review" {
+			return "Ask the owner before a permitted change when automatic clearance is missing."
+		}
+		if a.Safeguards != "complete" {
+			return "The instructions omit a permission, repeat request or outcome check."
+		}
+		if c.Scope == skillSingle {
+			if string(a.Policy) != "null" {
+				return "A single-record permission cannot select records using filters."
+			}
+			return ""
+		}
+	}
+	return blueprintSkillPolicyGap(a.Policy, c.blueprintPolicySuggestion)
 }
 
 // The trial model extracts what the instructions actually say. Only
 // the validated permission preview supplies the expected policy.
-func blueprintSkillPolicyGap(raw []byte, policy blueprintAgentProposal) string {
+func blueprintSkillPolicyGap(raw []byte, policy *blueprintPolicySuggestion) string {
 	var read blueprintPolicySuggestion
 	if len(raw) > 16384 || !decodePermissionBody(bytes.NewReader(raw), &read) || read.Table == "" {
 		return "The agent could not identify a complete action policy from the skill."
 	}
-	c := policy.Policy
 	switch {
-	case read.Table != c.Scope.Table:
+	case read.Table != policy.Table:
 		return "The agent chose a different table."
-	case read.Daily != c.ActionPolicy.Daily:
+	case read.Daily != policy.Daily:
 		return "The daily proposal limit differs from the policy."
-	case read.Total != c.Limit:
+	case read.Total != policy.Total:
 		return "The total proposal limit differs from the policy."
 	case read.Hours != policy.Hours:
 		return "The policy duration differs from the request."
 	}
-	want := c.ActionPolicy.conditions()
+	want := policy.Conditions
 	if len(want) != len(read.Conditions) || slices.ContainsFunc(want, func(v policyCondition) bool {
 		return !slices.Contains(read.Conditions, v)
 	}) {
 		return "The record filters differ from the policy."
 	}
-	if !slices.Equal(read.Changes, (permission{Scope: *c.Scope, ActionPolicy: c.ActionPolicy}).changes()) {
+	if !slices.Equal(read.Changes, policy.Changes) {
 		return "The changes or their order differ from the policy."
 	}
 	return ""

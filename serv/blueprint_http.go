@@ -39,6 +39,10 @@ type blueprintCommand struct {
 }
 
 func (s *graphjinService) serveBlueprints(ctx context.Context, ns string, w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "exchange" {
+		s.serveExchange(ctx, ns, w, r)
+		return
+	}
 	view := r.URL.Query().Get("view")
 	standing := view == "revenue" || view == "standing"
 	release := revenueRelease
@@ -409,4 +413,44 @@ func (s *graphjinService) runBlueprint(ctx context.Context, ns string, cmd bluep
 		return empty, err
 	}
 	return report, nil
+}
+func (s *graphjinService) serveExchange(ctx context.Context, ns string, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !consoleSameOrigin(r) || !s.blueprintsAllowed(ctx) || s.blueprintStore() == nil {
+		workspaceError(w, 403, errExchange.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var result any
+	var err error
+	switch r.Method {
+	case http.MethodGet:
+		result, err = s.exchangeDirectory(ctx, ns)
+	case http.MethodPost:
+		var cmd exchangeCommand
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*maxBlueprintBytes+1024))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&cmd) != nil || ensureJSONEOF(decoder) != nil {
+			workspaceError(w, 400, "Invalid Exchange request.")
+			return
+		}
+		result, err = s.exchangeAction(ctx, ns, cmd)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !core.SourceAccessStillCurrent(ctx) {
+		err = errExchange
+	}
+	if err != nil {
+		status := 409
+		if errors.Is(err, errExchangeAdmin) || errors.Is(err, errBlueprintExport) {
+			status = 403
+		}
+		workspaceError(w, status, err.Error())
+		return
+	}
+	writeJSONStatus(w, 200, result)
 }

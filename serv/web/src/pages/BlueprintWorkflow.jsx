@@ -1,5 +1,6 @@
 import React from "react";
 import { useMutation } from "@/lib/query";
+import { BlueprintDetails } from "@/components/BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -56,12 +57,12 @@ export default function BlueprintWorkflow({ bots, skills, writes, sharing, share
       <Button size="sm" type="submit" disabled={review.isPending} className="justify-self-start">Review workflow</Button>
     </form>}
     {open && definition && <>
-      <WorkflowSteps workflow={definition} />
       {!shared && (sharing?.canShare || sharing?.teams?.length > 0) &&
         <BlueprintTeamShare key={JSON.stringify(draft)} workflow={draft} {...sharing} />}
       {definition.outcome !== "report" && !writes ? <p>This workflow requires access to delegated changes and Inbox approvals.</p> :
         definition.check ? <DispatchCheck key={JSON.stringify(selection)} bots={bots} skills={skills} fixedCheck={definition.check} selection={selection} /> :
         <TicketEscalation key={JSON.stringify(selection)} bots={bots} skills={skills} selection={selection} />}
+      <BlueprintDetails label="Workflow steps"><WorkflowSteps workflow={definition} /></BlueprintDetails>
     </>}
     {shared && <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={onClear}>Back to workflow builder</Button>}
   </article>;

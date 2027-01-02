@@ -258,6 +258,9 @@ func (s *graphjinService) continueQueuedReviews(ctx context.Context, now time.Ti
 }
 
 func (s *graphjinService) continueQueuedReview(ctx context.Context, q *humanReview, now time.Time) error {
+	if q.BotSkill != nil && q.BotSkill.Run != nil {
+		return s.checkRunningBlueprintSkill(ctx, q, now)
+	}
 	a := s.checkedReviewAuthority(*q)
 	if a == nil || !now.Before(q.Expires) {
 		return s.requireManualReview(ctx, q)

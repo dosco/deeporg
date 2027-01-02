@@ -1,5 +1,6 @@
 import React from "react";
 import { useQuery, useMutation, useQueryClient } from "@/lib/query";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -84,6 +85,19 @@ export function DispatchCheck({ bots, skills, fixedCheck, selection }) {
   });
   const { edit, fields, send, busy, result, feedback } = useCheck(account, { question: "", subject: "", ...(fixedCheck && { check: fixedCheck }) }, selection);
   const options = query.data;
+  const settings = options && <>
+    <Actor role="Shipping" bots={bots} skills={skills} fields={fields} edit={edit} />
+    <Choice label="Dispatch source" options={options.sources} value={fields.source} onChange={source => edit({ source })} />
+    <label>Dispatch number<Input required inputMode="numeric" pattern="[1-9][0-9]*" value={fields.subject} onChange={e => edit({ subject: e.target.value })} /></label>
+    {!fixedCheck && <><details className="min-w-0">
+      <summary>Help me choose a check</summary>
+      <p>Only this description goes to the model. Leave out private details.</p>
+      <label>What needs to happen?<Input maxLength={512} value={fields.question} onChange={e => edit({ question: e.target.value })} /></label>
+      <Button type="button" variant="outline" disabled={!fields.source || !fields.subject || !fields.question.trim()} onClick={() => send("suggest")}>Suggest a check</Button>
+    </details>
+    <Choice label="Required check" options={options.checks} value={fields.check} onChange={check => edit({ check })} /></>}
+    <Choice label="Team to ask" options={options.teams} value={fields.team} onChange={team => edit({ team })} />
+  </>;
   return <article aria-label="Dispatch checks" className={layout + " rounded-xl border border-border p-4"}>
     <h3 className="font-semibold">Dispatch checks</h3>
     <p>Ask Finance about payment or the warehouse about packing for one queued south dispatch. Shipping receives only the result.</p>
@@ -93,19 +107,17 @@ export function DispatchCheck({ bots, skills, fixedCheck, selection }) {
       ? <p>You need access to dispatches and a team with a reviewer.</p>
       : <form onSubmit={e => { e.preventDefault(); send(result?.review ? "ask" : "prepare"); }}>
         <fieldset className={layout} disabled={busy || !!result?.id}>
-          <Actor role="Shipping" bots={bots} skills={skills} fields={fields} edit={edit} />
-          <Choice label="Dispatch source" options={options.sources} value={fields.source} onChange={source => edit({ source })} />
-          <label>Dispatch number<Input required inputMode="numeric" pattern="[1-9][0-9]*" value={fields.subject} onChange={e => edit({ subject: e.target.value })} /></label>
-          {!fixedCheck && <><details className="min-w-0">
-            <summary>Help me choose a check</summary>
-            <p>Only this description goes to the model. Leave out private details.</p>
-            <label>What needs to happen?<Input maxLength={512} value={fields.question} onChange={e => edit({ question: e.target.value })} /></label>
-            <Button type="button" variant="outline" disabled={!fields.source || !fields.subject || !fields.question.trim()} onClick={() => send("suggest")}>Suggest a check</Button>
-          </details>
-          <Choice label="Required check" options={options.checks} value={fields.check} onChange={check => edit({ check })} /></>}
-          <Choice label="Team to ask" options={options.teams} value={fields.team} onChange={team => edit({ team })} />
+          {result?.review && <p><strong>{options.teams.find(team => team.id === fields.team)?.name || "Selected team"}</strong> will receive the check for dispatch {fields.subject} in Inbox.</p>}
+          {!result?.review && settings}
           {feedback}
-          {!result?.id && <Button type="submit" disabled={!fields.skill}>{result?.review ? "Send to team" : "Review question"}</Button>}
+          {!result?.id && <BlueprintDecision>
+            <Button type="submit" disabled={!fields.skill}>{result?.review ? "Send to team" : "Review question"}</Button>
+            {result?.review && <Button type="button" variant="outline" onClick={() => edit({})}>Edit check</Button>}
+          </BlueprintDecision>}
+          {result?.review && <BlueprintDetails label="Check and recipients">
+            <p>Source {options.sources.find(source => source.id === fields.source)?.name || fields.source}</p>
+            <p>{options.checks?.find(check => check.id === fields.check)?.name || fields.check} · {skills.find(skill => skill.id === fields.skill)?.name}</p>
+          </BlueprintDetails>}
         </fieldset>
         {result?.id && <Link to="/user/inbox">Open Inbox</Link>}
       </form>)}
@@ -119,17 +131,26 @@ function Provider({ row, identity, check }) {
   const { fields, edit, send, result, busy, feedback } = check;
   if (bots.error || skills.error) return <p role="alert">Couldn’t load your bots and skills.</p>;
   if (!bots.data || !skills.data) return <p role="status">Finding your bots…</p>;
+  const settings = <>
+    <Actor fields={fields} edit={edit} bots={bots.data} skills={skills.data} role={row.detail.role} />
+    {row.detail.reference && <>
+      <label>Private invoice number<Input inputMode="numeric" pattern="[1-9][0-9]*" value={fields.reference || ""} onChange={e => edit({ reference: e.target.value, confirmed: false })} /></label>
+      <label><Input type="checkbox" checked={!!fields.confirmed} disabled={!fields.reference} onChange={e => edit({ confirmed: e.target.checked })} /> I verified this invoice belongs to dispatch {row.detail.subject}.</label>
+      <p>Leave the number blank if you have no verified link.</p>
+    </>}
+  </>;
   return <form onSubmit={e => { e.preventDefault(); send(result?.review ? "answer" : "evaluate"); }}>
     <fieldset className={layout} disabled={busy || result?.decision === "answered"}>
-      <Actor fields={fields} edit={edit} bots={bots.data} skills={skills.data} role={row.detail.role} />
-      {row.detail.reference && <>
-        <label>Private invoice number<Input inputMode="numeric" pattern="[1-9][0-9]*" value={fields.reference || ""} onChange={e => edit({ reference: e.target.value, confirmed: false })} /></label>
-        <label><Input type="checkbox" checked={!!fields.confirmed} disabled={!fields.reference} onChange={e => edit({ confirmed: e.target.checked })} /> I verified this invoice belongs to dispatch {row.detail.subject}.</label>
-        <p>Leave the number blank if you have no verified link.</p>
-      </>}
+      {!result?.review && settings}
       {feedback}
-      {result?.review && <p>Shipping can recheck this result with your current access for up to 15 minutes. You can withdraw it here.</p>}
-      <Button type="submit" disabled={!fields.skill}>{result?.review ? "Share result" : "Check evidence"}</Button>
+      <BlueprintDecision effect={result?.review && "Share the verdict with Shipping. They can recheck it for up to 15 minutes."}>
+        <Button type="submit" disabled={!fields.skill}>{result?.review ? "Share result" : "Check evidence"}</Button>
+        {result?.review && <Button type="button" variant="outline" onClick={() => edit({})}>Edit evidence</Button>}
+      </BlueprintDecision>
+      {result?.review && <BlueprintDetails label="Private evidence and bot">
+        <p>{fields.reference ? "Invoice " + fields.reference : "The check uses the recorded evidence."}</p>
+        <p>{blueprintBots(bots.data, skills.data).find(bot => bot.id === fields.profile)?.name} · {skills.data.find(skill => skill.id === fields.skill)?.name}</p>
+      </BlueprintDetails>}
     </fieldset>
   </form>;
 }
@@ -149,12 +170,14 @@ export function ProtocolReview({ row }) {
       {String(identity.accountId) !== String(account) ? <p>Switch to this account to review the check.</p>
         : !expired && (can("evaluate") && can("answer") ? <Provider row={row} identity={identity} check={check} /> : <>
           {mine && waiting && <p>Waiting for a reviewer.</p>}
-          {can("check") && <Button disabled={check.busy} onClick={() => check.send("check")}>Recheck result</Button>}
           {!mine && <p>You shared the result with Shipping.</p>}
           {check.feedback}
+          <BlueprintDecision effect={can("check") && "Check whether the team’s verdict still applies."}>
+            {can("check") && <Button disabled={check.busy} onClick={() => check.send("check")}>Recheck result</Button>}
+            {can("withdraw") && <Button variant="outline" disabled={check.busy} onClick={() => check.send("withdraw")}>{mine ? "Cancel check" : "Withdraw result"}</Button>}
+          </BlueprintDecision>
           {can("propose_hold") && check.result?.decision === "cleared" && <ActionForm row={row} />}
           {can("propose_escalation") && check.result?.decision === "cleared" && <ActionForm row={row} linked />}
-          {can("withdraw") && <Button variant="outline" disabled={check.busy} onClick={() => check.send("withdraw")}>{mine ? "Cancel check" : "Withdraw result"}</Button>}
         </>)}
     </div>
   </Card>;
@@ -220,9 +243,10 @@ function ActionForm({ row, bots, skills, linked, selection }) {
       {!hold && selected && (matches.length
         ? <Choice label="Escalation permission" options={matches} value={second} onChange={id => { setSecond(id); edit({}); }} />
         : <p>Delegate the open to escalated change for this ticket in My access.</p>)}
-      <p>Submitting reserves one use of each permission. Changes wait for your approval.</p>
+      <BlueprintDecision effect="Send the change to Inbox for approval and reserve one use of each selected permission.">
+        <Button type="submit" disabled={!ready}>{hold ? "Propose hold" : "Propose escalation"}</Button>
+      </BlueprintDecision>
       {feedback}
-      <Button type="submit" disabled={!ready}>{hold ? "Propose hold" : "Propose escalation"}</Button>
     </fieldset>
   </form>;
 }

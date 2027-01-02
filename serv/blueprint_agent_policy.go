@@ -135,7 +135,7 @@ func (s *graphjinService) draftBlueprintPolicy(ctx context.Context, ns string, c
 		return s.improveBlueprintSkill(ctx, cmd, selected, binding, out, policy, draft.Monitor, draft.Policy)
 	}
 	if out.Skill != nil {
-		if err = s.tryBlueprintSkill(ctx, out.Skill, out.Recurring.Count, policy); err != nil {
+		if err = s.tryBlueprintSkill(ctx, out.Skill, out.Recurring.Count, policy.skillContract()); err != nil {
 			return blueprintAgentProposal{}, err
 		}
 		if current, e := s.blueprintMonitorSelection(ctx, cmd); e != nil || current != selected || !s.canDraftBlueprintPolicy(ctx, ns) || s.permissionChatBinding(ctx) != binding {

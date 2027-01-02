@@ -251,6 +251,7 @@ function PendingApproval({ approvalID, account, onDecided }) {
   const approval = {
     id: row.id,
     hash: row.hash,
+    origin: row.origin,
     summary: row.summary?.text || "",
     preview: row.preview || {},
     query: row.query,

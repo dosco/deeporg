@@ -234,7 +234,10 @@ it("reviews and saves a personal policy without carrying over the previous recor
   edit("Maximum uses", "20");
   edit("Approval for each change", "auto");
   await click("Review policy");
-  expect(await screen.findByText(/Allow automatic changes/)).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Save policy" })).toBeVisible();
+  expect(screen.getByText(/Automatic when installation rules allow/)).toBeVisible();
+  fireEvent.click(await screen.findByText("Record changes, approval and limits"));
+  expect(screen.getByText(/Allow automatic changes/)).toBeVisible();
   expect(screen.getByText(/3 per UTC day and 20 in total/)).toBeVisible();
   expect(calls[0]).toMatchObject({ action: "delegate", recipient_id: "", limit: 20,
     scope: { source: "app", table: "invoices", record: "", fields: ["priority"], from: "normal", to: "high" },
@@ -277,7 +280,10 @@ it("keeps an ordered policy in review mode and invalidates the old proof on edit
   edit("Current value 2", "open");
   edit("Proposed value 2", "escalated");
   await click("Review policy");
-  expect(await screen.findByText("Changes in order")).toBeVisible();
+  expect(await screen.findByText("Record changes, approval and limits")).toBeVisible();
+  expect(screen.getByText("Changes in order")).not.toBeVisible();
+  fireEvent.click(await screen.findByText("Record changes, approval and limits"));
+  expect(screen.getByText("Changes in order")).toBeVisible();
   expect(calls[0].action_policy).toMatchObject({ automatic: false, and: [{ field: "queue", equals: "support" }],
     then: [{ field: "status", from: "open", to: "escalated" }] });
   await click("Edit policy");

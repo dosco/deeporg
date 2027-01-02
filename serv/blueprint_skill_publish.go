@@ -17,7 +17,7 @@ func (s *graphjinService) publishBlueprintSkill(ctx context.Context, q *humanRev
 	db, kind, ok := s.threadDB()
 	member, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership)
 	installation := s.installationAdmin(ctx)
-	if q.BotSkill == nil || q.Status != reviewWaiting || !q.BotSkill.Proposal.Passed || q.BotSkill.Proposal.Shared == nil ||
+	if q.BotSkill == nil || q.needsSkillSharing() || q.Status != reviewWaiting || !q.BotSkill.Proposal.Passed || q.BotSkill.Proposal.Shared == nil ||
 		!ok || d == nil || d.db != db || !scoped || member.account() != q.Account || q.Decider != q.BotSkill.Owner ||
 		!s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionUpdate) || s.checkArtifactKindWritable(artifactKindSkill) != nil {
 		return errReviewAccess

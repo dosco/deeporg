@@ -1,4 +1,5 @@
 import React from "react";
+import { BlueprintDecision, BlueprintDetails } from "@/components/BlueprintDecision";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -7,6 +8,16 @@ import { useBlueprintAction } from "./BlueprintFiles";
 const labels = {
   update: "Update from a file", shared_update: "Update from shared release", sync: "Compare with original", customize: "Change suggested maximum",
   fork: "Create private fork", rollback: "Roll back definition", retire: "Retire Blueprint", restore: "Restore Blueprint",
+};
+const applyLabels = {
+  update: "Update private copy",
+  shared_update: "Update private copy",
+  sync: "Update private fork",
+  customize: "Save new maximum",
+  fork: "Create private fork",
+  rollback: "Restore earlier definition",
+  retire: "Retire Blueprint",
+  restore: "Restore Blueprint",
 };
 const grid = "grid min-w-0 gap-3 [overflow-wrap:anywhere]";
 
@@ -52,6 +63,30 @@ export default function BlueprintReleases({ draft, update, sharedUpdate }) {
       ...(operation === "shared_update" && { expected: sharedUpdate.version }),
       ...(target && { maximum: Number(maximum) }), ...(operation === "update" && (update ? { expected: update.origin.id } : { file })) });
   }
+  const releaseFields = <>
+    <label>Release action
+      <Select value={operation} onChange={e => { edit(setOperation, e.target.value); setFile(""); }}>
+        {choices.map(k => <option key={k} value={k}>{k === "update" && update ? "Update from Exchange" : labels[k]}</option>)}
+      </Select>
+    </label>
+    {operation === "update" && update && <p>Verified publisher · {update.origin.publisher} · Release {update.origin.version} · Maximum {update.maximum}</p>}
+    {operation === "shared_update" && <p>{sharedUpdate.team_name} · New suggested maximum {sharedUpdate.maximum}</p>}
+    {operation === "update" && !update && <label>Updated Blueprint JSON
+      <Input type="file" accept=".json,application/json" onChange={e => read(e.target)} />
+      <span className="text-sm">Publisher unverified. Choose a file with the same name and report method.</span>
+    </label>}
+    {operation === "fork" && <label>Private fork name
+      <Input required maxLength={48} placeholder="regional-check" value={fork} onChange={e => edit(setFork, e.target.value)} />
+    </label>}
+    {target && <label>Suggested maximum
+      <Input required type="number" min="0" max="1000000000" step="1" value={maximum} onChange={e => edit(setMaximum, e.target.value)} />
+    </label>}
+    {operation === "rollback" && <label>Earlier definition
+      <Select value={String(revision)} onChange={e => edit(setRevision, Number(e.target.value))}>
+        {history.map((v, i) => <option key={i} value={i + 1}>{i + 1}. Maximum {v.maximum} · {v.digest.slice(0, 12)}</option>)}
+      </Select>
+    </label>}
+  </>;
   return <details className="min-w-0 rounded-lg border border-border p-3">
     <summary className="cursor-pointer font-medium">{retired ? "Restore retired Blueprint" : "Manage releases"}</summary>
     <div className={grid + " mt-3"}>
@@ -70,49 +105,32 @@ export default function BlueprintReleases({ draft, update, sharedUpdate }) {
         else compare();
       }}>
         <fieldset className={grid} disabled={action.isPending || reading}>
-          <label>Release action
-            <Select value={operation} onChange={e => { edit(setOperation, e.target.value); setFile(""); }}>
-              {choices.map(k => <option key={k} value={k}>{k === "update" && update ? "Update from Exchange" : labels[k]}</option>)}
-            </Select>
-          </label>
-          {operation === "update" && update && <p>Verified publisher · {update.origin.publisher} · Release {update.origin.version} · Maximum {update.maximum}</p>}
-          {operation === "shared_update" && <p>{sharedUpdate.team_name} · New suggested maximum {sharedUpdate.maximum}</p>}
-          {operation === "update" && !update && <label>Updated Blueprint JSON
-            <Input type="file" accept=".json,application/json" onChange={e => read(e.target)} />
-            <span className="text-sm">Publisher unverified. Choose a file with the same name and report method.</span>
-          </label>}
-          {operation === "fork" && <label>Private fork name
-            <Input required maxLength={48} placeholder="regional-check" value={fork} onChange={e => edit(setFork, e.target.value)} />
-          </label>}
-          {target && <label>Suggested maximum
-            <Input required type="number" min="0" max="1000000000" step="1" value={maximum} onChange={e => edit(setMaximum, e.target.value)} />
-          </label>}
-          {operation === "rollback" && <label>Earlier definition
-            <Select value={String(revision)} onChange={e => edit(setRevision, Number(e.target.value))}>
-              {history.map((v, i) => <option key={i} value={i + 1}>{i + 1}. Maximum {v.maximum} · {v.digest.slice(0, 12)}</option>)}
-            </Select>
-          </label>}
+          {!result?.review && releaseFields}
           {(error || action.error) && <p role="alert">{error || action.error.message}</p>}
-          {result?.applied ? <p role="status">Saved {result.name} in your private catalog.</p> : <>
-            {result && <div className={grid + " rounded-lg bg-muted p-3"} role="status">
-              {result.base != null && <p>The source maximum was {result.base}. Your local maximum is {result.current}. The new source suggests {result.incoming}.</p>}
-              {choosing ? <>
-                <Button type="button" variant="outline" onClick={() => compare("local")}>Keep local maximum</Button>
-                <Button type="button" variant="outline" onClick={() => compare("incoming")}>Use incoming maximum</Button>
-              </> : <>
-                <strong>{result.name} · {result.digest.slice(0, 12)}</strong>
-                {operation === "retire" ? <p>Stops new checks and reruns. The definition and tasks stay available for recovery.</p> :
-                  operation === "restore" ? <p>Allows checks again under current permissions. Nothing runs automatically.</p> :
-                  <p>Maximum {result.current} → {result.proposed}. Existing tasks keep their reviewed release and inputs.</p>}
-                <p>All three synthetic checks passed. The {blueprint.role.id} role, {blueprint.role.skill} skill, {blueprint.metric.id} count and private chat destination are unchanged.</p>
-                <p>This changes only the private catalog. It grants no access, moves no approvals and cannot reverse business actions.</p>
-                {result.conflict && <Button type="button" variant="outline" onClick={() => compare()}>Reconsider maximum</Button>}
-              </>}
-            </div>}
-            {!choosing && <Button size="sm" className="justify-self-start" type="submit" disabled={operation === "update" && !update && !file}>
-              {result?.review ? "Confirm change" : "Compare releases"}
-            </Button>}
-          </>}
+          {result?.applied ? <p role="status">Saved {result.name} in your private catalog.</p> : choosing
+            ? <BlueprintDecision effect={<>The source maximum was {result.base}. Your copy uses {result.current}. The source now suggests {result.incoming}.</>}>
+              <Button type="button" onClick={() => compare("local")}>Keep local maximum</Button>
+              <Button type="button" variant="outline" onClick={() => compare("incoming")}>Use incoming maximum</Button>
+            </BlueprintDecision>
+            : <>
+              <BlueprintDecision effect={result?.review && (operation === "retire"
+                ? "Pause checks and reruns. The definition stays available to restore."
+                : operation === "restore"
+                  ? "Make this Blueprint available for checks under current permissions."
+                  : <>Maximum {result.current} → {result.proposed}. Apply this to your private catalog. Running assignments use their reviewed settings.</>)}>
+                <Button size="sm" type="submit" disabled={operation === "update" && !update && !file}>
+                  {result?.review ? applyLabels[operation] : "Compare releases"}
+                </Button>
+                {result?.review && <Button type="button" variant="outline" onClick={() => result.conflict ? compare() : action.reset()}>
+                  {result.conflict ? "Reconsider maximum" : "Edit release choice"}
+                </Button>}
+              </BlueprintDecision>
+              {result?.review && <BlueprintDetails label="Release comparison and checks">
+                <p>{result.name} · {result.digest.slice(0, 12)}</p>
+                {result.base != null && <p>Original source maximum {result.base} · Incoming maximum {result.incoming}</p>}
+                <p>Three sample checks passed. This definition uses the {blueprint.role.id} role, {blueprint.role.skill} skill and {blueprint.metric.id} count.</p>
+              </BlueprintDetails>}
+            </>}
         </fieldset>
       </form>
     </div>

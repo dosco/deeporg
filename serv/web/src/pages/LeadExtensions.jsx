@@ -465,7 +465,9 @@ export default function LeadExtensions({ setup = false, bots = [], skills = [], 
   if (!query.data) return <p>Loading capabilities…</p>;
   const { editable, extensions, reviews = [], label_options: options, defaults, kinds, catalog = [], writes_enabled: writesEnabled } = query.data;
   const send = (input) => { setNotice(""); change.mutate(input); };
-  const pages = { library: "Library (" + extensions.length + ")", ...((catalog.length > 0 || query.data.blueprints?.length || query.data.revenue_operations || query.data.standing_blueprints?.length || query.data.blueprint_protocols) && { catalog: "Catalog" }), connections: "Connections", activity: "Activity", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
+  const hasCatalog = catalog.length > 0 || query.data.blueprints?.length || query.data.revenue_operations ||
+    query.data.standing_blueprints?.length || query.data.blueprint_protocols || query.data.blueprint_actions || query.data.blueprint_library;
+  const pages = { library: "Library (" + extensions.length + ")", ...(hasCatalog && { catalog: "Catalog" }), connections: "Connections", activity: "Activity", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
   const row = (item, review) => <ExtensionRow extensions={extensions} key={[item.id, item.version, item.revision, item.blocked, item.blocked_tools, item.tools, item.rule?.version, item.inherited?.version, defaults?.version, options?.access_revision].join("/")}
     writesEnabled={writesEnabled} defaults={defaults} options={options} item={item} send={send} review={review} expanded={expanded === item.id}
     toggle={() => { setExpanded(expanded === item.id ? "" : item.id); setNotice(""); change.reset(); }}
