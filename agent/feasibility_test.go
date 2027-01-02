@@ -119,6 +119,10 @@ func TestFeasibilityGuide(t *testing.T) {
 	if e != nil || g.Guide == nil {
 		t.Fatal(e)
 	}
+	skill := strings.Join(g.Guide.Limits, "\n")
+	if !strings.Contains(skill, "Omit reserve") || !strings.Contains(skill, "headroom") || strings.Contains(skill, `reserve:"`) {
+		t.Fatal("teach the worker to measure spare capacity without pre-filling a reserve")
+	}
 	for _, term := range []string{"PlanObjectives", "metric_name", "reserve", "gap", "rollback", "infeasible"} {
 		if !strings.Contains(g.Guide.Markdown(), term) {
 			t.Error(term)

@@ -8,7 +8,8 @@ Use a private conversation with the primary agent. Name the saved metrics, give 
 | --- | --- |
 | “Which study reports fit together? Maximize assigned pages. We need at least 60 assigned pages and at most 310 review minutes.” | Assigning reports 1 and 2 brings the totals to 70 pages and 310 minutes. Neither assignment suffices alone. |
 | “Can we reach 14,000 grams of morning load while keeping at least 10,000 grams of afternoon load at the roastery?” | No available combination meets both. Holding afternoon load fixed permits at most 11,000 grams in the morning. Holding the morning requirement fixed leaves at most 7,000 grams in the afternoon. |
-| “Can we keep queued panels below 45 and inspection time at most 90 minutes, including a reserve of 20 minutes for a rush job?” | The least inspection time meeting the queue target is 80 minutes. The current limit has room for a 10-minute reserve. Keeping the requested reserve requires a 100-minute limit. |
+| “Can we keep queued panels below 45 and inspection time at most 90 minutes? How much time could we spare?” | Yes. Lot 2 leaves 42 panels and uses 80 minutes. The most time we could spare is 10 minutes. |
+| “Can we keep queued panels below 45 and inspection time at most 90 minutes, including a reserve of 20 minutes for a rush job?” | No. Holding back 20 minutes leaves only 70 minutes for inspection. Keeping the requested reserve requires a 100-minute limit. |
 | “Can we keep matched balance at or above zero cents with at least three matched entries?” | Matching all three gives −1,500 cents. At most two entries can be matched without going negative. These figures explain the conflict. They provide no permission to violate the balance rule. |
 
 ## Reading an answer
@@ -41,7 +42,7 @@ The [executable example](../core/gql/feasibility_test.go) checks all 15 nonempty
 3. In DeepORG use a private, interactive primary chat in the default namespace, with mutations enabled and approval required. Give the exact saved metric names in the question. If two visible definitions use the same name, clarify the definition before planning. Ask for a single joint feasibility check. A new question obtains a new reading.
 4. To embed the calculation in Go, use [PlanObjectives with raw and fluent outcomes](../core/DATA_OPERATIONS.md#coordinate-objectives-and-explain-feasibility). Call `core.SearchGuides("joint plans", 4)` or `core.LookupGuide("go:feasibility")`. Programmatic callers can restrict the action list and step count, inspect every trial and retrieve the alternative plans in `Frontier`.
 
-The lead uses its existing data delegation with `mode:"feasibility"`. Only this local worker receives the `objective_feasibility` skill from the Core guide and the authorized metric names and units. Its internal `execute_graphql` accepts the following structured input. This is a Go host operation. Public MCP clients continue to ask the lead in ordinary words.
+The lead uses its existing data delegation with `mode:"feasibility"`. Only this local worker receives the `objective_feasibility` skill from the Core guide and the authorized metric names and units. Its internal `execute_graphql` accepts the following structured input for the rush job. This is a Go host operation. Public MCP clients continue to ask the lead in ordinary words.
 
 ```json
 {
@@ -54,7 +55,9 @@ The lead uses its existing data delegation with `mode:"feasibility"`. Only this 
 }
 ```
 
-Use inclusive `gte` and `lte` bounds. Quote integers in stored units. The first preference takes priority. For ranking alone omit both `op` and `value`. For a hard constraint alone omit `prefer`. A reserve reduces a ceiling or raises a floor. Include every named metric exactly once. The service resolves and rechecks active revisions. The worker cannot supply SQL, mutation text, keys, action names, trial budgets or a selection. The service gives the worker a concise verified answer with exact record IDs and attaches the structured Core report to the delegation. The lead preserves this answer. Private simulation dependencies cannot be represented by a single shareable query, so the turn is excluded from automatic history reuse and shared evidence.
+For “How much time could we spare?” omit `reserve` and read the maximum spare capacity from the result. A requested reserve reduces a ceiling or raises a floor. Give each reserve as a separate integer in stored units in the original question, such as “reserve 2,000 grams”. The service checks that each amount appears separately from the stated bounds before running a search. The worker still interprets which metric the amount belongs to.
+
+Use inclusive `gte` and `lte` bounds. Quote integers in stored units. The first preference takes priority. For ranking alone omit both `op` and `value`. For a hard constraint alone omit `prefer`. Include every named metric exactly once. The service resolves and rechecks active revisions. The worker cannot supply SQL, mutation text, keys, action names, trial budgets or a selection. The service gives the worker a concise verified answer with exact record IDs and attaches the structured Core report to the delegation. The lead preserves this answer. Private simulation dependencies cannot be represented by a single shareable query, so the turn is excluded from automatic history reuse and shared evidence.
 
 ## Scope
 

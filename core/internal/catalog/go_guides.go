@@ -7,7 +7,7 @@ var goGuides = []Guide{
 		GuideSummary: GuideSummary{"go:feasibility", "Coordinate objectives and explain feasibility", "Find joint plans, competing constraints, capacity headroom and the smallest change to one limit."},
 		Language:     "go", Summary: "PlanObjectives discovers permitted assignments and measures combinations in one rollback-only snapshot. It checks hard bounds before comparing preferences in priority order. There is no authorization to apply a plan.",
 		Examples: []GuideExample{{Code: `report, err := engine.PlanObjectives(ctx, core.ObjectiveSearch{
-    Source:"main", MaxSteps:2, Reserve:map[string]string{"minutes":"20"},
+    Source:"main", MaxSteps:2,
     Measures:[]core.ScenarioMeasure{
         {Name:"queue", Prefer:"min", Outcome:core.ReviewQuery{Query:"query @outcome(at_most:44){lots(where:{station:{eq:queue}}){sum_panels}}"}},
         {Name:"minutes", Outcome:core.ReviewQuery{Query:"query @outcome(at_most:90){lots(where:{station:{eq:inspect}}){sum_minutes}}"}},
@@ -15,9 +15,10 @@ var goGuides = []Guide{
 })`}},
 		Outcome: "Best identifies a feasible choice, including baseline. Frontier retains undominated preferences or, when infeasible, deficit vectors. Conflicts are minimal incompatible sets of limits. An absent witness means changing that limit alone cannot work. Limited means unknown.",
 		Limits: []string{
-			`In a private feasibility delegation only, call execute_graphql({objectives:{measures:[{metric_name:"queued panels",op:"lte",value:"44",prefer:"min"},{metric_name:"inspection time",op:"lte",value:"90",reserve:"20"}]}}). Replace the example with every supplied saved name and the user's actual limits. No query, variables, IDs, approvals or writes.`,
+			`In a private feasibility delegation only, call execute_graphql({objectives:{measures:[{metric_name:"queued panels",op:"lte",value:"44",prefer:"min"},{metric_name:"inspection time",op:"lte",value:"90"}]}}). Replace the example with every supplied saved name and the user's actual limits. No query, variables, IDs, approvals or writes.`,
 			"Each measure has an inclusive floor gte or ceiling lte with a quoted integer value in stored units. Below 45 means lte 44. Without going negative means gte 0. Only add prefer min or max when requested. Put preferences in priority order. For a ranking without a bound omit op and value together.",
-			"Reserve is optional. Use it only for an explicitly requested extra amount within a limit. Supply the original limit and the nonnegative reserve separately. The host fixes the search limits. Do not supply a step or trial count. One to four measures, up to four distinct rows, at most 32 nonempty combinations of initially eligible actions on scenario_safe tables in one SQL source.",
+			"How much can we spare? Omit reserve and read headroom from the result. Only add the reserve field when explicitly asked to hold back a separate amount within a limit. Keep the original limit in value and copy the extra amount from the question as a quoted nonnegative integer in stored units. If the required amount is unclear, ask.",
+			"The host fixes the search limits. Do not supply a step or trial count. One to four measures, up to four distinct rows, at most 32 nonempty combinations of initially eligible actions on scenario_safe tables in one SQL source.",
 			"Report the chosen actions and totals or the incompatible limits and conditional gaps. A gap is the smallest adjustment to one bound holding the others fixed. Each witness is a separate alternative. Headroom is the most spare capacity with the other limits held fixed. Never add headrooms together or claim a change was made.",
 		}, Related: []string{"go:objectives", "go:scenarios", "language:directive.outcome"},
 	},

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -22,9 +23,10 @@ type feasibilityKey struct{}
 
 type feasibilityRuntime struct {
 	*serviceAgentRuntime
-	allowed map[string]string
-	mu      sync.Mutex
-	report  *core.FeasibilityReport
+	allowed  map[string]string
+	question string
+	mu       sync.Mutex
+	report   *core.FeasibilityReport
 }
 
 type feasibilityWorker struct {
@@ -53,7 +55,7 @@ func (r leadRunner) planObjectives(ctx context.Context, req gjagent.Request, d g
 	if err != nil {
 		return gjagent.Response{}, err
 	}
-	rt := &feasibilityRuntime{serviceAgentRuntime: base.(*serviceAgentRuntime), allowed: map[string]string{}}
+	rt := &feasibilityRuntime{serviceAgentRuntime: base.(*serviceAgentRuntime), allowed: map[string]string{}, question: req.Instruction}
 	units := map[string]string{}
 	for _, name := range mentioned {
 		rev, e := r.service.outcomeRevision(ctx, "", names[name])
@@ -130,6 +132,22 @@ func (r *feasibilityRuntime) ProposeWrite(context.Context, map[string]any) (any,
 
 var errFeasibilityInput = errors.New("use every supplied metric_name once with inclusive op gte or lte, quoted integer value, optional reserve and optional prefer min or max")
 
+// Keep a fractional, signed or grouped number together so a substring
+// cannot justify a different reserve. Only normalize thousands separators.
+var requestNumber = regexp.MustCompile(`[-+−]?(?:[0-9]+(?:[.,][0-9]+)*|[.][0-9]+)(?:[eE][-+]?[0-9]+)?%?`)
+var groupedInteger = regexp.MustCompile(`^[1-9][0-9]{0,2}(,[0-9]{3})+$`)
+
+func statedAmounts(question string) map[string]int {
+	counts := make(map[string]int)
+	for _, s := range requestNumber.FindAllString(question, -1) {
+		if groupedInteger.MatchString(s) {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+		counts[s]++
+	}
+	return counts
+}
+
 func (r *feasibilityRuntime) PlanObjectives(ctx context.Context, input any) (any, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -160,6 +178,12 @@ func (r *feasibilityRuntime) PlanObjectives(ctx context.Context, input any) (any
 	}
 	q := core.ObjectiveSearch{Reserve: map[string]string{}}
 	seen := map[string]bool{}
+	// A reserve is an extra input. A ceiling alone is not evidence for
+	// setting aside that amount. Never count numbers in worker instructions.
+	amounts := statedAmounts(r.question)
+	for _, m := range spec.Measures {
+		amounts[m.Value]--
+	}
 	for i, m := range spec.Measures {
 		key := metricKey(m.Name)
 		id := r.allowed[key]
@@ -193,6 +217,10 @@ func (r *feasibilityRuntime) PlanObjectives(ctx context.Context, input any) (any
 			if _, e := metricTarget(m.Reserve); e != nil || strings.HasPrefix(m.Reserve, "-") {
 				return nil, errFeasibilityInput
 			}
+			if amounts[m.Reserve] <= 0 {
+				return nil, errors.New("reserve requires a separate integer amount in the original question. For a question about spare capacity omit reserve and read headroom")
+			}
+			amounts[m.Reserve]--
 			q.Reserve[name] = m.Reserve
 		}
 		q.Measures = append(q.Measures, core.ScenarioMeasure{Name: name, Label: rev.Rule.Name, Unit: rev.Rule.Unit, Outcome: read, Prefer: m.Prefer})

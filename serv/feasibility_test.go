@@ -25,7 +25,7 @@ var feasibilityCases = []struct {
 	{2, "headroom", "Which combination is feasible? Minimize queued panels while keeping queued panels at most 44 and inspection time at most 90 minutes. How much spare inspection time could we have?", "44", "90", "", "feasible", []string{"ID 2", "42 panels", "80 minutes", "10 minutes"}},
 }
 
-func planFixture(t *testing.T, f *objectiveFixture) (*feasibilityRuntime, context.Context) {
+func planFixture(t *testing.T, f *objectiveFixture, question string) (*feasibilityRuntime, context.Context) {
 	t.Helper()
 	base, e := newServiceAgentRuntime(f.s, readOnlyAgentConfig(agentConfigFromService(f.s.conf())))
 	if e != nil {
@@ -35,7 +35,7 @@ func planFixture(t *testing.T, f *objectiveFixture) (*feasibilityRuntime, contex
 	if e != nil || len(names) != 2 {
 		t.Fatal(names, e)
 	}
-	r := &feasibilityRuntime{serviceAgentRuntime: base.(*serviceAgentRuntime), allowed: names}
+	r := &feasibilityRuntime{serviceAgentRuntime: base.(*serviceAgentRuntime), allowed: names, question: question}
 	ctx := context.WithValue(withAgentCaller(f.ctx), comparisonChatKey{}, true)
 	return r, context.WithValue(ctx, feasibilityKey{}, r)
 }
@@ -92,7 +92,7 @@ func TestFeasibilityDomains(t *testing.T) {
 	for i, c := range feasibilityCases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newObjectiveFixture(t, c.domain)
-			rt, ctx := planFixture(t, f)
+			rt, ctx := planFixture(t, f, c.question)
 			out, err := rt.PlanObjectives(ctx, feasibilityInput(f, i))
 			if err != nil {
 				t.Fatal(err)
@@ -164,9 +164,51 @@ func TestLiveFeasibilityLead(t *testing.T) {
 	}
 }
 
+func TestFeasibilityHeadroomRejectsInventedReserve(t *testing.T) {
+	f := newObjectiveFixture(t, 2)
+	rt, ctx := planFixture(t, f, feasibilityCases[4].question)
+	for _, amount := range []string{"20", "90", "44", "0"} {
+		in := feasibilityInput(f, 4)
+		in["measures"].([]map[string]any)[1]["reserve"] = amount
+		if out, err := rt.PlanObjectives(ctx, in); err == nil || !strings.Contains(err.Error(), "headroom") || out != nil || rt.report != nil {
+			t.Fatalf("unrequested reserve %q: %v %v", amount, out, err)
+		}
+	}
+	// Rejection must leave the one verified search available.
+	if _, err := rt.PlanObjectives(ctx, feasibilityInput(f, 4)); err != nil {
+		t.Fatal(err)
+	}
+	checkFeasibilityCase(t, f, 4, rt.report, feasibilityAnswer(*rt.report))
+}
+
+func TestFeasibilityReserveQuantities(t *testing.T) {
+	for _, q := range []string{"120", "20.5", ".20", "-20", "−20", "20,000", "20%", "20e3", "2,20"} {
+		if statedAmounts("reserve " + q + " minutes")["20"] != 0 {
+			t.Errorf("accepted part of %q", q)
+		}
+	}
+	if n := statedAmounts("Keep 2,000 grams, and set aside another 2000 grams.")["2000"]; n != 2 {
+		t.Fatal(n)
+	}
+	f := newObjectiveFixture(t, 1)
+	rt, ctx := planFixture(t, f, feasibilityCases[1].question+" Reserve 2,000 grams of afternoon load.")
+	in := feasibilityInput(f, 1)
+	ms := in["measures"].([]map[string]any)
+	ms[0]["reserve"], ms[1]["reserve"] = "2000", "2000"
+	if _, err := rt.PlanObjectives(ctx, in); err == nil || rt.report != nil {
+		t.Fatal("one amount applied twice")
+	}
+	delete(ms[0], "reserve")
+	if _, err := rt.PlanObjectives(ctx, in); err != nil || rt.report.Limits[1].Reserve != "2000" {
+		t.Fatal(rt.report, err)
+	}
+	f.check(t, 0)
+	f.count(t, 0)
+}
+
 func TestFeasibilityWorkerBoundaries(t *testing.T) {
 	f := newObjectiveFixture(t, 2)
-	rt, ctx := planFixture(t, f)
+	rt, ctx := planFixture(t, f, feasibilityCases[2].question)
 	input := feasibilityInput(f, 2)
 	lead := leadRunner{service: f.s, conf: agentConfigFromService(f.s.conf())}
 	delegate := gjagent.DelegateRequest{ReadOnly: true, Feasibility: true}
@@ -299,7 +341,7 @@ func TestFeasibilityUnambiguousNames(t *testing.T) {
 
 func TestFeasibilityWorkerSharedCapacity(t *testing.T) {
 	f := newObjectiveFixture(t, 2)
-	rt, ctx := planFixture(t, f)
+	rt, ctx := planFixture(t, f, "Minimize queued panels, keep inspection time within 125 minutes and maximize inspection lots with at least 3.")
 	if _, e := f.db.Exec("INSERT INTO pcb_lots VALUES(4,'queue',17,45),(5,'queue',9,20)"); e != nil {
 		t.Fatal(e)
 	}
