@@ -4495,10 +4495,12 @@ h3 {
 }
 
 .blueprint-walkthrough .document-story,
+.bot-walkthrough .document-story,
 .watch-walkthrough .document-story {
   align-items: start;
 }
 
+.bot-walkthrough .product-shot,
 .watch-walkthrough .product-shot {
   width: min(100%, 40rem);
   justify-self: center;

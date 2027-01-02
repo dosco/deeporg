@@ -170,6 +170,23 @@ to the table and a time-limited watch set to `* * * * *` in UTC.
    capture the **Ticket SLA** notification in **Inbox**. Use **Open** to
    verify that it links to the running case.
 
+## Bots and Skills walkthrough
+
+The `/bots/` screenshots show the skill form, the saved bot details and a
+live OpenAI `gpt-6-luna` reply in a local console with sample roastery data.
+
+1. Seed coffee lot LOT-184 with a passed moisture check at 10.8% and a
+   pending cupping check. Enter the **Lot release review** skill in Skills
+   and capture the filled form before choosing **Add skill**.
+2. Create **Roastery Quality** with the goal of helping the roastery team
+   decide whether a lot is ready for release. Pin the skill and add
+   “Can we release LOT-184?” as a conversation starter. Save the bot and
+   capture its **Details**.
+3. Choose **Start chat** and use the starter. Verify the hold decision,
+   moisture reading and pending cupping against the sample records.
+   Capture the answer with the per-turn skill badge visible, and check
+   **Sources queried** for both the lot and quality-check tables.
+
 ## Homepage system map
 
 Open `/#system-map` below the homepage hero and its ASCII figure. The

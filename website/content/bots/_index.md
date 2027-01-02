@@ -1,15 +1,61 @@
 ---
-title: "How to create and share bots in DeepORG"
-headline: "Which bot would you ask?"
-lede: "Sam’s order is late. Pick a bot to see how its goal and instructions shape the answer."
-description: "Try three example bots on the same late order. See how a goal and a pinned skill shape each answer, then learn how to make a bot and share it with your team."
-nav_group: "agentic"
+title: "Bots and Skills"
+description: "Set up a specialist, pin reusable instructions and ask it a question. Follow a coffee lot release review in the DeepORG console."
+nav_group: "product"
 doc_kind: "overview"
 toc: false
 landing: true
 ---
 
-{{< bot-demo >}}
+<div class="document-landing bot-walkthrough">
+  <header class="document-hero">
+    <div>
+      <p class="dx-kicker"><a href="/product/">Product</a> / Bots and skills</p>
+      <h1>Give a bot a job and a way to do it.</h1>
+    </div>
+    <div>
+      <p>Give a specialist a goal and pin the instructions it should use in every conversation. Follow Roastery Quality as it decides whether a coffee lot is ready for release.</p>
+      <div class="home-actions"><a class="button-primary" href="#lot-release-skill">See the console walkthrough</a><a class="button-secondary" href="#compare-bots">Compare three bots</a></div>
+    </div>
+  </header>
+
+  <section id="lot-release-skill" class="document-story document-story--flip" aria-labelledby="lot-skill-title">
+    <div class="dx-value-copy">
+      <h2 id="lot-skill-title">Save the release checklist as a skill</h2>
+      <p>In <strong>Skills</strong>, Maya creates <strong>Lot release review</strong>. It tells the bot to look up the exact lot and check the recorded moisture and cupping results. Both must pass before the lot can be released.</p>
+      <p>The skill also sets the reply format so Maya gets a decision, the evidence and a next step.</p>
+    </div>
+    {{< product-shot name="bot-lot-release-skill" subject="the Lot release review skill editor" alt="The Skills form contains the Lot release review name and instructions for checking moisture and cupping, with an Add skill button." caption="Maya saves the roastery’s release checklist as reusable instructions." >}}
+  </section>
+
+  <section id="roastery-quality-bot" class="document-story" aria-labelledby="roastery-bot-title">
+    <div class="dx-value-copy">
+      <h2 id="roastery-bot-title">Create a bot and pin the skill</h2>
+      <p>In <strong>Bots → New bot</strong>, Maya names the specialist <strong>Roastery Quality</strong> and gives it a goal. Under <strong>Pinned skills</strong>, she selects <strong>Lot release review</strong> and saves the bot.</p>
+      <p>She also adds a conversation starter for lot 184. In <strong>Details</strong>, she can see the saved goal, skill and starter together.</p>
+    </div>
+    {{< product-shot name="bot-roastery-quality" subject="the saved Roastery Quality bot and pinned skill" alt="The Roastery Quality details show the bot goal, Lot release review under Pinned skills, the question Can we release LOT-184?, and Start chat." caption="The saved bot shows its goal, pinned skill and conversation starter together." >}}
+  </section>
+
+  <section id="lot-release-conversation" class="document-story document-story--flip" aria-labelledby="lot-conversation-title">
+    <div class="dx-value-copy">
+      <h2 id="lot-conversation-title">Ask the bot for a release decision</h2>
+      <p>Maya selects <strong>Start chat</strong> and asks, “Can we release LOT-184?” Roastery Quality checks the sample records. Moisture passed at 10.8%, and cupping is still pending.</p>
+      <p>The bot recommends holding the lot until cupping passes. Maya gets the reason and can ask a follow-up in the same conversation.</p>
+    </div>
+    {{< product-shot name="bot-lot-release-conversation" subject="the release decision in a Roastery Quality conversation" alt="Maya asks whether lot 184 can be released. Roastery Quality recommends holding the lot and cites the moisture reading and pending cupping. The This turn badge names Lot release review." caption="The live reply shows the decision, evidence and next step. The This turn badge identifies the skill used." >}}
+  </section>
+</div>
+
+<section id="compare-bots" aria-labelledby="compare-bots-title">
+  <header class="why-hero bot-intro">
+    <p class="dx-kicker">Illustrative comparison</p>
+    <h2 id="compare-bots-title">Which bot would you ask?</h2>
+    <p class="why-lede">Sam’s order is late. Pick a bot to see how its goal and instructions shape the answer.</p>
+  </header>
+
+  {{< bot-demo >}}
+</section>
 
 {{< band label="Your first bot" title="How do I make a bot like Dash?" >}}
 

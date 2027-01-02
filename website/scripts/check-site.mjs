@@ -19,6 +19,8 @@ const blueprintScreens = ['blueprint-setup', 'blueprint-finance-review', 'bluepr
   .map(name => `assets/product/${name}.webp`);
 const watchScreens = ['watch-ticket-setup', 'watch-ticket-reading', 'watch-ticket-alert']
   .map(name => `assets/product/${name}.webp`);
+const botScreens = ['bot-lot-release-skill', 'bot-roastery-quality', 'bot-lot-release-conversation']
+  .map(name => `assets/product/${name}.webp`);
 
 const requiredRoutes = [
   'environment/index.html',
@@ -44,6 +46,7 @@ const requiredRoutes = [
   'assets/product/conversation-audience.webp',
   ...blueprintScreens,
   ...watchScreens,
+  ...botScreens,
   'assets/product/permissions.webp',
   'assets/product/permissions-review.webp',
   'assets/product/pulse.webp',
@@ -509,6 +512,12 @@ const requiredRenderedContent = [
   ['documents/index.html', 'Copy request'],
   ['bots/index.html', 'What should I do next?'],
   ['bots/index.html', '/blueprints/'],
+  ...botScreens.map(src => ['bots/index.html', `/${src}`]),
+  ['bots/index.html', 'id=lot-release-skill'],
+  ['bots/index.html', 'id=roastery-quality-bot'],
+  ['bots/index.html', 'id=lot-release-conversation'],
+  ['bots/index.html', 'id=compare-bots'],
+  ['bots/index.html', 'Can we release LOT-184?'],
   ['index.html', 'DeepORG Blueprints'],
   ['index.html', 'Turn a check that works into a Blueprint'],
   ...blueprintScreens.map(src => ['blueprints/index.html', `/${src}`]),
