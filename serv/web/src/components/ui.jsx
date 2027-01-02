@@ -13,22 +13,20 @@ import { Spinner } from "@/components/ui/spinner";
 
 export const cx = cn;
 
-// PageHeader takes its icon and colour from the view at the current address,
-// so it matches the rail without each page repeating them. Pages rendered
-// alone (in tests) have no router and get a plain header.
-export function PageHeader({ eyebrow, title, description, actions, icon, tone }) {
+// Use the same icon as navigation unless the page supplies one.
+export function PageHeader({ eyebrow, title, description, actions, icon }) {
   const route = routeDefinition(useLocation()?.pathname || "");
   const Icon = icon || route.icon;
   return (
-    <div data-tone={tone || route.tone} className="flex min-w-0 flex-wrap items-center justify-between gap-4">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-3 sm:gap-4">
         {Icon && (
-          <span aria-hidden="true" className="ring-icon size-11 sm:size-12">
+          <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl border bg-card text-muted-foreground sm:size-12">
             <Icon className="size-5 sm:size-[1.375rem]" strokeWidth={1.6} />
           </span>
         )}
         <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
-          {eyebrow && <p className="hud-label text-[var(--tone,var(--brand))]">{eyebrow}</p>}
+          {eyebrow && <p className="hud-label text-muted-foreground">{eyebrow}</p>}
           <h1 className="font-display text-3xl leading-[1.1] md:text-4xl">{title}</h1>
           {description && <p className="max-w-3xl text-[0.9375rem] leading-6 text-muted-foreground">{description}</p>}
         </div>

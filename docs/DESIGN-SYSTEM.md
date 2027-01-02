@@ -2,8 +2,8 @@
 
 Start with [foundations.css](../website/assets/css/foundations.css). Hugo fingerprints it and
 Vite imports it into the console. Build both surfaces after a change to that file.
-The website uses [site.css](../website/static/css/site.css) for page layouts. The console maps
-the same colors and corners to Tailwind in [index.css](../serv/web/src/index.css). Its
+The website uses [site.css](../website/static/css/site.css) for page layouts. The console uses
+neutral surfaces and text alongside shared brand and status colors in [index.css](../serv/web/src/index.css). Its
 [controls](../serv/web/src/controls.css) live in the components layer so utilities can
 override a default at the call site. Both surfaces keep their own fonts and icons.
 
@@ -38,7 +38,8 @@ offers direct access to all three themes.
   on keyboard focus. Make the current account and theme available without relying on hover.
 - Group related links under short headings. Hide the workspace switch when only
   one workspace is available. Use [the workspace registry](../serv/web/src/app/workspaces.js)
-  for labels, icons, tones and visibility so search and navigation agree.
+  for labels, icons and visibility so search and navigation agree. Use neutral
+  icons in the rail, More menu and search.
 - Use a subtle neutral fill and stronger text for the current destination. Keep
   hover lighter and keyboard focus distinct. Keep the middle list scrollable so
   the profile remains reachable on short screens.
@@ -113,11 +114,12 @@ amber emphasis for a documented exception or a decision that needs attention.
 
 Use the shared [chart renderer](../serv/web/src/pages/AnswerDisplay.jsx) and its
 [styles](../serv/web/src/pages/answer-display.css) for supported data in Universal
-Docs, saved reports and agent answers. Use the same visual rules for new charts in
-Pulse and other views. Give the plot a tinted panel, fine grid, legible dates and
-directly visible values. Use the console's teal, blue and violet series colors
-with distinct line patterns for overlapping trends. Use a restrained area fill for
-one trend and zero-based horizontal bars for rankings. Match the chart to the
+Docs, saved reports and agent answers. Give the plot a quiet panel, fine grid, legible
+dates and directly visible values. Pulse uses a blue-tinted chart panel and colors
+each trend and its label to match. Its 3D view adds shaded planes and a finer grid.
+For overlapping trends, pair distinct line patterns with the console's
+series colors. Use a restrained area fill for trends and
+zero-based horizontal bars for rankings. Match the chart to the
 reader's light or dark theme. Apply the same palette, labels and emphasis in
 static figures, with a legible light version for print.
 

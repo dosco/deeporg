@@ -169,9 +169,8 @@ const Header = () => {
     { value: "system", label: "System", icon: Monitor },
   ];
 
-  // One rail serves every width: a top bar with a bottom tab bar on phones,
-  // and a labelled rail from md up. Each view keeps its own icon and colour,
-  // so the rail, the search palette and the page header agree.
+  // One rail serves every width: a top bar with a bottom tab bar on phones
+  // and a labelled rail from md up.
   const currentTheme = themeOptions.find((option) => option.value === theme) || themeOptions[0];
   const nextTheme = themeOptions[(themeOptions.indexOf(currentTheme) + 1) % themeOptions.length];
   const themeHint = `${currentTheme.label} theme · Switch to ${nextTheme.label.toLowerCase()}`;
@@ -182,7 +181,7 @@ const Header = () => {
       data-collapsed={collapsed ? "true" : undefined}
       className={cn(
         "sticky top-0 z-40 flex h-16 min-w-0 shrink-0 items-center gap-2 bg-card px-(--gutter) transition-[width] duration-200 max-md:border-b",
-        "md:h-dvh md:flex-col md:items-stretch md:gap-0 md:self-start md:overflow-y-auto md:overscroll-contain md:border-r md:border-foreground/8 md:bg-[#f8f8f7] md:px-2 md:py-2 md:dark:bg-card motion-reduce:transition-none",
+        "md:h-dvh md:flex-col md:items-stretch md:gap-0 md:self-start md:overflow-y-auto md:overscroll-contain md:border-r md:px-2 md:py-2 motion-reduce:transition-none",
         collapsed ? "md:w-14" : "md:w-56 xl:w-60"
       )}
     >
@@ -266,26 +265,19 @@ const Header = () => {
                 <RailTip collapsed={collapsed && wide} label={showCount ? `${item.label} · ${unseenCount} unseen` : item.label}>
                   <Link
                     to={destination(item.path)}
-                    data-tone={item.tone}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[0.6875rem] font-medium transition-colors hover:text-foreground",
+                      "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[0.6875rem] transition-colors hover:text-foreground",
                       "md:h-[clamp(1.75rem,4.5dvh,2rem)] md:flex-none md:flex-row md:gap-2.5 md:rounded-[6px] md:text-sm md:pointer-coarse:min-h-11",
                       collapsed ? "md:mx-auto md:w-10 md:justify-center md:px-0" : "md:justify-start md:px-2.5",
                       active
-                        ? "text-heading max-md:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] md:bg-foreground/7 md:font-[550] md:dark:bg-foreground/10"
-                        : "text-muted-foreground md:font-[450] md:text-[light-dark(#5e6061,var(--muted-foreground))] md:hover:bg-foreground/3 md:hover:text-heading"
+                        ? "bg-accent font-semibold text-heading"
+                        : "font-medium text-muted-foreground md:font-[450] md:hover:bg-foreground/4 md:hover:text-heading"
                     )}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "relative flex h-6 w-10 shrink-0 items-center justify-center rounded-full text-[var(--tone)] transition-[opacity,background-color] md:size-4",
-                        !active && "opacity-80 group-hover:opacity-100"
-                      )}
-                    >
+                    <span aria-hidden="true" className="relative flex h-6 w-10 shrink-0 items-center justify-center md:size-4">
                       {Icon && <Icon className="size-[1.0625rem] shrink-0" strokeWidth={1.9} />}
-                      {showCount && <span className={cn("absolute -right-1 -top-1 size-2 rounded-full bg-brand ring-2 ring-background", !collapsed && "md:hidden")} />}
+                      {showCount && <span className={cn("absolute -right-1 -top-1 size-2 rounded-full bg-foreground ring-2 ring-background", !collapsed && "md:hidden")} />}
                     </span>
                     <span className={cn("max-w-full truncate", hideWhenFolded)}>
                       {!wide && item.path === "/user/demo" ? <><span aria-hidden="true">Demo</span><span className="sr-only">{item.label}</span></> : item.label}
@@ -313,12 +305,12 @@ const Header = () => {
                     const Icon = item.icon;
                     const current = location.pathname.startsWith(item.path);
                     return (
-                      <Link key={item.path} to={destination(item.path)} data-tone={item.tone}
+                      <Link key={item.path} to={destination(item.path)}
                         aria-current={current ? "page" : undefined} onClick={() => setMoreOpen(false)}
-                        className="flex min-h-(--target) items-center gap-3 rounded-xl px-3 hover:bg-accent aria-[current=page]:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)]">
-                        <Icon aria-hidden="true" className="size-4 text-[var(--tone)]" />
+                        className="flex min-h-(--target) items-center gap-3 rounded-xl px-3 text-muted-foreground hover:bg-accent hover:text-heading aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-heading">
+                        <Icon aria-hidden="true" className="size-4 shrink-0" />
                         {item.label}
-                        {item.count === "notifications" && unseenCount > 0 && <span className="ml-auto text-brand">{unseenCount} unseen</span>}
+                        {item.count === "notifications" && unseenCount > 0 && <span className="ml-auto text-sm text-muted-foreground">{unseenCount} unseen</span>}
                       </Link>
                     );
                   })}
@@ -363,15 +355,14 @@ const Header = () => {
                     <Button variant="ghost"
                       key={item.id}
                       type="button"
-                      data-tone={item.tone}
                       aria-current={current ? "page" : undefined}
                       onClick={() => { setIdentityOpen(false); switchWorkspace(item); }}
                       className={cn(
                         "px-3 py-2.5",
-                        current ? "bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] text-heading" : "bg-accent text-muted-foreground hover:text-foreground",
+                        current ? "bg-accent font-semibold text-heading" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      {Icon && <Icon aria-hidden="true" className="size-4 text-[var(--tone)]" />}
+                      {Icon && <Icon aria-hidden="true" className="size-4" />}
                       {item.label}
                     </Button>
                   );
@@ -380,7 +371,7 @@ const Header = () => {
             )}
             <div role="radiogroup" aria-label="Appearance" className="flex flex-wrap items-center gap-1 self-end border-t pt-4">
               {themeOptions.map(({ value, label, icon: Icon }) => (
-                <Button variant="ghost" size="sm" key={value} type="button" role="radio" aria-checked={theme === value} onClick={() => setTheme(value)} className={cn("min-h-11 gap-1.5 px-2 text-xs", theme === value ? "text-foreground underline decoration-brand underline-offset-4" : "text-muted-foreground")}>
+                <Button variant="ghost" size="sm" key={value} type="button" role="radio" aria-checked={theme === value} onClick={() => setTheme(value)} className={cn("min-h-11 gap-1.5 px-2 text-xs", theme === value ? "text-foreground underline underline-offset-4" : "text-muted-foreground")}>
                   <Icon aria-hidden="true" className="size-3.5" />
                   {label}
                 </Button>
@@ -402,20 +393,20 @@ const Header = () => {
 
       {commandOpen && <CommandDialog onDismiss={() => setCommandOpen(false)} items={[
         ...commandItems(bootstrap).map(item => ({
-          group: item.workspace.label, label: item.label, icon: item.icon, tone: item.tone,
+          group: item.workspace.label, label: item.label, icon: item.icon,
           current: location.pathname.startsWith(item.path), run: () => navigate(destination(item.path)),
         })),
         {
           group: "Actions", label: session.required ? "Session" : "Identity", hint: "Settings",
-          icon: LogIn, tone: "warm", run: () => setIdentityOpen(true),
+          icon: LogIn, run: () => setIdentityOpen(true),
         },
         {
           group: "Actions", label: collapsed ? "Expand menu" : "Collapse menu", hint: "⌘\\",
-          icon: collapsed ? PanelLeftOpen : PanelLeftClose, tone: "violet", run: toggleRail,
+          icon: collapsed ? PanelLeftOpen : PanelLeftClose, run: toggleRail,
         },
         {
           group: "Actions", label: "Toggle theme", hint: theme, icon: theme === "dark" ? Sun : Moon,
-          tone: "amber", run: () => setTheme(theme === "dark" ? "light" : "dark"),
+          run: () => setTheme(theme === "dark" ? "light" : "dark"),
         },
       ]} />}
     </header>

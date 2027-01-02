@@ -24,9 +24,8 @@ import {
   Workflow,
 } from "@/components/icons";
 
-// Every view carries an icon and one of the palette's five section tones
-// (warm, amber, blue, teal, violet), taken from the deeporg.io palette. The rail, the search palette and the
-// page header all read them from here, so a view looks the same everywhere.
+// Views share icons across navigation and page headers. Section tones are
+// available to page content.
 export const workspaceDefinitions = {
   user: {
     id: "user",

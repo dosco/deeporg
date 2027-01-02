@@ -62,29 +62,32 @@
 :root { color-scheme: light; }
 :root.dark { color-scheme: dark; }
 
-/* Map the console's component roles to the site palette. */
+/* Console surfaces and text are neutral. Brand and status colors carry meaning. */
 :root {
-  --background: var(--paper);
-  --foreground: var(--ink);
-  --card: var(--surface);
-  --card-foreground: var(--ink);
-  --raised: light-dark(#fff, #1c2b30);
-  --popover: var(--surface);
-  --popover-foreground: var(--ink);
-  --primary: var(--sea);
-  --primary-foreground: var(--on-sea);
-  --secondary: var(--inset);
-  --secondary-foreground: var(--ink);
-  --muted: var(--inset);
-  --muted-foreground: var(--subtle);
-  --accent: color-mix(in srgb, var(--brand) 9%, transparent);
+  --background: light-dark(#f4f5f6, #111315);
+  --foreground: light-dark(#24282c, #e0e3e7);
+  --heading: light-dark(#171a1d, #f3f4f6);
+  --card: light-dark(#fcfcfd, #191c1f);
+  --card-foreground: var(--foreground);
+  --raised: light-dark(#fff, #25292e);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: light-dark(#14655b, #a0d5ca);
+  --primary-foreground: light-dark(#fff, #142e2a);
+  --action-fill: var(--primary);
+  --muted: light-dark(#eaedf0, #23272c);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --muted-foreground: light-dark(#545b64, #a8afb8);
+  --quiet: var(--muted-foreground);
+  --accent: color-mix(in srgb, var(--foreground) 9%, transparent);
   --accent-foreground: var(--heading);
   --destructive: var(--red);
   --success: var(--teal);
   --warning: var(--amber);
   --info: var(--blue);
-  --border: var(--line);
-  --input: var(--line-strong);
+  --border: light-dark(#d9dee3, #343941);
+  --input: light-dark(#b2bac3, #515961);
   --ring: var(--brand);
   --glow: color-mix(in srgb, var(--brand) 40%, transparent);
   --glow-edge: color-mix(in srgb, var(--brand) 30%, transparent);
